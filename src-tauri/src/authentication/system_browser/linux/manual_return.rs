@@ -42,22 +42,33 @@ fn issued(start: &Url, complete: &Url, from: &str, status: u32, target: &str) ->
     state(&url)
 }
 
+fn attempt_return(complete: &Url, expected: Option<State>, address: &str) -> Option<Url> {
+    let expected = expected?;
+    let url = Url::parse(address).ok()?;
+    (!has_credentials(&url)
+        && url.origin() == complete.origin()
+        && url.path() == complete.path()
+        && url.fragment().is_none()
+        && state(&url) == Some(expected))
+    .then_some(url)
+}
+
 fn completion(complete: &Url, expected: Option<State>, status: u32, address: &str) -> bool {
     status == 200
-        && expected.is_some()
-        && Url::parse(address).is_ok_and(|url| {
-            !has_credentials(&url)
-                && url.origin() == complete.origin()
-                && url.path() == complete.path()
-                && url.fragment().is_none()
-                && unique_parameter(&url, "code").is_some()
+        && attempt_return(complete, expected, address).is_some_and(|url| {
+            unique_parameter(&url, "code").is_some()
                 && !url.query_pairs().any(|(name, _)| name == "error")
-                && state(&url) == expected
         })
 }
 
+fn declined(complete: &Url, expected: Option<State>, address: &str) -> bool {
+    attempt_return(complete, expected, address).is_some_and(|url| {
+        unique_parameter(&url, "error").as_deref() == Some("access_denied")
+            && !url.query_pairs().any(|(name, _)| name == "code")
+    })
+}
+
 struct MainDocument {
-    address: gtk::glib::GString,
     issuance: Option<gtk::glib::GString>,
 }
 
@@ -68,7 +79,7 @@ impl MainDocument {
         if web.uri().as_deref() != Some(address.as_str()) {
             return None;
         }
-        Self::from_response(attempt, address, response.status_code(), || {
+        Self::from_response(attempt, &address, response.status_code(), || {
             response
                 .http_headers()
                 .and_then(|headers| headers.list("Token"))
@@ -77,21 +88,17 @@ impl MainDocument {
 
     fn from_response(
         attempt: &ManualReturn,
-        address: gtk::glib::GString,
+        address: &str,
         status: u32,
         issuance: impl FnOnce() -> Option<gtk::glib::GString>,
     ) -> Option<Self> {
         let state = attempt.issued.get();
         // A successful start redirects. A 200 on that exact request is the
         // mobile error page, before OAuth state or a session can be issued.
-        if state.is_none() && status == 200 && address.as_str() == attempt.start.as_str() {
-            return Some(Self {
-                address,
-                issuance: None,
-            });
+        if state.is_none() && status == 200 && address == attempt.start.as_str() {
+            return Some(Self { issuance: None });
         }
-        completion(&attempt.complete, state, status, &address).then(|| Self {
-            address,
+        completion(&attempt.complete, state, status, address).then(|| Self {
             issuance: issuance(),
         })
     }
@@ -202,6 +209,16 @@ impl ManualReturn {
         let observer = pending.clone();
         let on_completion = Cell::new(false);
         web.connect_load_changed(move |web, event| {
+            // The provider redirects the main frame to the completion URL.
+            // Observe the denial before Mattermost redirects again to /error.
+            if matches!(event, LoadEvent::Started | LoadEvent::Redirected)
+                && web.uri().is_some_and(|address| {
+                    declined(&observer.complete, observer.issued.get(), &address)
+                })
+            {
+                finish(id, Err(PresentationError::Cancelled));
+                return;
+            }
             if event == LoadEvent::Committed {
                 notice.hide();
                 if on_completion.replace(false) {
@@ -245,9 +262,10 @@ impl ManualReturn {
                 && matches_issued_session(&self.base, raw, issued.as_bytes()))
             .then(|| Ok(raw.to_owned()));
         }
-        // An empty SiteURL gives the error link an empty href, which WebKit
-        // resolves to the current document. Neither target needs a new load.
-        (raw == page.address.as_str() || raw.trim_end_matches('/') == self.base)
+        // A refusal is already terminal. The configured SiteURL can differ
+        // from the address the user entered. Never follow the back link.
+        Url::parse(raw)
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
             .then_some(Err(PresentationError::Unavailable))
     }
 }
@@ -306,6 +324,41 @@ mod tests {
         ));
     }
     #[test]
+    fn only_a_denial_from_this_attempt_cancels_the_window() {
+        let complete = Url::parse("https://chat.example.test/team/signup/gitlab/complete").unwrap();
+        let state = Some(Sha256::digest(b"attempt").into());
+        let refusal = format!("{complete}?error=access_denied&state=attempt");
+        assert!(declined(&complete, state, &refusal));
+        assert!(!declined(&complete, None, &refusal));
+        assert!(!declined(
+            &complete,
+            state,
+            &refusal.replace("attempt", "old")
+        ));
+        assert!(!declined(
+            &complete,
+            state,
+            &refusal.replace("chat.", "other.")
+        ));
+        assert!(!declined(
+            &complete,
+            state,
+            &refusal.replace("/team/", "/other/")
+        ));
+        assert!(!declined(
+            &complete,
+            state,
+            &format!("{refusal}&code=unexpected")
+        ));
+        assert!(!declined(
+            &complete,
+            state,
+            &format!("{refusal}&error=other")
+        ));
+        assert!(!completion(&complete, state, 200, &refusal));
+    }
+
+    #[test]
     fn an_initial_refusal_cannot_issue_a_session_or_match_a_provider_page() {
         let start = Url::parse(
             "https://chat.example.test/team/oauth/gitlab/mobile_login?redirect_to=fixture",
@@ -318,15 +371,17 @@ mod tests {
             issued: Cell::new(None),
         };
         let response = |url: &str, status| {
-            MainDocument::from_response(&attempt, url.into(), status, || {
-                panic!("no session at start")
-            })
+            MainDocument::from_response(&attempt, url, status, || panic!("no session at start"))
         };
         let address = attempt.start.as_str();
         assert!(response(address, 302).is_none());
         assert!(response("https://provider.example.test/login", 200).is_none());
         assert!(response(address.split('?').next().unwrap(), 200).is_none());
-        for target in [attempt.base.as_str(), address] {
+        for target in [
+            attempt.base.as_str(),
+            address,
+            "https://public.example.test/team",
+        ] {
             let activate =
                 |clicked| attempt.clicked_return(clicked, target, || response(address, 200));
             assert_eq!(activate(false), None);
@@ -353,9 +408,7 @@ mod tests {
         );
         let decide = |clicked, value: Option<&str>| {
             attempt.clicked_return(clicked, &raw, || {
-                MainDocument::from_response(&attempt, returned.as_str().into(), 200, || {
-                    value.map(Into::into)
-                })
+                MainDocument::from_response(&attempt, &returned, 200, || value.map(Into::into))
             })
         };
         assert_eq!(decide(true, Some("test-session")), Some(Ok(raw.clone())));
@@ -366,7 +419,7 @@ mod tests {
         // A failed exchange uses the same URL with HTTP 200 and no issuance.
         let error_link = |clicked, target| {
             attempt.clicked_return(clicked, target, || {
-                MainDocument::from_response(&attempt, returned.as_str().into(), 200, || None)
+                MainDocument::from_response(&attempt, &returned, 200, || None)
             })
         };
         assert_eq!(
@@ -379,7 +432,10 @@ mod tests {
         );
         assert_eq!(error_link(false, returned.as_str()), None);
         assert_eq!(error_link(false, base), None);
-        assert_eq!(error_link(true, "https://example.test/"), None);
+        assert_eq!(
+            error_link(true, "https://public.example.test/team"),
+            Some(Err(PresentationError::Unavailable))
+        );
     }
 }
 

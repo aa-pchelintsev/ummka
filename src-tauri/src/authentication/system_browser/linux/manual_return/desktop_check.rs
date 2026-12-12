@@ -104,7 +104,7 @@ fn return_page_actions() {
     assert!(!clipboard.wait_is_target_available(&gtk::gdk::Atom::intern("text/html")));
     // The initial allowlist refusal has the same back link as a failed exchange.
     // WebKit resolves the empty href to the current address before loading it.
-    let site = "https://example.test:8065/team";
+    let site = "https://public.example.test/team";
     for (href, target) in [(site, site), ("", start.as_str())] {
         web.load_html(
             &format!(r#"<title>Refused</title><a href="{href}">Back</a>"#),
