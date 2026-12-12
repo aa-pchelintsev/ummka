@@ -921,16 +921,24 @@ switch (ARGV[1]) {
     );
     const button = control(Atspi.Role.PUSH_BUTTON, name);
     const root = Gdk.get_default_root_window();
+    function screenshot(rect) {
+      const { x, y, width, height } = rect;
+      if (
+        x < 0 ||
+        y < 0 ||
+        width <= 0 ||
+        height <= 0 ||
+        x + width > root.get_width() ||
+        y + height > root.get_height()
+      )
+        return null;
+      return Gdk.pixbuf_get_from_window(root, x, y, width, height);
+    }
     // In the oriented fixture blue is above yellow and red is above green.
     // Look for both pairs inside the same row of the tile or the central photo.
-    function hasPhoto(rect) {
-      const left = Math.max(0, rect.x),
-        top = Math.max(0, rect.y);
-      const width = Math.min(root.get_width() - left, rect.width);
-      const height = Math.min(root.get_height() - top, rect.height);
-      if (width <= 0 || height <= 0) return false;
-      const pix = Gdk.pixbuf_get_from_window(root, left, top, width, height);
-      if (!pix) return false;
+    function hasPhoto(pix) {
+      const width = pix.get_width(),
+        height = pix.get_height();
       const pixels = pix.get_pixels(),
         stride = pix.get_rowstride(),
         channels = pix.get_n_channels();
@@ -951,11 +959,40 @@ switch (ARGV[1]) {
       }
       return false;
     }
+    // The test desktop uses a 1x scale. Match only the 34px image slot
+    // inside the tile border and padding, never the surrounding gallery.
+    function thumbnail(pix) {
+      if (!pix || pix.get_width() < 44 || pix.get_height() < 44) return null;
+      return pix.new_subpixbuf(10, 10, 34, 34);
+    }
+    // Focus can return before WebKit repaints the tile. Require the muted
+    // image icon on a light background, not just the absence of the photo.
+    function hasImageIcon(pix) {
+      const pixels = pix.get_pixels();
+      const stride = pix.get_rowstride();
+      const channels = pix.get_n_channels();
+      let background = 0,
+        icon = 0;
+      for (let y = 0; y < 34; y++) {
+        for (let x = 0; x < 34; x++) {
+          const i = y * stride + x * channels;
+          const r = pixels[i],
+            g = pixels[i + 1],
+            b = pixels[i + 2];
+          const light = Math.max(r, g, b),
+            dark = Math.min(r, g, b);
+          if (light - dark > 100) return false;
+          if (dark > 210) background++;
+          if (light < 175 && x >= 9 && x < 25 && y >= 9 && y < 25) icon++;
+        }
+      }
+      return background > 950 && icon >= 12;
+    }
     const bounds = (node) => node.get_extents(Atspi.CoordType.SCREEN);
-    waitFor(
-      () => hasPhoto(bounds(button.get_parent())),
-      "the oriented local thumbnail",
-    );
+    waitFor(() => {
+      const pix = thumbnail(screenshot(bounds(button.get_parent())));
+      return pix && hasPhoto(pix);
+    }, "the oriented local thumbnail");
     if (!button.grab_focus())
       throw new Error("Cannot focus the selected photo");
     key("Return");
@@ -974,15 +1011,14 @@ switch (ARGV[1]) {
       );
       waitFor(() => {
         const r = bounds(dialog);
-        return (
-          Math.abs(r.width - width) <= 8 &&
-          hasPhoto({
-            x: r.x + Math.floor(r.width / 2) - 48,
-            y: r.y + Math.floor(r.height / 2) - 65,
-            width: 96,
-            height: 180,
-          })
-        );
+        if (Math.abs(r.width - width) > 8) return false;
+        const pix = screenshot({
+          x: r.x + Math.floor(r.width / 2) - 48,
+          y: r.y + Math.floor(r.height / 2) - 65,
+          width: 96,
+          height: 180,
+        });
+        return pix && hasPhoto(pix);
       }, `the oriented photo at width ${width}`);
       if (!capture) return;
       const r = bounds(dialog);
@@ -999,52 +1035,65 @@ switch (ARGV[1]) {
     GLib.file_set_contents("/gate/local-gallery-open", "");
     GLib.file_set_contents("/gate/local-photo-visible", "");
     waitFor(() => uploads() > previous, "Mattermost accepting the upload");
-    // Only the ready tile requests a remote thumbnail. Match the same file on reopening.
+    // Published thumbnails can finish during upload. Match the unique fixture
+    // filename in Mattermost's Content-Disposition before taking the file ID.
     const uploadedThumbnail = () =>
       newImages()
+        .filter((line) => line.endsWith(`filename*=UTF-8''${name}`))
         .map((line) =>
-          /^\/api\/v4\/files\/([a-z0-9]{26})\/thumbnail 200$/.exec(line),
+          /^\/api\/v4\/files\/([a-z0-9]{26})\/thumbnail 200 /.exec(line),
         )
         .find(Boolean);
     waitFor(
       uploadedThumbnail,
       "the composer requesting the uploaded file thumbnail",
     );
-    const preview = `/api/v4/files/${uploadedThumbnail()[1]}/preview`;
+    const fileId = uploadedThumbnail()[1];
+    const preview = `/api/v4/files/${fileId}/preview`;
     gallery(400, true);
     key("Escape");
-    waitFor(
-      (node) =>
-        node.get_name() === name &&
-        node.get_state_set().contains(Atspi.StateType.FOCUSED),
-      "focus on the uploaded file",
-    );
+    function checkTile(stage, matches) {
+      const uploaded = control(Atspi.Role.PUSH_BUTTON, name);
+      waitFor(() => {
+        if (!uploaded.get_state_set().contains(Atspi.StateType.FOCUSED))
+          return false;
+        const pix = screenshot(bounds(uploaded.get_parent()));
+        const slot = thumbnail(pix);
+        if (!slot || !matches(slot)) return false;
+        pix.savev(`/gate/draft-gallery-${stage}-400.png`, "png", [], []);
+        return true;
+      }, `the ${stage} uploaded tile`);
+    }
+    checkTile("ready", hasPhoto);
     if (GLib.unlink("/gate/local-gallery-open") !== 0)
       throw new Error("Cannot release the fixture preview");
     if (newImages().some((line) => line.startsWith(preview + " ")))
       throw new Error(
         "Open gallery requested the server preview before dismissal",
       );
-    const uploadedTile = control(Atspi.Role.PUSH_BUTTON, name);
+    const deny = `/gate/deny-preview-${fileId}`;
+    GLib.file_set_contents(deny, "");
+    key("Return");
     waitFor(
-      () => hasPhoto(bounds(uploadedTile.get_parent())),
-      "the uploaded server thumbnail",
+      (node) =>
+        hasText(node, "Couldn’t load the preview.") &&
+        newImages().includes(`${preview} 403`),
+      "the failed preview after HTTP 403",
     );
-    const tile = bounds(uploadedTile.get_parent());
-    Gdk.pixbuf_get_from_window(
-      root,
-      tile.x,
-      tile.y,
-      tile.width,
-      tile.height,
-    ).savev("/gate/draft-gallery-ready-400.png", "png", [], []);
+    key("Escape");
+    checkTile("denied", hasImageIcon);
+    if (GLib.unlink(deny) !== 0)
+      throw new Error("Cannot restore preview access");
+
+    const resumed = newImages().length;
     key("Return");
     gallery(400, false);
     waitFor(
-      () => newImages().includes(`${preview} 200`),
+      () => newImages().slice(resumed).includes(`${preview} 200`),
       "the reopened server preview",
     );
     key("Escape");
+    checkTile("restored", hasPhoto);
     control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`).do_action(0);
     break;
   }
