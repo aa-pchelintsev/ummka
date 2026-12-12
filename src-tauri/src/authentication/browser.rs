@@ -50,9 +50,8 @@ impl BrowserSignIn {
         if self.provider != BrowserProvider::GitLab {
             return Err(unsupported);
         }
-        let request = self
-            .client
-            .request_at(Method::GET, "/api/v4/config/client?format=old");
+        let mut request = crate::rest::client_config_request(&self.client.base);
+        *request.timeout_mut() = Some(super::AUTH_REQUEST_TIMEOUT);
         let read = async {
             let response = self.client.send(request, |_| false).await?;
             super::body::<Config>(response).await
