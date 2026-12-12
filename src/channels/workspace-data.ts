@@ -170,13 +170,13 @@ type EventCountConnection = Pick<
   "refreshChannelHistory" | "readPostAnchor" | "subscribeToChannelHistory"
 >;
 type TimelineConnection = EventCountConnection &
-  Pick<Connection, "readChannelWindow" | "prepareOpeningPosts">;
+  Pick<Connection, "readChannelWindow">;
 export type StartedHistoryRead = {
   result: ReturnType<TimelineConnection["refreshChannelHistory"]>;
   confirmedCounts: ReadonlySet<string>;
 };
 export type RevisitedWindowObserver = {
-  showSaved: (page: LocalChannelWindow) => void;
+  showSaved: (page: LocalChannelWindow) => Promise<void>;
   restrict: (access: LiveHistoryAccess) => void;
 };
 
@@ -399,7 +399,8 @@ export async function readTimelineEdge(
         : saved.posts.slice(0, index);
     events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
     if (!online || !events.length) return { status: "ready", page: saved };
-    observer?.showSaved(saved);
+    await observer?.showSaved(saved);
+    signal.throwIfAborted();
   }
   if (!online) return { status: "offline" };
   const request = {

@@ -273,7 +273,6 @@ test("uses the visible boundary, preserves equal timestamps and advances through
   const native = {
     subscribeToChannelHistory: vi.fn(() => () => {}),
     readPostAnchor: vi.fn(),
-    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn().mockResolvedValue(expanded),
     refreshChannelHistory: vi.fn(),
   };
@@ -336,7 +335,6 @@ test("five older pages stay together through cached paging and a live refresh at
     subscribeToChannelHistory: vi.fn(() => () => {}),
     readPostAnchor: vi.fn(),
     refreshChannelHistory: vi.fn(),
-    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn(async (query: ChannelWindowQuery) => {
       let start = 0,
         stop = 0;
@@ -410,7 +408,7 @@ test.each(["latest", "anchored"] as const)(
     const readChannelWindow = (q: ChannelWindowQuery) =>
       readStoredWindow(rows, q);
     const result = await readCommittedTimeline(
-      { readChannelWindow, prepareOpeningPosts: vi.fn() },
+      { readChannelWindow },
       scope,
       position === "latest" ? "latest" : [id(visited[155])],
       new AbortController().signal,
@@ -445,7 +443,7 @@ test("a live projection includes the arrival when a tall newest post fills a 200
     const readChannelWindow = (q: ChannelWindowQuery) =>
       readStoredWindow(values, q);
     const result = await readCommittedTimeline(
-      { readChannelWindow, prepareOpeningPosts: vi.fn() },
+      { readChannelWindow },
       { channelId: id(20), collapsedThreads: true },
       readingPosition(pane, true, "commit"),
       new AbortController().signal,
@@ -466,7 +464,6 @@ test("paging from a disconnected visit keeps both blocks and moves the gap after
     subscribeToChannelHistory: vi.fn(() => () => {}),
     readPostAnchor: vi.fn(),
     refreshChannelHistory: vi.fn(),
-    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn(async (q: ChannelWindowQuery) => {
       if (q.kind === "aroundFirst") return candidateExtent(rows, q);
       if (q.kind === "latest")
@@ -526,7 +523,6 @@ test("paging the outer block fetches its missing neighbor before showing unrelat
       fetched = true;
       return { kind: "applied" as const };
     }),
-    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn(async (query: ChannelWindowQuery) => {
       if (query.kind === "aroundFirst")
         return candidateExtent([50, 49, 30, 29, 28, 10, 9], query);
@@ -599,7 +595,6 @@ test("the live projection retains surviving blocks across recent-window replacem
       ];
       return { kind: "applied" as const };
     }),
-    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn(async (q: ChannelWindowQuery) => {
       if (q.kind === "latest")
         return page(
@@ -686,7 +681,6 @@ test("uses ordinary before paging at a gap and does not recheck an already mount
     return { kind: "applied" as const };
   });
   const account = {
-    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn(async () => stored),
     refreshChannelHistory: refresh,
     readPostAnchor: vi.fn(),
@@ -732,7 +726,6 @@ test("rereads a network edge from the known post and respects retention, interru
   const native = {
     subscribeToChannelHistory: vi.fn(() => () => {}),
     readPostAnchor: vi.fn(),
-    prepareOpeningPosts: vi.fn(),
     readChannelWindow: read,
     refreshChannelHistory: refresh,
   };

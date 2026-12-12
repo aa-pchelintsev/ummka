@@ -540,6 +540,71 @@ test("a newer signed body survives an older unscoped refusal", async () => {
   expect(view.result.current.page?.posts).toEqual([root, recovered]);
 });
 
+test("a mounted count refresh prepares saved and anchored links, skipping its discarded page", async () => {
+  const native = account();
+  const event = (message: string): LocalPost => ({
+    ...old,
+    message,
+    type: "system_add_to_channel",
+    cards: [
+      {
+        fields: [],
+        linkPreview: {
+          kind: "permalink",
+          postId: newer.id,
+          channelId,
+          channelName: "General",
+          channelType: "O",
+          team: teamId,
+        },
+      },
+    ],
+  });
+  const initial = page(root);
+  const expanded = page(root, event("saved"));
+  const discarded = page(root, event("discarded"));
+  const final = page(root, event("anchored"));
+  native.readChannelWindow
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValue(expanded);
+  native.prepareOpeningPosts.mockImplementation(
+    async (posts: LocalPost[]) => posts,
+  );
+  const view = open(native, { request: focus(), online: false });
+  await waitFor(() => expect(view.result.current.page).toBe(initial));
+  view.rerender({ request: focus(), online: true });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  const count = deferred<void>();
+  native.refreshChannelHistory.mockImplementationOnce(
+    async (_query, _signal, confirm) => {
+      await count.promise;
+      confirm?.(old.id);
+      return { kind: "applied" };
+    },
+  );
+  let pending: Promise<void> | undefined;
+  act(() => {
+    pending = view.result.current.loadEdge("older", old.id);
+  });
+  await waitFor(() =>
+    expect(view.result.current.page?.posts).toEqual(expanded.posts),
+  );
+  view.result.current.viewport.current = viewport([old.id]);
+  native.readChannelWindow.mockImplementation(async (q) =>
+    q.kind === "around" && q.postId === root.id ? discarded : final,
+  );
+  await act(async () => {
+    count.resolve();
+    await pending;
+  });
+  await waitFor(() =>
+    expect(view.result.current.page?.posts).toEqual(final.posts),
+  );
+  expect(
+    native.prepareOpeningPosts.mock.calls.map(([rows]) => rows[1].message),
+  ).toEqual(["saved", "anchored"]);
+});
+
 test("losing the old cursor during a background count keeps the surviving visible rows", async () => {
   const native = account();
   const event = { ...old, type: "system_add_to_channel" };

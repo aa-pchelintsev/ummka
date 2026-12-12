@@ -69,16 +69,25 @@ export function savedThreadSeed(
 ) {
   return threadHistorySeed(
     snapshot,
-    (direction, cursor, signal) =>
-      displayedThreadWindow(
-        connection,
+    async (direction, cursor, signal) => {
+      const part = await connection.readThreadWindow(
         {
           ...address,
           position: { kind: direction === "up" ? "before" : "after", cursor },
           limit: historyPageSize,
         },
+        { signal },
+      );
+      signal.throwIfAborted();
+      // A local edge keeps the mounted root and replaces only replies.
+      if (part.kind !== "ready" || !hasOpeningQuotes(part.replies)) return part;
+      const replies = await connection.prepareOpeningPosts(
+        part.replies,
         signal,
-      ),
+      );
+      signal.throwIfAborted();
+      return { ...part, replies };
+    },
     opensAtEnd,
   );
 }

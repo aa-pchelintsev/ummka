@@ -30,6 +30,7 @@ import {
 } from "../channels/read-state-checks.ts";
 import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
 import { readCommittedTimeline } from "../channels/timeline-reprojection.ts";
+import { prepareChannelWindow } from "../channels/timeline-window-span.ts";
 import { readTimelineEdge } from "../channels/workspace-data.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as eventBridge from "./account-channel-events.ts";
@@ -1067,7 +1068,7 @@ test.each([false, true])(
   },
 );
 
-test("closing the thread during a local page prevents the discarded quote and author reads", async () => {
+test("local paging prepares only new replies and cancels discarded quote and author reads", async () => {
   ipc.mockResolvedValueOnce(27);
   const account = await openAccountRestConnection(
     "https://chat.example.test",
@@ -1120,6 +1121,55 @@ test("closing the thread during a local page prevents the discarded quote and au
     savedThreadSeed(account, address, snapshot),
   );
   try {
+    const cards = [
+      {
+        linkPreview: {
+          kind: "permalink",
+          channelId,
+          postId: reply.id,
+          channelType: "D",
+        },
+      },
+    ];
+    const earlier = { ...reply, id: "e".repeat(26), createAt: 8 };
+    const part = {
+      ...snapshot,
+      root: { ...root, cards },
+      replies: [earlier],
+      up: { kind: "local", cursor: { id: earlier.id, createAt: 8 } },
+    };
+    const mounted = reader.getSnapshot().root;
+    ipc.mockClear().mockResolvedValueOnce(part);
+    await reader.more("up");
+    expect(reader.getSnapshot().root).toBe(mounted);
+    expect(reader.getSnapshot().replies[0].id).toBe(earlier.id);
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "read_thread_window",
+    ]);
+    const previous = {
+      ...reply,
+      id: "d".repeat(26),
+      createAt: 6,
+      cards: [{ linkPreview: { ...cards[0].linkPreview, postId: earlier.id } }],
+    };
+    ipc
+      .mockClear()
+      .mockResolvedValueOnce({
+        ...part,
+        replies: [previous],
+        up: { kind: "local", cursor: { id: previous.id, createAt: 6 } },
+      })
+      .mockResolvedValueOnce([earlier])
+      .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+    await reader.more("up");
+    expect(ipc.mock.calls[1]).toEqual([
+      "read_saved_quotes",
+      { rid: 27, references: [{ channelId, postId: earlier.id }] },
+    ]);
+    const preview = reader.getSnapshot().replies[0].cards?.[0].linkPreview;
+    if (preview?.kind !== "permalink") throw Error("missing reply quote");
+    expect(quoteForOpening(preview)?.post).toEqual(earlier);
+    expect(reader.getSnapshot().root).toBe(mounted);
     let release!: () => void;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -1127,20 +1177,8 @@ test("closing the thread during a local page prevents the discarded quote and au
     ipc.mockClear().mockImplementationOnce(async () => {
       await held;
       return {
-        ...snapshot,
-        root: {
-          ...root,
-          cards: [
-            {
-              linkPreview: {
-                kind: "permalink",
-                channelId,
-                postId: reply.id,
-                channelType: "D",
-              },
-            },
-          ],
-        },
+        ...part,
+        replies: [{ ...earlier, id: "c".repeat(26), createAt: 4, cards }],
       };
     });
     const pending = reader.more("up");
@@ -1254,7 +1292,8 @@ test("edge checks skip permalink projection and visible windows prepare the save
       .mockResolvedValueOnce(stored);
     const advanced = await edge();
     if (advanced.status !== "ready") throw Error("expected saved progress");
-    const link = advanced.page.posts[0].cards?.[0].linkPreview;
+    const link = (await prepareChannelWindow(account, advanced.page, signal))
+      .posts[0].cards?.[0].linkPreview;
     if (link?.kind !== "permalink") throw Error("missing edge link");
     expect(quoteForOpening(link)?.post).toEqual(source);
     ipc
@@ -1270,7 +1309,10 @@ test("edge checks skip permalink projection and visible windows prepare the save
       signal,
       { ...current, gapsBefore: [root.id] },
     );
-    const selected = span.page?.posts[0]?.cards?.[0].linkPreview;
+    const selected =
+      span.page &&
+      (await prepareChannelWindow(account, span.page, signal)).posts[0]
+        ?.cards?.[0].linkPreview;
     if (selected?.kind !== "permalink") throw Error("missing span link");
     expect(quoteForOpening(selected)?.post).toEqual(source);
     expect(ipc.mock.calls.map(([command]) => command)).toEqual([
@@ -1279,8 +1321,17 @@ test("edge checks skip permalink projection and visible windows prepare the save
       "read_saved_quotes",
       "read_saved_profiles",
     ]);
-    const display = (signal: AbortSignal) =>
-      readCommittedTimeline(account, localQuery, "latest", signal);
+    const display = async (signal: AbortSignal) => {
+      const { page } = await readCommittedTimeline(
+        account,
+        localQuery,
+        "latest",
+        signal,
+      );
+      return {
+        page: page && (await prepareChannelWindow(account, page, signal)),
+      };
+    };
     ipc
       .mockResolvedValueOnce(channel)
       .mockRejectedValueOnce("history_storage_unavailable");

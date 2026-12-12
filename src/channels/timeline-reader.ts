@@ -601,11 +601,19 @@ export function createTimelineReader(
         );
         if (operation.signal.aborted || changed) return;
       }
-      if (
+      const moved = () =>
         !pane?.clientHeight ||
         !sameReading(before, position(pane, "commit")) ||
-        (read !== before && !isTimelineAtEnd(pane))
-      ) {
+        (read !== before && !isTimelineAtEnd(pane));
+      if (moved()) {
+        changed = true;
+        return;
+      }
+      const page =
+        result.page &&
+        (await prepareChannelWindow(account, result.page, operation.signal));
+      if (operation.signal.aborted || changed) return;
+      if (moved()) {
         changed = true;
         return;
       }
@@ -613,7 +621,6 @@ export function createTimelineReader(
       if (result.positionLost) {
         clearPage("positionLost");
       } else {
-        const { page } = result;
         paged ||=
           !keepsPlace &&
           (read !== "latest" || Boolean(page?.gapsBefore?.length));
@@ -842,13 +849,14 @@ export function createTimelineReader(
     let savedWasShown = false;
     const revisit = {
       restrict: restrictHistory,
-      showSaved(page: LocalChannelWindow) {
-        if (
-          signal.aborted ||
-          needsProof ||
-          (edge && !canShowEdge(page, before))
-        )
-          return;
+      async showSaved(saved: LocalChannelWindow) {
+        const eligible = () =>
+          !signal.aborted &&
+          !needsProof &&
+          (!edge || canShowEdge(saved, before));
+        if (!eligible()) return;
+        const page = await prepareChannelWindow(account, saved, signal);
+        if (!eligible()) return;
         const edges = { ...state.edges };
         if (edge) delete edges[edgeKey(edge)];
         // Once the saved page is visible, the count request no longer owns navigation.
@@ -902,9 +910,13 @@ export function createTimelineReader(
         if (result.status === "ready") {
           if (resumesPrefetch) prefetchFailed = false;
           if (reprojectVisiblePage()) return;
+          const selected = canShowEdge(result.page, before)
+            ? await prepareChannelWindow(account, result.page, signal)
+            : null;
+          if (signal.aborted || reprojectVisiblePage()) return;
           const edges = { ...state.edges };
           delete edges[edgeKey(edge)];
-          if (!canShowEdge(result.page, before)) {
+          if (!selected || !canShowEdge(selected, before)) {
             // SQLite already has the requested page. Reproject the current
             // reading position instead of installing a window that evicts it.
             if (
@@ -922,12 +934,12 @@ export function createTimelineReader(
           paged = true;
           publish({
             ...state,
-            page: result.page,
+            page: selected,
             edges,
-            latest: result.page.newer.kind === "end",
+            latest: selected.newer.kind === "end",
             status: "ready",
             notice: null,
-            firstInaccessiblePostTime: result.page.firstInaccessiblePostTime,
+            firstInaccessiblePostTime: selected.firstInaccessiblePostTime,
           });
         } else if (result.status === "inaccessible") {
           clearPage(result.status, result.firstInaccessiblePostTime);
@@ -1018,17 +1030,20 @@ export function createTimelineReader(
           revisit,
         );
         if (signal.aborted || reprojectVisiblePage()) return;
-        if (
-          place &&
-          pane?.clientHeight &&
-          !sameReading(before, position(pane))
-        ) {
+        const moved = () =>
+          place && pane?.clientHeight && !sameReading(before, position(pane));
+        if (moved()) {
           changed = true;
           return;
         }
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
-          const { page } = result;
+          const page = await prepareChannelWindow(account, result.page, signal);
+          if (signal.aborted || reprojectVisiblePage()) return;
+          if (moved()) {
+            changed = true;
+            return;
+          }
           confirmedCutoff = Math.max(
             confirmedCutoff,
             page.firstInaccessiblePostTime,
@@ -1053,7 +1068,8 @@ export function createTimelineReader(
         if (signal.aborted || reprojectVisiblePage()) return;
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
-          const { page } = result;
+          const page = await prepareChannelWindow(account, result.page, signal);
+          if (signal.aborted || reprojectVisiblePage()) return;
           paged = true;
           publish({
             ...empty(online ? "ready" : "offline", page.newer.kind === "end"),
@@ -1082,7 +1098,11 @@ export function createTimelineReader(
             signal.throwIfAborted();
             const previous = state.page ?? undefined;
             if (unread)
-              return readVisitedSpan(account, scope, unread, previous, signal);
+              return prepareChannelWindow(
+                account,
+                await readVisitedSpan(account, scope, unread, previous, signal),
+                signal,
+              );
             const latest = await readCommittedTimeline(
               account,
               scope,
@@ -1090,7 +1110,9 @@ export function createTimelineReader(
               signal,
               previous,
             );
-            return latest.page;
+            return (
+              latest.page && prepareChannelWindow(account, latest.page, signal)
+            );
           },
           refresh: (signal) =>
             account.refreshChannelHistory(

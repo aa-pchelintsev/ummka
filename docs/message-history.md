@@ -17,6 +17,8 @@ The Rust host opens an installation-specific SQLite file and binds access to the
 
 ## Reading a conversation
 
+SQLite window reads return raw history. Choose the rows to publish before preparing saved permalink quotes. Carry the navigation or paging signal through the window, quote and author reads. A saved reply page keeps the mounted root. A mounted channel can discard a recount result and read again at its current scroll anchors. Test both cases with links on discarded and visible rows and check the native command sequence.
+
 The channel reader asks SQLite for the latest window, an unread boundary, or the area around a specific post. It can paint available rows while refreshing. A focused channel link resolves its destination and reads the saved window around the target. For a missing window it requests the relevant server page and reads the committed rows. [Channel reader](../src/channels/timeline-reader.ts) · [Focused channel navigation](../src/channels/prepare-focused-conversation.ts)
 
 A link to a reply in a collapsed thread centers the root in the channel and focuses the reply in the thread pane. Choosing **Jump to latest message** in the channel opens the latest page and leaves the thread open. Older channel messages remain available through ordinary paging. A background refresh preserves the current reading window.

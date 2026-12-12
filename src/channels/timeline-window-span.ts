@@ -30,18 +30,15 @@ export async function prepareChannelWindow(
 // Each SQLite read stays bounded. A visible span grows only across neighbors
 // confirmed by SQLite, and uses the old window solely to identify its extent.
 export async function readVisitedSpan(
-  account: Pick<TimelineAccount, "readChannelWindow" | "prepareOpeningPosts">,
+  account: Pick<TimelineAccount, "readChannelWindow">,
   scope: { channelId: string; collapsedThreads: boolean },
   page: LocalChannelWindow,
   previous: LocalChannelWindow | undefined,
   signal: AbortSignal,
 ): Promise<LocalChannelWindow> {
-  const display = (selected: LocalChannelWindow) =>
-    prepareChannelWindow(account, selected, signal);
-  if (!previous?.posts.length || !page.posts.length) return display(page);
+  if (!previous?.posts.length || !page.posts.length) return page;
   const mounted = new Set(page.posts.map((post) => post.id));
-  if (previous.posts.every((post) => mounted.has(post.id)))
-    return display(page);
+  if (previous.posts.every((post) => mounted.has(post.id))) return page;
   const candidates = [
     ...new Set([...mounted, ...previous.posts.map((post) => post.id)]),
   ];
@@ -70,7 +67,7 @@ export async function readVisitedSpan(
     signal.throwIfAborted();
     if (!extent) continue;
     if (extent.firstInaccessiblePostTime > page.firstInaccessiblePostTime)
-      return display(restrictedPage(result, extent.firstInaccessiblePostTime));
+      return restrictedPage(result, extent.firstInaccessiblePostTime);
     const limit = extent.posts[0];
     if (!limit) continue;
     while (!mounted.has(limit.id)) {
@@ -102,7 +99,7 @@ export async function readVisitedSpan(
       if (!slice) break;
       // The old rows came from a read made before this new cutoff.
       if (slice.firstInaccessiblePostTime > page.firstInaccessiblePostTime)
-        return display(restrictedPage(result, slice.firstInaccessiblePostTime));
+        return restrictedPage(result, slice.firstInaccessiblePostTime);
       const ordered = older ? slice.posts : [...slice.posts].reverse();
       if (
         ordered[0]?.id !== boundary.id ||
@@ -149,7 +146,7 @@ export async function readVisitedSpan(
       if (after || slice[direction].kind !== "more") break;
     }
   }
-  return display(result);
+  return result;
 }
 
 export function restrictedPage(

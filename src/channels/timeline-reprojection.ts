@@ -13,7 +13,7 @@ import {
 } from "./workspace-data.ts";
 
 export async function readCommittedTimeline(
-  account: Pick<TimelineAccount, "readChannelWindow" | "prepareOpeningPosts">,
+  account: Pick<TimelineAccount, "readChannelWindow">,
   scope: { channelId: string; collapsedThreads: boolean },
   position: ReadingPosition,
   signal: AbortSignal,
@@ -134,7 +134,8 @@ export async function readRevisitedTimeline(
   const events = eventRootIds(page.posts);
   if (!events.length) return saved;
   signal.throwIfAborted();
-  observer.showSaved(page);
+  await observer.showSaved(page);
+  signal.throwIfAborted();
   // A known exterior neighbor includes the entire saved slice in one channel read.
   const cursor =
     page.newer.kind === "more"
