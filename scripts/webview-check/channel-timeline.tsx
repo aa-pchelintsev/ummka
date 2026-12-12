@@ -206,24 +206,28 @@ export async function checkChannelTimeline() {
     const threadInput = document.createElement("button");
     fixture.append(threadInput);
     threadInput.focus();
-    draw("linked-reply", 60, 1, {
-      historical: true,
-      address: { requestId: 42, anchorId: "25", threadContext: true },
-    });
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
-    const context = row(25);
-    const frame = pane.getBoundingClientRect();
-    if (
-      Math.abs(
-        context.top + context.height / 2 - frame.top - frame.height / 2,
-      ) > 2 ||
-      document.activeElement !== threadInput
-    )
-      throw Error(
-        `Channel root top ${context.top}, height ${context.height}, viewport ${frame.top} / ${frame.height}, scroll ${pane.scrollTop}, thread focus ${document.activeElement === threadInput}`,
+    for (const [index, zoom] of [1, 1.25].entries()) {
+      pane.style.zoom = String(zoom);
+      draw(`linked-reply-${zoom}`, 60, 1, {
+        historical: true,
+        address: { requestId: 42 + index, anchorId: "25", threadContext: true },
+      });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
+      const context = row(25);
+      const frame = pane.getBoundingClientRect();
+      if (
+        Math.abs(
+          context.top + context.height / 2 - frame.top - frame.height / 2,
+        ) > 2 ||
+        document.activeElement !== threadInput
+      )
+        throw Error(
+          `Channel root top ${context.top}, height ${context.height}, viewport ${frame.top} / ${frame.height}, scroll ${pane.scrollTop}, thread focus ${document.activeElement === threadInput}`,
+        );
+    }
+    pane.style.removeProperty("zoom");
     threadInput.remove();
     let finishLatest: ((id: string) => void) | undefined;
     let latestRequests = 0;
@@ -395,23 +399,28 @@ export async function checkChannelTimeline() {
     for (const width of [320, 820]) {
       await resize(width, 260);
       const focus: Element | null = document.activeElement;
-      draw(`unread-${width}`, 55, 1, { initialUnreadId: "28" });
-      const unread = pane.querySelector<HTMLElement>("[data-live-unread]");
-      const offsetFromTop = () =>
-        (unread?.getBoundingClientRect().top ?? 0) -
-        pane.getBoundingClientRect().top;
-      if (
-        unread?.nextElementSibling?.getAttribute("data-post-id") !== "28" ||
-        Math.abs(offsetFromTop() - Math.min(95, pane.clientHeight * 0.17)) >
-          2 ||
-        document.activeElement !== focus
-      )
-        throw Error("timeline-initial-unread-position");
-      pane.scrollTop -= 80;
-      const readingOffset = offsetFromTop();
-      draw(`unread-${width}`, 55, 1, { initialUnreadId: "28" });
-      if (Math.abs(offsetFromTop() - readingOffset) > 2)
-        throw Error("timeline-repeat-unread-position");
+      for (const zoom of [1, 1.25]) {
+        pane.style.zoom = String(zoom);
+        draw(`unread-${width}-${zoom}`, 55, 1, { initialUnreadId: "28" });
+        const unread = pane.querySelector<HTMLElement>("[data-live-unread]");
+        const offsetFromTop = () =>
+          (unread?.getBoundingClientRect().top ?? 0) -
+          pane.getBoundingClientRect().top;
+        if (
+          unread?.nextElementSibling?.getAttribute("data-post-id") !== "28" ||
+          Math.abs(
+            offsetFromTop() - zoom * Math.min(95, pane.clientHeight * 0.17),
+          ) > 2 ||
+          document.activeElement !== focus
+        )
+          throw Error("timeline-initial-unread-position");
+        pane.scrollTop -= 80;
+        const readingOffset = offsetFromTop();
+        draw(`unread-${width}-${zoom}`, 55, 1, { initialUnreadId: "28" });
+        if (Math.abs(offsetFromTop() - readingOffset) > 2)
+          throw Error("timeline-repeat-unread-position");
+      }
+      pane.style.removeProperty("zoom");
     }
     draw("several-days", 46, 1, { multipleDays: true });
     for (const width of [390, 820]) {

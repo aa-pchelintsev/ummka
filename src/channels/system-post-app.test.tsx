@@ -930,6 +930,51 @@ test("archive requires the open team's joined channel and is revoked by a denied
   );
 });
 
+test.each([
+  ["channel", root],
+  ["thread", reply],
+] as const)(
+  "a system permalink centers the %s post at 125% zoom",
+  async (surface, post) => {
+    const zoom = 1.25;
+    const selector = surface === "thread" ? ".thread-feed" : ".timeline-scroll";
+    const geometry = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+    const original = geometry.getMockImplementation();
+    if (!original) throw Error("Missing viewport fixture");
+    geometry.mockImplementation(function (this: HTMLElement) {
+      if (this.matches(selector)) {
+        Object.defineProperty(this, "currentCSSZoom", {
+          value: zoom,
+          configurable: true,
+        });
+        return new DOMRect(0, 50, 400 * zoom, 300 * zoom);
+      }
+      const pane = this.closest<HTMLElement>(selector);
+      if (pane && this.getAttribute("data-post-id") === post.id)
+        return new DOMRect(
+          0,
+          50 + (600 - pane.scrollTop) * zoom,
+          400 * zoom,
+          60 * zoom,
+        );
+      return original.call(this);
+    });
+    queue.push({ id: "zoomed", href: href(post.id) });
+    boot();
+    await waitFor(() =>
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        post.id,
+      ),
+    );
+    const row = document.activeElement as HTMLElement;
+    const pane = row.closest<HTMLElement>(selector);
+    if (!pane) throw Error("Missing permalink viewport");
+    expect(pane.scrollTop).toBe(480);
+    const frame = pane.getBoundingClientRect(),
+      box = row.getBoundingClientRect();
+    expect(box.top + box.height / 2).toBe(frame.top + frame.height / 2);
+  },
+);
 test("a cold named post opens in its team and a warm named reply is delivered inside its thread", async () => {
   visible = false;
   queue.push({ id: "root", href: namedHref(root.id, "summer") });

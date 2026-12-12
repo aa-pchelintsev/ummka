@@ -21774,14 +21774,26 @@ test.each([
       root: { ...root, isFollowing: true },
       replies: direction === "down" ? [{ ...reply, userId: foreign }] : [],
     }));
+    const zoom = 1.25;
     const bounds = Element.prototype.getBoundingClientRect;
     const geometry = vi
       .spyOn(Element.prototype, "getBoundingClientRect")
       .mockImplementation(function (this: Element) {
         const feed = this.closest<HTMLElement>(".thread-feed");
         if (this.matches("[data-live-unread]") && feed)
-          return new DOMRect(0, 320 - feed.scrollTop, 400, 20);
-        if (this.matches(".thread-feed")) return new DOMRect(0, 0, 400, 300);
+          return new DOMRect(
+            0,
+            (320 - feed.scrollTop) * zoom,
+            400 * zoom,
+            20 * zoom,
+          );
+        if (this.matches(".thread-feed")) {
+          Object.defineProperty(this, "currentCSSZoom", {
+            value: zoom,
+            configurable: true,
+          });
+          return new DOMRect(0, 0, 400 * zoom, 300 * zoom);
+        }
         return bounds.call(this);
       });
     const height = vi
