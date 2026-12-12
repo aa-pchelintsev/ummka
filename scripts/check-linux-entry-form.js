@@ -1035,11 +1035,13 @@ switch (ARGV[1]) {
     GLib.file_set_contents("/gate/local-gallery-open", "");
     GLib.file_set_contents("/gate/local-photo-visible", "");
     waitFor(() => uploads() > previous, "Mattermost accepting the upload");
-    // Only the ready tile requests a remote thumbnail. Match the same file on reopening.
+    // Published thumbnails can finish during upload. Match the unique fixture
+    // filename in Mattermost's Content-Disposition before taking the file ID.
     const uploadedThumbnail = () =>
       newImages()
+        .filter((line) => line.endsWith(`filename*=UTF-8''${name}`))
         .map((line) =>
-          /^\/api\/v4\/files\/([a-z0-9]{26})\/thumbnail 200$/.exec(line),
+          /^\/api\/v4\/files\/([a-z0-9]{26})\/thumbnail 200 /.exec(line),
         )
         .find(Boolean);
     waitFor(
