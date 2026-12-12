@@ -920,6 +920,33 @@ try {
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await viewport(900);
+    await load("light", address.port, { menu: "topic" });
+    await waitFor(() => point(".conversation-heading-topic"), "channel topic");
+    await evaluate(() => {
+      document
+        .querySelector<HTMLElement>(".conversation-heading-topic")
+        ?.focus();
+    }, null);
+    await key("Tab");
+    assert.equal(
+      await evaluate(async () => {
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+        const line = document.querySelector(".conversation-topic bdi");
+        const link = line?.querySelector("a");
+        return (
+          line &&
+          line.scrollLeft > 0 &&
+          getComputedStyle(line).textOverflow === "clip" &&
+          link === document.activeElement &&
+          document.querySelector(".text-tooltip:not([hidden])")?.textContent
+        );
+      }, null),
+      "https://example.test/guide",
+      "Tab reveals the clipped link and keeps its destination visible",
+    );
     for (const [menu, openerSelector, menuSelector] of [
       [
         "category",
