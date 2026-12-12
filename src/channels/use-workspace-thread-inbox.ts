@@ -16,6 +16,7 @@ import type {
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readEventChannelHistory } from "./open-channel-events.ts";
 import {
+  affectsThreadAccess,
   readSavedThread,
   savedThreadPosition,
   type ThreadOpeningResult,
@@ -615,7 +616,11 @@ export function useWorkspaceThreadInbox(
     const unsubscribe = connection.subscribeToChannelHistory(
       channelId,
       (_source, rows, _order, _dispatch, reaction, access) => {
-        if (access?.length || (!rows && !reaction)) changed = true;
+        if (
+          affectsThreadAccess(rootId, access) ||
+          (!access?.length && !rows && !reaction)
+        )
+          changed = true;
         if (reaction) touched.add(reaction.postId);
         for (const row of rows ?? []) {
           if (row.kind === "save" && row.rootId === rootId) changed = true;

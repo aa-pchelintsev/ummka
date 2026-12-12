@@ -14,7 +14,6 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { NameFormat } from "../mattermost/channel-profiles.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
-import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import type {
@@ -469,13 +468,12 @@ export function useWorkspaceSearch(
       source = "network";
       const timeZone = await connection.readSearchTimezone(token.signal);
       token.signal.throwIfAborted();
-      const offset = searchTimezoneOffsetSeconds(timeZone);
       const session = openSearchResults(connection, {
         teamId: query.scope?.id ?? null,
         terms: query.terms,
         isOrSearch: false,
         includeDeletedChannels: settings.archivedChannels,
-        timeZoneOffsetSeconds: offset,
+        timeZone,
       });
       if (!panel) leaveSearchSource();
       result.current?.close();

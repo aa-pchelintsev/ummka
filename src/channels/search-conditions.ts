@@ -10,8 +10,23 @@ export type SearchCondition = {
 
 const filterPrefix = /^(-?)(in|channel|from|on|before|after|ext):(.*)$/i;
 
-function queryWords(terms: string) {
-  return terms.matchAll(/-?"[^"]*"?|[^\s"]+/gu);
+function* plainWords(terms: string, start: number) {
+  for (const word of terms.matchAll(/[^\p{White_Space}]+/gu))
+    yield { raw: word[0], start: start + word.index };
+}
+
+function* queryWords(terms: string, submitted = false) {
+  let start = 0;
+  for (const quote of terms.matchAll(/-?"[^"]*"?/gu)) {
+    yield* plainWords(terms.slice(start, quote.index), start);
+    const raw = quote[0];
+    // Mattermost splits the remainder of an unclosed quote on whitespace.
+    if (submitted && raw.indexOf('"') === raw.lastIndexOf('"'))
+      yield* plainWords(raw, quote.index);
+    else yield { raw, start: quote.index };
+    start = quote.index + raw.length;
+  }
+  yield* plainWords(terms.slice(start), start);
 }
 
 // Mattermost splits quoted phrases before reading flags. Keep the original
@@ -20,26 +35,47 @@ export function searchConditions(
   terms: string,
   includeIncomplete = false,
 ): SearchCondition[] {
-  const words = Array.from(queryWords(terms));
+  return readConditions(terms, { includeIncomplete });
+}
+
+export function hasSubmittedSearchDate(terms: string) {
+  return readConditions(terms, { submitted: true }).some(
+    ({ key }) => key === "on" || key === "before" || key === "after",
+  );
+}
+
+function readConditions(
+  terms: string,
+  {
+    includeIncomplete,
+    submitted,
+  }: {
+    includeIncomplete?: boolean;
+    submitted?: boolean;
+  },
+): SearchCondition[] {
+  const words = Array.from(queryWords(terms, submitted));
   const items: SearchCondition[] = [];
   for (let index = 0; index < words.length; index++) {
     const word = words[index];
-    const [raw] = word;
+    const { raw, start } = word;
     const flag = filterPrefix.exec(raw);
     if (flag) {
       const following = words[index + 1];
       const next =
-        flag[3] || !following || filterPrefix.test(following[0])
+        flag[3] ||
+        !following ||
+        (!submitted && filterPrefix.test(following.raw))
           ? undefined
           : following;
-      const value = flag[3] || next?.[0];
+      const value = flag[3] || next?.raw;
       if (value || includeIncomplete) {
         items.push({
           key: flag[2].toLowerCase() as Flag,
           value: (value ?? "").replace(/^"|"$/g, ""),
           excluded: flag[1] === "-",
-          start: word.index,
-          end: next ? next.index + next[0].length : word.index + raw.length,
+          start,
+          end: next ? next.start + next.raw.length : start + raw.length,
         });
         if (next) index++;
       }
@@ -48,8 +84,8 @@ export function searchConditions(
         key: "word",
         value: raw.slice(1).replace(/^"|"$/g, ""),
         excluded: true,
-        start: word.index,
-        end: word.index + raw.length,
+        start,
+        end: start + raw.length,
       });
     }
   }
@@ -73,7 +109,7 @@ export function mattermostSearchTerms(terms: string) {
 
 export function positiveSearchWords(terms: string) {
   const query = removeSearchConditions(terms, searchConditions(terms));
-  return Array.from(queryWords(query), ([word]) => word.replace(/^"|"$/gu, ""));
+  return Array.from(queryWords(query), ({ raw }) => raw.replace(/^"|"$/gu, ""));
 }
 
 export function removeSearchConditions(

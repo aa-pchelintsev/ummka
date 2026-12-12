@@ -23,7 +23,7 @@ export async function checkResultTraversal(url: string) {
   const source = openSearchResults(account, {
     teamId: null,
     terms: "walk targets",
-    timeZoneOffsetSeconds: 0,
+    timeZone: "UTC",
     includeDeletedChannels: false,
     isOrSearch: false,
   });

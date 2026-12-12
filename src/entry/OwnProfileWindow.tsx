@@ -165,9 +165,7 @@ export function OwnProfileWindow({
         cached={visibleStatus}
         workspace={workspace}
         language={language}
-        timeZone={
-          cached?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-        }
+        profileTimeZone={cached?.timeZone}
         back={returnToCard}
         close={close}
         announce={(message) => announce?.(message, "error")}

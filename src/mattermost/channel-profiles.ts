@@ -1,7 +1,10 @@
 import type { User } from "../../vendor/mattermost/index.js";
 import { profileCustomStatus } from "./custom-user-status.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
-import { visibleProfileTimezone } from "./profile-timezone.ts";
+import {
+  automaticProfileTimezone,
+  visibleProfileTimezone,
+} from "./profile-timezone.ts";
 
 function textField(value: string | undefined) {
   if (value === undefined) return "";
@@ -71,6 +74,7 @@ export function channelProfile(user: User) {
     ...(botDescription && { botDescription }),
     isGuest: textField(user.roles).split(" ").includes("system_guest"),
     ...(timeZone && { timeZone }),
+    ...(user.timezone && { timeZoneAutomatic: automaticProfileTimezone(user) }),
     ...(customStatus !== undefined && { customStatus }),
   };
 }

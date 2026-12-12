@@ -134,12 +134,55 @@ fn valid_own_profile_patch(bytes: &[u8]) -> bool {
     if let Some(locale) = fields.get("locale") {
         return fields.len() == 1 && matches!(locale.as_str(), Some("en" | "ru"));
     }
+    if let Some(timezone) = fields.get("timezone") {
+        return timezone.is_object() && valid_own_timezone_patch(bytes);
+    }
     !fields.is_empty()
         && fields.iter().all(|(name, value)| {
             matches!(
                 name.as_str(),
                 "first_name" | "last_name" | "nickname" | "position"
             ) && value.is_string()
+        })
+}
+
+fn valid_own_timezone_patch(bytes: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Patch<'a> {
+        #[serde(borrow)]
+        timezone: Timezone<'a>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct Timezone<'a> {
+        use_automatic_timezone: &'a str,
+        automatic_timezone: &'a str,
+        manual_timezone: &'a str,
+    }
+
+    // Deserialize the original JSON to reject duplicates as well as extra keys.
+    let Ok(Patch { timezone }) = serde_json::from_slice::<Patch>(bytes) else {
+        return false;
+    };
+    let automatic = timezone.automatic_timezone;
+    let manual = timezone.manual_timezone;
+    let selected = match timezone.use_automatic_timezone {
+        "true" => automatic,
+        "false" => manual,
+        _ => return false,
+    };
+    !selected.is_empty()
+        && [automatic, manual].into_iter().all(|zone| {
+            zone.is_empty()
+                || (zone.len() <= 128
+                    && zone.split('/').all(|segment| {
+                        segment.starts_with(|c: char| c.is_ascii_alphabetic())
+                            && segment.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'+' | b'-')
+                            })
+                    }))
         })
 }
 
@@ -885,6 +928,8 @@ mod tests {
             patch,
             r#"{"locale":"ru"}"#,
             r#"{"locale":"en"}"#,
+            r#"{"timezone":{"useAutomaticTimezone":"true","automaticTimezone":"Etc/GMT+5","manualTimezone":""}}"#,
+            r#"{"timezone":{"useAutomaticTimezone":"false","automaticTimezone":"","manualTimezone":"Asia/Kathmandu"}}"#,
         ] {
             let allowed = request(reqwest::Method::PUT, path, json, Some(body));
             assert!(signed.check_request(&allowed).is_ok());
@@ -911,6 +956,29 @@ mod tests {
             Some(r#"{"locale":"en-AU"}"#),
             Some(r#"{"locale":null}"#),
             Some(r#"{"locale":"en","nickname":"Something"}"#),
+            Some(r#"{"timezone":["true","UTC",""]}"#),
+            Some(
+                r#"{"timezone":{"useAutomaticTimezone":true,"automaticTimezone":"UTC","manualTimezone":""}}"#,
+            ),
+            Some(r#"{"timezone":{"useAutomaticTimezone":"true","automaticTimezone":"UTC"}}"#),
+            Some(
+                r#"{"timezone":{"useAutomaticTimezone":"true","automaticTimezone":"UTC","manualTimezone":"","extra":"UTC"}}"#,
+            ),
+            Some(
+                r#"{"timezone":{},"timezone":{"useAutomaticTimezone":"true","automaticTimezone":"UTC","manualTimezone":""}}"#,
+            ),
+            Some(
+                r#"{"timezone":{"useAutomaticTimezone":"true","automaticTimezone":"UTC","manualTimezone":""},"locale":"en"}"#,
+            ),
+            Some(
+                r#"{"timezone":{"useAutomaticTimezone":"false","automaticTimezone":"UTC","manualTimezone":""}}"#,
+            ),
+            Some(
+                r#"{"timezone":{"useAutomaticTimezone":"false","automaticTimezone":"","manualTimezone":"+03:00"}}"#,
+            ),
+            Some(
+                r#"{"timezone":{"useAutomaticTimezone":"true","automaticTimezone":"Europe/../UTC","manualTimezone":""}}"#,
+            ),
             Some(r#"{"position":"Engineer"} trailing"#),
         ] {
             assert_eq!(

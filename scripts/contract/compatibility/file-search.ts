@@ -196,21 +196,20 @@ export async function checkFileSearch(
   const query = {
     teamId: null,
     terms,
-    page: 0,
     isOrSearch: false,
     includeDeletedChannels: false,
-    timeZoneOffsetSeconds: 0,
   };
-  const visible = await account.readFileSearchPage(query);
+  const firstPage = { ...query, page: 0, timeZoneOffsetSeconds: 0 };
+  const visible = await account.readFileSearchPage(firstPage);
   assert.deepEqual(
     visible.items.map((item) => item.id),
     [first.id],
   );
   assert.equal(visible.isEnd, false);
-  const last = await account.readFileSearchPage({ ...query, page: 1 });
+  const last = await account.readFileSearchPage({ ...firstPage, page: 1 });
   assert.deepEqual(last.items, []);
   assert.equal(last.isEnd, true);
-  const results = openSearchResults(account, query);
+  const results = openSearchResults(account, { ...query, timeZone: "UTC" });
   await results.select("posts");
   const postTab = results.getSnapshot().posts;
   assert.deepEqual(

@@ -13,6 +13,7 @@ import {
   teammateName,
 } from "../mattermost/channel-profiles.ts";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
+import { useAccountTimeZone } from "./display-preferences.ts";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";
@@ -105,7 +106,12 @@ export function SearchFilterField({
     caret === token?.end &&
     /^\d{4}-\d{2}-\d{2}$/.test(prefix) &&
     searchDays(prefix, prefix)[0] === prefix;
-  const timeZone = useRef<string | null>(null);
+  const displayZone = useAccountTimeZone();
+  const signedZone = useRef<{
+    account: SearchAccount;
+    displayZone?: string;
+    value: string;
+  }>(null);
   const request =
     (directory && teamId) || (date && !completeDate)
       ? JSON.stringify([teamId, key, prefix, token?.start])
@@ -162,10 +168,13 @@ export function SearchFilterField({
           };
         });
       }
+      const previous = signedZone.current;
       const zone =
-        timeZone.current ?? (await account.readSearchTimezone(signal));
+        previous?.account === account && previous.displayZone === displayZone
+          ? previous.value
+          : await account.readSearchTimezone(signal);
       signal.throwIfAborted();
-      timeZone.current = zone;
+      signedZone.current = { account, displayZone, value: zone };
       const today = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(
         new Date(),
       );
@@ -192,7 +201,16 @@ export function SearchFilterField({
       },
     );
     return () => controller.abort();
-  }, [request, key, teamId, prefix, account, nameFormat, language]);
+  }, [
+    request,
+    key,
+    teamId,
+    prefix,
+    account,
+    nameFormat,
+    language,
+    displayZone,
+  ]);
   const current = reply?.request === request ? reply : null;
   const exact =
     caret === token?.end &&

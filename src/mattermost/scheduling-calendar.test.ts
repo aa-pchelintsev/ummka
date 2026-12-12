@@ -217,9 +217,9 @@ test("the calendar reads the signed profile once and the calculations stay local
     Response.json({
       id: userId,
       timezone: {
-        useAutomaticTimezone: "true",
-        manualTimezone: "UTC",
-        automaticTimezone: "America/New_York",
+        useAutomaticTimezone: "false",
+        manualTimezone: "America/New_York",
+        automaticTimezone: "",
       },
     }),
   );

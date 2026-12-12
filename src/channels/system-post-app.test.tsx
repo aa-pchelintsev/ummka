@@ -29,6 +29,7 @@ import {
 } from "../mattermost/browser-sign-in.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { inspectInstallation } from "../mattermost/inspect-installation.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import {
   getCurrentAccountId,
@@ -36,6 +37,8 @@ import {
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { presentPasswordSignIn } from "../mattermost/password-sign-in";
+import * as profileTimezone from "../mattermost/profile-timezone.ts";
+import { preparePermalinkQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import { createDirectoryReadQueue } from "../mattermost/sidebar-read-queue";
 import {
   type SidebarPreferences,
@@ -5096,6 +5099,503 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   await screen.findByRole("button", { name: "Close thread" });
 });
 
+test.each([
+  [
+    "restored team",
+    "false",
+    "Asia/Vladivostok",
+    "UTC",
+    "9:45 AM",
+    "Thursday, July 2",
+    "Vladivostok",
+  ],
+  [
+    "chosen team",
+    "false",
+    "Asia/Vladivostok",
+    "UTC",
+    "9:45 AM",
+    "Thursday, July 2",
+    "Vladivostok",
+  ],
+  [
+    "unavailable manual zone",
+    "false",
+    "Mars/Olympus",
+    "Asia/Vladivostok",
+    "11:45 PM",
+    "Wednesday, July 1",
+    "Select a time zone",
+  ],
+  [
+    "automatic profile",
+    "true",
+    "UTC",
+    "Asia/Vladivostok",
+    "9:45 AM",
+    "Thursday, July 2",
+    "Automatic · Vladivostok",
+  ],
+] as const)(
+  "cold offline history and Display use the prepared own profile for %s",
+  async (entry, useAutomaticTimezone, manualTimezone, deviceZone, clock, day, selection) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue(deviceZone);
+    const { account } = boot({
+      initialTeam: entry === "chosen team" ? null : winter,
+    });
+    const pending = deferred();
+    const profile = channelProfile({
+      id: user,
+      username: "reader",
+      timezone: {
+        useAutomaticTimezone,
+        automaticTimezone: "UTC",
+        manualTimezone,
+      },
+    });
+    account.readSavedProfiles.mockImplementation(async ({ ids }) => {
+      if (!ids.includes(user)) return { profiles: {}, usernames: {} };
+      await pending.promise;
+      return { profiles: { [user]: profile }, usernames: { reader: user } };
+    });
+    const midnight = {
+      ...root,
+      channelId: home,
+      createAt: Date.UTC(2026, 6, 1, 23, 45),
+      message: "First offline midnight post",
+    };
+    account.readChannelWindow.mockResolvedValue({
+      posts: [midnight],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    });
+    if (entry === "chosen team")
+      fireEvent.click(await screen.findByRole("button", { name: "Winter" }));
+    await waitFor(() =>
+      expect(account.readSavedProfiles).toHaveBeenCalledWith({
+        ids: [user],
+        usernames: [],
+      }),
+    );
+    expect(screen.queryByText(midnight.message)).toBeNull();
+    await act(async () => pending.resolve());
+    const row = (await screen.findByText(midnight.message)).closest("article");
+    expect(row?.querySelector("time")?.textContent).toBe(clock);
+    expect(screen.getByText(day)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    const picker = dialog.getByRole("button", {
+      name: `Time zone ${selection}`,
+    });
+    expect(picker.getAttribute("aria-disabled")).toBe("true");
+  },
+);
+
+test.each([
+  ["channel", "message"],
+  ["channel", "link"],
+  ["channel", "timestamp"],
+  ["channel", "quote"],
+  ["channel", "reply count"],
+  ["channel", "editor"],
+  ["thread", "message"],
+  ["thread", "link"],
+  ["thread", "timestamp"],
+  ["thread", "quote"],
+  ["thread", "editor"],
+] as const)(
+  "a foreground time zone refresh keeps focus in a regrouped %s %s",
+  async (surface, target) => {
+    const { account } = boot();
+    let timeZone = "UTC";
+    const refresh = vi.fn(async () => ({
+      selection: timeZone,
+      manualZone: timeZone,
+      timeZone,
+    }));
+    Object.assign(account, { refreshAccountDisplayTimezone: refresh });
+    const label = "Focused midnight message";
+    let midnight: LocalPost = {
+      ...(surface === "channel" ? root : reply),
+      message:
+        target === "link" ? `[${label}](https://example.test/guide)` : label,
+      createAt: Date.UTC(2026, 6, 1, 23, 45),
+    };
+    if (target === "reply count")
+      midnight.threadSummary = {
+        replyCount: 1,
+        lastReplyAt: midnight.createAt,
+        participantIds: [],
+      };
+    if (target === "editor") {
+      const settings = await account.readWorkspaceSettings();
+      account.readWorkspaceSettings.mockResolvedValue({
+        ...settings,
+        server: { ...settings.server, postEditLimitSeconds: "-1" },
+      });
+      account.readSavedTeamRoles.mockResolvedValue({
+        systemRoles: "",
+        definitions: [
+          {
+            name: "writer",
+            permissions: ["create_post", "read_channel_content", "edit_post"],
+          },
+        ],
+      });
+      account.readPostAnchor.mockResolvedValue({
+        postId: midnight.id,
+        channelId: midnight.channelId,
+        rootId: midnight.rootId,
+        post: midnight,
+      });
+    }
+    if (target === "quote") {
+      const source = {
+        ...root,
+        id: "q".repeat(26),
+        createAt: midnight.createAt,
+      };
+      const author = channelProfile({ id: user, username: "reader" });
+      [midnight] = await preparePermalinkQuotes(
+        [
+          {
+            ...midnight,
+            cards: [
+              {
+                fields: [],
+                linkPreview: {
+                  kind: "permalink",
+                  postId: source.id,
+                  channelId: design,
+                  team: "winter",
+                  channelName: "design",
+                  channelType: "O",
+                },
+              },
+            ],
+          },
+        ],
+        async () => [source],
+        async () => () => author,
+        () => ({ guard: () => () => true, finish: () => {} }),
+      );
+      Object.assign(account, {
+        readPermalinkPost: vi.fn().mockResolvedValue(source),
+      });
+      account.readSavedProfiles.mockResolvedValue({
+        profiles: { [user]: author },
+        usernames: { reader: user },
+      });
+    }
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts:
+        channelId === design ? [surface === "channel" ? midnight : root] : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    account.readThreadPage.mockResolvedValue({
+      kind: "page",
+      root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
+      replies: [
+        { ...midnight, messageSource: undefined, rootId: root.id, deleteAt: 0 },
+      ],
+      next: null,
+    });
+    await openSyntheticDesign();
+    if (surface === "thread")
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open thread" }),
+      );
+    const row = (await screen.findByText(label)).closest("article");
+    const pane = row?.closest<HTMLElement>(".thread-feed, .timeline-scroll");
+    if (!row || !pane) throw Error("Missing message timeline");
+    vi.spyOn(pane, "clientHeight", "get").mockReturnValue(500);
+    const history = within(pane);
+    expect(history.getByText("Wednesday, July 1")).toBeTruthy();
+    const draft = "Keep the edited selection";
+    if (target === "editor") {
+      fireEvent.click(
+        await within(row).findByRole("button", { name: /Message actions/ }),
+      );
+      const menu = within(
+        await screen.findByRole("dialog", { name: "Message actions" }),
+      );
+      fireEvent.click(await menu.findByRole("button", { name: "Edit" }));
+      const editor = await history.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Edit message",
+      });
+      fireEvent.change(editor, { target: { value: draft } });
+      editor.setSelectionRange(2, 9, "backward");
+    }
+    function focusedTarget(article: HTMLElement) {
+      if (target === "link")
+        return within(article).getByRole("link", { name: label });
+      if (target === "timestamp")
+        return article.querySelector<HTMLElement>(
+          "time .message-metadata-link",
+        );
+      if (target === "quote")
+        return article.querySelector<HTMLElement>(".message-quote a");
+      if (target === "reply count")
+        return within(article).getByRole("button", {
+          name: /Open thread, 1 reply/,
+        });
+      if (target === "editor")
+        return within(article).getByRole<HTMLTextAreaElement>("textbox", {
+          name: "Edit message",
+        });
+      return article;
+    }
+    const first = await waitFor(() => {
+      const element = focusedTarget(row);
+      if (!element) throw Error("Missing focus target");
+      return element;
+    });
+    first.focus();
+    expect(document.activeElement).toBe(first);
+    timeZone = "Asia/Vladivostok";
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await history.findByText("Thursday, July 2");
+    const currentRow = pane.querySelector<HTMLElement>(
+      `article[data-post-id="${midnight.id}"]`,
+    );
+    if (!currentRow) throw Error("Missing regrouped message");
+    const current = focusedTarget(currentRow);
+    expect(current).toBeTruthy();
+    expect(document.activeElement).toBe(current);
+    if (current instanceof HTMLTextAreaElement) {
+      expect(current.value).toBe(draft);
+      expect([
+        current.selectionStart,
+        current.selectionEnd,
+        current.selectionDirection,
+      ]).toEqual([2, 9, "backward"]);
+    } else {
+      expect(currentRow.querySelector("time")?.textContent).toBe("9:45 AM");
+    }
+  },
+);
+
+test("date suggestions use the signed search zone while the display profile is loading", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-07-01T23:45:00Z"));
+    vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue("UTC");
+    const { account } = boot();
+    const display = vi.fn(() => new Promise<never>(() => {}));
+    Object.assign(account, { refreshAccountDisplayTimezone: display });
+    account.readSearchTimezone.mockResolvedValue("Asia/Vladivostok");
+    fireEvent.click(await screen.findByRole("button", { name: "Search" }));
+    const form = within(await screen.findByRole("dialog"));
+    const field = form.getByRole<HTMLInputElement>("combobox");
+    fireEvent.change(field, { target: { value: "on:" } });
+    const first = (await form.findAllByRole("option"))[0];
+    expect(first.textContent).toContain("2026-07-02");
+    expect(display).toHaveBeenCalledOnce();
+    fireEvent.click(first);
+    fireEvent.click(form.getByRole("button", { name: "Search" }));
+    await waitFor(() =>
+      expect(account.readPostSearchPage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          terms: "on:2026-07-02",
+          timeZoneOffsetSeconds: 36000,
+        }),
+        expect.any(AbortSignal),
+      ),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test.each(["missing display block", "failed settings read"] as const)(
+  "Display can save a signed time zone with %s",
+  async (unavailable) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = boot();
+    if (unavailable === "failed settings read") {
+      account.readWorkspaceSettings.mockRejectedValue(
+        new TypeError("storage unavailable"),
+      );
+    } else {
+      const settings = await account.readWorkspaceSettings();
+      account.readWorkspaceSettings.mockResolvedValue({
+        ...settings,
+        preferences: { ...settings.preferences, display: undefined },
+      });
+    }
+    let timeZone = "Asia/Vladivostok";
+    const refresh = vi.fn(async () => ({
+      selection: timeZone,
+      manualZone: timeZone,
+      timeZone,
+    }));
+    const write = vi.fn(async (selection: string) => {
+      timeZone = selection;
+    });
+    Object.assign(account, {
+      refreshAccountDisplayTimezone: refresh,
+      updateAccountDisplayTimezone: write,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    await dialog.findByText("Some account settings haven’t loaded yet.");
+    const picker = await dialog.findByRole("button", {
+      name: "Time zone Vladivostok",
+    });
+    expect(picker.hasAttribute("aria-disabled")).toBe(false);
+    fireEvent.click(picker);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Time zone" }),
+    );
+    fireEvent.click(list.getByRole("option", { name: "Berlin" }));
+    expect(
+      await dialog.findByRole("button", { name: "Time zone Berlin" }),
+    ).toBe(picker);
+    expect(write).toHaveBeenCalledWith(
+      "Europe/Berlin",
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test("Display offers a retry when the pending time zone read fails", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Time zone example");
+  let refuseRead!: () => void;
+  const pending = new Promise<never>((_, reject) => {
+    refuseRead = () =>
+      reject(new ResponseError(new Response(null, { status: 503 })));
+  });
+  const refresh = vi.fn().mockReturnValueOnce(pending).mockResolvedValue({
+    selection: "Asia/Vladivostok",
+    manualZone: "Asia/Vladivostok",
+    timeZone: "Asia/Vladivostok",
+  });
+  Object.assign(account, { refreshAccountDisplayTimezone: refresh });
+  await openSyntheticDesign();
+  expect(refresh).toHaveBeenCalledOnce();
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  expect(
+    dialog
+      .getByRole("button", { name: "Time zone —" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  const pendingAnnouncements = dialog.getAllByRole("status");
+  expect(dialog.queryByRole("button", { name: "Retry" })).toBeNull();
+  await act(async () => refuseRead());
+  const failure = await dialog.findByText("Couldn’t load the time zone.");
+  expect(pendingAnnouncements).toContain(failure);
+  expect(failure.getAttribute("aria-live")).toBe("polite");
+  const retry = dialog.getByRole("button", { name: "Retry" });
+  retry.focus();
+  expect(document.activeElement).toBe(retry);
+  await userEvent.setup().keyboard("{Enter}");
+  const picker = await dialog.findByRole("button", {
+    name: "Time zone Vladivostok",
+  });
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(picker.hasAttribute("aria-disabled")).toBe(false);
+});
+
+test("the timezone picker keeps the old message clock until a signed read confirms the change", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Time zone example");
+  let timeZone = "Asia/Kathmandu";
+  const readback = deferred();
+  const refresh = vi.fn(async () => {
+    if (timeZone === "Asia/Vladivostok") await readback.promise;
+    return { selection: timeZone, manualZone: timeZone, timeZone };
+  });
+  const write = vi
+    .fn(async (value: string) => {
+      timeZone = value;
+    })
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  Object.assign(account, {
+    refreshAccountDisplayTimezone: refresh,
+    updateAccountDisplayTimezone: write,
+  });
+  await openSyntheticDesign();
+  const message = await screen.findByText("Time zone example");
+  const clock = () =>
+    message.closest("article")?.querySelector("time")?.textContent;
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  fireEvent.input(draft, { target: { value: "Keep my draft" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const zone = await dialog.findByRole("button", {
+    name: "Time zone Kathmandu · UTC+5:45",
+  });
+  const before = clock();
+  expect(before).toBeTruthy();
+  async function choose() {
+    fireEvent.click(zone);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Time zone" }),
+    );
+    fireEvent.click(list.getByRole("option", { name: "Vladivostok" }));
+  }
+  await choose();
+  await dialog.findByText("Couldn’t save “Time zone”.");
+  expect(clock()).toBe(before);
+  await choose();
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(clock()).toBe(before);
+  expect(zone.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => readback.resolve());
+  await dialog.findByText("Saved “Time zone”.");
+  expect(dialog.getByRole("button", { name: "Time zone Vladivostok" })).toBe(
+    zone,
+  );
+  expect(document.activeElement).toBe(zone);
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(await screen.findByText("Time zone example")).toBe(message);
+  expect(clock()).not.toBe(before);
+  expect(draft.value).toBe("Keep my draft");
+});
+
 test("the unsupported account display language uses English until the user explicitly saves a language", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
@@ -5381,7 +5881,9 @@ test("the language save result waits while another settings picker is open", asy
   );
   fireEvent.click(language.getByRole("option", { name: "Русский" }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
-  fireEvent.click(dialog.getByRole("button", { name: /^Time /u }));
+  fireEvent.click(
+    dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
+  );
   const time = within(await screen.findByRole("listbox", { name: "Time" }));
   await act(async () => refuseWrite());
   await act(async () => {
@@ -5720,7 +6222,7 @@ test.each([
       expect(previews.hasAttribute("aria-disabled")).toBe(false);
       return;
     }
-    const clock = dialog.getByRole("button", { name: /^Time / });
+    const clock = dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u });
     fireEvent.click(clock);
     const useMilitaryTime = !clock.textContent?.includes("24-hour");
     const next = useMilitaryTime ? /24-hour/ : /12-hour/;

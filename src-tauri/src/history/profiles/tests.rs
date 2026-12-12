@@ -34,6 +34,7 @@ fn person(index: usize, time: Option<i64>) -> ChannelProfile {
         remote_username: String::new(),
         name_observation: None,
         time_zone: None,
+        time_zone_automatic: None,
         bot_description: None,
     }
 }
@@ -642,11 +643,13 @@ fn migrates_populated_format_54_without_inventing_a_timezone() {
     assert_eq!(profile.time_zone, None);
     let legacy_payload = serde_json::to_value(&profile).unwrap();
     assert!(legacy_payload.get("timeZone").is_none());
+    assert!(legacy_payload.get("timeZoneAutomatic").is_none());
     assert_eq!(
         serde_json::from_value::<ChannelProfile>(legacy_payload).unwrap(),
         profile
     );
     profile.time_zone = Some("UTC".into());
+    profile.time_zone_automatic = Some(false);
     let accepted = store(&mut upgraded, &[profile]).unwrap().remove(0);
     drop(upgraded);
     assert!(matches!(
@@ -656,6 +659,7 @@ fn migrates_populated_format_54_without_inventing_a_timezone() {
     let saved = open(root.path()).read_profiles(&query).unwrap();
     assert_eq!(saved.profiles[ME], accepted);
     assert_eq!(saved.profiles[ME].time_zone.as_deref(), Some("UTC"));
+    assert_eq!(saved.profiles[ME].time_zone_automatic, Some(false));
 }
 
 #[test]

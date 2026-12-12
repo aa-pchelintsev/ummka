@@ -1,6 +1,7 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { historyPageSize } from "../mattermost/channel-history-page.ts";
 import type {
+  LiveHistoryAccess,
   LocalPost,
   LocalThreadWindow,
   ThreadWindowQuery,
@@ -82,6 +83,20 @@ export type ThreadOpeningResult =
       updatedRoot?: LocalPost;
     }
   | { error: unknown };
+
+// A channel cutoff covers all its threads. An exact body denial may refer to
+// a reply we have not read yet, so only a different thread cutoff is irrelevant.
+export function affectsThreadAccess(
+  rootId: string,
+  access: readonly LiveHistoryAccess[] | undefined,
+) {
+  return (
+    access?.some(
+      (rule) =>
+        rule.kind !== "cutoff" || !rule.rootId || rule.rootId === rootId,
+    ) ?? false
+  );
+}
 
 export function savedThreadPosition(
   place: ThreadReadingPlace | undefined,

@@ -154,10 +154,7 @@ export function AccountSessionWindow({
         cached={custom}
         workspace={workspace}
         language={language}
-        timeZone={
-          ownProfile?.timeZone ??
-          Intl.DateTimeFormat().resolvedOptions().timeZone
-        }
+        profileTimeZone={ownProfile?.timeZone}
         back={backFromChild}
         close={onDismiss}
         announce={(message) => onAccountAnnouncement(message, "error")}
