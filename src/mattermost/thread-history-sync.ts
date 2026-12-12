@@ -14,6 +14,7 @@ type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Page = { kind: "inaccessible" } | { kind: "page"; next: Cursor | null };
 export type VisitReconciliation = {
   verify: boolean;
+  checkNext?: () => Promise<boolean>;
   refresh?: boolean;
   afterFill?: () => Promise<void>;
 };
@@ -23,6 +24,7 @@ type Job = {
   refresh: boolean;
   fromVisit: boolean;
   checkVisit: boolean;
+  checkNext?: VisitReconciliation["checkNext"];
   afterFill?: () => Promise<void>;
   forward?: Cursor;
   olderTurn?: boolean;
@@ -100,15 +102,20 @@ export function accountThreadHistorySync(
     const { address, signal: controller } = job;
     const signal = controller.signal;
     if (job.checkVisit && reconcileVisit) {
-      const { verify, refresh, afterFill } = await reconcileVisit(
+      const { verify, refresh, afterFill, checkNext } = await reconcileVisit(
         address,
         signal,
       );
       signal.throwIfAborted();
       job.checkVisit = false;
+      job.checkNext = checkNext;
       job.afterFill = afterFill;
       if (refresh) job.refresh = true;
       job.verify ||= verify;
+      return false;
+    }
+    if (job.checkNext) {
+      if (await job.checkNext()) job.checkNext = undefined;
       return false;
     }
     let query: ThreadPageRequest;

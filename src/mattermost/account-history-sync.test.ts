@@ -1714,6 +1714,81 @@ test("a stale joined channel cannot reject a live receipt in another channel", a
   );
   lifetime.abort();
 });
+test("a new visit gets a turn between individual checks of a capped delta", async () => {
+  const { accountThreadHistorySync } = await import("./thread-history-sync.ts");
+  const { sync, store, owner, address, lifetime } = fixture(100);
+  const other = {
+    ...address,
+    rootId: "b".repeat(26),
+    channelId: "d".repeat(26),
+  };
+  const held = pending<void>(),
+    started = pending<void>();
+  const trace: string[] = [];
+  const ids = Array.from({ length: 60 }, (_, i) => String(i).padStart(26, "0"));
+  store.members.mockImplementation(async (_, root, after) =>
+    root === address.rootId && !after ? ids : [],
+  );
+  owner.page.mockImplementation(async (q) => {
+    trace.push(q.channelId);
+    return {
+      changes: [],
+      order: [],
+      oldest: 100,
+      updated: 100,
+      limited: q.channelId === address.channelId,
+    };
+  });
+  owner.verifyPost.mockImplementation(async (_, id) => {
+    trace.push(id);
+    started.resolve();
+    await held.promise;
+  });
+  const worker = accountThreadHistorySync(
+    lifetime.signal,
+    async () => ({ kind: "unavailable", reason: "root" }),
+    async () => ({ kind: "page", next: null }),
+    sync.reconcileVisit,
+  );
+  const first = worker.ensure(address, false, false, true);
+  await started.promise;
+  const second = worker.ensure(other, false, false, true);
+  held.resolve();
+  await Promise.all([first, second]);
+  expect(trace).toEqual([
+    address.channelId,
+    ids[0],
+    other.channelId,
+    ...ids.slice(1),
+  ]);
+  expect(store.advance).not.toHaveBeenCalled();
+  lifetime.abort();
+});
+
+test("a failed body check retries the same ID and stops on cancellation", async () => {
+  const { sync, store, owner, address, lifetime } = fixture(100);
+  store.members.mockResolvedValueOnce(["a".repeat(26), "b".repeat(26)]);
+  owner.page.mockResolvedValue({
+    changes: [],
+    order: [],
+    oldest: 100,
+    updated: 100,
+    limited: true,
+  });
+  owner.verifyPost.mockRejectedValueOnce(new Error("offline"));
+  const { checkNext } = await sync.reconcileVisit(address, lifetime.signal);
+  if (!checkNext) throw Error("Expected a capped visit");
+  await expect(checkNext()).rejects.toThrow("offline");
+  await checkNext();
+  lifetime.abort();
+  await expect(checkNext()).rejects.toThrow();
+  expect(owner.verifyPost.mock.calls.map(([, id]) => id)).toEqual([
+    "a".repeat(26),
+    "a".repeat(26),
+  ]);
+  expect(store.advance).not.toHaveBeenCalled();
+});
+
 test("a capped visit checks thread-only bodies omitted by the signed delta", async () => {
   const { sync, owner, store, address, lifetime } = fixture(200);
   const saved = "d".repeat(26);
@@ -1727,9 +1802,10 @@ test("a capped visit checks thread-only bodies omitted by the signed delta", asy
     updated: 200,
     limited: true,
   });
-  await expect(sync.reconcileVisit(address, lifetime.signal)).resolves.toEqual({
-    verify: true,
-  });
+  const visit = await sync.reconcileVisit(address, lifetime.signal);
+  expect(visit.verify).toBe(true);
+  expect(await visit.checkNext?.()).toBe(false);
+  expect(await visit.checkNext?.()).toBe(true);
   expect(owner.verifyPost).toHaveBeenCalledExactlyOnceWith(
     address.channelId,
     saved,

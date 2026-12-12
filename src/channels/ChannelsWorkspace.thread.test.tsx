@@ -22103,6 +22103,19 @@ test("thread navigation keeps the previous conversation until the latest selecti
   expect(screen.queryByText("Loading replies…")).toBeNull();
   await select(c.message);
   await shown(a.message);
+  // The host can publish a cutoff with no accompanying post bodies.
+  for (let time = 1; time <= 5; time++) {
+    await act(async () =>
+      account.notifyChannelHistoryChanged(
+        c.channelId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        [{ kind: "cutoff", rootId: b.id, time }],
+      ),
+    );
+  }
   await act(async () => held.get(c.id)?.resolve());
   await shown(c.message);
   await act(async () => held.get(b.id)?.resolve());

@@ -1,8 +1,20 @@
 #!/bin/sh
 set -eu
 
+# Cinnamon owns the name directly. Keep system activation files (including Dunst's)
+# off the test bus so a running service does not imply it can be activated.
+activation_dir=$(mktemp -d)
+trap 'rm -rf "$activation_dir"' EXIT
+mkdir "$activation_dir/services"
+cat > "$activation_dir/bus.conf" <<'XML'
+<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>
+<servicedir>services</servicedir>
+<policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>
+XML
+
 check() {
-    dbus-run-session -- sh -es -- "$@" <<'SESSION'
+    dbus-run-session --config-file="$activation_dir/bus.conf" -- sh -es -- "$@" <<'SESSION'
         name=$1
         shift
         "$@" &
@@ -26,12 +38,8 @@ check quit_during_notify_waits_and_withdraws_both_confirmed_cards gjs scripts/ch
 check read_withdrawal_routes_the_click_that_preceded_its_reply gjs scripts/check-linux-notification-stall.js click
 
 # A marker distinguishes a real bus activation from an ordinary missing owner.
-activation_dir=$(mktemp -d)
-trap 'rm -rf "$activation_dir"' EXIT
-export XDG_DATA_HOME="$activation_dir"
 export UMMKA_ACTIVATION_MARKER="$activation_dir/activated"
-mkdir -p "$activation_dir/dbus-1/services"
-cat > "$activation_dir/dbus-1/services/org.freedesktop.Notifications.service" <<SERVICE
+cat > "$activation_dir/services/org.freedesktop.Notifications.service" <<SERVICE
 [D-BUS Service]
 Name=org.freedesktop.Notifications
 Exec=/usr/bin/touch "$UMMKA_ACTIVATION_MARKER"
