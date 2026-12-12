@@ -921,16 +921,24 @@ switch (ARGV[1]) {
     );
     const button = control(Atspi.Role.PUSH_BUTTON, name);
     const root = Gdk.get_default_root_window();
+    function screenshot(rect) {
+      const { x, y, width, height } = rect;
+      if (
+        x < 0 ||
+        y < 0 ||
+        width <= 0 ||
+        height <= 0 ||
+        x + width > root.get_width() ||
+        y + height > root.get_height()
+      )
+        return null;
+      return Gdk.pixbuf_get_from_window(root, x, y, width, height);
+    }
     // In the oriented fixture blue is above yellow and red is above green.
     // Look for both pairs inside the same row of the tile or the central photo.
-    function hasPhoto(rect) {
-      const left = Math.max(0, rect.x),
-        top = Math.max(0, rect.y);
-      const width = Math.min(root.get_width() - left, rect.width);
-      const height = Math.min(root.get_height() - top, rect.height);
-      if (width <= 0 || height <= 0) return false;
-      const pix = Gdk.pixbuf_get_from_window(root, left, top, width, height);
-      if (!pix) return false;
+    function matchesPhoto(pix, expected = true) {
+      const width = pix.get_width(),
+        height = pix.get_height();
       const pixels = pix.get_pixels(),
         stride = pix.get_rowstride(),
         channels = pix.get_n_channels();
@@ -943,19 +951,24 @@ switch (ARGV[1]) {
           const r = pixels[i],
             g = pixels[i + 1],
             b = pixels[i + 2];
+          // A partial or misoriented photo must not pass as a cleared tile.
+          if (!expected) {
+            if (Math.max(r, g, b) - Math.min(r, g, b) > 100) return false;
+            continue;
+          }
           if (r < 50 && g < 75 && b > 165) blue = true;
           if (blue && r > 165 && g < 65 && b < 90) upper = true;
           if (r > 190 && g > 180 && b < 145) yellow = true;
           if (upper && yellow && r < 65 && g > 145 && b < 50) return true;
         }
       }
-      return false;
+      return !expected;
     }
     const bounds = (node) => node.get_extents(Atspi.CoordType.SCREEN);
-    waitFor(
-      () => hasPhoto(bounds(button.get_parent())),
-      "the oriented local thumbnail",
-    );
+    waitFor(() => {
+      const pix = screenshot(bounds(button.get_parent()));
+      return pix && matchesPhoto(pix);
+    }, "the oriented local thumbnail");
     if (!button.grab_focus())
       throw new Error("Cannot focus the selected photo");
     key("Return");
@@ -974,15 +987,14 @@ switch (ARGV[1]) {
       );
       waitFor(() => {
         const r = bounds(dialog);
-        return (
-          Math.abs(r.width - width) <= 8 &&
-          hasPhoto({
-            x: r.x + Math.floor(r.width / 2) - 48,
-            y: r.y + Math.floor(r.height / 2) - 65,
-            width: 96,
-            height: 180,
-          })
-        );
+        if (Math.abs(r.width - width) > 8) return false;
+        const pix = screenshot({
+          x: r.x + Math.floor(r.width / 2) - 48,
+          y: r.y + Math.floor(r.height / 2) - 65,
+          width: 96,
+          height: 180,
+        });
+        return pix && matchesPhoto(pix);
       }, `the oriented photo at width ${width}`);
       if (!capture) return;
       const r = bounds(dialog);
@@ -1010,41 +1022,51 @@ switch (ARGV[1]) {
       uploadedThumbnail,
       "the composer requesting the uploaded file thumbnail",
     );
-    const preview = `/api/v4/files/${uploadedThumbnail()[1]}/preview`;
+    const fileId = uploadedThumbnail()[1];
+    const preview = `/api/v4/files/${fileId}/preview`;
     gallery(400, true);
     key("Escape");
-    waitFor(
-      (node) =>
-        node.get_name() === name &&
-        node.get_state_set().contains(Atspi.StateType.FOCUSED),
-      "focus on the uploaded file",
-    );
+    function checkTile(stage, expectedPhoto) {
+      const uploaded = control(Atspi.Role.PUSH_BUTTON, name);
+      waitFor(() => {
+        if (!uploaded.get_state_set().contains(Atspi.StateType.FOCUSED))
+          return false;
+        const pix = screenshot(bounds(uploaded.get_parent()));
+        if (!pix || !matchesPhoto(pix, expectedPhoto)) return false;
+        pix.savev(`/gate/draft-gallery-${stage}-400.png`, "png", [], []);
+        return true;
+      }, `the ${stage} uploaded tile`);
+    }
+    checkTile("ready", true);
     if (GLib.unlink("/gate/local-gallery-open") !== 0)
       throw new Error("Cannot release the fixture preview");
     if (newImages().some((line) => line.startsWith(preview + " ")))
       throw new Error(
         "Open gallery requested the server preview before dismissal",
       );
-    const uploadedTile = control(Atspi.Role.PUSH_BUTTON, name);
+    const deny = `/gate/deny-preview-${fileId}`;
+    GLib.file_set_contents(deny, "");
+    key("Return");
     waitFor(
-      () => hasPhoto(bounds(uploadedTile.get_parent())),
-      "the uploaded server thumbnail",
+      (node) =>
+        hasText(node, "Couldn’t load the preview.") &&
+        newImages().includes(`${preview} 403`),
+      "the failed preview after HTTP 403",
     );
-    const tile = bounds(uploadedTile.get_parent());
-    Gdk.pixbuf_get_from_window(
-      root,
-      tile.x,
-      tile.y,
-      tile.width,
-      tile.height,
-    ).savev("/gate/draft-gallery-ready-400.png", "png", [], []);
+    key("Escape");
+    checkTile("denied", false);
+    if (GLib.unlink(deny) !== 0)
+      throw new Error("Cannot restore preview access");
+
+    const resumed = newImages().length;
     key("Return");
     gallery(400, false);
     waitFor(
-      () => newImages().includes(`${preview} 200`),
+      () => newImages().slice(resumed).includes(`${preview} 200`),
       "the reopened server preview",
     );
     key("Escape");
+    checkTile("restored", true);
     control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`).do_action(0);
     break;
   }
