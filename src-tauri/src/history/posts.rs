@@ -518,6 +518,16 @@ pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cac
        (SELECT 1 FROM history_post p WHERE p.id=s.post_id)
      ORDER BY 1";
 
+// A thread cutoff can also cover a point-only root with no cached body.
+pub(super) const WITHHELD_THREAD: &str = "WITH affected(id) AS (
+        SELECT id FROM history_post WHERE id=?3 AND channel_id=?1
+        UNION SELECT id FROM history_post INDEXED BY history_post_replies WHERE root_id=?3 AND channel_id=?1
+        UNION SELECT post_id FROM signed_post_access WHERE channel_id=?1 AND post_id=?3
+          AND NOT EXISTS (SELECT 1 FROM history_post WHERE id=?3)
+     ) SELECT a.id FROM affected a CROSS JOIN history_body_access b ON b.post_id=a.id
+       WHERE b.denied_at=?2 AND NOT EXISTS (SELECT 1 FROM history_visible_post v WHERE v.id=a.id)
+       ORDER BY a.id";
+
 pub(super) const THREAD_PREVIEW_LIMIT: &str =
     "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)
      OR EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?2 AND thread_id IN ('',?1) AND cutoff>=?3)";
@@ -1833,12 +1843,17 @@ impl AccountHistory {
                     });
                     // A cutoff may survive even when its cursor does not. Publish the exact
                     // bodies it still hides after all confirmations in this transaction.
-                    let mut hidden = tx.prepare_cached(WITHHELD_BODIES)?;
-                    receipt.withheld = hidden
-                        .query_map(params![load.channel_id, load.observation_order], |r| {
-                            r.get(0)
-                        })?
-                        .collect::<Result<_, _>>()?;
+                    receipt.withheld = if let Some(root) = thread_id {
+                        tx.prepare_cached(WITHHELD_THREAD)?
+                            .query_map(params![channel_id, load.observation_order, root], |r| {
+                                r.get(0)
+                            })?
+                            .collect::<Result<_, _>>()?
+                    } else {
+                        tx.prepare_cached(WITHHELD_BODIES)?
+                            .query_map(params![channel_id, load.observation_order], |r| r.get(0))?
+                            .collect::<Result<_, _>>()?
+                    };
                 }
                 Ok(receipt)
             })

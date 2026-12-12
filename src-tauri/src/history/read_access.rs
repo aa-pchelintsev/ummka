@@ -116,6 +116,29 @@ pub(super) fn set_membership_at(
     Ok(())
 }
 
+macro_rules! hide_cached {
+    ($condition:literal) => {
+        concat!(
+            "INSERT INTO history_body_access(post_id,channel_id,denied_at,known_version)
+             SELECT p.id,p.channel_id,?4,p.update_at FROM history_post p WHERE p.channel_id=?1 AND ",
+            $condition,
+            " ON CONFLICT(post_id) DO UPDATE SET denied_at=max(coalesce(denied_at,0),excluded.denied_at),
+                 known_version=max(known_version,excluded.known_version)"
+        )
+    };
+}
+
+pub(super) const HIDE_THREAD: &str = hide_cached!(
+    "p.id IN (SELECT ?2 UNION ALL SELECT id FROM history_post INDEXED BY history_post_replies WHERE channel_id=?1 AND root_id=?2)
+     AND (p.create_at<=?3 OR (p.root_id=?2 AND NOT EXISTS(
+        SELECT 1 FROM history_post root WHERE root.id=?2 AND root.create_at>?3)))"
+);
+pub(super) const HIDE_THREAD_POINT: &str =
+    "UPDATE history_body_access SET denied_at=max(coalesce(denied_at,0),?4)
+     WHERE post_id=?2 AND EXISTS (SELECT 1 FROM signed_post_access
+         WHERE channel_id=?1 AND post_id=?2 AND created<=?3 AND observation<=?4)
+       AND NOT EXISTS (SELECT 1 FROM history_post WHERE id=?2)";
+
 fn hide_bodies(
     tx: &Transaction<'_>,
     channel: &str,
@@ -123,24 +146,22 @@ fn hide_bodies(
     cutoff: i64,
     observation: i64,
 ) -> rusqlite::Result<()> {
-    tx.prepare_cached(
-        "INSERT INTO history_body_access(post_id,channel_id,denied_at,known_version)
-         SELECT p.id,p.channel_id,?4,p.update_at FROM history_post p WHERE p.channel_id=?1
-           AND ((?2='' AND p.create_at<=?3) OR (p.id=?2 AND p.create_at<=?3)
-               OR (p.root_id=?2 AND (p.create_at<=?3 OR NOT EXISTS(
-                   SELECT 1 FROM history_post root WHERE root.id=?2 AND root.create_at>?3))))
-         ON CONFLICT(post_id) DO UPDATE SET denied_at=max(coalesce(denied_at,0),excluded.denied_at),
-              known_version=max(known_version,excluded.known_version)",
-    )?
-    .execute(params![channel, thread, cutoff, observation])?;
-    // A point GET may already be displayed while the thread's first page is in flight.
-    tx.prepare_cached(
-        "UPDATE history_body_access SET denied_at=max(coalesce(denied_at,0),?4)
-         WHERE post_id IN (SELECT s.post_id FROM signed_post_access s WHERE s.channel_id=?1
-           AND (?2='' OR s.post_id=?2) AND s.created<=?3 AND s.observation<=?4
-           AND NOT EXISTS (SELECT 1 FROM history_post cached WHERE cached.id=s.post_id))",
-    )?
-    .execute(params![channel, thread, cutoff, observation])?;
+    // A point GET may be on screen before the first thread page arrives.
+    let (bodies, points) = if thread.is_empty() {
+        (
+            hide_cached!("p.create_at<=?3"),
+            "UPDATE history_body_access SET denied_at=max(coalesce(denied_at,0),?4)
+          WHERE post_id IN (SELECT s.post_id FROM signed_post_access s WHERE s.channel_id=?1
+            AND s.created<=?3 AND s.observation<=?4
+            AND NOT EXISTS (SELECT 1 FROM history_post cached WHERE cached.id=s.post_id))",
+        )
+    } else {
+        (HIDE_THREAD, HIDE_THREAD_POINT)
+    };
+    for sql in [bodies, points] {
+        tx.prepare_cached(sql)?
+            .execute(params![channel, thread, cutoff, observation])?;
+    }
     Ok(())
 }
 
