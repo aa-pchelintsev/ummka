@@ -550,11 +550,10 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.viewportChanged()
     )
       return;
-    // A native scrollbar drag can precede its event. Honor it once, before
-    // restoring the anchor can write a new offset.
+    // Sample before an anchor write can mask the drag, then check for
+    // nearby pages at the fitted height. The later scroll event sees no delta.
     const movement = observeTimelineOffset(pane);
-    if (movement && !isTimelineRangeClamp(pane, this.readingPlace))
-      this.handleReaderMovement(pane, movement);
+    const dragged = movement && !isTimelineRangeClamp(pane, this.readingPlace);
     const reading = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
@@ -566,6 +565,7 @@ class TimelineScroller extends Component<ScrollProps> {
       height: window.innerHeight,
     };
     this.restore(pane, reading.place, reading.fragment);
+    if (dragged) this.handleReaderMovement(pane, movement);
   }
 
   componentWillUnmount() {

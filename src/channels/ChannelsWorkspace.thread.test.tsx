@@ -17793,9 +17793,14 @@ test("own post mutation relays a newer external revision and ignores a late resp
   expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
-test.each(["channel", "thread"])(
-  "own post mutation returns from Check to the %s field as the pane shrinks",
-  async (place) => {
+test.each([
+  ["channel", "keyboard"],
+  ["thread", "keyboard"],
+  ["channel", "touch"],
+  ["thread", "touch"],
+])(
+  "own post mutation returns from Check to the %s field by %s as the pane shrinks",
+  async (place, mode) => {
     const fits = watchEditSizes();
     const account = mount(true, true, { directoryPermissions: ownPostRights });
     account.editPublishedPostMessage.mockRejectedValue(
@@ -17829,13 +17834,29 @@ test.each(["channel", "thread"])(
     vi.spyOn(field, "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, 260 - pane.scrollTop, 330, 60),
     );
-    document.documentElement.setAttribute("data-keyboard-navigation", "");
+    if (mode === "keyboard")
+      document.documentElement.setAttribute("data-keyboard-navigation", "");
+    else fireEvent.pointerDown(field, { pointerType: "touch", clientY: 280 });
     try {
       act(() => field.focus());
       expect(document.activeElement).toBe(field);
       height = 140;
       fits.get(pane)?.();
       expect(field.getBoundingClientRect().bottom).toBe(240);
+      // The pane can still fit the entire field while the field clips a moved caret.
+      field.setSelectionRange(4, 4);
+      Object.defineProperty(field, "scrollHeight", {
+        value: 310,
+        configurable: true,
+      });
+      field.scrollTop = 27;
+      vi.spyOn(HTMLSpanElement.prototype, "getClientRects").mockReturnValue([
+        new DOMRect(12, 110, 42, 18),
+      ] as unknown as DOMRectList);
+      height = 120;
+      fits.get(pane)?.();
+      expect(field.scrollTop).toBe(68);
+      expect(field.getBoundingClientRect().bottom).toBe(220);
     } finally {
       document.documentElement.removeAttribute("data-keyboard-navigation");
     }

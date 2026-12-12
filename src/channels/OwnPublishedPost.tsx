@@ -200,7 +200,9 @@ function editCaretBounds(
   mirror.remove();
   const wrapped =
     previous && previous.top < next.top && field.value[offset - 1] !== "\n";
-  const both = wrapped && next.bottom - previous.top <= available;
+  const bounds = field.getBoundingClientRect();
+  const both =
+    wrapped && next.bottom - previous.top <= Math.min(available, bounds.height);
   // A pointer gives the visual row in text coordinates, before the resize.
   const scale = field.currentCSSZoom ?? 1;
   const atEnd =
@@ -208,8 +210,13 @@ function editCaretBounds(
   const line = wrapped && atEnd ? previous : next;
   const start = both ? previous.top : line.top;
   const height = both ? next.bottom - start : line.height;
-  const top =
-    field.getBoundingClientRect().top + (start - y) - field.scrollTop * scale;
+  // The field's own scrollport can shrink independently of the timeline.
+  const row = start - y;
+  const offsetY = row - field.scrollTop * scale;
+  if (offsetY < 0) field.scrollTop = row / scale;
+  else if (offsetY + height > bounds.height)
+    field.scrollTop = (row + height - bounds.height) / scale;
+  const top = bounds.top + row - field.scrollTop * scale;
   return { top, bottom: top + height, height };
 }
 
@@ -226,6 +233,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   let readerStayed: (() => boolean) | undefined;
   let height = 0;
   let jumpVisible = false;
+  let fieldHeight = 0;
   let side: "start" | "end" | number = "start";
   const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
     if (event instanceof PointerEvent) {
@@ -253,15 +261,18 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
     else frame.removeAttribute("data-short-edit");
     const button = jump?.getClientRects()[0];
     const visible = Boolean(button);
+    const field = control instanceof HTMLTextAreaElement ? control : null;
+    const nextHeight = field?.clientHeight ?? 0;
     const changed =
+      nextHeight < fieldHeight ||
       viewport.height < height ||
       (visible && !jumpVisible) ||
       (compact && !short);
+    fieldHeight = nextHeight;
     height = viewport.height;
     jumpVisible = visible;
     if (!opening && (!changed || !readerStayed?.())) return;
     if (document.activeElement !== control) return;
-    const field = control instanceof HTMLTextAreaElement ? control : null;
     const top =
       viewport.top + (!short && day ? day.getBoundingClientRect().height : 0);
     const bottom =
@@ -282,11 +293,13 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
       form.height <= available ? form : control.getBoundingClientRect();
     if (
       field &&
-      target.height > available &&
+      (target.height > available || field.scrollHeight > field.clientHeight) &&
       caret !== undefined &&
       caret !== field.value.length
-    )
-      target = editCaretBounds(field, caret, available, side);
+    ) {
+      const line = editCaretBounds(field, caret, available, side);
+      if (target.height > available) target = line;
+    }
     const shift =
       target.height > available || target.bottom > bottom
         ? target.bottom - bottom
@@ -305,14 +318,16 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   const focus = (event?: FocusEvent) => {
     stop();
     const target = document.activeElement;
+    const keyboard =
+      !event ||
+      document.documentElement.hasAttribute("data-keyboard-navigation");
     if (
-      (target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLButtonElement) &&
-      (!event ||
-        document.documentElement.hasAttribute("data-keyboard-navigation"))
+      target instanceof HTMLTextAreaElement ||
+      (keyboard && target instanceof HTMLButtonElement)
     ) {
       control = target;
-      layout(true);
+      // A tap must finish placing the caret before the keyboard shrinks the pane.
+      layout(keyboard);
       readerStayed = trackTimelineReader(pane);
     } else layout();
   };
@@ -327,6 +342,8 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   editor.addEventListener("focusout", blur);
   editor.addEventListener("input", stop);
   resize.observe(pane);
+  const field = editor.querySelector("textarea");
+  if (field) resize.observe(field);
   if (jump) resize.observe(jump);
   if (editor.contains(document.activeElement)) focus();
   return () => {

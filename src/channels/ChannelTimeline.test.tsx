@@ -2313,72 +2313,78 @@ test("scroll keys on message links and buttons page the channel without activati
   ]);
 });
 
-test("a scrollbar drag sampled by frame resize cancels a jump and pages older rows", async () => {
-  const observers = new Map<Element, ResizeObserverCallback>();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private callback: ResizeObserverCallback) {}
-      observe(node: Element) {
-        observers.set(node, this.callback);
-      }
-      unobserve(node: Element) {
-        observers.delete(node);
-      }
-      disconnect() {}
-    },
-  );
-  const read = vi.fn();
-  const load = vi.fn(
-    (signal: AbortSignal) =>
-      new Promise<null>((resolve) =>
-        signal.addEventListener("abort", () => resolve(null)),
+test.each([
+  [60, 300],
+  [180, 400],
+])(
+  "a scrollbar drag sampled by frame resize at %i pages older rows at height %i",
+  async (offset, height) => {
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(node: Element) {
+          observers.set(node, this.callback);
+        }
+        unobserve(node: Element) {
+          observers.delete(node);
+        }
+        disconnect() {}
+      },
+    );
+    const read = vi.fn();
+    const load = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<null>((resolve) =>
+          signal.addEventListener("abort", () => resolve(null)),
+        ),
+    );
+    const history = page(post("saved", 1));
+    history.older = { kind: "more", postId: "previous" };
+    history.newer = { kind: "more", postId: "latest" };
+    render(
+      <ChannelTimeline
+        {...base}
+        page={history}
+        onReadEdge={read}
+        onLoadLatest={load}
+      />,
+    );
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    const frame = pane.parentElement;
+    if (!frame) throw Error("missing timeline frame");
+    Object.defineProperties(pane, {
+      clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
+      scrollHeight: { value: 1000 },
+    });
+    setTimelineScrollTop(pane, 300);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to latest message" }),
+    );
+    pane.scrollTop = offset;
+    const resize = observers.get(frame);
+    if (!resize) throw Error("missing frame observer");
+    act(() =>
+      resize(
+        [
+          {
+            target: frame,
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+            contentRect: new DOMRect(0, 0, 500, height),
+          },
+        ],
+        {} as ResizeObserver,
       ),
-  );
-  const history = page(post("saved", 1));
-  history.older = { kind: "more", postId: "previous" };
-  history.newer = { kind: "more", postId: "latest" };
-  render(
-    <ChannelTimeline
-      {...base}
-      page={history}
-      onReadEdge={read}
-      onLoadLatest={load}
-    />,
-  );
-  const pane = screen.getByRole("region", { name: "Channel messages" });
-  const frame = pane.parentElement;
-  if (!frame) throw Error("missing timeline frame");
-  Object.defineProperties(pane, {
-    clientHeight: { value: 300 },
-    scrollHeight: { value: 1000 },
-  });
-  setTimelineScrollTop(pane, 200);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Jump to latest message" }),
-  );
-  pane.scrollTop = 60;
-  const resize = observers.get(frame);
-  if (!resize) throw Error("missing frame observer");
-  act(() =>
-    resize(
-      [
-        {
-          target: frame,
-          borderBoxSize: [],
-          contentBoxSize: [],
-          devicePixelContentBoxSize: [],
-          contentRect: new DOMRect(0, 0, 500, 300),
-        },
-      ],
-      {} as ResizeObserver,
-    ),
-  );
-  fireEvent.scroll(pane);
-  await act(async () => undefined);
-  expect(load.mock.calls[0][0].aborted).toBe(true);
-  expect(read).toHaveBeenCalledExactlyOnceWith("older", "previous");
-});
+    );
+    fireEvent.scroll(pane);
+    await act(async () => undefined);
+    expect(load.mock.calls[0][0].aborted).toBe(true);
+    expect(read).toHaveBeenCalledExactlyOnceWith("older", "previous");
+  },
+);
 
 test("a scrollbar drag continues through a live post edit", () => {
   const before = post("before", 10),
