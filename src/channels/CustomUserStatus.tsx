@@ -246,7 +246,6 @@ export function CustomStatusDetail({
     <div className="custom-user-status-detail">
       <span
         className="custom-user-status-emoji"
-        aria-hidden={status.text ? true : undefined}
         role="img"
         aria-label={status.emojiName}
       >
