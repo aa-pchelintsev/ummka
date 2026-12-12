@@ -36,6 +36,7 @@ import {
 } from "../mattermost/native-rest.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { presentPasswordSignIn } from "../mattermost/password-sign-in";
+import * as profileTimezone from "../mattermost/profile-timezone.ts";
 import { createDirectoryReadQueue } from "../mattermost/sidebar-read-queue";
 import {
   type SidebarPreferences,
@@ -5094,6 +5095,109 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   fireEvent.click(message(), { detail: 1 });
   await screen.findByRole("button", { name: "Close thread" });
 });
+
+test("the first offline history window uses the prepared own-profile time zone", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue("UTC");
+  const { account } = boot();
+  const pending = deferred();
+  const profile = channelProfile({
+    id: user,
+    username: "reader",
+    timezone: {
+      useAutomaticTimezone: "false",
+      automaticTimezone: "UTC",
+      manualTimezone: "Asia/Vladivostok",
+    },
+  });
+  account.readSavedProfiles.mockImplementation(async ({ ids }) => {
+    if (!ids.includes(user)) return { profiles: {}, usernames: {} };
+    await pending.promise;
+    return { profiles: { [user]: profile }, usernames: { reader: user } };
+  });
+  const midnight = {
+    ...root,
+    channelId: home,
+    createAt: Date.UTC(2026, 6, 1, 23, 45),
+    message: "First offline midnight post",
+  };
+  account.readChannelWindow.mockResolvedValue({
+    posts: [midnight],
+    newer: { kind: "end" },
+    older: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  });
+  await waitFor(() =>
+    expect(account.readSavedProfiles).toHaveBeenCalledWith({
+      ids: [user],
+      usernames: [],
+    }),
+  );
+  expect(screen.queryByText(midnight.message)).toBeNull();
+  await act(async () => pending.resolve());
+  const row = (await screen.findByText(midnight.message)).closest("article");
+  expect(row?.querySelector("time")?.textContent).toBe("9:45 AM");
+  expect(screen.getByText("Thursday, July 2")).toBeTruthy();
+});
+
+test.each(["missing display block", "failed settings read"] as const)(
+  "Display can save a signed time zone with %s",
+  async (unavailable) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const { account } = boot();
+    if (unavailable === "failed settings read") {
+      account.readWorkspaceSettings.mockRejectedValue(
+        new TypeError("storage unavailable"),
+      );
+    } else {
+      const settings = await account.readWorkspaceSettings();
+      account.readWorkspaceSettings.mockResolvedValue({
+        ...settings,
+        preferences: { ...settings.preferences, display: undefined },
+      });
+    }
+    let timeZone = "Asia/Vladivostok";
+    const refresh = vi.fn(async () => ({
+      selection: timeZone,
+      manualZone: timeZone,
+      timeZone,
+    }));
+    const write = vi.fn(async (selection: string) => {
+      timeZone = selection;
+    });
+    Object.assign(account, {
+      refreshAccountDisplayTimezone: refresh,
+      updateAccountDisplayTimezone: write,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    await dialog.findByText("Some account settings haven’t loaded yet.");
+    const picker = await dialog.findByRole("button", {
+      name: "Time zone Vladivostok",
+    });
+    expect(picker.hasAttribute("aria-disabled")).toBe(false);
+    fireEvent.click(picker);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Time zone" }),
+    );
+    fireEvent.click(list.getByRole("option", { name: "Berlin" }));
+    expect(
+      await dialog.findByRole("button", { name: "Time zone Berlin" }),
+    ).toBe(picker);
+    expect(write).toHaveBeenCalledWith(
+      "Europe/Berlin",
+      expect.any(AbortSignal),
+    );
+  },
+);
 
 test("Display offers a retry when the pending time zone read fails", async () => {
   vi.stubGlobal("matchMedia", () =>

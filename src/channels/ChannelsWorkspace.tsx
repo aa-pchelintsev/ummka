@@ -7027,6 +7027,11 @@ export function ChannelsWorkspace({
             server={policy.server.value}
             saveDrafts={saveUpdateDrafts}
             sidebar={sidebarContext}
+            preferenceContext={{
+              connection,
+              online: online && !directoryDenied,
+              actions: sidebarActions,
+            }}
             workspace={workspace}
             preferences={settings}
             language={language}

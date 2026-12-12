@@ -34,6 +34,7 @@ import {
 } from "../updates/AppUpdates";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import {
+  type AccountPreferenceContext,
   AccountPreferenceSettings,
   accountPreferenceNames,
 } from "./AccountPreferenceSettings";
@@ -112,6 +113,7 @@ export default function WorkspaceSettings({
   server,
   close,
   sidebar,
+  preferenceContext,
   saveDrafts,
   preferences,
   workspace,
@@ -123,6 +125,7 @@ export default function WorkspaceSettings({
   server: ServerPolicy | null;
   close: () => void;
   sidebar: SidebarCommandContext | null;
+  preferenceContext: AccountPreferenceContext;
   saveDrafts: SaveUpdateDrafts;
   workspace: TeamWorkspace;
   preferences: WorkspacePreferences | null;
@@ -346,7 +349,7 @@ export default function WorkspaceSettings({
             {(active === "display" || active === "messages") && (
               <AccountPreferenceSettings
                 page={active}
-                context={sidebar}
+                context={preferenceContext}
                 preferences={preferences}
                 displayTimezone={displayTimezone}
                 language={language}
@@ -449,20 +452,19 @@ export default function WorkspaceSettings({
                 )}
               </p>
             )}
-            {sidebar &&
-              (active === "messages" ||
-                active === "display" ||
-                active === "sidebar") && (
-                <PreferenceFeedback
-                  key={active}
-                  context={sidebar}
-                  section={active}
-                  language={language}
-                  failures={results.filter((item) => !item.saved)}
-                  beforeRetry={focusSection}
-                  dialog={dialog}
-                />
-              )}
+            {(active === "messages" ||
+              active === "display" ||
+              (active === "sidebar" && sidebar)) && (
+              <PreferenceFeedback
+                key={active}
+                context={preferenceContext}
+                section={active}
+                language={language}
+                failures={results.filter((item) => !item.saved)}
+                beforeRetry={focusSection}
+                dialog={dialog}
+              />
+            )}
           </section>
         )}
       </div>
@@ -600,7 +602,7 @@ function PreferenceFeedback({
   beforeRetry,
   dialog,
 }: {
-  context: SidebarCommandContext;
+  context: AccountPreferenceContext;
   section: "messages" | "display" | "sidebar";
   language: EntryLanguage;
   failures: PreferenceResult[];

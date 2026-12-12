@@ -20,6 +20,11 @@ import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
 import type { SidebarCommandContext } from "./SidebarCommands";
 import { verifyPreference, writeMismatch } from "./use-sidebar-actions";
 
+export type AccountPreferenceContext = Pick<
+  SidebarCommandContext,
+  "connection" | "online" | "actions"
+>;
+
 const timezoneCities = [
   ["Europe/Kaliningrad", "Калининград", "Kaliningrad"],
   ["Europe/Moscow", "Москва", "Moscow"],
@@ -76,7 +81,7 @@ export function AccountPreferenceSettings({
   page: "display" | "messages";
   preferences: WorkspacePreferences | null;
   displayTimezone?: AccountDisplayTimezone;
-  context: SidebarCommandContext | null;
+  context: AccountPreferenceContext;
   language: EntryLanguage;
   lockNames: boolean;
   desktop: boolean;
@@ -93,15 +98,19 @@ export function AccountPreferenceSettings({
   const mod = usesCommandKey ? "⌘" : "Ctrl";
   const display = preferences?.display,
     composer = preferences?.composerKeys;
-  if (!context || !preferences || (page === "display" ? !display : !composer))
-    return (
-      <p role="status">
-        {label(
-          "Настройки аккаунта ещё не загружены.",
-          "Account settings haven’t loaded yet.",
-        )}
-      </p>
-    );
+  const missingPreferences = (
+    <p role="status">
+      {page === "display"
+        ? label(
+            "Часть настроек аккаунта ещё не загружена.",
+            "Some account settings haven’t loaded yet.",
+          )
+        : label(
+            "Настройки аккаунта ещё не загружены.",
+            "Account settings haven’t loaded yet.",
+          )}
+    </p>
+  );
   const reason = context.online
     ? undefined
     : label(
@@ -117,8 +126,7 @@ export function AccountPreferenceSettings({
   const disabled = (kind: AccountDisplaySetting["kind"]) =>
     !context.online || !!context.actions.blocked([kind]);
   function save(setting: AccountDisplaySetting, title: string) {
-    if (!context?.online || (setting.kind === "nameFormat" && lockNames))
-      return;
+    if (!context.online || (setting.kind === "nameFormat" && lockNames)) return;
     const { connection, actions } = context;
     actions.run({
       target: "preferences",
@@ -195,7 +203,8 @@ export function AccountPreferenceSettings({
       />
     );
   }
-  if (page === "messages" && composer) {
+  if (page === "messages") {
+    if (!composer) return missingPreferences;
     const current = composer.sendOnCtrlEnter
       ? "mod"
       : composer.codeBlockOnCtrlEnter
@@ -240,92 +249,103 @@ export function AccountPreferenceSettings({
       </div>
     );
   }
-  if (!display) return null;
   return (
     <div className="settings-fields">
       {offline}
-      <h4>{label("Сообщения", "Messages")}</h4>
-      {desktop &&
-        toggle(
-          "clickToReply",
-          names.clickToReply,
-          display.clickToReply !== false,
-        )}
-      {desktop &&
-        emojiPickerEnabled &&
-        toggle(
-          "quickReactions",
-          names.quickReactions,
-          display.oneClickReactionsEnabled,
-        )}
-      {toggle(
-        "renderEmoticons",
-        names.renderEmoticons,
-        display.renderEmoticons !== false,
-      )}
-      {linkPreviewsEnabled &&
-        toggle(
-          "linkPreviews",
-          names.linkPreviews,
-          display.linkPreviews !== false,
-        )}
-      {desktop &&
-        select(
-          "collapsePreviews",
-          names.collapsePreviews,
-          display.collapsePreviews ? "collapsed" : "expanded",
-          [
-            ["expanded", label("Развёрнуты", "Expanded")],
-            ["collapsed", label("Свёрнуты", "Collapsed")],
-          ],
-          (value) => ({
-            kind: "collapsePreviews",
-            value: value === "collapsed",
-          }),
-        )}
-      <h4>{label("Люди и время", "People and time")}</h4>
-      {select(
-        "nameFormat",
-        names.nameFormat,
-        preferences.nameFormat,
-        [
-          ["full_name", label("Имя и фамилия", "Full name")],
-          [
-            "nickname_full_name",
-            label("Псевдоним, иначе имя", "Nickname or full name"),
-          ],
-          ["username", label("Логин", "Username")],
-        ],
-        (value) => {
-          if (
-            value === "username" ||
-            value === "full_name" ||
-            value === "nickname_full_name"
-          )
-            return { kind: "nameFormat", value };
-        },
-        lockNames
-          ? label(
-              "Задаёт администратор сервера",
-              "Set by your server administrator",
-            )
-          : undefined,
-      )}
-      {toggle(
-        "postPresence",
-        names.postPresence,
-        display.showPostPresence !== false,
-        label("В сети, отошёл, не беспокоить", "Online, away, do not disturb"),
-      )}
-      {select(
-        "clock",
-        names.clock,
-        display.useMilitaryTime ? "24" : "12",
-        [
-          ["24", label("24 часа · 16:05", "24-hour · 16:05")],
-          ["12", label("12 часов · 4:05 PM", "12-hour · 4:05 PM")],
-        ],
-        (value) => ({ kind: "clock", value: value === "24" }),
+      {preferences && display ? (
+        <>
+          <h4>{label("Сообщения", "Messages")}</h4>
+          {desktop &&
+            toggle(
+              "clickToReply",
+              names.clickToReply,
+              display.clickToReply !== false,
+            )}
+          {desktop &&
+            emojiPickerEnabled &&
+            toggle(
+              "quickReactions",
+              names.quickReactions,
+              display.oneClickReactionsEnabled,
+            )}
+          {toggle(
+            "renderEmoticons",
+            names.renderEmoticons,
+            display.renderEmoticons !== false,
+          )}
+          {linkPreviewsEnabled &&
+            toggle(
+              "linkPreviews",
+              names.linkPreviews,
+              display.linkPreviews !== false,
+            )}
+          {desktop &&
+            select(
+              "collapsePreviews",
+              names.collapsePreviews,
+              display.collapsePreviews ? "collapsed" : "expanded",
+              [
+                ["expanded", label("Развёрнуты", "Expanded")],
+                ["collapsed", label("Свёрнуты", "Collapsed")],
+              ],
+              (value) => ({
+                kind: "collapsePreviews",
+                value: value === "collapsed",
+              }),
+            )}
+          <h4>{label("Люди и время", "People and time")}</h4>
+          {select(
+            "nameFormat",
+            names.nameFormat,
+            preferences.nameFormat,
+            [
+              ["full_name", label("Имя и фамилия", "Full name")],
+              [
+                "nickname_full_name",
+                label("Псевдоним, иначе имя", "Nickname or full name"),
+              ],
+              ["username", label("Логин", "Username")],
+            ],
+            (value) => {
+              if (
+                value === "username" ||
+                value === "full_name" ||
+                value === "nickname_full_name"
+              )
+                return { kind: "nameFormat", value };
+            },
+            lockNames
+              ? label(
+                  "Задаёт администратор сервера",
+                  "Set by your server administrator",
+                )
+              : undefined,
+          )}
+          {toggle(
+            "postPresence",
+            names.postPresence,
+            display.showPostPresence !== false,
+            label(
+              "В сети, отошёл, не беспокоить",
+              "Online, away, do not disturb",
+            ),
+          )}
+          {select(
+            "clock",
+            names.clock,
+            display.useMilitaryTime ? "24" : "12",
+            [
+              ["24", label("24 часа · 16:05", "24-hour · 16:05")],
+              ["12", label("12 часов · 4:05 PM", "12-hour · 4:05 PM")],
+            ],
+            (value) => ({ kind: "clock", value: value === "24" }),
+          )}
+        </>
+      ) : (
+        <>
+          {missingPreferences}
+          <h4>{label("Люди и время", "People and time")}</h4>
+        </>
       )}
       {displayTimezone && (
         <AccountTimezoneSelect
@@ -357,7 +377,7 @@ function AccountTimezoneSelect({
   failed,
 }: {
   preference: AccountDisplayTimezone;
-  context: SidebarCommandContext;
+  context: AccountPreferenceContext;
   language: EntryLanguage;
   offlineId?: string;
   saved: (key: string, title: string) => void;

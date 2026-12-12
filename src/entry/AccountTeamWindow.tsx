@@ -39,6 +39,7 @@ import {
   useAccountPolicy,
   useDeviceOnline,
 } from "../channels/use-workspace-read";
+import { prepareSavedAuthors } from "../channels/warm-author-profiles.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import {
   atDirectoryStep,
@@ -357,6 +358,8 @@ function AccountWindow({
         snapshot = await atDirectoryStep("snapshot", () =>
           current.readJoinedTeams(),
         );
+        if (active() && snapshot?.selectedTeam)
+          await prepareSavedAuthors(current, () => [userId], current.lifetime);
       } catch (error) {
         if (active()) throw error;
         return;
@@ -379,7 +382,7 @@ function AccountWindow({
       );
       return snapshot;
     },
-    [],
+    [userId],
   );
   const currentTeamButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
