@@ -959,17 +959,22 @@ switch (ARGV[1]) {
       }
       return false;
     }
-    // Focus can return before WebKit repaints the tile. On the light test desktop,
-    // look for the muted image icon on a light background in the 34px thumbnail.
+    // The test desktop uses a 1x scale. Match only the 34px image slot
+    // inside the tile border and padding, never the surrounding gallery.
+    function thumbnail(pix) {
+      if (!pix || pix.get_width() < 44 || pix.get_height() < 44) return null;
+      return pix.new_subpixbuf(10, 10, 34, 34);
+    }
+    // Focus can return before WebKit repaints the tile. Require the muted
+    // image icon on a light background, not just the absence of the photo.
     function hasImageIcon(pix) {
-      if (pix.get_width() < 44 || pix.get_height() < 44) return false;
       const pixels = pix.get_pixels();
       const stride = pix.get_rowstride();
       const channels = pix.get_n_channels();
       let background = 0,
         icon = 0;
-      for (let y = 10; y < 44; y++) {
-        for (let x = 10; x < 44; x++) {
+      for (let y = 0; y < 34; y++) {
+        for (let x = 0; x < 34; x++) {
           const i = y * stride + x * channels;
           const r = pixels[i],
             g = pixels[i + 1],
@@ -978,14 +983,14 @@ switch (ARGV[1]) {
             dark = Math.min(r, g, b);
           if (light - dark > 100) return false;
           if (dark > 210) background++;
-          if (light < 175 && x >= 19 && x < 35 && y >= 19 && y < 35) icon++;
+          if (light < 175 && x >= 9 && x < 25 && y >= 9 && y < 25) icon++;
         }
       }
       return background > 950 && icon >= 12;
     }
     const bounds = (node) => node.get_extents(Atspi.CoordType.SCREEN);
     waitFor(() => {
-      const pix = screenshot(bounds(button.get_parent()));
+      const pix = thumbnail(screenshot(bounds(button.get_parent())));
       return pix && hasPhoto(pix);
     }, "the oriented local thumbnail");
     if (!button.grab_focus())
@@ -1051,7 +1056,8 @@ switch (ARGV[1]) {
         if (!uploaded.get_state_set().contains(Atspi.StateType.FOCUSED))
           return false;
         const pix = screenshot(bounds(uploaded.get_parent()));
-        if (!pix || !matches(pix)) return false;
+        const slot = thumbnail(pix);
+        if (!slot || !matches(slot)) return false;
         pix.savev(`/gate/draft-gallery-${stage}-400.png`, "png", [], []);
         return true;
       }, `the ${stage} uploaded tile`);
