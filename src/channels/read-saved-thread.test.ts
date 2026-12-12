@@ -168,6 +168,7 @@ test("deleting a saved reading anchor still prepares surviving quotes", async ()
   expect(account.prepareOpeningPosts).toHaveBeenCalledExactlyOnceWith(
     [{ ...root, cards }],
     signal,
+    expect.any(Function),
   );
   if (snapshot.kind !== "ready") throw Error("missing retained window");
   expect(snapshot.root.cards).toBe(projected);

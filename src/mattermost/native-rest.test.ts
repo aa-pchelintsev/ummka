@@ -1334,44 +1334,51 @@ test("edge checks skip permalink projection and visible windows prepare the save
       result.kind === "ready" ? result.root.cards?.[0].linkPreview : undefined;
     if (ref?.kind !== "permalink") throw Error("missing quote");
     expect(quoteForOpening(ref)?.post).toEqual(source);
-    const removed = new Set<string>();
-    const target = { id: "x".repeat(26), createAt: 40 };
-    ipc
-      .mockClear()
-      .mockImplementationOnce(async () => {
-        removed.add(target.id);
+    for (const stage of ["window", "quote"]) {
+      const removed = new Set<string>();
+      const target = { id: "x".repeat(26), createAt: 40 };
+      ipc.mockClear().mockImplementationOnce(async () => {
+        if (stage === "window") removed.add(target.id);
         return {
           ...thread,
           replies: [{ ...root, ...target, rootId: root.id }],
         };
-      })
-      .mockResolvedValueOnce(thread)
-      .mockResolvedValueOnce([source])
-      .mockResolvedValueOnce({ profiles: {}, usernames: {} });
-    const { snapshot: replacement } = await readSavedThread(
-      account,
-      query,
-      undefined,
-      target,
-      undefined,
-      new AbortController().signal,
-      "open",
-      true,
-      removed,
-    );
-    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
-      "read_thread_window",
-      "read_thread_window",
-      "read_saved_quotes",
-      "read_saved_profiles",
-    ]);
-    const selectedLink =
-      replacement.kind === "ready"
-        ? replacement.root.cards?.[0].linkPreview
-        : undefined;
-    if (selectedLink?.kind !== "permalink")
-      throw Error("missing replacement quote");
-    expect(quoteForOpening(selectedLink)?.post).toEqual(source);
+      });
+      if (stage === "quote")
+        ipc.mockImplementationOnce(async () => {
+          removed.add(target.id);
+          return [source];
+        });
+      ipc
+        .mockResolvedValueOnce(thread)
+        .mockResolvedValueOnce([source])
+        .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+      const { snapshot: replacement } = await readSavedThread(
+        account,
+        query,
+        undefined,
+        target,
+        undefined,
+        new AbortController().signal,
+        "open",
+        true,
+        removed,
+      );
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+        "read_thread_window",
+        ...(stage === "quote" ? ["read_saved_quotes"] : []),
+        "read_thread_window",
+        "read_saved_quotes",
+        "read_saved_profiles",
+      ]);
+      const selectedLink =
+        replacement.kind === "ready"
+          ? replacement.root.cards?.[0].linkPreview
+          : undefined;
+      if (selectedLink?.kind !== "permalink")
+        throw Error("missing replacement quote");
+      expect(quoteForOpening(selectedLink)?.post).toEqual(source);
+    }
     ipc.mockResolvedValueOnce(channel);
     const current = await account.readChannelWindow(localQuery);
     if (!current) throw Error("missing timeline");

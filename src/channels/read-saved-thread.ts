@@ -39,12 +39,17 @@ type WindowReader = Pick<Reader, "readThreadWindow" | "prepareOpeningPosts">;
 async function prepareThreadWindow(
   account: WindowReader,
   window: SavedThread,
-  signal?: AbortSignal,
+  signal: AbortSignal,
+  isCurrent: () => boolean,
 ) {
   signal?.throwIfAborted();
   const posts = [window.root, ...window.replies];
   if (!hasOpeningQuotes(posts)) return window;
-  const [root, ...replies] = await account.prepareOpeningPosts(posts, signal);
+  const [root, ...replies] = await account.prepareOpeningPosts(
+    posts,
+    signal,
+    isCurrent,
+  );
   signal?.throwIfAborted();
   return { ...window, root, replies };
 }
@@ -111,14 +116,17 @@ export async function readSavedThread(
     async function readWindow() {
       const window = await account.readThreadWindow(query, { signal });
       signal.throwIfAborted();
-      if (
-        window.kind !== "ready" ||
-        snapshotSuperseded?.(window) ||
-        (target &&
+      if (window.kind !== "ready") return window;
+      // The focused snapshot can expire while its quote is being read.
+      // The visit itself remains live for the read around the sort cursor.
+      const current = () =>
+        !snapshotSuperseded?.(window) &&
+        !(
+          target &&
           position.kind === "around" &&
-          removedDuringOpen?.has(target.id))
-      )
-        return window;
+          removedDuringOpen?.has(target.id)
+        );
+      if (!current()) return window;
       const selected = removedDuringOpen?.size
         ? {
             ...window,
@@ -127,7 +135,7 @@ export async function readSavedThread(
             ),
           }
         : window;
-      return prepareThreadWindow(account, selected, signal);
+      return prepareThreadWindow(account, selected, signal, current);
     }
     const result = await readWindow();
     signal.throwIfAborted();

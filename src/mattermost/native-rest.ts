@@ -2416,7 +2416,11 @@ export async function openAccountRestConnection(
       });
     }, signal);
   }
-  function prepareOpeningPosts(rows: LocalPost[], signal?: AbortSignal) {
+  function prepareOpeningPosts(
+    rows: LocalPost[],
+    signal?: AbortSignal,
+    isCurrent?: () => boolean,
+  ) {
     return withAccountLifetime(
       (active) =>
         preparePermalinkQuotes(
@@ -2439,6 +2443,7 @@ export async function openAccountRestConnection(
             return (id) => (store.isDenied(id) ? undefined : profiles[id]);
           },
           historyChanges.observeQuoteSource,
+          isCurrent,
         ),
       signal,
     );
