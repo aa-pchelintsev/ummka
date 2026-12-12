@@ -2933,6 +2933,60 @@ fn a_newer_reply_refusal_preserves_the_saved_window_during_a_tail_check() -> Res
 }
 
 #[test]
+fn extending_or_rechecking_a_long_thread_writes_only_the_page() -> Result<(), HistoryError> {
+    use crate::history::thread_windows::REPLACE_INTERVAL;
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+    let ids: Vec<_> = (1..=1920).map(|i| format!("{i:026}")).collect();
+    // Equal timestamps force the interval replacement to use both cursor fields.
+    let rows: Vec<_> = ids.iter().map(|id| (id.as_str(), 10)).collect();
+    db.write(|tx| {
+        let plan = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {REPLACE_INTERVAL}"))?
+            .query_map(params![1, 10, B, 10, C, None::<String>], |r| {
+                r.get::<_, String>(3)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .join(" ");
+        assert!(plan.contains("thread_member_order"), "{plan}");
+        tx.execute_batch(
+            "CREATE TEMP TABLE writes(n INTEGER);
+             INSERT INTO writes VALUES(0);
+             CREATE TEMP TRIGGER added AFTER INSERT ON thread_window_member
+             BEGIN UPDATE writes SET n=n+1; END;
+             CREATE TEMP TRIGGER removed AFTER DELETE ON thread_window_member
+             BEGIN UPDATE writes SET n=n+1; END;
+             CREATE TEMP TRIGGER moved AFTER UPDATE ON thread_window_member
+             BEGIN UPDATE writes SET n=n+1; END;",
+        )
+    })?;
+    let check = |db: &mut AccountHistory, expected, writes| {
+        db.write(|tx| {
+            let counts = tx.query_row(
+                "SELECT (SELECT count(*) FROM thread_window), (SELECT count(*) FROM thread_window_member), n FROM writes",
+                [], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))
+            )?;
+            assert_eq!(counts,(1,expected,writes));
+            tx.execute("UPDATE writes SET n=0", [])?;
+            Ok(())
+        })
+    };
+    let mut cursor = None;
+    for (i, chunk) in rows.chunks(60).enumerate() {
+        let next = if i == 31 { None } else { chunk.last().copied() };
+        apply(&mut db, &signed_thread_page(chunk, "down", cursor, next))?;
+        check(&mut db, (i as i64 + 1) * 60, 60)?;
+        cursor = next;
+    }
+    let tail: Vec<_> = rows.iter().rev().take(60).copied().collect();
+    apply(
+        &mut db,
+        &signed_thread_page(&tail, "up", None, tail.last().copied()),
+    )?;
+    check(&mut db, 1920, 120)
+}
+
+#[test]
 fn signed_thread_pages_persist_continuation_without_bridging_disjoint_latest_reads()
 -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().unwrap();
