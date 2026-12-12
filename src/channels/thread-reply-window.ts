@@ -546,54 +546,59 @@ export function openThreadReplyWindow(
       const visible = visiblePage(page, direction);
       if (!visible) return;
       const { stored } = visible.page;
-      const selectedReplies = () =>
-        skipReplies?.(visible)
-          ? []
-          : (stored?.replies ?? visible.replies).filter(canShow);
-      const labels = preparePageAuthors(
-        visible.root,
-        selectedReplies(),
-        signal,
-      );
-      if (labels) await labels;
-      signal.throwIfAborted();
       const recheckPage = () =>
         revision !== accessRevision && visible.page.recheckAccess
           ? visible.page.recheckAccess()
           : visible.page.recheckPlace?.();
-      let recheck = recheckPage();
-      if (!recheck) {
+      let recheck: Promise<ThreadPage> | undefined;
+      let rootPrepared = false;
+      const byId = new Map<string, LocalPost["cards"]>();
+      // Local paging can connect a detached refresh during either lookup.
+      // In that case prepare the newly selected replies once, retaining the root.
+      for (;;) {
+        const detached = !rootPrepared && Boolean(skipReplies?.(visible));
+        const replies = detached
+          ? []
+          : (stored?.replies ?? visible.replies).filter(canShow);
+        const labels = preparePageAuthors(visible.root, replies, signal);
+        if (labels) await labels;
+        signal.throwIfAborted();
+        recheck = recheckPage();
+        if (recheck) break;
         if (
           !stored ||
           (visible.page.continuation && !hasAccess(visible.page.continuation))
         )
-          return visible;
-        const rows = [stored.root, ...selectedReplies()];
-        if (!hasOpeningQuotes(rows)) return visible;
-        const [root, ...replies] = await account.prepareOpeningPosts(
-          rows,
-          signal,
-        );
-        signal.throwIfAborted();
-        recheck = recheckPage();
-        if (!recheck) {
-          // The signed observations and saved viewport publish the same cards.
-          const byId = new Map(replies.map((row) => [row.id, row.cards]));
-          const withCards = <T extends LocalPost>(row: T) =>
-            byId.has(row.id) ? { ...row, cards: byId.get(row.id) } : row;
-          return {
-            page: {
-              ...visible.page,
-              stored: {
-                ...stored,
-                root,
-                replies: stored.replies.map(withCards),
-              },
-            },
-            root: { ...visible.root, cards: root.cards },
-            replies: visible.replies.map(withCards),
-          };
+          return { ...visible, detached };
+        const rows = rootPrepared ? replies : [stored.root, ...replies];
+        if (hasOpeningQuotes(rows)) {
+          const prepared = await account.prepareOpeningPosts(rows, signal);
+          signal.throwIfAborted();
+          recheck = recheckPage();
+          if (recheck) break;
+          for (const row of prepared) byId.set(row.id, row.cards);
         }
+        if (detached && !skipReplies?.(visible)) {
+          rootPrepared = true;
+          continue;
+        }
+        if (!byId.size) return { ...visible, detached };
+        // The signed observations and saved viewport publish the same cards.
+        const withCards = <T extends LocalPost>(row: T) =>
+          byId.has(row.id) ? { ...row, cards: byId.get(row.id) } : row;
+        return {
+          detached,
+          page: {
+            ...visible.page,
+            stored: {
+              ...stored,
+              root: withCards(stored.root),
+              replies: stored.replies.map(withCards),
+            },
+          },
+          root: withCards(visible.root),
+          replies: visible.replies.map(withCards),
+        };
       }
       revision = accessRevision;
       page = await recheck;
@@ -1147,9 +1152,9 @@ export function openThreadReplyWindow(
           : prior[0]
       : undefined;
     const stamp = ++observation;
-    let visible: ReturnType<typeof visiblePage>;
+    let visible: Awaited<ReturnType<typeof prepareVisiblePage>>;
     const last = prior.at(-1);
-    const lacksOverlap = (v: NonNullable<typeof visible>) =>
+    const lacksOverlap = (v: NonNullable<ReturnType<typeof visiblePage>>) =>
       Boolean(
         !reconcile &&
           v.page.next &&
@@ -1202,7 +1207,7 @@ export function openThreadReplyWindow(
     const received = candidates.filter(canShow);
     const isFollowing = observedFollowing(page.root.isFollowing, stamp);
     const newestRoot = merge(state.root, root, "refresh", stamp);
-    if (last && lacksOverlap(visible)) {
+    if (last && (visible.detached || lacksOverlap(visible))) {
       // No overlap between the fresh end and the previous end. Leave the gap
       // on the existing forward control; the unread tail is not contiguous.
       delete localEdges.down;

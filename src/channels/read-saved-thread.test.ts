@@ -442,10 +442,16 @@ const scope = {
   collapsedThreads: true,
 };
 
-test.each([true, false])(
-  "a signed event prepares the new root and only connected replies (gap %s)",
-  async (gap) => {
-    const [first, next] = numberedReplies(2);
+test.each(["detached", "connected", "joined during preparation"] as const)(
+  "a signed event prepares the new root and only connected replies (%s)",
+  async (mode) => {
+    const gap = mode === "detached";
+    const joined = mode === "joined during preparation";
+    const [prior, first, next] = numberedReplies(3);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const cards = [
       {
         fields: [],
@@ -469,13 +475,22 @@ test.each([true, false])(
       cards,
       cardRevision: { updateAt: next.updateAt, dispatch: 2 },
     };
-    const selected = gap ? [linked] : [first, linked];
+    const selected = joined
+      ? [prior, first, linked]
+      : gap
+        ? [linked]
+        : [first, linked];
     const projectedCards = [...cards];
     const prepareOpeningPosts = vi.fn<
       WorkspaceConnection["prepareOpeningPosts"]
     >(async (rows) =>
       rows.map((row) => (row.cards ? { ...row, cards: projectedCards } : row)),
     );
+    if (joined)
+      prepareOpeningPosts.mockImplementationOnce(async (rows) => {
+        await pending;
+        return rows.map((row) => ({ ...row, cards: projectedCards }));
+      });
     const account = threadHistoryAccount(
       {
         lifetime: new AbortController().signal,
@@ -493,8 +508,8 @@ test.each([true, false])(
           .mockResolvedValueOnce({
             kind: "page",
             root: parent,
-            replies: [...selected].reverse(),
-            next: gap ? next : null,
+            replies: joined ? [linked, prior] : [...selected].reverse(),
+            next: joined ? prior : gap ? next : null,
           }),
         readThreadWindow: vi
           .fn()
@@ -502,13 +517,25 @@ test.each([true, false])(
             kind: "ready",
             root,
             replies: [first],
-            up: { kind: "end" },
+            up: joined
+              ? {
+                  kind: "local",
+                  cursor: { id: first.id, createAt: first.createAt },
+                }
+              : { kind: "end" },
             down: { kind: "end" },
           })
           .mockResolvedValueOnce({
             kind: "ready",
             root: parent,
             replies: selected,
+            up: { kind: "end" },
+            down: { kind: "end" },
+          })
+          .mockResolvedValueOnce({
+            kind: "ready",
+            root,
+            replies: [prior],
             up: { kind: "end" },
             down: { kind: "end" },
           }),
@@ -518,7 +545,7 @@ test.each([true, false])(
     const reader = openThreadReplyWindow(account, scope);
     try {
       await reader.open();
-      await reader.refreshEvents(
+      const refresh = reader.refreshEvents(
         false,
         [
           {
@@ -533,8 +560,21 @@ test.each([true, false])(
         [],
         new AbortController().signal,
       );
+      if (joined) {
+        await vi.waitFor(() =>
+          expect(prepareOpeningPosts).toHaveBeenCalledOnce(),
+        );
+        await reader.more("up");
+        expect(reader.getSnapshot().replies[0].id).toBe(prior.id);
+        release();
+      }
+      await refresh;
       expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
-        gap ? [first.id] : [first.id, next.id],
+        joined
+          ? [prior.id, first.id, next.id]
+          : gap
+            ? [first.id]
+            : [first.id, next.id],
       );
       expect(reader.getSnapshot().down.status).toBe(gap ? "ready" : "end");
       expect(reader.getSnapshot().root?.cards).toBe(projectedCards);
@@ -544,7 +584,11 @@ test.each([true, false])(
         prepareOpeningPosts.mock.calls.map(([rows]) =>
           rows.map((row) => row.id),
         ),
-      ).toEqual([gap ? [root.id] : [root.id, first.id, next.id]]);
+      ).toEqual(
+        joined
+          ? [[root.id], [prior.id, first.id, next.id]]
+          : [gap ? [root.id] : [root.id, first.id, next.id]],
+      );
     } finally {
       reader.close();
     }
