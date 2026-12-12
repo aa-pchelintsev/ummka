@@ -3,10 +3,12 @@ import { createRoot } from "react-dom/client";
 import { observeKeyboardNavigation } from "../../src/appearance/keyboard-navigation.ts";
 import { applyPalette, resolvePalette } from "../../src/appearance/palette.ts";
 import { ChannelBookmarksPanel } from "../../src/channels/ChannelBookmarksPanel.tsx";
+import { useCompactChannelField } from "../../src/channels/ChannelFieldText.tsx";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { CollectionChannelMenu } from "../../src/channels/CollectionChannelMenu.tsx";
 import { createChannelBookmarkWrites } from "../../src/channels/channel-bookmark-writes.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { PublishedLinkNavigation } from "../../src/channels/PublishedPostLink.tsx";
 import { workspaceWidthClass } from "../../src/channels/pane-widths.ts";
 import {
   PostActionScope,
@@ -275,6 +277,11 @@ const commandContext: SidebarCommandContext = {
 };
 
 function Menus({ menu }: { menu: string }) {
+  const topic = useCompactChannelField(
+    menu === "topic"
+      ? `${"Release notes ".repeat(30)}[Guide](https://example.test/guide)`
+      : undefined,
+  );
   const [sidebar, setSidebar] = useState(false);
   const [compact, setCompact] = useState(false);
   useLayoutEffect(() => {
@@ -353,6 +360,7 @@ function Menus({ menu }: { menu: string }) {
       headingRef={channelTitle}
       title="Инструкция по выпуску и координации дежурства"
       description="Канал"
+      topic={topic}
       kind="O"
       archived={false}
       language="ru"
@@ -380,4 +388,14 @@ const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");
 const menu = params.get("menu");
 if (menu) observeTextTooltips(window);
-createRoot(mount).render(menu ? <Menus menu={menu} /> : <Fixture />);
+createRoot(mount).render(
+  menu ? (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.test", open: noChange }}
+    >
+      <Menus menu={menu} />
+    </PublishedLinkNavigation>
+  ) : (
+    <Fixture />
+  ),
+);

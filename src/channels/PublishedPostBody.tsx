@@ -194,6 +194,7 @@ function inlineNode(
         <PublishedPostLink
           target={node.target}
           label={publishedInlineText(node.children)}
+          showAddress={node.showAddress}
         >
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>

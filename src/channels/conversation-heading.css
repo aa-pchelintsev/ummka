@@ -40,6 +40,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.conversation-heading-description:not(.conversation-topic):focus-within,
+.conversation-topic > bdi:focus-within {
+  text-overflow: clip;
+}
 .collection-channel-trigger svg {
   flex: none;
 }

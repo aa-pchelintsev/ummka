@@ -90,6 +90,7 @@ export function observeTextTooltips(target: Window) {
   let warmUntil = 0;
   let overTip = false;
   let coveredMousePress = false;
+  let focusFrame: number | null = null;
   let viewportFrame: number | null = null;
   const shown = () => !tip.hidden;
   const keyboard = () => tip.getAttribute(triggerAttribute) === "keyboard";
@@ -108,6 +109,8 @@ export function observeTextTooltips(target: Window) {
     target.clearTimeout(pending);
     pending = 0;
     target.clearTimeout(leaving);
+    if (focusFrame !== null) target.cancelAnimationFrame(focusFrame);
+    focusFrame = null;
     if (viewportFrame !== null) {
       target.cancelAnimationFrame(viewportFrame);
       viewportFrame = null;
@@ -297,8 +300,13 @@ export function observeTextTooltips(target: Window) {
       if (
         event.target instanceof Element &&
         event.target.matches(":focus-visible")
-      )
+      ) {
         request(anchor(event.target), true);
+        if (source && focusFrame === null)
+          focusFrame = target.requestAnimationFrame(() => {
+            focusFrame = null;
+          });
+      }
     },
     { signal },
   );
@@ -395,7 +403,19 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "scroll",
     (event) => {
-      if (!(event.target instanceof Node && tip.contains(event.target))) hide();
+      const scroller = event.target;
+      if (scroller instanceof Node && tip.contains(scroller)) return;
+      // Tab can scroll an ancestor to reveal the focused control before paint.
+      if (
+        focusFrame !== null &&
+        keyboard() &&
+        source &&
+        scroller instanceof Node &&
+        scroller !== source &&
+        scroller.contains(source)
+      )
+        show(source);
+      else hide();
     },
     { signal, capture: true },
   );

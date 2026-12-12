@@ -64,6 +64,7 @@ export async function checkPublishedPostDocument(
                 { kind: "text", text: "Read the " },
                 {
                   kind: "linkLabel",
+                  showAddress: true,
                   target: { kind: "web", href: "https://example.test/notes" },
                   children: [{ kind: "text", text: "notes" }],
                 },
@@ -96,6 +97,7 @@ export async function checkPublishedPostDocument(
           [
             {
               kind: "linkLabel",
+              showAddress: true,
               target: { kind: "web", href: "https://example.test/aurora" },
               children: [
                 {
