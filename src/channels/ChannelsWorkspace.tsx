@@ -1456,13 +1456,12 @@ export function ChannelsWorkspace({
     channel,
     settings?.collapsedThreads ?? null,
   );
-  const onChannelPage =
-    !directoryOpen &&
-    !inbox.visible &&
-    !draftVisible &&
+  const onChannelPage = !directoryOpen && !inbox.visible && !draftVisible;
+  const channelVisible =
+    onChannelPage &&
     !collections.view &&
-    (!compact || page === "conversation");
-  const channelVisible = onChannelPage && !switchingChannel;
+    (!compact || page === "conversation") &&
+    !switchingChannel;
   const timeline = useChannelTimeline(
     connection,
     team.id,
@@ -3220,12 +3219,17 @@ export function ChannelsWorkspace({
     : activeThread;
   const paneId = selection?.id ?? activeThread?.id;
   const threadPaneId = !draftVisible && settings ? paneId : undefined;
+  // Collections sit beside the desktop composer and cover it on a phone.
+  const channelComposerVisible =
+    onChannelPage &&
+    (!compact ||
+      (!drawerOpener &&
+        !threadPaneId &&
+        (collectionDestination ||
+          (!collections.view && page === "conversation"))));
   const sidebarDrafts = useSidebarDrafts(
     workingDraftsView.state.value?.drafts,
-    (onChannelPage || collectionDestination) &&
-      !(compact && (threadPaneId || drawerOpener))
-      ? chosen
-      : null,
+    channelComposerVisible ? chosen : null,
     compact && drawerOpener ? undefined : threadPaneId,
   );
   const navigationHeader = (

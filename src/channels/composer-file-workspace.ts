@@ -220,6 +220,8 @@ export function createComposerFileWorkspace(
         }
         if (!closed && !retired && ticket === revision) {
           transferring.delete(draft);
+          // The selected files now await resync beyond the lifetime of the paste.
+          if (pendingFiles) pendingFiles.signal = undefined;
           const failure =
             !hasSnapshot && hasSelection() ? "syncFirstFailed" : "syncFailed";
           publish({ syncFailed: failure });
