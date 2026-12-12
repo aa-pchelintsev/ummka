@@ -238,11 +238,19 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
     if (event instanceof PointerEvent) {
       const field = event.target;
-      if (field instanceof HTMLTextAreaElement)
+      if (field instanceof HTMLTextAreaElement) {
+        // A tap can reopen the keyboard without a new focusin after Android Back.
+        if (
+          document.activeElement === field &&
+          !field.readOnly &&
+          !field.disabled
+        )
+          readerStayed = trackTimelineReader(pane);
         side =
           (event.clientY - field.getBoundingClientRect().top) /
             (field.currentCSSZoom ?? 1) +
           field.scrollTop;
+      }
     } else if (/^(Arrow|Home$|End$|Page)/.test(event.key))
       side =
         event.key === "End" || (event.metaKey && event.key === "ArrowRight")

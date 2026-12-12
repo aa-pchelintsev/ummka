@@ -17602,6 +17602,24 @@ test.each(["channel resize", "thread sample", "live post"])(
     fireEvent.scroll(feed);
     fits.get(feed)?.();
     expect(field.getBoundingClientRect().bottom).toBe(210);
+    // Android Back hides the keyboard without blurring the textarea.
+    height = 300;
+    fits.get(feed)?.();
+    Object.defineProperty(feed, "scrollHeight", {
+      configurable: true,
+      value: 1000,
+    });
+    feed.scrollTop = 20;
+    fireEvent.scroll(feed);
+    expect(document.activeElement).toBe(field);
+    const selection = field.selectionStart;
+    fireEvent.pointerDown(field, { pointerType: "touch", clientY: 240 });
+    fireEvent.pointerUp(field, { pointerType: "touch", clientY: 240 });
+    expect(feed.scrollTop).toBe(20);
+    expect(field.selectionStart).toBe(selection);
+    height = 160;
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().bottom).toBe(210);
     // The reader moved to the first line before the keyboard finished opening.
     field.setSelectionRange(0, 0);
     field.scrollTop = 0;
