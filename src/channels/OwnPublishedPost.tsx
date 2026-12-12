@@ -211,16 +211,17 @@ function editCaretBounds(
   return { top, bottom: top + height, height };
 }
 
-function revealEditControl(control: HTMLElement) {
-  const pane = control.closest<HTMLElement>(".timeline-scroll");
-  if (!pane) return;
-  const day = control
+function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
+  const editor = initial.form;
+  const pane = initial.closest<HTMLElement>(".timeline-scroll");
+  const frame = pane?.parentElement;
+  if (!editor || !pane || !frame) return;
+  const day = initial
     .closest(".timeline-day-group")
     ?.querySelector(".timeline-day");
-  const jump = pane.parentElement?.querySelector(
-    ":scope > .timeline-unread-jump",
-  );
-  const field = control instanceof HTMLTextAreaElement ? control : null;
+  const jump = frame.querySelector(".timeline-unread-jump");
+  let control: Element = initial;
+  let readerStayed: (() => boolean) | undefined;
   let height = 0;
   let jumpVisible = false;
   let atLineEnd = false;
@@ -230,14 +231,29 @@ function revealEditControl(control: HTMLElement) {
       atLineEnd =
         event.key === "End" || (event.metaKey && event.key === "ArrowRight");
   };
-  const reveal = () => {
+  const layout = (opening = false) => {
     const viewport = pane.getBoundingClientRect();
+    const unit = Number.parseFloat(
+      getComputedStyle(document.documentElement).fontSize,
+    );
+    const short = viewport.height < 9 * unit * (pane.currentCSSZoom ?? 1);
+    const compact = frame.hasAttribute("data-short-edit");
+    if (short && editor.contains(document.activeElement))
+      frame.setAttribute("data-short-edit", "");
+    else frame.removeAttribute("data-short-edit");
     const button = jump?.getClientRects()[0];
+    const visible = Boolean(button);
+    const changed =
+      viewport.height < height ||
+      (visible && !jumpVisible) ||
+      (compact && !short);
     height = viewport.height;
-    jumpVisible = Boolean(button);
-    const sticky = day && getComputedStyle(day).position === "sticky";
+    jumpVisible = visible;
+    if (!opening && (!changed || !readerStayed?.())) return;
+    if (document.activeElement !== control) return;
+    const field = control instanceof HTMLTextAreaElement ? control : null;
     const top =
-      viewport.top + (sticky ? day.getBoundingClientRect().height : 0);
+      viewport.top + (!short && day ? day.getBoundingClientRect().height : 0);
     const bottom = button?.top ?? viewport.bottom;
     const available = bottom - top;
     if (available <= 0) return;
@@ -248,11 +264,9 @@ function revealEditControl(control: HTMLElement) {
         : field?.selectionEnd;
     if (field && caret === field.value.length)
       field.scrollTop = field.scrollHeight;
-    const editor = control.closest(".own-post-editor")?.getBoundingClientRect();
+    const form = editor.getBoundingClientRect();
     let target: Pick<DOMRect, "top" | "bottom" | "height"> =
-      editor && editor.height <= available
-        ? editor
-        : control.getBoundingClientRect();
+      form.height <= available ? form : control.getBoundingClientRect();
     if (
       field &&
       target.height > available &&
@@ -270,33 +284,47 @@ function revealEditControl(control: HTMLElement) {
         pane.scrollTop + shift / (pane.currentCSSZoom ?? 1),
       );
   };
-  reveal();
-  // A docked keyboard can shrink the pane in steps. Scrolling up can also
-  // make the jump button appear after the timeline restores its anchor.
-  const readerStayed = trackTimelineReader(pane);
-  const resize = new ResizeObserver(() => {
-    if (!readerStayed()) return stop();
-    if (control.ownerDocument.activeElement !== control) return;
-    const next = pane.getBoundingClientRect().height;
-    const visible = Boolean(jump?.getClientRects().length);
-    if (next < height || (visible && !jumpVisible)) reveal();
-    height = next;
-    jumpVisible = visible;
-  });
+  // Keep the compact layout while editing. Only the opening correction
+  // follows the keyboard, and only until the reader types or scrolls.
   const stop = () => {
-    resize.disconnect();
-    field?.removeEventListener("keydown", rememberNavigation);
-    field?.removeEventListener("pointerdown", rememberNavigation);
-    control.removeEventListener("blur", stop);
-    control.removeEventListener("input", stop);
+    readerStayed = undefined;
   };
-  field?.addEventListener("keydown", rememberNavigation);
-  field?.addEventListener("pointerdown", rememberNavigation);
-  control.addEventListener("blur", stop);
-  control.addEventListener("input", stop);
+  const focus = (event?: FocusEvent) => {
+    stop();
+    atLineEnd = false;
+    const target = document.activeElement;
+    if (
+      (target === initial || target instanceof HTMLButtonElement) &&
+      (!event ||
+        document.documentElement.hasAttribute("data-keyboard-navigation"))
+    ) {
+      control = target;
+      layout(true);
+      readerStayed = trackTimelineReader(pane);
+    } else layout();
+  };
+  const blur = () => {
+    stop();
+    frame.removeAttribute("data-short-edit");
+  };
+  const resize = new ResizeObserver(() => layout());
+  editor.addEventListener("keydown", rememberNavigation);
+  editor.addEventListener("pointerdown", rememberNavigation);
+  editor.addEventListener("focusin", focus);
+  editor.addEventListener("focusout", blur);
+  editor.addEventListener("input", stop);
   resize.observe(pane);
   if (jump) resize.observe(jump);
-  return stop;
+  if (editor.contains(document.activeElement)) focus();
+  return () => {
+    resize.disconnect();
+    editor.removeEventListener("keydown", rememberNavigation);
+    editor.removeEventListener("pointerdown", rememberNavigation);
+    editor.removeEventListener("focusin", focus);
+    editor.removeEventListener("focusout", blur);
+    editor.removeEventListener("input", stop);
+    blur();
+  };
 }
 
 export function OwnPostInlineEditor({
@@ -401,27 +429,7 @@ export function OwnPostInlineEditor({
     if (hidden) return;
     const control = { field, confirm: save, cancel, check }[focus.target]
       .current;
-    const editor = control?.form;
-    if (!editor) return;
-    let stop =
-      document.activeElement === control
-        ? revealEditControl(control)
-        : undefined;
-    function keyboardAction(event: FocusEvent) {
-      const target = event.target;
-      if (
-        !(target instanceof HTMLButtonElement) ||
-        !document.documentElement.hasAttribute("data-keyboard-navigation")
-      )
-        return;
-      stop?.();
-      stop = revealEditControl(target);
-    }
-    editor.addEventListener("focusin", keyboardAction);
-    return () => {
-      editor.removeEventListener("focusin", keyboardAction);
-      stop?.();
-    };
+    if (control) return watchEditControl(control);
   }, [focus, hidden]);
   useEffect(() => {
     const known = new Set(

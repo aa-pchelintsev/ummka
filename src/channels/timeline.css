@@ -13,7 +13,6 @@
   min-height: 0;
   overflow: clip;
   contain: size;
-  container: timeline / size;
 }
 .timeline-scroll {
   box-sizing: border-box;
@@ -612,13 +611,11 @@
 
 /* Keep a focused editor usable when the date and jump together would
    leave less than a control's height. The normal jump state is preserved. */
-@container timeline (height < 9rem) {
-  .timeline-scroll:has(.own-post-editor:focus-within) .timeline-day {
-    position: relative;
-  }
-  .timeline-frame:has(.own-post-editor:focus-within) > .timeline-unread-jump {
-    display: none;
-  }
+.timeline-frame[data-short-edit] .timeline-day {
+  position: relative;
+}
+.timeline-frame[data-short-edit] > .timeline-unread-jump {
+  display: none;
 }
 
 .timeline-jump-progress {

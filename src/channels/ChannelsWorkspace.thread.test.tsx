@@ -17511,7 +17511,7 @@ test.each([
   },
 );
 
-test.each(["channel resize", "thread sample"])(
+test.each(["channel resize", "thread sample", "live post"])(
   "opening the keyboard reveals the edit caret until a %s detects scrolling",
   async (path) => {
     type Resize = (
@@ -17535,7 +17535,17 @@ test.each(["channel resize", "thread sample"])(
         }
       },
     );
-    mount(true, true, { directoryPermissions: ownPostRights });
+    const slot: { current: OpenEventTarget | null } = { current: null };
+    const rootStyle = document.documentElement.style;
+    const original = rootStyle.fontSize;
+    rootStyle.fontSize = "10px";
+    onTestFinished(() => {
+      rootStyle.fontSize = original;
+    });
+    const account = mount(true, true, {
+      directoryPermissions: ownPostRights,
+      eventSlot: slot,
+    });
     const feed = (await screen.findByText(root.message)).closest<HTMLElement>(
       ".timeline-scroll",
     );
@@ -17546,7 +17556,6 @@ test.each(["channel resize", "thread sample"])(
     );
     const day = feed.querySelector<HTMLElement>(".timeline-day");
     if (!day) throw Error("Missing sticky date");
-    day.style.position = "sticky";
     vi.spyOn(day, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 100, 400, 30),
     );
@@ -17616,17 +17625,17 @@ test.each(["channel resize", "thread sample"])(
 
     // In a short timeline the date scrolls away and the jump is hidden.
     height = 80;
-    day.style.position = "relative";
     jumpVisible = false;
     field.setSelectionRange(field.value.length, field.value.length);
     fits.get(feed)?.();
     expect(field.getBoundingClientRect().bottom).toBe(180);
+    expect(feed.parentElement.hasAttribute("data-short-edit")).toBe(true);
 
     Object.defineProperty(feed, "scrollHeight", {
       configurable: true,
       value: 1000,
     });
-    if (path === "channel resize") {
+    if (path !== "thread sample") {
       // The channel follows the end before the browser delivers the scroll event.
       let top = 920;
       Object.defineProperties(feed, {
@@ -17642,11 +17651,47 @@ test.each(["channel resize", "thread sample"])(
           },
         },
       });
-      const frame = feed.parentElement;
-      fits.get(frame)?.([
-        { target: frame, contentRect: new DOMRect(0, 0, 400, 78) },
-      ]);
-      expect(feed.scrollTop).toBe(922);
+      if (path === "live post") {
+        const peer = {
+          ...localRoot(),
+          id: "n".repeat(26),
+          userId: foreign,
+          createAt: 300,
+          updateAt: 300,
+          message: "Arrived before scroll",
+        };
+        account.refreshChannelHistory.mockImplementation(async (_q, signal) => {
+          account.notifyChannelHistoryChanged(
+            general,
+            signal,
+            [{ ...peer, kind: "save" }],
+            [peer.id],
+          );
+          return { kind: "applied" };
+        });
+        const target = slot.current;
+        if (!target) throw Error("No channel receiver");
+        account.readChannelWindow.mockResolvedValue({
+          posts: [localRoot(), peer],
+          older: { kind: "end" },
+          newer: { kind: "end" },
+          firstInaccessiblePostTime: 0,
+        });
+        await act(async () =>
+          target.apply(
+            { kind: "posts", changes: [{ ...liveRoot, postId: peer.id }] },
+            target.signal,
+          ),
+        );
+        await screen.findByText(peer.message);
+        expect(feed.scrollTop).toBe(920);
+      } else {
+        const frame = feed.parentElement;
+        fits.get(frame)?.([
+          { target: frame, contentRect: new DOMRect(0, 0, 400, 78) },
+        ]);
+        expect(feed.scrollTop).toBe(922);
+      }
     } else {
       feed.scrollTop = 42;
       expect(observeTimelineOffset(feed)).not.toBe(0);
@@ -17654,8 +17699,11 @@ test.each(["channel resize", "thread sample"])(
     fireEvent.scroll(feed);
     height = 78;
     fits.get(feed)?.();
-    expect(fits.has(feed)).toBe(false);
-    expect(feed.scrollTop).toBe(path === "channel resize" ? 922 : 42);
+    expect(feed.scrollTop).toBe(
+      { "channel resize": 922, "thread sample": 42, "live post": 920 }[path],
+    );
+    field.blur();
+    expect(feed.parentElement.hasAttribute("data-short-edit")).toBe(false);
   },
 );
 

@@ -130,6 +130,9 @@ export function observeTimelineOffset(pane: HTMLElement) {
 }
 
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
+  // A commit can overwrite a reader's movement before the browser delivers
+  // its scroll event. Keep that movement distinct from every app write.
+  observeTimelineOffset(pane);
   pane.scrollTop = top;
   scrollRecord(pane).top = pane.scrollTop;
 }
