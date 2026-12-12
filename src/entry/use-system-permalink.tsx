@@ -105,12 +105,13 @@ type Routing = {
   waitToken: symbol;
   decide: (action: Decision) => void;
 };
+type PostWait = { token: symbol; expectedUserId?: string };
 type State =
   | {
       kind: "switching";
       serverUrl: string;
       initialCheck?: true;
-      waitToken?: symbol;
+      wait?: PostWait;
     }
   | {
       kind: "external" | Exclude<Stop, "unsupported">;
@@ -123,7 +124,7 @@ type State =
       kind: "target";
       request: SystemPostRequest;
       installations: string[];
-      waitToken?: symbol;
+      wait?: PostWait;
       actions?: "decline" | "retry";
     }
   | { kind: "inbox"; id?: string };
@@ -505,11 +506,16 @@ export function useSystemPermalink(
               ? gate.waitToken
               : Symbol()
             : undefined;
+        // An external link can be retried under the current login. A
+        // notification always keeps its recorded recipient.
+        const wait = waitToken
+          ? { token: waitToken, expectedUserId: userId }
+          : undefined;
         setState({
           kind: "switching",
           serverUrl: target.serverUrl,
-          ...((first || waitToken) && { initialCheck: true }),
-          waitToken,
+          ...((first || wait) && { initialCheck: true }),
+          wait,
         });
         // The user can retry or dismiss an incoming post while a manual
         // selection is still writing. Never cancel that selection with the post.
@@ -604,7 +610,7 @@ export function useSystemPermalink(
             setState((current) =>
               current?.kind === "target" &&
               current.request === request &&
-              !current.waitToken &&
+              !current.wait &&
               current.actions !== "retry"
                 ? { ...current, actions: "retry" }
                 : current,
@@ -679,8 +685,8 @@ export function useSystemPermalink(
           kind: "target",
           request,
           installations,
-          waitToken: switched ? undefined : waitToken,
-          actions: switched || (!first && !waitToken) ? "decline" : undefined,
+          wait: switched ? undefined : wait,
+          actions: switched || (!first && !wait) ? "decline" : undefined,
         });
       } catch {
         if (!signal.aborted) {
@@ -838,12 +844,12 @@ export function useSystemPermalink(
     };
   }, [run]);
   const request = active?.kind === "target" ? active.request : undefined;
-  const waitToken =
+  const wait =
     active?.kind === "target" || active?.kind === "switching"
-      ? active.waitToken
+      ? active.wait
       : undefined;
   const [elapsed, setElapsed] = useState<symbol>();
-  const deadline = routing?.waitToken ?? waitToken;
+  const deadline = routing?.waitToken ?? wait?.token;
   useEffect(() => {
     if (!deadline) return;
     const timer = window.setTimeout(() => setElapsed(deadline), 3000);
@@ -922,9 +928,12 @@ export function useSystemPermalink(
       );
     }
     const slowPost =
-      waitToken !== undefined &&
-      elapsed === waitToken &&
-      isOpenAccountPost(route);
+      wait !== undefined &&
+      elapsed === wait.token &&
+      !!visibleUser &&
+      (wait.expectedUserId === undefined ||
+        wait.expectedUserId === visibleUser) &&
+      route?.target.serverUrl === visibleServer;
     const otherServer = Boolean(
       active?.kind === "target" &&
         visibleServer &&

@@ -631,9 +631,19 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
       await within(notice).findByText("The linked message is waiting.");
       expect(account.readPostAnchor).not.toHaveBeenCalled();
       expect(acks).toEqual([]);
+      visible = false;
       fireEvent.click(
         within(notice).getByRole("button", { name: "Try again" }),
       );
+      await waitForPostActions();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(acks).toEqual([]);
+      const row = document.querySelector<HTMLElement>(
+        `[data-post-id="${root.id}"]`,
+      );
+      if (!row) throw Error("Missing replacement login destination");
+      visible = true;
+      fireEvent.scroll(row);
     }
     await waitFor(() =>
       expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
@@ -3542,6 +3552,53 @@ test.each(["retry", "decline"])(
     ]);
   },
 );
+
+test("when a published link fails its actions cannot dismiss the waiting desktop banner", async () => {
+  const { account } = publishedConversation(`[Open reply](${href(reply.id)})`);
+  await openSyntheticDesign();
+  const held = deferred();
+  account.readPostDestination.mockImplementationOnce(async () => {
+    await held.promise;
+    throw new TypeError("Published lookup failed");
+  });
+  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+  await waitFor(() =>
+    expect(account.readPostDestination).toHaveBeenCalledOnce(),
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      queue.push({
+        id: "banner",
+        href: href(root.id),
+        recipient: { serverUrl: base, userId: user },
+      });
+      enqueue("next", href(reply.id));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    await act(async () => held.resolve());
+    expect(screen.getByText(/Couldn’t open the linked message/)).toBeTruthy();
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(acks).toEqual([]);
+    visible = false;
+    await act(async () => closeLink());
+    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      reply.id,
+      root.id,
+    ]);
+    expect(acks).toEqual([]);
+    visible = true;
+    await act(async () => closeLink());
+  } finally {
+    vi.useRealTimers();
+  }
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["banner", "next"]),
+  );
+  expect(acks[1]?.row).toBe(reply.id);
+});
 
 test("a reply waits for its clipping frame to grow after verification", async () => {
   const observers = new Map<Element, Set<() => void>>();
