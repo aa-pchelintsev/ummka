@@ -39,6 +39,24 @@ impl BrowserSignIn {
         &self,
     ) -> Result<(), super::system_browser::SystemSignInError> {
         use super::system_browser::{PresentationError, SystemSignInError};
+        if self.provider != BrowserProvider::GitLab {
+            return Err(SystemSignInError::Browser(PresentationError::Unsupported));
+        }
+        let mut request = crate::rest::client_config_request(&self.client.base);
+        *request.timeout_mut() = Some(super::AUTH_REQUEST_TIMEOUT);
+        let response = self
+            .client
+            .send(request, |_| false)
+            .await
+            .map_err(|e| SystemSignInError::SignIn(SignInError::Authentication(e)))?;
+        Self::verify_linux_gitlab_config(response).await
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn verify_linux_gitlab_config(
+        response: reqwest::Response,
+    ) -> Result<(), super::system_browser::SystemSignInError> {
+        use super::system_browser::{PresentationError, SystemSignInError};
         #[derive(serde::Deserialize)]
         struct Config {
             #[serde(rename = "Version")]
@@ -46,21 +64,11 @@ impl BrowserSignIn {
             #[serde(rename = "EnableSignUpWithGitLab", default)]
             enabled: String,
         }
-        let unsupported = SystemSignInError::Browser(PresentationError::Unsupported);
-        if self.provider != BrowserProvider::GitLab {
-            return Err(unsupported);
-        }
-        let mut request = crate::rest::client_config_request(&self.client.base);
-        *request.timeout_mut() = Some(super::AUTH_REQUEST_TIMEOUT);
-        let read = async {
-            let response = self.client.send(request, |_| false).await?;
-            super::body::<Config>(response).await
-        };
-        let config = read
+        let config = super::body::<Config>(response)
             .await
             .map_err(|e| SystemSignInError::SignIn(SignInError::Authentication(e)))?;
         if !matches!(config.version.as_str(), "10.10.3" | "12.1.0") || config.enabled != "true" {
-            return Err(unsupported);
+            return Err(SystemSignInError::Browser(PresentationError::Unsupported));
         }
         Ok(())
     }
@@ -170,6 +178,35 @@ mod tests {
 
     fn client() -> NativeAuthentication {
         NativeAuthentication::new("https://chat.example.test/Team").unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_gitlab_requires_a_fresh_provider_flag_and_a_supported_version() {
+        use crate::authentication::system_browser::{PresentationError, SystemSignInError};
+        // Responses from /api/v4/config/client?format=old use string flags.
+        for (version, enabled, allowed) in [
+            ("10.10.3", Some("true"), true),
+            ("12.1.0", Some("true"), true),
+            ("12.1.0", None, false),
+            ("12.1.0", Some("false"), false),
+            ("12.1.1", Some("true"), false),
+        ] {
+            let mut body = serde_json::json!({"Version": version});
+            if let Some(value) = enabled {
+                body["EnableSignUpWithGitLab"] = value.into();
+            }
+            let response = tauri::http::Response::new(body.to_string()).into();
+            let result = BrowserSignIn::verify_linux_gitlab_config(response).await;
+            if allowed {
+                result.unwrap();
+            } else {
+                assert_eq!(
+                    result,
+                    Err(SystemSignInError::Browser(PresentationError::Unsupported))
+                );
+            }
+        }
     }
 
     #[test]
