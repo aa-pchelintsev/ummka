@@ -59,6 +59,7 @@ export function PublishedPostLink({
   children,
   className,
   description,
+  showAddress,
   prepareOrigin,
 }: {
   target: ReturnType<typeof publishedLinkTarget>;
@@ -66,11 +67,13 @@ export function PublishedPostLink({
   children: ReactNode;
   className?: string;
   description?: string;
+  showAddress?: boolean;
   prepareOrigin?: () => HTMLAnchorElement | null;
 }) {
   const navigation = useContext(PublishedLinkNavigation);
   const href = publishedLinkHref(target, navigation?.serverUrl);
   if (!href || !navigation) return children;
+  const hint = showAddress ? href : description;
   const open = (anchor: HTMLAnchorElement) => {
     const origin = prepareOrigin ? prepareOrigin() : anchor;
     if (origin) navigation.open(href, origin);
@@ -79,8 +82,8 @@ export function PublishedPostLink({
     <PublishedInlineLink
       href={href}
       className={className}
-      aria-description={description}
-      data-tooltip={description}
+      aria-description={hint}
+      data-tooltip={hint}
       data-published-link=""
       data-published-link-label={label}
       onOpen={open}

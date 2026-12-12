@@ -46,6 +46,7 @@ export function PublishedCompactText({
           key={`link-${nodes.length}`}
           target={link.target}
           label={publishedInlineText(link.children)}
+          showAddress={link.showAddress}
         >
           {children}
         </PublishedPostLink>,

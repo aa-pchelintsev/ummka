@@ -29,7 +29,12 @@ export type PublishedInline =
   | { kind: "hashtag"; text: string; mail?: string }
   | { kind: "mention"; handle: string; text: string }
   | { kind: "imageDescription"; text: string; target: Destination }
-  | { kind: "linkLabel"; children: PublishedInline[]; target: Destination }
+  | {
+      kind: "linkLabel";
+      children: PublishedInline[];
+      target: Destination;
+      showAddress?: true;
+    }
   | { kind: "lineBreak" }
   | {
       kind: "emphasis" | "strong" | "strike";
@@ -576,9 +581,14 @@ function inline(
         if (token.autolink && inQuotedEmail?.(token, 0)) {
           appendText(nodes, token.text);
         } else {
+          const target = linked ? null : publishedLinkTarget(token.href);
           nodes.push({
             kind: "linkLabel",
-            target: linked ? null : publishedLinkTarget(token.href),
+            target,
+            showAddress:
+              !token.autolink && target && target.kind !== "mail"
+                ? true
+                : undefined,
             children: token.autolink
               ? [{ kind: "text", text: token.text }]
               : inline(token.tokens, undefined, true),

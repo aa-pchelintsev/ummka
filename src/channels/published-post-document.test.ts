@@ -68,6 +68,7 @@ test("keeps adjacent words, escaped smilies, code and link destinations literal"
       {
         kind: "linkLabel",
         target: { kind: "web", href: "https://example.test/a/:)" },
+        showAddress: true,
         children: [text("log")],
       },
     ),
@@ -270,6 +271,7 @@ test("recognizes only authored mentions in the published Markdown text", () => {
       {
         kind: "linkLabel",
         target: { kind: "web", href: "https://example.test/@target" },
+        showAddress: true,
         children: [text("@linked")],
       },
     ),
@@ -331,6 +333,7 @@ test("preserves reference destinations, image descriptions and the author’s au
       {
         kind: "linkLabel",
         target: { kind: "web", href: "https://example.test/hidden" },
+        showAddress: true,
         children: [{ kind: "strong", children: [text("guide")] }],
       },
       text(" "),
@@ -486,6 +489,7 @@ test.each([
     "sitePath",
     "/chat/team/pl/post?x=1&y=2#reply",
     "here",
+    true,
   ],
   ["<a@example.test>", "mail", "mailto:a@example.test", "a@example.test"],
   ["www.example.test", "web", "http://www.example.test/", "www.example.test"],
@@ -494,6 +498,7 @@ test.each([
     "web",
     "https://example.test/%D0%BF%D1%83%D1%82%D1%8C%2Fu?note=&amp;#x",
     "a",
+    true,
   ],
   [
     "[write](mailto:a@example.test?subject=Release)",
@@ -501,15 +506,19 @@ test.each([
     "mailto:a@example.test?subject=Release",
     "write",
   ],
-])("retains the destination and label of %s", (source, kind, href, label) => {
-  expect(doc(source)).toEqual([
-    paragraph({
-      kind: "linkLabel",
-      target: { kind, href },
-      children: [text(label)],
-    }),
-  ]);
-});
+])(
+  "retains the destination and label of %s",
+  (source, kind, href, label, showAddress?: boolean) => {
+    expect(doc(source)).toEqual([
+      paragraph({
+        kind: "linkLabel",
+        target: { kind, href },
+        showAddress,
+        children: [text(label)],
+      }),
+    ]);
+  },
+);
 
 test.each([
   "java&#x73;cript:run",
@@ -545,6 +554,7 @@ test("a linked image, even inside emphasis, has only the outer destination", () 
     paragraph({
       kind: "linkLabel",
       target: { kind: "sitePath", href: "/chat/team/channels/maps" },
+      showAddress: true,
       children: [
         {
           kind: "strong",
@@ -574,6 +584,7 @@ test("preserves extra and short rows, empty cells, inline content and optional a
             {
               kind: "linkLabel",
               target: { kind: "web", href: "https://example.test/" },
+              showAddress: true,
               children: [{ kind: "emphasis", children: [text("Aurora")] }],
             },
           ],
@@ -717,6 +728,7 @@ test("projects authored Mattermost hashtags without swallowing punctuation or ot
       {
         kind: "linkLabel",
         target: { kind: "web", href: "https://example.test/#fragment" },
+        showAddress: true,
         children: [text("#label")],
       },
     ),
