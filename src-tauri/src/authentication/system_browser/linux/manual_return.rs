@@ -81,7 +81,16 @@ impl MainDocument {
         status: u32,
         issuance: impl FnOnce() -> Option<gtk::glib::GString>,
     ) -> Option<Self> {
-        completion(&attempt.complete, attempt.issued.get(), status, &address).then(|| Self {
+        let state = attempt.issued.get();
+        // A successful start redirects. A 200 on that exact request is the
+        // mobile error page, before OAuth state or a session can be issued.
+        if state.is_none() && status == 200 && address.as_str() == attempt.start.as_str() {
+            return Some(Self {
+                address,
+                issuance: None,
+            });
+        }
+        completion(&attempt.complete, state, status, &address).then(|| Self {
             address,
             issuance: issuance(),
         })
@@ -103,9 +112,10 @@ fn exports_selection(key: keys::Key, modifiers: ModifierType) -> bool {
 
 // The return link contains a live session. Prevent WebKit from starting a
 // desktop drag or offering a clipboard action, while leaving activation native.
-fn protect_return_page(web: &WebView, complete: &Url) {
+fn protect_return_page(web: &WebView, start: &Url, complete: &Url) {
     // WebKitGTK routes navigation from every frame to the same policy signal.
-    // Keep only the main document interactive on this one server-owned page.
+    // Keep only the main document interactive on the two server-owned return pages.
+    let initial = format!("https://*{}*", start.path());
     let pattern = format!("https://*{}*", complete.path());
     web.user_content_manager().expect("WebKit view content manager").add_style_sheet(
         &UserStyleSheet::new(
@@ -113,7 +123,7 @@ fn protect_return_page(web: &WebView, complete: &Url) {
              * { -webkit-user-drag: none !important; -webkit-user-select: none !important; user-select: none !important; }",
             UserContentInjectedFrames::TopFrame,
             UserStyleLevel::User,
-            &[&pattern],
+            &[&initial, &pattern],
             &[],
         ),
     );
@@ -138,6 +148,7 @@ fn protect_return_page(web: &WebView, complete: &Url) {
 
 pub(super) struct ManualReturn {
     issued: Cell<Option<State>>,
+    start: Url,
     complete: Url,
     base: String,
 }
@@ -150,9 +161,10 @@ impl ManualReturn {
         complete: Url,
         notice: gtk::Label,
     ) -> Rc<Self> {
-        protect_return_page(web, &complete);
+        protect_return_page(web, &start, &complete);
         let base = start.join("../../").expect("fixed GitLab sign-in route");
         let pending = Rc::new(Self {
+            start: start.clone(),
             issued: Cell::new(None),
             complete: complete.clone(),
             base: base.as_str().trim_end_matches('/').to_owned(),
@@ -294,11 +306,43 @@ mod tests {
         ));
     }
     #[test]
+    fn an_initial_refusal_cannot_issue_a_session_or_match_a_provider_page() {
+        let start = Url::parse(
+            "https://chat.example.test/team/oauth/gitlab/mobile_login?redirect_to=fixture",
+        )
+        .unwrap();
+        let attempt = ManualReturn {
+            complete: start.join("../../signup/gitlab/complete").unwrap(),
+            base: "https://chat.example.test/team".into(),
+            start,
+            issued: Cell::new(None),
+        };
+        let response = |url: &str, status| {
+            MainDocument::from_response(&attempt, url.into(), status, || {
+                panic!("no session at start")
+            })
+        };
+        let address = attempt.start.as_str();
+        assert!(response(address, 302).is_none());
+        assert!(response("https://provider.example.test/login", 200).is_none());
+        assert!(response(address.split('?').next().unwrap(), 200).is_none());
+        for target in [attempt.base.as_str(), address] {
+            let activate =
+                |clicked| attempt.clicked_return(clicked, target, || response(address, 200));
+            assert_eq!(activate(false), None);
+            assert_eq!(activate(true), Some(Err(PresentationError::Unavailable)));
+        }
+        attempt.issued.set(Some([1; 32]));
+        assert!(response(address, 200).is_none());
+    }
+
+    #[test]
     fn only_a_selected_return_matching_the_issued_session_finishes_sign_in() {
         let base = "https://chat.example.test/team";
         let complete = Url::parse(&format!("{base}/signup/gitlab/complete")).unwrap();
         let returned = format!("{complete}?code=test&state=attempt");
         let attempt = ManualReturn {
+            start: Url::parse(&format!("{base}/oauth/gitlab/mobile_login")).unwrap(),
             issued: Cell::new(Some(Sha256::digest(b"attempt").into())),
             complete,
             base: base.to_owned(),

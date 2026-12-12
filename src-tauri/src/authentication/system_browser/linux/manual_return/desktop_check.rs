@@ -34,7 +34,10 @@ fn return_page_actions() {
     window.move_(0, 0);
     let web = WebView::with_context(&WebContext::new_ephemeral());
     let complete = Url::parse("https://example.test:8065/team/signup/gitlab/complete").unwrap();
-    protect_return_page(&web, &complete);
+    let start = complete
+        .join("../../oauth/gitlab/mobile_login?redirect_to=fixture")
+        .unwrap();
+    protect_return_page(&web, &start, &complete);
     window.add(&web);
     window.show_all();
     window.present();
@@ -57,24 +60,29 @@ fn return_page_actions() {
     }));
     let drag = Rc::new(Cell::new(false));
     web.connect_drag_begin(gtk::glib::clone!(@strong drag => move |_, _| drag.set(true)));
-    let clicks = Rc::new(Cell::new(0));
+    let selected = Rc::new(std::cell::RefCell::new(None));
     web.connect_decide_policy(
-        gtk::glib::clone!(@strong clicks => move |_, decision, kind| {
+        gtk::glib::clone!(@strong selected => move |_, decision, kind| {
             if kind != PolicyDecisionType::NavigationAction {
                 return false;
             }
-            let target = decision.downcast_ref::<NavigationPolicyDecision>()
-                .and_then(|policy| policy.navigation_action())
-                .and_then(|action| action.request())
-                .and_then(|request| request.uri());
-            if target.is_some_and(|s| s.ends_with("#selected")) {
-                clicks.set(clicks.get() + 1);
-                decision.ignore();
-                return true;
+            let Some(action) = decision.downcast_ref::<NavigationPolicyDecision>()
+                .and_then(|policy| policy.navigation_action()) else { return false; };
+            if !action.is_user_gesture()
+                || action.navigation_type() != webkit2gtk::NavigationType::LinkClicked
+            {
+                return false;
             }
-            false
+            selected.replace(action.request().and_then(|request| request.uri()));
+            decision.ignore();
+            true
         }),
     );
+    let expect_target = |target: &str| {
+        until(|| selected.borrow().is_some());
+        assert_eq!(selected.take().as_deref(), Some(target));
+    };
+    let link = complete.join("#selected").unwrap();
     // A visible child frame would take the first click and the first tab stop.
     web.load_html(
         r##"<title>Return</title><iframe srcdoc="<button>Child</button>"></iframe>
@@ -83,16 +91,28 @@ fn return_page_actions() {
     );
     until(|| !web.is_loading() && web.title().as_deref() == Some("Return"));
     input("key Tab Return");
-    until(|| clicks.get() == 1);
+    expect_target(link.as_str());
     input("mousemove 50 30 click 3 sleep 0.2 key Escape");
     input(
         "mousemove 50 30 mousedown 1 sleep 0.1 mousemove 90 40 sleep 0.1 mousemove 450 160 sleep 0.1 mouseup 1",
     );
     input("key ctrl+a ctrl+c ctrl+Insert mousemove 50 30 click 1");
-    until(|| clicks.get() == 2);
+    expect_target(link.as_str());
     assert!(!menu.get());
     assert!(!drag.get());
     assert_eq!(clipboard.wait_for_text().as_deref(), Some("fixture"));
     assert!(!clipboard.wait_is_target_available(&gtk::gdk::Atom::intern("text/html")));
+    // The initial allowlist refusal has the same back link as a failed exchange.
+    // WebKit resolves the empty href to the current address before loading it.
+    let site = "https://example.test:8065/team";
+    for (href, target) in [(site, site), ("", start.as_str())] {
+        web.load_html(
+            &format!(r#"<title>Refused</title><a href="{href}">Back</a>"#),
+            Some(start.as_str()),
+        );
+        until(|| !web.is_loading() && web.title().as_deref() == Some("Refused"));
+        input("key Tab Return");
+        expect_target(target);
+    }
     window.close();
 }
