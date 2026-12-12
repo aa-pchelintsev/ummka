@@ -98,7 +98,7 @@ export type SignedLinkOpening = {
 type State =
   | {
       kind: "switching";
-      serverUrl: string;
+      serverUrl?: string;
       initialCheck?: true;
       waitToken?: symbol;
     }
@@ -132,7 +132,7 @@ type Gate = {
   conversationScope: ConversationLinkScope;
   membershipUserId?: string;
   source?: PublishedSource;
-  recipient?: SystemChannelsLink["recipient"];
+  delivery?: SystemChannelsLink;
   handoff?: true;
   stopWatchingSource?: () => void;
   positioned?: boolean;
@@ -423,6 +423,19 @@ export function useSystemPermalink(
       const { signal } = controller;
       let launchingExternal = false;
       try {
+        // A retry keeps its delivery ID, but starts a fresh deadline before
+        // routing can block on the installation registry or the active login.
+        const attempt = gate.delivery ? Symbol() : undefined;
+        if (gate.delivery && !gate.route) {
+          setState({
+            kind: "switching",
+            initialCheck: true,
+            waitToken: attempt,
+          });
+          const route = await gate.delivery.resolveRoute();
+          signal.throwIfAborted();
+          gate.route = route;
+        }
         // A completed manual selection determines which account the next link sees.
         if (
           gate.source ||
@@ -470,16 +483,17 @@ export function useSystemPermalink(
           });
           return;
         }
-        if (gate.recipient) {
+        const recipient = gate.delivery?.recipient;
+        if (recipient) {
           if (
             gate.route?.status !== "ready" ||
-            gate.route.target.serverUrl !== gate.recipient.serverUrl ||
-            gate.route.userId !== gate.recipient.userId
+            gate.route.target.serverUrl !== recipient.serverUrl ||
+            gate.route.userId !== recipient.userId
           ) {
             setState({ kind: "unavailable" });
             return;
           }
-          userId = gate.recipient.userId;
+          userId = recipient.userId;
         }
         const proposed = gate.source?.reading;
         const reading =
@@ -492,11 +506,9 @@ export function useSystemPermalink(
           return true;
         };
         if (sourceCancelled()) return;
-        // A single deadline covers the installation read and the destination.
-        // Retry keeps the delivery ID but starts a new attempt.
         const waitToken =
-          !gate.source && isPostTarget(target) && gate.route?.status === "ready"
-            ? Symbol()
+          isPostTarget(target) && gate.route?.status === "ready"
+            ? attempt
             : undefined;
         setState({
           kind: "switching",
@@ -744,10 +756,7 @@ export function useSystemPermalink(
     const life = new AbortController();
     const { signal } = life;
     const begin = (link: SystemChannelsLink) =>
-      run(
-        { ...makeGate(link.id, link.route), recipient: link.recipient },
-        signal,
-      );
+      run({ ...makeGate(link.id, null), delivery: link }, signal);
     function subscribe() {
       subscribeAgain.current = null;
       void watchSystemChannelsLinks(
@@ -876,8 +885,9 @@ export function useSystemPermalink(
       (state.kind === "switching" &&
         state.initialCheck &&
         !slowPost &&
-        !blockingStartup &&
-        (!visibleServer || state.serverUrl === visibleServer))
+        (!state.serverUrl ||
+          (!blockingStartup &&
+            (!visibleServer || state.serverUrl === visibleServer))))
     )
       return null;
     const target = route?.target;

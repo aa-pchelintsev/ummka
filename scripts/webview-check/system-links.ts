@@ -12,7 +12,9 @@ export async function checkSystemLinks() {
   addEventListener("pagehide", () => session.abort(), { once: true });
   let seen = 0;
   await watchSystemChannelsLinks(
-    ({ href, route }) => {
+    async ({ href, resolveRoute }, signal) => {
+      const route = await resolveRoute();
+      signal.throwIfAborted();
       if (seen === 0) {
         if (
           href !== coldLink ||

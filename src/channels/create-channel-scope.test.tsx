@@ -144,7 +144,7 @@ function signedIn(channelPermissions = ["create_public_channel"]) {
         {
           id: "second-installation",
           href,
-          route: {
+          resolveRoute: async () => ({
             status: "ready",
             userId: secondUser,
             target: {
@@ -153,7 +153,7 @@ function signedIn(channelPermissions = ["create_public_channel"]) {
               team: "winter",
               postId: root.id,
             },
-          },
+          }),
         },
         new AbortController().signal,
       );

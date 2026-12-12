@@ -3360,6 +3360,60 @@ test("a desktop banner in another account offers retry after losing the visible 
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["other"]));
 });
 
+test.each(["decline", "retry"])(
+  "a desktop banner offers %s before routing finishes and ignores late registry reads",
+  async (decision) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const native = vi.mocked(invoke);
+    const original = native.getMockImplementation();
+    if (!original) throw Error("Missing installation fixture");
+    const started = deferred();
+    const held = deferred();
+    let first = true;
+    native.mockImplementation(async (command, args, options) => {
+      if (first && command === "list_installations") {
+        first = false;
+        started.resolve();
+        await held.promise;
+      }
+      return original(command, args, options);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "first",
+          href: href(reply.id),
+          recipient: { serverUrl: base, userId: user },
+        });
+        enqueue("next", href(root.id));
+        await started.promise;
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(2999));
+      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      expect(acks).toEqual([]);
+      const retry = screen.getByRole("button", { name: "Try again" });
+      if (decision === "decline") closeLink();
+      else fireEvent.click(retry);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+    );
+    expect(acks[1]?.row).toBe(root.id);
+    await act(async () => held.resolve());
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual(
+      decision === "retry" ? [reply.id, root.id] : [root.id],
+    );
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+  },
+);
+
 test.each(["held", "released"] as const)(
   "a desktop banner counts the installation check toward its deadline (%s)",
   async (check) => {

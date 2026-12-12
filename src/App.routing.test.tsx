@@ -1538,11 +1538,11 @@ test("keeps invitation verification when a system permalink switches servers dur
         {
           id: serverUrl,
           href: `${serverUrl}/winter/pl/${postId}`,
-          route: {
+          resolveRoute: async () => ({
             status: "ready",
             target: { kind: "permalink", serverUrl, team: "winter", postId },
             userId,
-          },
+          }),
         },
         new AbortController().signal,
       );

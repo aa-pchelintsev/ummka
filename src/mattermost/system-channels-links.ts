@@ -16,7 +16,7 @@ type Observers = {
   onWaiting?: (id: string, waiting: number | undefined) => void;
 };
 export type SystemChannelsLink = Delivery & {
-  route: AccountChannelsLink | null;
+  resolveRoute: () => Promise<AccountChannelsLink | null>;
 };
 export async function watchSystemChannelsLinks(
   navigate: (
@@ -82,16 +82,14 @@ export async function watchSystemChannelsLinks(
             observedHead = id;
             if (waitingDirty) void refreshWaiting();
             else onWaiting?.(id, waiting);
-            const route = await routeChannelsLink(
-              href,
-              link.recipient?.serverUrl,
-            );
-            if (signal.aborted) return;
+            // The navigation attempt owns cancellation and timing, including
+            // the first registry read. Only its completion releases this head.
             await navigate(
               {
                 id,
                 href,
-                route,
+                resolveRoute: () =>
+                  routeChannelsLink(href, link.recipient?.serverUrl),
                 ...(link.recipient && { recipient: link.recipient }),
               },
               signal,
