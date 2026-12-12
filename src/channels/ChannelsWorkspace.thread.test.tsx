@@ -13538,28 +13538,62 @@ test("a signed reaction list reconciles the receipt while its channel row is unm
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
 });
 
+function retainedMessageWithLink() {
+  return {
+    message: root.message,
+    cards: [
+      {
+        fields: [],
+        linkPreview: {
+          kind: "permalink" as const,
+          postId: reply.id,
+          channelId: general,
+          channelName: "General",
+          channelType: "O",
+          team: team.id,
+        },
+      },
+    ],
+  };
+}
+
+test("switching again during a retained quote read cancels the author lookup", async () => {
+  const account = mount(true, true, {
+    contents: retainedMessageWithLink(),
+  });
+  const row = await screen.findByText(root.message);
+  const viewport = row.closest(".timeline-scroll");
+  if (!viewport) throw Error("Missing channel timeline");
+  Object.defineProperty(viewport, "clientHeight", { value: 480 });
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("main", { name: "Design" });
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  const held = deferred<void>();
+  const authors = vi.fn();
+  account.prepareOpeningPosts.mockImplementationOnce(async (posts, signal) => {
+    await held.promise;
+    signal?.throwIfAborted();
+    authors();
+    return posts;
+  });
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() =>
+    expect(account.prepareOpeningPosts).toHaveBeenCalledOnce(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await act(async () => held.resolve());
+  expect(account.prepareOpeningPosts.mock.calls[0][1]?.aborted).toBe(true);
+  expect(authors).not.toHaveBeenCalled();
+  expect(screen.getByRole("main", { name: "Design" })).toBeTruthy();
+});
+
 test("the retained channel uses the signed reaction list before its background read returns", async () => {
   const mine = fixtureReaction(root.id, "+1");
   const peer = fixtureReaction(root.id, "wave", foreign);
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [mine],
-    contents: {
-      message: root.message,
-      cards: [
-        {
-          fields: [],
-          linkPreview: {
-            kind: "permalink",
-            postId: reply.id,
-            channelId: general,
-            channelName: "General",
-            channelType: "O",
-            team: team.id,
-          },
-        },
-      ],
-    },
+    contents: retainedMessageWithLink(),
   });
   account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
   account.readPostReactions.mockResolvedValue([mine]);

@@ -1,4 +1,5 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { historyPageSize } from "../mattermost/channel-history-page.ts";
 import type {
   LocalPost,
   LocalThreadWindow,
@@ -30,6 +31,27 @@ export type ThreadAddress = Pick<
   "teamId" | "channelId" | "rootId" | "collapsedThreads"
 >;
 export type SavedThread = Extract<LocalThreadWindow, { kind: "ready" }>;
+
+export function savedThreadSeed(
+  connection: Pick<Reader, "readThreadWindow">,
+  address: ThreadAddress,
+  snapshot: SavedThread,
+  opensAtEnd = false,
+) {
+  return threadHistorySeed(
+    snapshot,
+    (direction, cursor, signal) =>
+      connection.readThreadWindow(
+        {
+          ...address,
+          position: { kind: direction === "up" ? "before" : "after", cursor },
+          limit: historyPageSize,
+        },
+        { signal },
+      ),
+    opensAtEnd,
+  );
+}
 
 export type ThreadOpeningResult =
   | {
@@ -267,16 +289,19 @@ export function threadHistoryAccount(
       let position: ThreadWindowQuery["position"] = middle
         ? { kind: "around", postId: middle.id }
         : requestPosition();
+      const address = {
+        teamId,
+        channelId: query.channelId,
+        rootId: query.rootId,
+        collapsedThreads: query.collapsedThreads,
+      };
       const readWindow = (
         position: ThreadWindowQuery["position"],
         inspect?: true,
       ) =>
         connection.readThreadWindow(
           {
-            channelId: query.channelId,
-            rootId: query.rootId,
-            collapsedThreads: query.collapsedThreads,
-            teamId,
+            ...address,
             position,
             limit: inspect ? 1 : 120,
           },
@@ -399,19 +424,7 @@ export function threadHistoryAccount(
           continuation,
           recheckPlace,
           recheckAccess,
-          stored: threadHistorySeed(snapshot, (direction, cursor) =>
-            connection.readThreadWindow({
-              teamId,
-              channelId: query.channelId,
-              rootId: query.rootId,
-              collapsedThreads: query.collapsedThreads,
-              position: {
-                kind: direction === "up" ? "before" : "after",
-                cursor,
-              },
-              limit: 60,
-            }),
-          ),
+          stored: savedThreadSeed(connection, address, snapshot),
           root: { ...signed.root, storedBody: snapshot.root },
           replies: signed.replies.flatMap((row) => {
             const body = bodies.get(row.id);

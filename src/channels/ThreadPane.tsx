@@ -49,6 +49,7 @@ import { showPostArrival } from "./post-arrival.ts";
 import {
   readSavedThread,
   type SavedThread,
+  savedThreadSeed,
   type ThreadOpeningResult,
   threadHistoryAccount,
 } from "./read-saved-thread.ts";
@@ -78,7 +79,6 @@ import {
   openThreadReplyWindow,
   type RemovedThreadRoot,
   type ReplyPageObserver,
-  threadHistorySeed,
 } from "./thread-reply-window.ts";
 import {
   playThreadSelectionMotion,
@@ -489,18 +489,10 @@ export function ThreadPane(props: Props) {
             : undefined,
         published?.rootId === null ? published : undefined,
         snapshot
-          ? threadHistorySeed(
+          ? savedThreadSeed(
+              connection,
+              { ...scope, teamId },
               snapshot,
-              (direction, cursor) =>
-                connection.readThreadWindow({
-                  ...scope,
-                  teamId,
-                  position: {
-                    kind: direction === "up" ? "before" : "after",
-                    cursor,
-                  },
-                  limit: 60,
-                }),
               !published?.rootId &&
                 (retained && !retained.place.pendingUnread
                   ? retained.place.atEnd

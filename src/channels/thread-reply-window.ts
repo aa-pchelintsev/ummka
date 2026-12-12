@@ -129,6 +129,7 @@ export type StoredThreadSeed = {
 type ReadLocalEdge = (
   direction: Direction,
   cursor: Cursor,
+  signal: AbortSignal,
 ) => Promise<import("../mattermost/local-history.ts").LocalThreadWindow>;
 function localEdge(side: ThreadWindowEdge, read: ReadLocalEdge): RetainedEdge {
   if (side.kind === "pendingTail")
@@ -746,7 +747,7 @@ export function openThreadReplyWindow(
       const stamp = ++observation;
       if (!query && kind === "edge" && savedEdge?.local && cursor) {
         pendingLocal.add(direction);
-        const part = await savedEdge.local(direction, cursor);
+        const part = await savedEdge.local(direction, cursor, signal);
         signal.throwIfAborted();
         if (
           (part.kind !== "unavailable" || part.reason === "reply") &&

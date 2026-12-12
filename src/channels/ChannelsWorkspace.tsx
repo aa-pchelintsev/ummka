@@ -889,6 +889,12 @@ export function ChannelsWorkspace({
   const suppressLatest = useRef(Boolean(workspace.systemPost));
   if (!workspace.systemPost || position?.system) suppressLatest.current = false;
   const choice = useRef(0);
+  const choicePreparation = useRef<AbortController | null>(null);
+  const invalidateChoice = useCallback(() => {
+    choicePreparation.current?.abort();
+    choicePreparation.current = null;
+    return ++choice.current;
+  }, []);
   const active = useRef<{ connection: typeof connection; teamId: string }>(
     null,
   );
@@ -896,9 +902,9 @@ export function ChannelsWorkspace({
     active.current = { connection, teamId: team.id };
     return () => {
       active.current = null;
-      choice.current++;
+      invalidateChoice();
     };
-  }, [connection, team.id]);
+  }, [connection, team.id, invalidateChoice]);
   useLayoutEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -2036,7 +2042,7 @@ export function ChannelsWorkspace({
       : undefined;
     chooseChannel(id, restoreRetained, {
       prepareRetained: retained
-        ? async () => {
+        ? async (signal) => {
             const window = retainedChannels.get(id);
             if (
               !window?.page.posts.some((post) =>
@@ -2047,7 +2053,11 @@ export function ChannelsWorkspace({
             )
               return;
             const page = window.page;
-            const prepared = await connection.prepareOpeningPosts(page.posts);
+            const prepared = await connection.prepareOpeningPosts(
+              page.posts,
+              signal,
+            );
+            signal.throwIfAborted();
             if (retainedChannels.get(id) !== window) return;
             if (window.page === page) {
               window.page = { ...page, posts: prepared };
@@ -2107,10 +2117,10 @@ export function ChannelsWorkspace({
       focusOnCommit?: () => boolean;
       afterSaved?: () => void;
       leaveSource?: () => void;
-      prepareRetained?: () => Promise<void>;
+      prepareRetained?: (signal: AbortSignal) => Promise<void>;
     } = {},
   ) {
-    const version = ++choice.current;
+    const version = invalidateChoice();
     const owner = active.current;
     const deferredSwitch =
       isAndroid && compact && outcome && chosen !== id
@@ -2151,7 +2161,16 @@ export function ChannelsWorkspace({
       let receipt: Awaited<ReturnType<typeof connection.selectSidebarChannel>> =
         null;
       try {
-        await prepareRetained?.();
+        if (prepareRetained) {
+          const controller = new AbortController();
+          choicePreparation.current = controller;
+          try {
+            await prepareRetained(controller.signal);
+          } finally {
+            if (choicePreparation.current === controller)
+              choicePreparation.current = null;
+          }
+        }
         if (
           active.current !== owner ||
           version !== choice.current ||
@@ -2385,7 +2404,7 @@ export function ChannelsWorkspace({
             setExplicitList(target ? null : directoryScope);
             return true;
           }
-          choice.current++;
+          invalidateChoice();
           rememberChannelReading();
           closeThread();
           workspace.messages.clear();

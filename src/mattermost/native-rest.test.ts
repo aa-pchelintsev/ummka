@@ -20,6 +20,7 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
+import { savedThreadSeed } from "../channels/read-saved-thread.ts";
 import {
   createAccountRosterCheck,
   createReadStateChecks,
@@ -1060,6 +1061,96 @@ test.each([false, true])(
     }
   },
 );
+
+test("closing the thread during a local page prevents the discarded quote and author reads", async () => {
+  ipc.mockResolvedValueOnce(27);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const { channelId, collapsedThreads } = localQuery;
+  const address = {
+    channelId,
+    collapsedThreads,
+    rootId: "r".repeat(26),
+    teamId: "t".repeat(26),
+  };
+  const root = {
+    id: address.rootId,
+    channelId,
+    rootId: null,
+    userId: "u".repeat(26),
+    createAt: 1,
+    updateAt: 1,
+    editAt: 0,
+    type: "",
+    message: "Root",
+    messageSource: null,
+    hashtags: "",
+    isPinned: false,
+  };
+  const reply = {
+    ...root,
+    id: "p".repeat(26),
+    rootId: root.id,
+    createAt: 10,
+    updateAt: 10,
+  };
+  const snapshot = {
+    kind: "ready" as const,
+    root,
+    replies: [reply],
+    up: { kind: "local" as const, cursor: { id: reply.id, createAt: 10 } },
+    down: { kind: "end" as const },
+  };
+  const reader = openThreadReplyWindow(
+    {
+      lifetime: account.lifetime,
+      readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+      readThreadPage: vi.fn(),
+    },
+    address,
+    undefined,
+    root,
+    savedThreadSeed(account, address, snapshot),
+  );
+  try {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    ipc.mockClear().mockImplementationOnce(async () => {
+      await held;
+      return {
+        ...snapshot,
+        root: {
+          ...root,
+          cards: [
+            {
+              linkPreview: {
+                kind: "permalink",
+                channelId,
+                postId: reply.id,
+                channelType: "D",
+              },
+            },
+          ],
+        },
+      };
+    });
+    const pending = reader.more("up");
+    await vi.waitFor(() => expect(ipc).toHaveBeenCalledOnce());
+    reader.close();
+    release();
+    await pending;
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "read_thread_window",
+    ]);
+  } finally {
+    reader.close();
+    await account.close();
+  }
+});
 
 test("edge checks skip permalink projection and visible windows prepare the saved quote", async () => {
   ipc.mockResolvedValueOnce(27);
