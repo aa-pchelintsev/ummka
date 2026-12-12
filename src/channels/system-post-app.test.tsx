@@ -3378,7 +3378,14 @@ function holdFirstRegistryRead() {
   return { started, held };
 }
 
-test.each(["channel", "other server", "other user", "post"] as const)(
+test.each([
+  "channel",
+  "other server",
+  "other user",
+  "overlap",
+  "recorded",
+  "post",
+] as const)(
   "an unresolved route only offers timed post actions for this account (%s)",
   async (kind) => {
     const { account } = boot();
@@ -3392,7 +3399,12 @@ test.each(["channel", "other server", "other user", "post"] as const)(
           href:
             kind === "channel"
               ? base + "/winter/channels/design"
-              : href(reply.id, kind === "other server" ? nested : base),
+              : kind === "overlap" || kind === "recorded"
+                ? `${nested}/messages/pl/${reply.id}`
+                : href(reply.id, kind === "other server" ? nested : base),
+          ...(kind === "recorded" && {
+            recipient: { serverUrl: base, userId: user },
+          }),
           ...(kind === "other user" && {
             recipient: { serverUrl: base, userId: otherUser },
           }),
@@ -3402,7 +3414,7 @@ test.each(["channel", "other server", "other user", "post"] as const)(
       });
       await act(async () => vi.advanceTimersByTimeAsync(3000));
       expect(Boolean(screen.queryByText(/The linked message is waiting/))).toBe(
-        kind === "post",
+        kind === "post" || kind === "recorded",
       );
       expect(acks).toEqual([]);
       expect(account.readPostDestination).not.toHaveBeenCalled();
@@ -3411,6 +3423,50 @@ test.each(["channel", "other server", "other user", "post"] as const)(
     }
   },
 );
+
+test("a desktop banner can be dismissed during a pending manual server choice", async () => {
+  const { account } = boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  const held = deferred();
+  const started = deferred();
+  const original = vi.mocked(invoke).getMockImplementation();
+  if (!original) throw Error("Missing registry fixture");
+  vi.mocked(invoke).mockImplementation(async (command, args, options) => {
+    if (command === "select_installation") {
+      started.resolve();
+      await held.promise;
+    }
+    return original(command, args, options);
+  });
+  const inbox = vi.mocked(useSystemPermalink).mock.results.at(-1)?.value;
+  if (!inbox) throw Error("Missing saved-server picker");
+  const selection = inbox.selectSaved(nested);
+  await started.promise;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      queue.push({
+        id: "banner",
+        href: href(root.id),
+        recipient: { serverUrl: base, userId: user },
+      });
+      wake?.();
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    await act(async () => closeLink());
+    expect(acks.map(({ id }) => id)).toEqual(["banner"]);
+    expect(selected).toBe(base);
+  } finally {
+    vi.useRealTimers();
+  }
+  await act(async () => {
+    held.resolve();
+    await selection;
+  });
+  expect(selected).toBe(nested);
+  expect(account.readPostDestination).not.toHaveBeenCalled();
+});
 
 test("an unresolved route lets a published link finish first", async () => {
   const { account } = publishedConversation(`[Open reply](${href(reply.id)})`);

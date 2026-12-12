@@ -13,10 +13,7 @@ import type { MembershipReceipt } from "../channels/post-navigation.ts";
 import type { PublishedReadingProposal } from "../channels/published-reading-history.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
 import { PromptDialog } from "../controls/WindowDialog.tsx";
-import {
-  type ChannelsTarget,
-  parseChannelsLink,
-} from "../mattermost/channels-link.ts";
+import type { ChannelsTarget } from "../mattermost/channels-link.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link.ts";
 import {
   connectInstallation,
@@ -24,10 +21,12 @@ import {
   selectInstallation,
 } from "../mattermost/installation-registry.ts";
 import type { MembershipTarget } from "../mattermost/own-membership.ts";
+import { matchSavedChannelsLink } from "../mattermost/resolve-channels-link.ts";
 import {
   type AccountChannelsLink,
   routeChannelsLink,
 } from "../mattermost/route-channels-link.ts";
+import { parseHttpPathUrl } from "../mattermost/server-url.ts";
 import {
   type SystemChannelsLink,
   watchSystemChannelsLinks,
@@ -436,13 +435,7 @@ export function useSystemPermalink(
       const { signal } = controller;
       let launchingExternal = false;
       try {
-        // A completed manual selection determines which account the next link sees.
-        if (
-          gate.source ||
-          isPostTarget(gate.route?.target) ||
-          isChannelTarget(gate.route?.target)
-        )
-          await lastSelection.current.catch(() => {});
+        if (gate.source) await lastSelection.current.catch(() => {});
         signal.throwIfAborted();
         if (gate.source && !gate.route) {
           const { href, origin, reading } = gate.source;
@@ -518,6 +511,12 @@ export function useSystemPermalink(
           ...((first || waitToken) && { initialCheck: true }),
           waitToken,
         });
+        // The user can retry or dismiss an incoming post while a manual
+        // selection is still writing. Never cancel that selection with the post.
+        if (!gate.source) {
+          await lastSelection.current.catch(() => {});
+          signal.throwIfAborted();
+        }
         const { installations, selected } = await readInstallationSelection();
         signal.throwIfAborted();
         if (sourceCancelled()) return;
@@ -905,10 +904,12 @@ export function useSystemPermalink(
     {
       visibleServer,
       visibleUser,
+      savedServers,
       blockingStartup,
     }: {
       visibleServer?: string | null;
       visibleUser?: string;
+      savedServers?: readonly string[];
       blockingStartup?: boolean;
     } = {},
   ) {
@@ -952,12 +953,20 @@ export function useSystemPermalink(
         !visibleUser ||
         (recipient &&
           (recipient.serverUrl !== visibleServer ||
-            recipient.userId !== visibleUser)) ||
-        (state.route === undefined
-          ? !isPostTarget(parseChannelsLink(visibleServer, href) ?? undefined)
-          : !isOpenAccountPost(state.route))
+            recipient.userId !== visibleUser))
       )
         return null;
+      if (state.route === undefined) {
+        const url = parseHttpPathUrl(href);
+        if (!url || !savedServers) return null;
+        const target = matchSavedChannelsLink(
+          url,
+          savedServers,
+          recipient?.serverUrl,
+        );
+        if (target?.serverUrl !== visibleServer || !isPostTarget(target))
+          return null;
+      } else if (!isOpenAccountPost(state.route)) return null;
     }
     const pending = state.kind === "routing" ? state : undefined;
     const target = pending ? undefined : route?.target;

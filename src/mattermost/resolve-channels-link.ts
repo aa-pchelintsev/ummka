@@ -9,7 +9,14 @@ export async function resolveChannelsLink(
 ): Promise<ChannelsTarget | null> {
   const url = parseHttpPathUrl(href);
   if (!url) return null;
-  const saved = await listInstallations();
+  return matchSavedChannelsLink(url, await listInstallations(), recordedServer);
+}
+
+export function matchSavedChannelsLink(
+  url: URL,
+  saved: readonly string[],
+  recordedServer?: string,
+): ChannelsTarget | null {
   if (recordedServer !== undefined)
     return saved.includes(recordedServer)
       ? parseChannelsLink(recordedServer, url.href)

@@ -345,6 +345,8 @@ function EntryRoute({
       : inbox.notice(false, {
           visibleServer: address,
           visibleUser: typeof launch === "object" ? launch.userId : undefined,
+          savedServers:
+            typeof launch === "object" ? launch.installations : undefined,
           blockingStartup: launch === "reading",
         });
   function screen() {
