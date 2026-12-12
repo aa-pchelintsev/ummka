@@ -9,7 +9,6 @@ const first = "1".repeat(26),
 const query = {
   teamId: null,
   terms: "release",
-  timeZoneOffsetSeconds: 0,
   includeDeletedChannels: false,
   isOrSearch: false,
 };
@@ -18,7 +17,8 @@ function fixture() {
     readPostSearchPage: vi.fn<Account["readPostSearchPage"]>(),
     readFileSearchPage: vi.fn<Account["readFileSearchPage"]>(),
   };
-  return { account, session: openSearchResults(account, query) };
+  const request = { ...query, timeZone: "UTC" };
+  return { account, request, session: openSearchResults(account, request) };
 }
 function page(ids: string[], time = 0) {
   return {
@@ -36,7 +36,7 @@ function gate<T>() {
   return { promise, resolve };
 }
 test("each tab starts when selected, keeps its page while hidden, and requests no duplicate page", async () => {
-  const { account, session } = fixture();
+  const { account, request, session } = fixture();
   const deferred = gate<Awaited<ReturnType<Account["readPostSearchPage"]>>>();
   account.readPostSearchPage.mockReturnValueOnce(deferred.promise);
   account.readFileSearchPage.mockResolvedValueOnce({
@@ -50,7 +50,9 @@ test("each tab starts when selected, keeps its page while hidden, and requests n
   const waiting = session.select("posts");
   await session.more();
   expect(session.getSnapshot().posts.status).toBe("loading");
+  request.timeZone = "Asia/Vladivostok";
   await session.select("files");
+  expect(session.timeZone).toBe("UTC");
   expect(session.getSnapshot()).toMatchObject({
     selected: "files",
     files: { status: "ready", isEnd: true, retentionTime: 16 },
@@ -64,10 +66,13 @@ test("each tab starts when selected, keeps its page while hidden, and requests n
   });
   expect(initial.posts.items).toEqual([]);
   expect(account.readPostSearchPage).toHaveBeenCalledExactlyOnceWith(
-    { ...query, page: 0 },
+    { ...query, timeZoneOffsetSeconds: 0, page: 0 },
     expect.any(AbortSignal),
   );
-  expect(account.readFileSearchPage).toHaveBeenCalledOnce();
+  expect(account.readFileSearchPage).toHaveBeenCalledExactlyOnceWith(
+    { ...query, timeZoneOffsetSeconds: 0, page: 0 },
+    expect.any(AbortSignal),
+  );
   unsubscribe();
   const count = listener.mock.calls.length;
   await session.select("files");

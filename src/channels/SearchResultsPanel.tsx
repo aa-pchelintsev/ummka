@@ -16,7 +16,6 @@ import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
-import { useAccountTimeZone } from "./display-preferences.ts";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -169,7 +168,7 @@ export function SearchResultsPanel({
   const tab = state?.[selected];
   const screen = useContext(SearchDrawerScreen);
   const text = searchCopy[language];
-  const timeZone = useAccountTimeZone();
+  const timeZone = session?.timeZone;
   const dateFormat = useMemo(
     () =>
       new Intl.DateTimeFormat(language, {

@@ -9,7 +9,8 @@ test("a manual choice waits for a dispatched automatic refresh and stays in effe
   const foreground = new AbortController();
   const manual = new AbortController();
   const device = deviceTimezone();
-  const savedManual = "Asia/Kathmandu";
+  // The signed server value can name a zone missing from this device's Intl data.
+  const savedManual = "America/Unlisted_Zone";
   let timeZone: Timezone = {
     useAutomaticTimezone: "true",
     automaticTimezone:
@@ -67,5 +68,41 @@ test("a manual choice waits for a dispatched automatic refresh and stays in effe
     useAutomaticTimezone: "false",
     automaticTimezone: "",
     manualTimezone: "Asia/Vladivostok",
+  });
+});
+
+test("a refused automatic update still returns the signed setting", async () => {
+  const id = "u".repeat(26);
+  const signal = new AbortController().signal;
+  const profile = {
+    id,
+    timezone: {
+      useAutomaticTimezone: "true",
+      automaticTimezone: "",
+      manualTimezone: "Asia/Kathmandu",
+    },
+  };
+  let first = true;
+  const config = new Configuration({
+    basePath: "https://example.test/mattermost",
+    fetchApi: async (_url, init) => {
+      if (init?.method !== "PUT") return Response.json(profile);
+      if (first) {
+        first = false;
+        return new Response(null, { status: 503 });
+      }
+      const { timezone } = JSON.parse(String(init.body));
+      return Response.json({ id, timezone });
+    },
+  });
+  const writes = accountTimezoneWrites(config, id, signal);
+  await expect(writes.synchronize(signal)).resolves.toMatchObject(profile);
+  await expect(
+    writes.select("Asia/Vladivostok", signal),
+  ).resolves.toMatchObject({
+    timezone: {
+      useAutomaticTimezone: "false",
+      manualTimezone: "Asia/Vladivostok",
+    },
   });
 });

@@ -1,9 +1,13 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { accountSearch } from "../mattermost/account-search.ts";
+import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import { mattermostSearchTerms } from "./search-conditions.ts";
 
 type Account = ReturnType<typeof accountSearch>;
-type Query = Omit<Parameters<Account["readPostSearchPage"]>[0], "page">;
+type Query = Omit<
+  Parameters<Account["readPostSearchPage"]>[0],
+  "page" | "timeZoneOffsetSeconds"
+> & { timeZone: string };
 type Kind = "posts" | "files";
 type Highlights = Record<string, string[]> | null;
 type Page<Row> = {
@@ -108,7 +112,12 @@ function resultTab<Row extends { id: string }>(
 }
 
 export function openSearchResults(account: Account, request: Query) {
-  const query = { ...request, terms: mattermostSearchTerms(request.terms) };
+  const { timeZone, ...search } = request;
+  const query = {
+    ...search,
+    terms: mattermostSearchTerms(search.terms),
+    timeZoneOffsetSeconds: searchTimezoneOffsetSeconds(timeZone),
+  };
   const listeners = new Set<() => void>();
   let selected: Kind = "posts",
     closed = false;
@@ -139,6 +148,7 @@ export function openSearchResults(account: Account, request: Query) {
     for (const listener of listeners) listener();
   }
   return {
+    timeZone,
     getSnapshot: () => current,
     subscribe(listener: () => void) {
       if (!closed) listeners.add(listener);

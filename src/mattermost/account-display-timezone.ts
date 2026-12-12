@@ -5,7 +5,10 @@ import {
   type User,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { releaseErrorBody } from "./account-directory-error.ts";
+import {
+  directoryProblem,
+  releaseErrorBody,
+} from "./account-directory-error.ts";
 import {
   automaticProfileTimezone,
   deviceTimezone,
@@ -31,7 +34,7 @@ function automaticPatch(current: User) {
   return {
     useAutomaticTimezone: "true",
     automaticTimezone: deviceTimezone(),
-    manualTimezone: validTimezone(current.timezone?.manualTimezone) ?? "",
+    manualTimezone: current.timezone?.manualTimezone ?? "",
   } as const;
 }
 
@@ -111,7 +114,15 @@ export function accountTimezoneWrites(
           return current;
         // Keep ownership of a dispatched automatic patch until its response.
         // A foreground read may be replaced while a manual selection is waiting.
-        return patchTimezone(config, userId, timezone, lifetime);
+        try {
+          return await patchTimezone(config, userId, timezone, lifetime);
+        } catch (error) {
+          lifetime.throwIfAborted();
+          const issue = directoryProblem(error);
+          if (issue === "session" || issue === "unauthorized") throw error;
+          // A refused automatic update does not invalidate the signed read.
+          return current;
+        }
       });
     },
   };
