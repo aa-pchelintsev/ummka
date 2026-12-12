@@ -58,6 +58,7 @@ import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import { useComposerSuggestions } from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import {
@@ -157,6 +158,30 @@ export function OwnPostDeleteUpdates({
     ));
 }
 
+function revealEditField(field: HTMLTextAreaElement) {
+  const form = field.form;
+  const pane = form?.closest<HTMLElement>(".timeline-scroll");
+  if (!form || !pane) return;
+  const viewport = pane.getBoundingClientRect();
+  const day = form
+    .closest(".timeline-day-group")
+    ?.querySelector(".timeline-day");
+  const top = viewport.top + (day?.getBoundingClientRect().height ?? 0);
+  const editor = form.getBoundingClientRect();
+  const target =
+    editor.height <= viewport.bottom - top
+      ? editor
+      : field.getBoundingClientRect();
+  const shift =
+    Math.min(0, target.top - top) ||
+    Math.max(0, target.bottom - viewport.bottom);
+  if (shift)
+    setTimelineScrollTop(
+      pane,
+      pane.scrollTop + shift / (pane.currentCSSZoom ?? 1),
+    );
+}
+
 export function OwnPostInlineEditor({
   form,
   language,
@@ -254,6 +279,17 @@ export function OwnPostInlineEditor({
     if (control instanceof HTMLTextAreaElement)
       control.setSelectionRange(control.value.length, control.value.length);
   }, [focus, hidden, takeEditFocus]);
+  // The timeline restores its reading anchor after child layout effects.
+  useEffect(() => {
+    const input = field.current;
+    if (
+      !hidden &&
+      focus.target === "field" &&
+      input &&
+      document.activeElement === input
+    )
+      revealEditField(input);
+  }, [focus, hidden]);
   useEffect(() => {
     const known = new Set(
       attachmentPost.attachments?.files?.map(({ id }) => id),

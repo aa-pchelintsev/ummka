@@ -17464,6 +17464,50 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   );
 });
 
+test.each([
+  { position: "below the feed", top: 530, height: 180, shift: 310 },
+  { position: "already visible", top: 160, height: 180, shift: 0 },
+  { position: "taller than the feed", top: 530, height: 500, shift: 250 },
+])(
+  "ArrowUp reveals an editor $position before typing and respects later scrolling",
+  async ({ top, height, shift }) => {
+    mount(true, true, { directoryPermissions: ownPostRights });
+    const draft = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    const feed = (await screen.findByText(root.message)).closest<HTMLElement>(
+      ".timeline-scroll",
+    );
+    if (!feed) throw Error("Missing channel timeline");
+    vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 400, 300),
+    );
+    vi.spyOn(
+      HTMLFormElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(
+      () => new DOMRect(0, top - feed.scrollTop, 400, height),
+    );
+    vi.spyOn(
+      HTMLTextAreaElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(
+      () => new DOMRect(0, top + 60 - feed.scrollTop, 400, 60),
+    );
+    draft.focus();
+    fireEvent.keyDown(draft, { key: "ArrowUp" });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(feed.scrollTop).toBe(shift);
+    feed.scrollTop = 40;
+    fireEvent.change(field, { target: { value: "Keep reading" } });
+    expect(feed.scrollTop).toBe(40);
+  },
+);
+
 test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const rootRow = (await screen.findByText(root.message)).closest("article");
