@@ -220,7 +220,8 @@ fn choose(
     files: &WorkingDraftFiles,
     discarded: Option<&[u8]>,
     server: Option<&ServerDraft>,
-) -> (WorkingDraftOrigin, bool) {
+    server_state: ServerDraftState,
+) -> (WorkingDraftOrigin, bool, Option<ServerComparison>) {
     let current_server =
         server.filter(|row| discarded.is_none_or(|previous| row.fingerprint() != previous));
     let origin = if adopted.is_some_and(|content| !content.files.is_empty())
@@ -246,7 +247,13 @@ fn choose(
                 adopted.map(|content| &content.fields),
             )
     });
-    (origin, include_server)
+    let comparison = match server {
+        None if server_state == ServerDraftState::Available => Some(ServerComparison::Missing),
+        Some(row) if !has_server_content(row) => Some(ServerComparison::Missing),
+        Some(_) if !include_server && current_server.is_some() => Some(ServerComparison::Same),
+        _ => None,
+    };
+    (origin, include_server, comparison)
 }
 
 fn preview(message: &str, count: usize, edited_at: Option<i64>) -> DraftPreview {
@@ -316,7 +323,7 @@ pub(crate) fn working_draft(
     let discarded = stored
         .as_ref()
         .and_then(|(_, discarded)| discarded.as_deref());
-    let (origin, include_server) = choose(
+    let (origin, include_server, server_comparison) = choose(
         stored.as_ref().map(|(local, _)| local.message.as_str()),
         stored
             .as_ref()
@@ -324,17 +331,8 @@ pub(crate) fn working_draft(
         files,
         discarded,
         server.as_ref(),
+        server_state,
     );
-    let server_comparison = match server.as_ref() {
-        None if server_state == ServerDraftState::Available => Some(ServerComparison::Missing),
-        Some(row) if !has_server_content(row) => Some(ServerComparison::Missing),
-        Some(row)
-            if !include_server && discarded.is_none_or(|value| value != row.fingerprint()) =>
-        {
-            Some(ServerComparison::Same)
-        }
-        _ => None,
-    };
     let local = match stored {
         Some((local, _)) => local,
         None => ComposerDraft {
@@ -589,15 +587,16 @@ pub(crate) fn working_drafts(
     let mut summaries: Vec<_> = drafts
         .into_iter()
         .filter_map(|((channel_id, root_id), draft)| {
-            let (origin, include_server) = choose(
+            let (origin, include_server, server_comparison) = choose(
                 draft.written.then_some(draft.local_message.as_str()),
                 draft.adopted.as_ref(),
                 &draft.files,
                 draft.discarded.as_deref(),
                 draft.server.as_ref(),
+                server_state,
             );
-            let server = draft.server.filter(|_| include_server);
-            let server_has_content = server.as_ref().is_some_and(has_server_content);
+            let server = draft.server.as_ref().filter(|_| include_server);
+            let server_has_content = server.is_some() && server_comparison.is_none();
             let adopted_files = draft
                 .adopted
                 .as_ref()
@@ -606,13 +605,12 @@ pub(crate) fn working_drafts(
             if !has_text(&draft.local_message) && file_count == 0 && !server_has_content {
                 return None;
             }
+            // Exact storage retains empty copies. Decide before truncating the preview.
             let server_alternative = server
-                .as_ref()
-                // Exact storage retains empty copies. Decide before truncating the preview.
                 .filter(|_| server_has_content && origin != WorkingDraftOrigin::Server)
                 .map(server_preview);
-            let preview = match origin {
-                WorkingDraftOrigin::Server => server_preview(server.as_ref()?),
+            let mut preview = match origin {
+                WorkingDraftOrigin::Server => server_preview(server?),
                 WorkingDraftOrigin::Local => preview(
                     &draft.local_message,
                     file_count,
@@ -620,6 +618,13 @@ pub(crate) fn working_drafts(
                 ),
                 WorkingDraftOrigin::Empty => preview("", 0, None),
             };
+            // A matching server copy belongs to this row, not a second choice.
+            if let Some(ServerComparison::Same) = server_comparison {
+                preview.server_version = draft
+                    .server
+                    .as_ref()
+                    .map(|row| fingerprint_id(&row.fingerprint()));
+            }
             Some(WorkingDraftSummary {
                 channel_id,
                 root_id,

@@ -1866,6 +1866,10 @@ fn the_exact_choice_distinguishes_matching_missing_and_unknown_server_content() 
         vec![plain(ROOM, None, 200, "Local draft")],
     );
     assert_eq!(comparison(&mut window), "same");
+    let matched = address(&mut window, ROOM, None).1.unwrap();
+    assert_eq!(matched["origin"], "local");
+    assert!(matched["serverAlternative"].is_null());
+    assert!(matched["serverVersion"].is_string());
 
     let load = begin(&mut window, TEAM);
     publish(
@@ -1874,6 +1878,7 @@ fn the_exact_choice_distinguishes_matching_missing_and_unknown_server_content() 
         vec![plain(ROOM, None, 201, " \t\u{feff}")],
     );
     assert_eq!(comparison(&mut window), "missing");
+    assert!(address(&mut window, ROOM, None).1.unwrap()["serverVersion"].is_null());
     assert_eq!(
         address(&mut window, ROOM, None).0["serverDraft"]["message"],
         " \t\u{feff}"

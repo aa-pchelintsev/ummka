@@ -273,6 +273,7 @@ export function createComposerFileWorkspace(
     const draft = {
       place,
       snapshot: () => view,
+      hasSelection: () => hasSelection,
       needsFileSession: () =>
         view.busy ||
         view.files.length > 0 ||
@@ -316,18 +317,18 @@ export function createComposerFileWorkspace(
       choose(
         policy: Allowed,
         source?: ComposerFileSource,
-        onSelected?: () => void,
+        onSelected?: (added: boolean) => void,
       ) {
         return change(async (workspace) => {
           const choices = await workspace.choose(policy, source);
           if (closed || retired) return;
-          if (choices.length) onSelected?.();
           const refused: Refused[] = [];
           const added: DraftFile[] = [];
           for (const choice of choices) {
             if (choice.kind === "added") added.push(choice.file);
             else refused.push(choice);
           }
+          if (choices.length) onSelected?.(added.length > 0);
           let pending: PendingSelection | undefined;
           if (added.length) {
             hasSelection = true;
@@ -475,6 +476,7 @@ export function createComposerFileWorkspace(
           const result = await workspace.submit(place, textRevision, ids);
           if (result.kind === "sending") {
             revision++;
+            hasSelection = false;
             publish({ files: [], notice: null });
           }
           return result;

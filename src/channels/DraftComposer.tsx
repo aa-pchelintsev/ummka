@@ -477,7 +477,12 @@ function DraftField({
   }
   const installing = useInstallingUpdate();
   function startDraftIfEmpty() {
-    if (!visibleFiles.length && !editor.getSnapshot().message.trim())
+    const draft = editor.getSnapshot();
+    if (
+      !attachments?.hasSelection() &&
+      !draft.stored.adopted?.files.length &&
+      !draft.message.trim()
+    )
       editing.onStartDraft?.(editor.location);
   }
   function changeMessage(message: string, expected?: string, recalled = false) {
@@ -597,8 +602,8 @@ function DraftField({
     }
     setPasteError("");
     setFileAnnouncement(null);
-    return attachments.choose(upload, source, () => {
-      startDraftIfEmpty();
+    return attachments.choose(upload, source, (added) => {
+      if (added) startDraftIfEmpty();
       onSelected?.();
     });
   }

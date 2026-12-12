@@ -120,7 +120,8 @@ export function useSidebarDrafts(
     if (!channel && !thread) return rows.length;
     let visible = rows.length;
     for (const row of rows) {
-      if (row.origin !== "local" || row.serverAlternative) continue;
+      if (row.origin !== "local" || row.serverAlternative || row.serverVersion)
+        continue;
       if (row.rootId ? row.rootId === thread : row.channelId === channel)
         visible--;
     }

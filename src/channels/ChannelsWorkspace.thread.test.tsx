@@ -19938,6 +19938,7 @@ test.runIf(isAndroid)(
 function mountSidebarPicker(
   initial: Promise<DraftList>,
   picker?: Promise<void>,
+  upload?: Promise<void>,
 ) {
   const file = {
     id: "selected-id",
@@ -19958,9 +19959,12 @@ function mountSidebarPicker(
         attached = true;
         return [{ kind: "added", file }];
       },
-      startUpload: async () => file,
-      read: async () => ({
-        files: attached ? [file] : [],
+      startUpload: async () => {
+        await upload;
+        return file;
+      },
+      read: async (place) => ({
+        files: attached && place.channelId === general ? [file] : [],
         channelDenial: null,
       }),
     },
@@ -20009,6 +20013,54 @@ test.runIf(buildPlatform.hasDocumentPicker && !isMobile)(
     await act(async () =>
       list.resolve(draftList([{ ...channelDraft, fileCount: 1 }])),
     );
+    expect(entry()?.textContent).toBe("Drafts1");
+  },
+);
+
+test.runIf(buildPlatform.hasDocumentPicker && !isMobile)(
+  "a selected attachment stays counted when typing after returning during upload startup",
+  async () => {
+    const gate = deferred<void>();
+    const { entry, publish } = mountSidebarPicker(
+      Promise.resolve(draftList([])),
+      undefined,
+      gate.promise,
+    );
+    const attach = await screen.findByRole("button", { name: "Attach a file" });
+    await act(async () => {
+      fireEvent.click(attach);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("heading", { name: "Design" });
+    await publish([{ ...channelDraft, message: "", fileCount: 1 }]);
+    expect(entry()?.textContent).toBe("Drafts1");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    const main = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    expect(
+      screen.queryByRole("button", { name: "Remove notes.txt" }),
+    ).toBeNull();
+    fireEvent.change(main, { target: { value: channelDraft.message } });
+    await publish([{ ...channelDraft, fileCount: 1 }]);
+    await act(async () => gate.resolve());
+    await screen.findByRole("button", { name: "Remove notes.txt" });
+    expect(entry()?.textContent).toBe("Drafts1");
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a matching server draft stays counted when copied into the empty editor",
+  async () => {
+    const serverVersion = "a".repeat(64);
+    const { entry, publish } = mountSidebarDrafts();
+    const main = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    await publish([{ ...channelDraft, origin: "server", serverVersion }]);
+    expect(entry()?.textContent).toBe("Drafts1");
+    fireEvent.change(main, { target: { value: channelDraft.message } });
+    await publish([{ ...channelDraft, serverVersion }]);
     expect(entry()?.textContent).toBe("Drafts1");
   },
 );
