@@ -11,7 +11,7 @@ type Anchor = { id: string; offset: number; published: boolean };
 // movement, even when a layout pass samples it before the scroll event.
 const scrollOffsets = new WeakMap<
   HTMLElement,
-  { top: number; movement: number }
+  { top: number; readerTop: number; movement: number }
 >();
 
 // Sample without consuming the reader's direction. A tap or editor correction
@@ -25,13 +25,16 @@ function scrollRecord(pane: HTMLElement) {
     // A shorter scroll range can clamp the offset without reader input.
     const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
     const clamp = (offset: number) => Math.min(end, Math.max(0, offset));
-    movement = clamp(top) - clamp(previous.top);
-    if (!movement) {
+    if (clamp(top) === clamp(previous.top)) {
       previous.top = top;
       return previous;
     }
+    // During a drag, an intervening app write can be on the other side
+    // of the pointer. Compare consecutive reader positions until delivery.
+    const from = previous.movement ? previous.readerTop : previous.top;
+    movement = clamp(top) - clamp(from) || previous.movement;
   }
-  const record = { top, movement };
+  const record = { top, readerTop: top, movement };
   scrollOffsets.set(pane, record);
   return record;
 }

@@ -235,11 +235,19 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   let jumpVisible = false;
   let fieldHeight = 0;
   let fieldWidth = 0;
+  let fieldScroll = 0;
+  let fieldCaret: number | undefined;
+  const caretOffset = (field: HTMLTextAreaElement) =>
+    field.selectionDirection === "backward"
+      ? field.selectionStart
+      : field.selectionEnd;
   let side: "start" | "end" | number = "start";
   const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
     if (event instanceof PointerEvent) {
       const field = event.target;
       if (field instanceof HTMLTextAreaElement) {
+        fieldScroll = field.scrollTop;
+        fieldCaret = caretOffset(field);
         // A tap can reopen the keyboard without a new focusin after Android Back.
         if (
           document.activeElement === field &&
@@ -294,10 +302,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
     const available = bottom - top;
     if (available <= 0) return;
     // WebKit can leave the first line showing after selection moves to the end.
-    const caret =
-      field?.selectionDirection === "backward"
-        ? field.selectionStart
-        : field?.selectionEnd;
+    const caret = field ? caretOffset(field) : undefined;
     if (field && caret === field.value.length)
       field.scrollTop = field.scrollHeight;
     const form = editor.getBoundingClientRect();
@@ -312,6 +317,8 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
       const line = editCaretBounds(field, caret, available, side);
       if (target.height > available) target = line;
     }
+    fieldScroll = field?.scrollTop ?? 0;
+    fieldCaret = caret;
     const shift =
       target.height > available || target.bottom > bottom
         ? target.bottom - bottom
@@ -355,8 +362,20 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   editor.addEventListener("input", stop);
   resize.observe(pane);
   const field = editor.querySelector("textarea");
-  // Scroll events also follow programmatic caret reveals. Only a reader
-  // gesture inside the field should end the correction.
+  // A scrollbar drag may emit only scroll. Ignore our own reveal, reflow
+  // and scrolling caused by moving the caret with the keyboard.
+  const fieldScrolled = () => {
+    if (
+      field &&
+      field === control &&
+      field.clientWidth === fieldWidth &&
+      field.clientHeight === fieldHeight &&
+      field.scrollTop !== fieldScroll &&
+      caretOffset(field) === fieldCaret
+    )
+      stop();
+  };
+  field?.addEventListener("scroll", fieldScrolled);
   field?.addEventListener("wheel", stop, { passive: true });
   field?.addEventListener("touchmove", stop, { passive: true });
   if (field) resize.observe(field);
@@ -369,6 +388,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
     editor.removeEventListener("focusin", focus);
     editor.removeEventListener("focusout", blur);
     editor.removeEventListener("input", stop);
+    field?.removeEventListener("scroll", fieldScrolled);
     field?.removeEventListener("wheel", stop);
     field?.removeEventListener("touchmove", stop);
     blur();

@@ -2317,12 +2317,13 @@ test("scroll keys on message links and buttons page the channel without activati
 });
 
 test.each([
-  { offset: 60, height: 300, tap: false },
-  { offset: 180, height: 400, tap: false },
-  { offset: 180, height: 400, tap: true },
+  { offset: 60, height: 300, tap: false, continued: false },
+  { offset: 180, height: 400, tap: false, continued: false },
+  { offset: 180, height: 400, tap: true, continued: false },
+  { offset: 180, height: 400, tap: true, continued: true },
 ])(
-  "a scrollbar drag sampled by frame resize at $offset pages older rows at height $height (tap $tap)",
-  async ({ offset, height, tap }) => {
+  "a scrollbar drag sampled by frame resize at $offset pages older rows at height $height (tap $tap, continued $continued)",
+  async ({ offset, height, tap, continued }) => {
     const observers = new Map<Element, ResizeObserverCallback>();
     vi.stubGlobal(
       "ResizeObserver",
@@ -2374,6 +2375,11 @@ test.each([
       // The editor can correct the offset before the frame or scroll handler.
       setTimelineScrollTop(pane, 195);
       setTimelineScrollTop(pane, 190);
+      if (continued) {
+        // The drag continues upward after the editor wrote a smaller offset.
+        setTimelineScrollTop(pane, 100);
+        pane.scrollTop = 170;
+      }
     }
     const resize = observers.get(frame);
     if (!resize) throw Error("missing frame observer");
@@ -2395,7 +2401,7 @@ test.each([
     await act(async () => undefined);
     expect(load.mock.calls[0][0].aborted).toBe(true);
     expect(read).toHaveBeenCalledExactlyOnceWith("older", "previous");
-    if (stayed) expect(stayed()).toBe(true);
+    if (stayed) expect(stayed()).toBe(!continued);
   },
 );
 

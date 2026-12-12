@@ -17889,6 +17889,18 @@ test.each([
       fits.get(pane)?.();
       expect(field.scrollTop).toBe(68);
       expect(field.getBoundingClientRect().bottom).toBe(220);
+      // A scrollbar drag changes neither the selection nor the outer timeline.
+      fireEvent.scroll(field);
+      field.setSelectionRange(3, 3);
+      fireEvent.pointerDown(field, { pointerType: "mouse", clientX: 240 });
+      field.scrollTop = 15;
+      fireEvent.scroll(field);
+      fireEvent.pointerUp(field, { pointerType: "mouse", clientX: 240 });
+      height = 118;
+      fits.get(pane)?.();
+      expect(field.scrollTop).toBe(15);
+      expect(field.getBoundingClientRect().bottom).toBe(220);
+      fireEvent.pointerDown(field, { pointerType: "touch", clientY: 200 });
       // A deliberate scroll inside the textarea ends the opening correction.
       if (mode === "touch") fireEvent.touchMove(field);
       else fireEvent.wheel(field, { deltaY: -41 });
