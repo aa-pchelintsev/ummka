@@ -999,6 +999,75 @@ test.each(["up", "down"] as const)(
   },
 );
 
+test("a completed signed refresh keeps the older SQLite edge across a timestamp tie", async () => {
+  const [older, next] = numberedReplies(2);
+  const current = { ...next, createAt: older.createAt };
+  const cursor = { id: current.id, createAt: current.createAt };
+  const readThreadPage = vi
+    .fn<WorkspaceConnection["readThreadPage"]>()
+    .mockResolvedValueOnce({
+      kind: "page",
+      root: { ...root, rootId: "", messageSource: undefined },
+      replies: [{ ...current, rootId: root.id, messageSource: undefined }],
+      next: cursor,
+    });
+  const readThreadWindow = vi
+    .fn<WorkspaceConnection["readThreadWindow"]>()
+    .mockResolvedValueOnce({
+      kind: "ready",
+      root,
+      replies: [current],
+      up: { kind: "local", cursor },
+      down: { kind: "end" },
+    })
+    .mockResolvedValueOnce({
+      kind: "ready",
+      root,
+      replies: [older],
+      up: { kind: "end" },
+      down: {
+        kind: "local",
+        cursor: { id: older.id, createAt: older.createAt },
+      },
+    });
+  const account = threadHistoryAccount(
+    {
+      lifetime: new AbortController().signal,
+      readThreadPage,
+      readThreadWindow,
+      completeThreadHistory: vi.fn(async () => {}),
+      prepareOpeningPosts: vi.fn(),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+    },
+    "t".repeat(26),
+  );
+  const reader = openThreadReplyWindow(account, scope);
+  try {
+    await reader.open();
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
+      current.id,
+    ]);
+    await reader.more("up");
+    expect(readThreadPage).toHaveBeenCalledOnce();
+    expect(readThreadWindow).toHaveBeenLastCalledWith(
+      {
+        ...scope,
+        teamId: "t".repeat(26),
+        position: { kind: "before", cursor },
+        limit: 60,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
+      older.id,
+      current.id,
+    ]);
+    expect(reader.getSnapshot().up.status).toBe("end");
+  } finally {
+    reader.close();
+  }
+});
+
 test.each([false, true])(
   "signed overlap keeps the saved continuation outside the viewport (midpoint removed: %s)",
   async (removed) => {
