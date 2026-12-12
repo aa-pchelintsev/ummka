@@ -631,6 +631,31 @@ test("denial at paste upload startup removes the batch and preserves prior attac
   space.close();
 });
 
+test.each(["ipc_interrupted", "cancelled"])(
+  "a failed paste rollback (%s) and failed read keep the restart guard until recovery",
+  async (failure) => {
+    const { space, native } = fixture();
+    const draft = space.draft(channel);
+    native.startUpload.mockRejectedValueOnce("cancelled");
+    native.remove.mockRejectedValueOnce(failure);
+    native.read.mockRejectedValueOnce("ipc_interrupted");
+    expect(
+      await draft.choose(allowed, {
+        images: [new File(["image"], "photo.png")],
+        receiver: { revision: "saved" },
+      }),
+    ).toBe(false);
+    expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
+    expect(space.hasUnsentAttachments()).toBe(true);
+    expect(draft.snapshot().syncFailed).toBe("syncFirstFailed");
+    native.read.mockResolvedValueOnce({ files: [], channelDenial: null });
+    await draft.resync();
+    expect(space.hasUnsentAttachments()).toBe(false);
+    expect(draft.hasSelection()).toBe(false);
+    space.close();
+  },
+);
+
 test("a failed paste snapshot retains the restart guard after the paste scope ends", async () => {
   const { space, native } = fixture();
   const draft = space.draft(channel);

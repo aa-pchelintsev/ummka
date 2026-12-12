@@ -20066,6 +20066,29 @@ test.skipIf(!buildPlatform.targetPlatform)(
 );
 
 test.skipIf(!buildPlatform.targetPlatform)(
+  "a saved draft stays visible when replacing its text before autosave",
+  async () => {
+    const { account, entry, publish } = mountSidebarDrafts(
+      Promise.resolve(draftList([channelDraft])),
+    );
+    account.readDraft.mockResolvedValue({
+      message: channelDraft.message,
+      revision: "saved",
+    });
+    const main = await screen.findByDisplayValue(channelDraft.message);
+    await screen.findByRole("button", { name: /^Drafts/ });
+    const updated = { ...channelDraft, message: "Replacement text" };
+    fireEvent.change(main, { target: { value: "" } });
+    fireEvent.change(main, { target: { value: updated.message } });
+    fireEvent.blur(main);
+    await waitFor(() => expect(account.saveDraft).toHaveBeenCalledOnce());
+    expect(account.saveDraft.mock.calls[0][0].message).toBe(updated.message);
+    await publish([updated]);
+    expect(entry()?.textContent).toBe("Drafts1");
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
   "a new draft after sending stays hidden while the sidebar still has the previous draft",
   async () => {
     const { account, entry, publish } = mountSidebarDrafts(

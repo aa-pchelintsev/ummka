@@ -138,10 +138,13 @@ export function createComposerFileWorkspace(
     let revision = 0;
     let hasSnapshot = false;
     // A paste may lose its receiver while native upload startup is still pending.
-    let pendingFiles: { signal: AbortSignal | undefined } | null = null;
+    let pendingFiles: { signal: AbortSignal | undefined } | "removing" | null =
+      null;
     const hasSelection = () =>
       view.files.length > 0 ||
-      (pendingFiles !== null && !pendingFiles.signal?.aborted);
+      (pendingFiles !== null &&
+        pendingFiles !== "removing" &&
+        !pendingFiles.signal?.aborted);
     let retried: string | undefined;
 
     function publish(change: Partial<View>) {
@@ -221,7 +224,7 @@ export function createComposerFileWorkspace(
         if (!closed && !retired && ticket === revision) {
           transferring.delete(draft);
           // The selected files now await resync beyond the lifetime of the paste.
-          if (pendingFiles) pendingFiles.signal = undefined;
+          if (pendingFiles) pendingFiles = { signal: undefined };
           const failure =
             !hasSnapshot && hasSelection() ? "syncFirstFailed" : "syncFailed";
           publish({ syncFailed: failure });
@@ -265,7 +268,11 @@ export function createComposerFileWorkspace(
         if (closed || retired) return false;
         return await read(undefined, pending || undefined);
       } catch (error) {
-        if (!closed && !retired && error !== "cancelled") {
+        if (
+          !closed &&
+          !retired &&
+          (error !== "cancelled" || pendingFiles === "removing")
+        ) {
           if (error === "permission_denied") forbid(place);
           else unavailable();
           if (workspace) await read();
@@ -281,9 +288,7 @@ export function createComposerFileWorkspace(
       snapshot: () => view,
       hasSelection,
       needsFileSession: () =>
-        view.busy ||
-        view.files.length > 0 ||
-        (hasSelection() && view.syncFailed !== null),
+        view.busy || view.files.length > 0 || pendingFiles !== null,
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => {
@@ -342,9 +347,12 @@ export function createComposerFileWorkspace(
                 ? source
                 : undefined;
             pendingFiles = { signal: paste?.signal };
-            const removeAdded = () => {
+            const removeAdded = async () => {
+              // Stop showing the selection immediately, but retain the native session
+              // until removal or a fresh snapshot confirms which files remain.
+              pendingFiles = "removing";
+              await Promise.all(added.map(({ id }) => workspace.remove(id)));
               pendingFiles = null;
-              return Promise.all(added.map(({ id }) => workspace.remove(id)));
             };
             if (paste?.signal?.aborted) {
               await removeAdded();

@@ -481,6 +481,7 @@ function DraftField({
     if (
       !attachments?.hasSelection() &&
       !draft.stored.adopted?.files.length &&
+      !draft.stored.message.trim() &&
       !draft.message.trim()
     )
       editing.onStartDraft?.(editor.location);
