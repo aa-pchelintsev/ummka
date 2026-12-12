@@ -49,45 +49,23 @@ async function prepareThreadWindow(
   return { ...window, root, replies };
 }
 
-async function displayedThreadWindow(
-  account: WindowReader,
-  query: ThreadWindowQuery,
-  signal: AbortSignal,
-) {
-  const window = await account.readThreadWindow(query, { signal });
-  signal.throwIfAborted();
-  return window.kind === "ready"
-    ? prepareThreadWindow(account, window, signal)
-    : window;
-}
-
 export function savedThreadSeed(
-  connection: WindowReader,
+  connection: Pick<Reader, "readThreadWindow">,
   address: ThreadAddress,
   snapshot: SavedThread,
   opensAtEnd = false,
 ) {
   return threadHistorySeed(
     snapshot,
-    async (direction, cursor, signal) => {
-      const part = await connection.readThreadWindow(
+    (direction, cursor, signal) =>
+      connection.readThreadWindow(
         {
           ...address,
           position: { kind: direction === "up" ? "before" : "after", cursor },
           limit: historyPageSize,
         },
         { signal },
-      );
-      signal.throwIfAborted();
-      // A local edge keeps the mounted root and replaces only replies.
-      if (part.kind !== "ready" || !hasOpeningQuotes(part.replies)) return part;
-      const replies = await connection.prepareOpeningPosts(
-        part.replies,
-        signal,
-      );
-      signal.throwIfAborted();
-      return { ...part, replies };
-    },
+      ),
     opensAtEnd,
   );
 }
@@ -121,7 +99,7 @@ export async function readSavedThread(
   phase: "prepare" | "open" = "open",
   confirmed = true,
   removedDuringOpen?: ReadonlySet<string>,
-  snapshotSuperseded?: () => boolean,
+  snapshotSuperseded?: (snapshot?: LocalThreadWindow) => boolean,
 ) {
   let rechecked = false;
   async function read(
@@ -130,7 +108,18 @@ export async function readSavedThread(
   ) {
     signal.throwIfAborted();
     const query = { ...address, position, limit: 120 };
-    const result = await displayedThreadWindow(account, query, signal);
+    async function readWindow() {
+      const window = await account.readThreadWindow(query, { signal });
+      signal.throwIfAborted();
+      if (
+        window.kind !== "ready" ||
+        snapshotSuperseded?.(window) ||
+        (position.kind === "around" && removedDuringOpen?.has(position.postId))
+      )
+        return window;
+      return prepareThreadWindow(account, window, signal);
+    }
+    const result = await readWindow();
     signal.throwIfAborted();
     if (
       result.kind !== "unavailable" ||
@@ -176,7 +165,7 @@ export async function readSavedThread(
         signal,
       );
       signal.throwIfAborted();
-      return await displayedThreadWindow(account, query, signal);
+      return await readWindow();
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ResponseError) {
@@ -276,6 +265,7 @@ export function threadHistoryAccount(
     },
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
+    prepareOpeningPosts: connection.prepareOpeningPosts,
     async readThreadPage(
       { verifyTail, ...query }: ThreadViewPageRequest,
       signal?: AbortSignal,
@@ -457,11 +447,7 @@ export function threadHistoryAccount(
           const moved = lookup();
           if (moved) return project(moved);
         }
-        const selected = await prepareThreadWindow(
-          connection,
-          snapshot,
-          signal,
-        );
+        const selected = snapshot;
         const bodies = new Map(selected.replies.map((row) => [row.id, row]));
         return {
           ...signed,

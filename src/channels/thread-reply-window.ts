@@ -33,6 +33,7 @@ import {
   isMattermostTime,
 } from "../mattermost/model-fields.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
+import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
 import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
@@ -58,7 +59,10 @@ export type ThreadPage =
   | { kind: "unavailable"; reason: Exclude<SavedRefusal["reason"], "reply"> }
   | { kind: "unavailable"; reason: "reply"; cursor: Cursor };
 export type ThreadViewPageRequest = ThreadPageRequest & { verifyTail?: true };
-type Account = Pick<NativeAccount, "lifetime" | "readSavedProfiles"> & {
+type Account = Pick<
+  NativeAccount,
+  "lifetime" | "readSavedProfiles" | "prepareOpeningPosts"
+> & {
   observeReadingPlace?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
   >["observeReadingPlace"];
@@ -541,21 +545,57 @@ export function openThreadReplyWindow(
     for (;;) {
       const visible = visiblePage(page, direction);
       if (!visible) return;
-      const labels = preparePageAuthors(
-        visible.root,
+      const { stored } = visible.page;
+      const selectedReplies = () =>
         skipReplies?.(visible)
           ? []
-          : (visible.page.stored?.replies ?? visible.replies),
+          : (stored?.replies ?? visible.replies).filter(canShow);
+      const labels = preparePageAuthors(
+        visible.root,
+        selectedReplies(),
         signal,
       );
       if (labels) await labels;
       signal.throwIfAborted();
-      const recheck =
+      const recheckPage = () =>
         revision !== accessRevision && visible.page.recheckAccess
           ? visible.page.recheckAccess()
           : visible.page.recheckPlace?.();
+      let recheck = recheckPage();
+      if (!recheck) {
+        if (
+          !stored ||
+          (visible.page.continuation && !hasAccess(visible.page.continuation))
+        )
+          return visible;
+        const rows = [stored.root, ...selectedReplies()];
+        if (!hasOpeningQuotes(rows)) return visible;
+        const [root, ...replies] = await account.prepareOpeningPosts(
+          rows,
+          signal,
+        );
+        signal.throwIfAborted();
+        recheck = recheckPage();
+        if (!recheck) {
+          // The signed observations and saved viewport publish the same cards.
+          const byId = new Map(replies.map((row) => [row.id, row.cards]));
+          const withCards = <T extends LocalPost>(row: T) =>
+            byId.has(row.id) ? { ...row, cards: byId.get(row.id) } : row;
+          return {
+            page: {
+              ...visible.page,
+              stored: {
+                ...stored,
+                root,
+                replies: stored.replies.map(withCards),
+              },
+            },
+            root: { ...visible.root, cards: root.cards },
+            replies: visible.replies.map(withCards),
+          };
+        }
+      }
       revision = accessRevision;
-      if (!recheck) return visible;
       page = await recheck;
       signal.throwIfAborted();
     }
@@ -762,17 +802,33 @@ export function openThreadReplyWindow(
           return;
         }
         if (part.kind === "ready") {
-          const labels = preparePageAuthors(part.root, part.replies, signal);
+          const adjacent =
+            direction === "up" ? [...part.replies].reverse() : part.replies;
+          function select() {
+            const blocked = adjacent.findIndex((row) => !hasAccess(row));
+            const rows = (
+              blocked < 0 ? adjacent : adjacent.slice(0, blocked)
+            ).filter((row) => !deleted.has(row.id));
+            return { rows, blocked };
+          }
+          const labels = preparePageAuthors(part.root, select().rows, signal);
           if (labels) await labels;
           signal.throwIfAborted();
           if (discardLocal()) return;
-          // A new access observation can cut the page while saved author data loads.
-          const adjacent =
-            direction === "up" ? [...part.replies].reverse() : part.replies;
-          const blocked = adjacent.findIndex((row) => !hasAccess(row));
-          const visibleRows = (
-            blocked < 0 ? adjacent : adjacent.slice(0, blocked)
-          ).filter((row) => !deleted.has(row.id));
+          let { rows: visibleRows, blocked } = select();
+          if (hasOpeningQuotes(visibleRows)) {
+            const prepared = await account.prepareOpeningPosts(
+              visibleRows,
+              signal,
+            );
+            signal.throwIfAborted();
+            if (discardLocal()) return;
+            // Another restriction can arrive during either lookup.
+            const current = select();
+            blocked = current.blocked;
+            const allowed = new Set(current.rows.map((row) => row.id));
+            visibleRows = prepared.filter((row) => allowed.has(row.id));
+          }
           const next =
             blocked < 0 ? part[direction] : { kind: "restricted" as const };
           const edge = localEdge(next, savedEdge.local);

@@ -384,6 +384,115 @@ const scope = {
   collapsedThreads: true,
 };
 
+test.each([true, false])(
+  "a signed event prepares the new root and only connected replies (gap %s)",
+  async (gap) => {
+    const [first, next] = numberedReplies(2);
+    const cards = [
+      {
+        fields: [],
+        linkPreview: {
+          team: "",
+          channelName: "",
+          kind: "permalink" as const,
+          channelId: scope.channelId,
+          postId: "x".repeat(26),
+          channelType: "D" as const,
+        },
+      },
+    ];
+    const parent = {
+      ...root,
+      cards,
+      cardRevision: { updateAt: root.updateAt, dispatch: 2 },
+    };
+    const linked = {
+      ...next,
+      cards,
+      cardRevision: { updateAt: next.updateAt, dispatch: 2 },
+    };
+    const selected = gap ? [linked] : [first, linked];
+    const projectedCards = [...cards];
+    const prepareOpeningPosts = vi.fn<
+      WorkspaceConnection["prepareOpeningPosts"]
+    >(async (rows) =>
+      rows.map((row) => (row.cards ? { ...row, cards: projectedCards } : row)),
+    );
+    const account = threadHistoryAccount(
+      {
+        lifetime: new AbortController().signal,
+        readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+        completeThreadHistory: vi.fn(async () => {}),
+        prepareOpeningPosts,
+        readThreadPage: vi
+          .fn()
+          .mockResolvedValueOnce({
+            kind: "page",
+            root,
+            replies: [first],
+            next: null,
+          })
+          .mockResolvedValueOnce({
+            kind: "page",
+            root: parent,
+            replies: [...selected].reverse(),
+            next: gap ? next : null,
+          }),
+        readThreadWindow: vi
+          .fn()
+          .mockResolvedValueOnce({
+            kind: "ready",
+            root,
+            replies: [first],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          })
+          .mockResolvedValueOnce({
+            kind: "ready",
+            root: parent,
+            replies: selected,
+            up: { kind: "end" },
+            down: { kind: "end" },
+          }),
+      },
+      "t".repeat(26),
+    );
+    const reader = openThreadReplyWindow(account, scope);
+    try {
+      await reader.open();
+      await reader.refreshEvents(
+        false,
+        [
+          {
+            kind: "created",
+            audience: { mentioned: false, following: false },
+            notification: { image: false, otherFile: false },
+            channelId: scope.channelId,
+            postId: next.id,
+            rootId: root.id,
+          },
+        ],
+        [],
+        new AbortController().signal,
+      );
+      expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+        gap ? [first.id] : [first.id, next.id],
+      );
+      expect(reader.getSnapshot().down.status).toBe(gap ? "ready" : "end");
+      expect(reader.getSnapshot().root?.cards).toBe(projectedCards);
+      if (!gap)
+        expect(reader.getSnapshot().replies.at(-1)?.cards).toBe(projectedCards);
+      expect(
+        prepareOpeningPosts.mock.calls.map(([rows]) =>
+          rows.map((row) => row.id),
+        ),
+      ).toEqual([gap ? [root.id] : [root.id, first.id, next.id]]);
+    } finally {
+      reader.close();
+    }
+  },
+);
+
 test.each(["sort cursor", "terminal reply"] as const)(
   "a saved tail check projects the remaining replies when the %s disappears",
   async (missing) => {
@@ -719,6 +828,7 @@ test.each(["up", "down"] as const)(
     const reader = openThreadReplyWindow(
       {
         lifetime: new AbortController().signal,
+        prepareOpeningPosts: vi.fn(),
         readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
         readThreadPage: vi.fn(() => {
           throw Error("unexpected network read");
@@ -883,6 +993,7 @@ test("revoking a local cursor while author profiles load keeps only its accessib
     {
       lifetime: new AbortController().signal,
       readThreadPage: vi.fn(),
+      prepareOpeningPosts: vi.fn(),
       readSavedProfiles,
     },
     scope,
@@ -1077,6 +1188,7 @@ test.each(["down", "up"] as const)(
       {
         lifetime: new AbortController().signal,
         readThreadPage: vi.fn(),
+        prepareOpeningPosts: vi.fn(),
         readSavedProfiles,
       },
       scope,

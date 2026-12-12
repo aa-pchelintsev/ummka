@@ -13,6 +13,7 @@ import {
   type ThreadPageRequest,
 } from "../../../src/mattermost/thread-page.ts";
 import type { PostsApi } from "../../../vendor/mattermost/index.js";
+import { emptyThreadStorage } from "./empty-thread-storage.ts";
 
 /** Exercise the actual workspace consumer over signed REST with an in-memory write receipt. */
 export function openPostEventFlow(
@@ -109,8 +110,7 @@ export function openPostEventFlow(
         assert.equal(rows.get(postId)?.message, text);
         thread = openThreadReplyWindow(
           {
-            lifetime: new AbortController().signal,
-            readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+            ...emptyThreadStorage(),
             readThreadPage: (query, active) =>
               readThreadPage(viewer, query, active),
           },

@@ -859,6 +859,7 @@ test.each(["restored", "added", "cleared"] as const)(
     const reader = openThreadReplyWindow(
       {
         lifetime: account.lifetime,
+        prepareOpeningPosts: vi.fn(),
         readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
         readThreadPage: async () => ({
           kind: "page",
@@ -1068,132 +1069,141 @@ test.each([false, true])(
   },
 );
 
-test("local paging prepares only new replies and cancels discarded quote and author reads", async () => {
-  ipc.mockResolvedValueOnce(27);
-  const account = await openAccountRestConnection(
-    "https://chat.example.test",
-    "a".repeat(26),
-  );
-  const { channelId, collapsedThreads } = localQuery;
-  const address = {
-    channelId,
-    collapsedThreads,
-    rootId: "r".repeat(26),
-    teamId: "t".repeat(26),
-  };
-  const root = {
-    id: address.rootId,
-    channelId,
-    rootId: null,
-    userId: "u".repeat(26),
-    createAt: 1,
-    updateAt: 1,
-    editAt: 0,
-    type: "",
-    message: "Root",
-    messageSource: null,
-    hashtags: "",
-    isPinned: false,
-  };
-  const reply = {
-    ...root,
-    id: "p".repeat(26),
-    rootId: root.id,
-    createAt: 10,
-    updateAt: 10,
-  };
-  const snapshot = {
-    kind: "ready" as const,
-    root,
-    replies: [reply],
-    up: { kind: "local" as const, cursor: { id: reply.id, createAt: 10 } },
-    down: { kind: "end" as const },
-  };
-  const reader = openThreadReplyWindow(
-    {
-      lifetime: account.lifetime,
-      readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
-      readThreadPage: vi.fn(),
-    },
-    address,
-    undefined,
-    root,
-    savedThreadSeed(account, address, snapshot),
-  );
-  try {
-    const cards = [
+test.each(["close", "restrict"])(
+  "local paging prepares only new replies and cancels discarded quote and author reads on %s",
+  async (action) => {
+    ipc.mockResolvedValueOnce(27);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "a".repeat(26),
+    );
+    const { channelId, collapsedThreads } = localQuery;
+    const address = {
+      channelId,
+      collapsedThreads,
+      rootId: "r".repeat(26),
+      teamId: "t".repeat(26),
+    };
+    const root = {
+      id: address.rootId,
+      channelId,
+      rootId: null,
+      userId: "u".repeat(26),
+      createAt: 1,
+      updateAt: 1,
+      editAt: 0,
+      type: "",
+      message: "Root",
+      messageSource: null,
+      hashtags: "",
+      isPinned: false,
+    };
+    const reply = {
+      ...root,
+      id: "p".repeat(26),
+      rootId: root.id,
+      createAt: 10,
+      updateAt: 10,
+    };
+    const snapshot = {
+      kind: "ready" as const,
+      root,
+      replies: [reply],
+      up: { kind: "local" as const, cursor: { id: reply.id, createAt: 10 } },
+      down: { kind: "end" as const },
+    };
+    const reader = openThreadReplyWindow(
       {
-        linkPreview: {
-          kind: "permalink",
-          channelId,
-          postId: reply.id,
-          channelType: "D",
-        },
+        lifetime: account.lifetime,
+        prepareOpeningPosts: account.prepareOpeningPosts,
+        readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+        readThreadPage: vi.fn(),
       },
-    ];
-    const earlier = { ...reply, id: "e".repeat(26), createAt: 8 };
-    const part = {
-      ...snapshot,
-      root: { ...root, cards },
-      replies: [earlier],
-      up: { kind: "local", cursor: { id: earlier.id, createAt: 8 } },
-    };
-    const mounted = reader.getSnapshot().root;
-    ipc.mockClear().mockResolvedValueOnce(part);
-    await reader.more("up");
-    expect(reader.getSnapshot().root).toBe(mounted);
-    expect(reader.getSnapshot().replies[0].id).toBe(earlier.id);
-    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
-      "read_thread_window",
-    ]);
-    const previous = {
-      ...reply,
-      id: "d".repeat(26),
-      createAt: 6,
-      cards: [{ linkPreview: { ...cards[0].linkPreview, postId: earlier.id } }],
-    };
-    ipc
-      .mockClear()
-      .mockResolvedValueOnce({
-        ...part,
-        replies: [previous],
-        up: { kind: "local", cursor: { id: previous.id, createAt: 6 } },
-      })
-      .mockResolvedValueOnce([earlier])
-      .mockResolvedValueOnce({ profiles: {}, usernames: {} });
-    await reader.more("up");
-    expect(ipc.mock.calls[1]).toEqual([
-      "read_saved_quotes",
-      { rid: 27, references: [{ channelId, postId: earlier.id }] },
-    ]);
-    const preview = reader.getSnapshot().replies[0].cards?.[0].linkPreview;
-    if (preview?.kind !== "permalink") throw Error("missing reply quote");
-    expect(quoteForOpening(preview)?.post).toEqual(earlier);
-    expect(reader.getSnapshot().root).toBe(mounted);
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    ipc.mockClear().mockImplementationOnce(async () => {
-      await held;
-      return {
-        ...part,
-        replies: [{ ...earlier, id: "c".repeat(26), createAt: 4, cards }],
+      address,
+      undefined,
+      root,
+      savedThreadSeed(account, address, snapshot),
+    );
+    try {
+      const cards = [
+        {
+          linkPreview: {
+            kind: "permalink",
+            channelId,
+            postId: reply.id,
+            channelType: "D",
+          },
+        },
+      ];
+      const earlier = { ...reply, id: "e".repeat(26), createAt: 8 };
+      const part = {
+        ...snapshot,
+        root: { ...root, cards },
+        replies: [earlier],
+        up: { kind: "local", cursor: { id: earlier.id, createAt: 8 } },
       };
-    });
-    const pending = reader.more("up");
-    await vi.waitFor(() => expect(ipc).toHaveBeenCalledOnce());
-    reader.close();
-    release();
-    await pending;
-    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
-      "read_thread_window",
-    ]);
-  } finally {
-    reader.close();
-    await account.close();
-  }
-});
+      const mounted = reader.getSnapshot().root;
+      ipc.mockClear().mockResolvedValueOnce(part);
+      await reader.more("up");
+      expect(reader.getSnapshot().root).toBe(mounted);
+      expect(reader.getSnapshot().replies[0].id).toBe(earlier.id);
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+        "read_thread_window",
+      ]);
+      const previous = {
+        ...reply,
+        id: "d".repeat(26),
+        createAt: 6,
+        cards: [
+          { linkPreview: { ...cards[0].linkPreview, postId: earlier.id } },
+        ],
+      };
+      ipc
+        .mockClear()
+        .mockResolvedValueOnce({
+          ...part,
+          replies: [previous],
+          up: { kind: "local", cursor: { id: previous.id, createAt: 6 } },
+        })
+        .mockResolvedValueOnce([earlier])
+        .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+      await reader.more("up");
+      expect(ipc.mock.calls[1]).toEqual([
+        "read_saved_quotes",
+        { rid: 27, references: [{ channelId, postId: earlier.id }] },
+      ]);
+      const preview = reader.getSnapshot().replies[0].cards?.[0].linkPreview;
+      if (preview?.kind !== "permalink") throw Error("missing reply quote");
+      expect(quoteForOpening(preview)?.post).toEqual(earlier);
+      expect(reader.getSnapshot().root).toBe(mounted);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      ipc.mockClear().mockImplementationOnce(async () => {
+        await held;
+        return {
+          ...part,
+          replies: [{ ...earlier, id: "c".repeat(26), createAt: 4, cards }],
+        };
+      });
+      const pending = reader.more("up");
+      await vi.waitFor(() => expect(ipc).toHaveBeenCalledOnce());
+      if (action === "close") reader.close();
+      else reader.restrictHistory({ kind: "unavailable", postId: previous.id });
+      release();
+      await pending;
+      if (action === "restrict")
+        expect(reader.getSnapshot().up.status).toBe("restricted");
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+        "read_thread_window",
+      ]);
+    } finally {
+      reader.close();
+      await account.close();
+    }
+  },
+);
 
 test("edge checks skip permalink projection and visible windows prepare the saved quote", async () => {
   ipc.mockResolvedValueOnce(27);
@@ -1264,6 +1274,44 @@ test("edge checks skip permalink projection and visible windows prepare the save
       result.kind === "ready" ? result.root.cards?.[0].linkPreview : undefined;
     if (ref?.kind !== "permalink") throw Error("missing quote");
     expect(quoteForOpening(ref)?.post).toEqual(source);
+    const removed = new Set<string>();
+    const target = { id: "x".repeat(26), createAt: 40 };
+    ipc
+      .mockClear()
+      .mockImplementationOnce(async () => {
+        removed.add(target.id);
+        return {
+          ...thread,
+          replies: [{ ...root, ...target, rootId: root.id }],
+        };
+      })
+      .mockResolvedValueOnce(thread)
+      .mockResolvedValueOnce([source])
+      .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+    const { snapshot: replacement } = await readSavedThread(
+      account,
+      query,
+      undefined,
+      target,
+      undefined,
+      new AbortController().signal,
+      "open",
+      true,
+      removed,
+    );
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "read_thread_window",
+      "read_thread_window",
+      "read_saved_quotes",
+      "read_saved_profiles",
+    ]);
+    const selectedLink =
+      replacement.kind === "ready"
+        ? replacement.root.cards?.[0].linkPreview
+        : undefined;
+    if (selectedLink?.kind !== "permalink")
+      throw Error("missing replacement quote");
+    expect(quoteForOpening(selectedLink)?.post).toEqual(source);
     ipc.mockResolvedValueOnce(channel);
     const current = await account.readChannelWindow(localQuery);
     if (!current) throw Error("missing timeline");

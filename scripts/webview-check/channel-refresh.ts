@@ -42,6 +42,7 @@ async function checkCardRace(
   const window = openThreadReplyWindow(
     {
       lifetime: account.lifetime,
+      prepareOpeningPosts: account.prepareOpeningPosts,
       readSavedProfiles: account.readSavedProfiles,
       readThreadPage: (request, signal) =>
         account.readThreadPage({ ...request, perPage: 2 }, signal),
