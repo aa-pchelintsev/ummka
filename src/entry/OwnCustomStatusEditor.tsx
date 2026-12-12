@@ -5,13 +5,17 @@ import {
   StatusEmoji,
   statusExpiryLabel,
 } from "../channels/CustomUserStatus.tsx";
-import { useAccountHourCycle } from "../channels/display-preferences.ts";
+import {
+  useAccountHourCycle,
+  useAccountTimeZone,
+} from "../channels/display-preferences.ts";
 import { useMinuteClock } from "../channels/use-minute-clock.ts";
 import { useDialogViewport, WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { CustomUserStatus } from "../mattermost/custom-user-status.ts";
 import type { StatusDuration } from "../mattermost/own-custom-status.ts";
 import { statusDurations } from "../mattermost/own-custom-status.ts";
+import { deviceTimezone } from "../mattermost/profile-timezone.ts";
 import type { StatusSuggestion } from "../mattermost/recent-custom-statuses.ts";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
 import {
@@ -59,7 +63,7 @@ export function StatusFace() {
 export function OwnCustomStatusEditor({
   workspace,
   language,
-  timeZone,
+  profileTimeZone,
   cached,
   back,
   close,
@@ -68,7 +72,7 @@ export function OwnCustomStatusEditor({
 }: {
   workspace: TeamWorkspace;
   language: EntryLanguage;
-  timeZone: string;
+  profileTimeZone?: string;
   cached?: CustomUserStatus | null;
   back: () => void;
   close: () => void;
@@ -77,6 +81,10 @@ export function OwnCustomStatusEditor({
 }) {
   const c = ownStatusCopy[language],
     id = useId();
+  const accountTimeZone = useAccountTimeZone();
+  const [timeZone] = useState(
+    () => accountTimeZone ?? profileTimeZone ?? deviceTimezone(),
+  );
   const model = useOwnCustomStatusEditor(workspace, completed, (issue) =>
     announce(c.errors[issue]),
   );

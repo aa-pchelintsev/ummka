@@ -168,6 +168,18 @@ export function SearchResultsPanel({
   const tab = state?.[selected];
   const screen = useContext(SearchDrawerScreen);
   const text = searchCopy[language];
+  const timeZone = session?.timeZone;
+  const dateOffset = session?.dateOffsetSeconds;
+  const formatDate = useMemo(() => {
+    // Mattermost evaluates dates using one offset for the entire query.
+    const format = new Intl.DateTimeFormat(language, {
+      day: "numeric",
+      month: "short",
+      timeZone: dateOffset === undefined ? timeZone : "UTC",
+    });
+    const offsetMs = (dateOffset ?? 0) * 1000;
+    return (at: Date) => format.format(at.getTime() + offsetMs);
+  }, [dateOffset, language, timeZone]);
   const id = useId();
   const controls = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -584,6 +596,7 @@ export function SearchResultsPanel({
                     }
                     channel={channelName(row.channelId)}
                     language={language}
+                    formatDate={formatDate}
                     pattern={patterns.post}
                     matches={state.posts.matches?.[row.id]}
                     online={online}
@@ -607,6 +620,7 @@ export function SearchResultsPanel({
                     author={row.userId ? authorName(row.userId) : undefined}
                     channel={channelName(row.channelId)}
                     language={language}
+                    formatDate={formatDate}
                     pattern={patterns.file}
                     online={online}
                     restored={

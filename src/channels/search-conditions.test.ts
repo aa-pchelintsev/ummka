@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   appendSearchFilter,
   changeSearchScope,
+  hasSubmittedSearchDate,
   insertSearchValue,
   mattermostSearchTerms,
   removeSearchConditions,
@@ -9,6 +10,13 @@ import {
   searchFilterAt,
 } from "./search-conditions.ts";
 import { searchDays } from "./search-days.ts";
+
+test("reads submitted date flags the same way as the Mattermost server", () => {
+  expect(hasSubmittedSearchDate('"summer on:2026-07-01')).toBe(true);
+  expect(hasSubmittedSearchDate('"summer on:2026-07-01"')).toBe(false);
+  expect(hasSubmittedSearchDate("from: on:2026-07-01 summer")).toBe(false);
+  expect(hasSubmittedSearchDate("summer -Before: 2026-07-01")).toBe(true);
+});
 
 test("finds Mattermost qualifiers at their real offsets and leaves literal text intact", () => {
   const raw =

@@ -234,6 +234,7 @@ function mount(
   collapsed: boolean,
   online = true,
   options: {
+    displayTimezone?: TeamWorkspace["displayTimezone"];
     accountEvents?: boolean;
     updateReady?: boolean;
     archived?: boolean;
@@ -785,6 +786,7 @@ function mount(
   }
   connection.refreshReadSidebars.mockImplementation(reconcileMountedCatalog);
   const workspace: TeamWorkspace = {
+    displayTimezone: options.displayTimezone,
     commandCatalog: null,
     bookmarkWrites: createChannelBookmarkWrites(),
     messages: {
@@ -25540,6 +25542,59 @@ test.each(["channel", "thread"])(
     );
     expect(edit.value).toBe("Keep my unsaved edit");
     expect(account.editPublishedPostMessage).not.toHaveBeenCalled();
+  },
+);
+
+test.each([
+  ["automatic", "true", undefined, "11:45 PM", "Wednesday, July 1"],
+  ["manual", "false", undefined, "9:45 AM", "Thursday, July 2"],
+  [
+    "manual without display preferences",
+    "false",
+    null,
+    "9:45 AM",
+    "Thursday, July 2",
+  ],
+] as const)(
+  "cold offline startup applies the time zone at midnight (%s)",
+  async (_, useAutomaticTimezone, quickReactions, expectedClock, expectedDay) => {
+    const at = Date.UTC(2026, 6, 1, 23, 45);
+    const text = "Cached midnight timestamp";
+    mount(true, false, {
+      quickReactions,
+      displayTimezone: {
+        value: null,
+        deviceZone: "UTC",
+        refresh: vi.fn(),
+        readFailed: false,
+        retryRead: vi.fn(),
+      },
+      additionalProfiles: [
+        channelProfile({
+          id: userId,
+          username: "reader",
+          timezone: {
+            useAutomaticTimezone,
+            automaticTimezone: "Asia/Vladivostok",
+            manualTimezone: "Asia/Vladivostok",
+          },
+        }),
+      ],
+      additionalPosts: [
+        {
+          ...root,
+          id: "z".repeat(26),
+          createAt: at,
+          updateAt: at,
+          message: text,
+          messageSource: null,
+          rootId: null,
+        },
+      ],
+    });
+    const post = (await screen.findByText(text)).closest("article");
+    expect(post?.querySelector("time")?.textContent).toBe(expectedClock);
+    expect(screen.getByText(expectedDay)).toBeTruthy();
   },
 );
 

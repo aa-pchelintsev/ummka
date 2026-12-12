@@ -1092,6 +1092,38 @@ test("keeps different years separate when their compact labels match", () => {
   ]);
 });
 
+test("the account timezone changes both message clocks and day boundaries", () => {
+  const history = page(
+    post("after midnight", Date.UTC(2026, 6, 2, 0, 15)),
+    post("before midnight", Date.UTC(2026, 6, 1, 23, 45)),
+  );
+  const timeline = (timeZone: string) => (
+    <DisplayPreferences
+      value={{
+        useMilitaryTime: true,
+        oneClickReactionsEnabled: false,
+        timeZone,
+      }}
+    >
+      <ChannelTimeline {...base} timeZone={undefined} page={history} />
+    </DisplayPreferences>
+  );
+  const { container, rerender } = render(timeline("UTC"));
+  const days = () =>
+    [...container.querySelectorAll(".timeline-day time")].map(
+      (label) => label.textContent,
+    );
+  const clocks = () =>
+    screen
+      .getAllByRole("article")
+      .map((row) => row.querySelector("time")?.textContent);
+  expect(days()).toEqual(["Wednesday, July 1", "Thursday, July 2"]);
+  expect(clocks()).toEqual(["23:45", "00:15"]);
+  rerender(timeline("Asia/Vladivostok"));
+  expect(days()).toEqual(["Thursday, July 2"]);
+  expect(clocks()).toEqual(["09:45", "10:15"]);
+});
+
 test("distinguishes cold, empty, offline, capped and missing parts without claiming a missing author or page", () => {
   const { rerender } = render(
     <ChannelTimeline {...base} page={null} offline />,

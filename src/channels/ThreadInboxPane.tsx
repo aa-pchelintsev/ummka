@@ -17,7 +17,10 @@ import { ConversationPaneVisible } from "./ChannelsFrame.tsx";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
-import { useAccountHourCycle } from "./display-preferences.ts";
+import {
+  useAccountHourCycle,
+  useAccountTimeZone,
+} from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
@@ -265,17 +268,28 @@ export function ThreadInboxPane({
   } | null>(null);
   const [notice, setNotice] = useState("");
   const hourCycle = useAccountHourCycle();
+  const timeZone = useAccountTimeZone();
   const dates = useMemo(
     () => ({
-      day: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }),
+      day: new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        timeZone,
+      }),
       time: new Intl.DateTimeFormat(locale, {
         hour: "numeric",
         minute: "2-digit",
         hourCycle,
+        timeZone,
+      }),
+      dayKey: new Intl.DateTimeFormat("sv-SE", {
+        timeZone,
+        dateStyle: "short",
       }),
     }),
-    [hourCycle, locale],
+    [hourCycle, locale, timeZone],
   );
+  const today = dates.dayKey.format(Date.now());
   const rows = useMemo(
     () => (page.rows ?? []).filter((row) => row.post || row.removedRoot),
     [page.rows],
@@ -803,8 +817,7 @@ export function ThreadInboxPane({
                                 className="panel-text--secondary"
                                 dateTime={time.toISOString()}
                               >
-                                {(time.toDateString() ===
-                                new Date().toDateString()
+                                {(dates.dayKey.format(time) === today
                                   ? dates.time
                                   : dates.day
                                 ).format(time)}

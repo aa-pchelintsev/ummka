@@ -140,7 +140,7 @@ export function previewRead(
   });
 }
 
-const writeMismatch = Symbol("signed sidebar value differs");
+export const writeMismatch = Symbol("signed preference differs");
 
 export function verifyChannelMute(
   id: string,

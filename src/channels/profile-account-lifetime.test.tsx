@@ -145,10 +145,9 @@ test.each(["close", "sign-out cleanup"] as const)(
     const source = new AbortController();
     const viewer = observeVisiblePerson(real, peer, source.signal, true);
     await waitFor(() => expect(viewer.getSnapshot().status).toBe("ready"));
-    expect(read).toHaveBeenCalledExactlyOnceWith(
-      { userId: peer },
-      expect.anything(),
-    );
+    expect(
+      read.mock.calls.filter(([request]) => request.userId !== "me"),
+    ).toEqual([[{ userId: peer }, expect.anything()]]);
     await waitFor(() => expect(row()?.textContent).toContain("Exact Name"));
     const another = observeVisiblePerson(
       real,

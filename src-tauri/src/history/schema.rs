@@ -1417,6 +1417,12 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: SUMMARY_DISPATCH_OBJECTS,
     },
+    Migration {
+        statements: &[
+            "ALTER TABLE channel_profile ADD COLUMN time_zone_automatic INTEGER CHECK (time_zone_automatic IN (0,1))",
+        ],
+        objects: PROFILE_TIME_ZONE_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1563,8 +1569,11 @@ const HISTORY_SYNC_WORK: &str = include_str!("migrations/0090_history_sync_work.
 const HISTORY_SYNC_CHECKPOINT: &str = include_str!("migrations/0090_history_sync_checkpoint.sql");
 const ACCOUNT_DISPLAY_LANGUAGE: &str = include_str!("migrations/0092_display_language.sql");
 macro_rules! history_sync_objects {
-    ($window:expr $(=> $summary:expr)? $(, $extra:expr)*) => { &reaction_event_objects!(
-    @channel SIDEBAR_CHANNEL_V79, MEMBERSHIP_WITH_DEPARTED_TEAM $(, $summary)?; OWNER_V64, $window; CHANNEL_PROFILE_V64; POSTS_V85; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
+    ($window:expr $(=> $summary:expr)? $(, $extra:expr)*) => {
+        history_sync_objects!(@profiles CHANNEL_PROFILE_V64; $window $(=> $summary)? $(, $extra)*)
+    };
+    (@profiles $profile:expr; $window:expr $(=> $summary:expr)? $(, $extra:expr)*) => { &reaction_event_objects!(
+    @channel SIDEBAR_CHANNEL_V79, MEMBERSHIP_WITH_DEPARTED_TEAM $(, $summary)?; OWNER_V64, $window; $profile; POSTS_V85; COMPOSER_DRAFT_V50, PENDING_POST_V50, PENDING_POST_FILE_V50, TEXT_DRAFT_ORDER_V50;
     SCHEDULE_SCOPE, SCHEDULED_POST, SCHEDULED_POST_ORDER,
     COMPOSER_RECENT_SCHEDULE_V61, SCHEDULE_ATTEMPT_V57, CHANNEL_PROFILE_VISIBILITY, PENDING_RECENT_SCHEDULE, HISTORY_ACCESS, BODY_ACCESS_V86, POINT_TARGET_ROOT, POST_PROOF_LOOKUP, VERSIONED_VISIBLE_POSTS, SIGNED_POST_ACCESS, SIGNED_POST_ACCESS_ORDER, SIGNED_CUTOFF, RECENT_OBSERVATION, CHANNEL_READ_STATE, PERMALINK_RESTRICTIONS, PERMALINK_TEAM_DEPARTURE, CHANNEL_TEAM_OBSERVATION, SERVER_MEMBERSHIP_REVISION, THREAD_WINDOW, THREAD_MEMBER, THREAD_INVALIDATION, POST_DELETION, THREAD_LOWER, THREAD_UPPER, THREAD_MEMBER_ORDER, THREAD_MEMBER_POST, CONFIRMED_THREAD_ORDER, ROSTER_OBSERVATION, DESTINATION_PROOF, HISTORY_SYNC_WORK, HISTORY_SYNC_CHECKPOINT, HISTORY_BODY_TIME $(, $extra)*
     ) };
@@ -1577,6 +1586,8 @@ const WINDOW_PROOF_OBJECTS: &[&str] = history_sync_objects!(WINDOWS_V93, ACCOUNT
 
 const SUMMARY_DISPATCH_OBJECTS: &[&str] =
     history_sync_objects!(WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE);
+const CHANNEL_PROFILE_V96: &str = include_str!("migrations/0096_channel_profile_schema.sql");
+const PROFILE_TIME_ZONE_OBJECTS: &[&str] = history_sync_objects!(@profiles CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =

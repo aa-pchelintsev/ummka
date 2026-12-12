@@ -115,10 +115,18 @@ export function correctDmCapability(
 }
 
 const ownProfileFields = ["first_name", "last_name", "nickname", "position"];
+const timezoneFields = [
+  "useAutomaticTimezone",
+  "automaticTimezone",
+  "manualTimezone",
+];
 
 // User.Patch replaces the complete string map, including plugin-defined keys.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/user.go#L650-L652
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/user.go#L725-L727
+// User.Patch also replaces the timezone map in both releases.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/user.go#L653-L659
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/user.go#L728-L734
 // Both pinned handlers return HTTP 409 for attributes managed by a login provider.
 // v12 also returns 409 for fields locked by policy.
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/user.go#L1328-L1405
@@ -150,6 +158,9 @@ export function correctOwnProfilePatch(
       (name) => object(fields[name], name).type === "string",
     ) ||
     object(fields.locale, "locale").type !== "string" ||
+    !isDeepStrictEqual(fields.timezone, {
+      $ref: "#/components/schemas/Timezone",
+    }) ||
     !Array.isArray(parameters) ||
     parameters.length !== 1 ||
     object(parameters[0], "PatchUser parameter").name !== "user_id"
@@ -173,6 +184,19 @@ export function correctOwnProfilePatch(
                 ownProfileFields.map((name) => [name, fields[name]]),
               ),
               locale: { type: "string", enum: ["ru", "en"] },
+              timezone: {
+                type: "object",
+                additionalProperties: false,
+                required: timezoneFields,
+                properties: {
+                  useAutomaticTimezone: {
+                    type: "string",
+                    enum: ["true", "false"],
+                  },
+                  automaticTimezone: { type: "string" },
+                  manualTimezone: { type: "string" },
+                },
+              },
               notify_props: {
                 type: "object",
                 additionalProperties: { type: "string" },

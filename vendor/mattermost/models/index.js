@@ -40,6 +40,7 @@ export * from './PatchChannelRequest.js';
 export * from './PatchPostRequest.js';
 export * from './PatchTeamRequest.js';
 export * from './PatchUserRequest.js';
+export * from './PatchUserRequestTimezone.js';
 export * from './PendingChannelJoinRequest.js';
 export * from './Post.js';
 export * from './PostAcknowledgement.js';

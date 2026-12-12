@@ -39,6 +39,7 @@ import {
   useAccountPolicy,
   useDeviceOnline,
 } from "../channels/use-workspace-read";
+import { prepareSavedAuthors } from "../channels/warm-author-profiles.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import {
   atDirectoryStep,
@@ -71,6 +72,10 @@ import { ServerSignIn } from "./ServerSignIn";
 import { SignedLinkOpeningWindow } from "./SignedLinkOpeningWindow";
 import { firstTeamText, teamText } from "./team-text";
 import {
+  type AccountDisplayTimezone,
+  useAccountDisplayTimezone,
+} from "./use-account-display-timezone.ts";
+import {
   type MessageNavigation,
   useMessageNavigation,
 } from "./use-message-navigation";
@@ -86,6 +91,7 @@ import type {
 type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
 type SessionCleanup = { confirmed: boolean; cause: unknown };
 export type TeamWorkspace = {
+  displayTimezone?: AccountDisplayTimezone;
   serverUrl: string;
   userId: string;
   team: JoinedTeam;
@@ -271,6 +277,11 @@ function AccountWindow({
     (issue: "session" | "unauthorized") => invalidation.current?.(issue),
     [],
   );
+  const displayTimezone = useAccountDisplayTimezone(
+    directory ? connection.current : null,
+    online,
+    sessionIssue,
+  );
   const reportRead = useCallback(
     (error: unknown) => {
       if (!connection.current || exiting.current) return;
@@ -347,6 +358,8 @@ function AccountWindow({
         snapshot = await atDirectoryStep("snapshot", () =>
           current.readJoinedTeams(),
         );
+        if (active() && snapshot?.selectedTeam)
+          await prepareSavedAuthors(current, () => [userId], current.lifetime);
       } catch (error) {
         if (active()) throw error;
         return;
@@ -369,7 +382,7 @@ function AccountWindow({
       );
       return snapshot;
     },
-    [],
+    [userId],
   );
   const currentTeamButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -672,8 +685,13 @@ function AccountWindow({
             !(await current.selectSidebarChannel(team.id, message.channelId))
           )
             return false;
-          if (connection.current !== current || signal?.aborted) return false;
         }
+        await prepareSavedAuthors(
+          current,
+          () => [userId],
+          signal ?? current.lifetime,
+        );
+        if (connection.current !== current || signal?.aborted) return false;
         const accepted =
           selected?.selectedTeam === team.id ||
           (await (first
@@ -1004,6 +1022,7 @@ function AccountWindow({
                 userId,
                 team: selected,
                 connection: connection.current,
+                displayTimezone,
                 commandCatalog:
                   catalog?.owner === connection.current &&
                   catalog.teamId === selected.id

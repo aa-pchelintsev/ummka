@@ -9,11 +9,13 @@ import { isAndroid } from "../build-platform.ts";
 import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { useAccountTimeZone } from "./display-preferences.ts";
 import {
   type PrivateNotice,
   PrivateSystemMessage,
 } from "./PrivateSystemMessages.tsx";
 import {
+  captureSystemEventFocus,
   EventProfileFocus,
   type EventProfileGroup,
   type GroupedMember,
@@ -28,6 +30,68 @@ import {
   type PostSurface,
   timelinePostPresentation,
 } from "./use-own-published-post.ts";
+
+export function captureTimelineDayFocus(
+  control?: HTMLElement,
+  regrouped = true,
+) {
+  const eventFocus = captureSystemEventFocus(control);
+  if (eventFocus)
+    return (pane: Element) => eventFocus(pane)?.focus({ preventScroll: true });
+  if (!regrouped) return;
+  const post = control?.closest<HTMLElement>("article[data-post-id]");
+  const postId = post?.dataset.postId;
+  if (!control || !post || !postId) return;
+  const href = control.getAttribute("href");
+  const action = control.getAttribute("data-post-focus");
+  const attributes =
+    href !== null
+      ? (["href", "class"] as const)
+      : action !== null
+        ? (["data-post-focus"] as const)
+        : (["aria-label", "name", "type"] as const);
+  const values = attributes.map((name) => control.getAttribute(name));
+  const label = control.textContent?.trim();
+  const tag = CSS.escape(control.localName);
+  function matchingControls(row: HTMLElement) {
+    return Array.from(row.querySelectorAll<HTMLElement>(tag)).filter(
+      (candidate) =>
+        attributes.every(
+          (name, index) => candidate.getAttribute(name) === values[index],
+        ) &&
+        (href !== null ||
+          action !== null ||
+          candidate.textContent?.trim() === label),
+    );
+  }
+  const index = control === post ? -1 : matchingControls(post).indexOf(control);
+  const selection =
+    control instanceof HTMLTextAreaElement
+      ? {
+          start: control.selectionStart,
+          end: control.selectionEnd,
+          direction: control.selectionDirection,
+        }
+      : undefined;
+  return (pane: Element) => {
+    const row = pane.querySelector<HTMLElement>(
+      `article[data-post-id="${CSS.escape(postId)}"]`,
+    );
+    if (!row) return;
+    const candidate = index < 0 ? undefined : matchingControls(row)[index];
+    const target =
+      candidate && !candidate.closest("[inert], [hidden], :disabled")
+        ? candidate
+        : row;
+    target.focus({ preventScroll: true });
+    if (selection && target instanceof HTMLTextAreaElement)
+      target.setSelectionRange(
+        selection.start,
+        selection.end,
+        selection.direction,
+      );
+  };
+}
 
 function eligibleMemberEvent(post: TimelineMessage) {
   return !post.outgoing &&
@@ -139,7 +203,7 @@ export function TimelineDays({
   notices = [],
   surface = "channel",
   locale,
-  timeZone,
+  timeZone: zone,
   author,
   boundary,
   separateEvents,
@@ -149,6 +213,8 @@ export function TimelineDays({
   children,
 }: Props) {
   const own = useContext(OwnPublishedPost);
+  const accountZone = useAccountTimeZone();
+  const timeZone = zone ?? accountZone;
   const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
   function remember(ids: readonly string[]) {
     setRevealedIds((previous) => new Set([...previous, ...ids]));

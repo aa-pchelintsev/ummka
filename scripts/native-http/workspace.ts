@@ -13,7 +13,7 @@ import {
   systemRoot as townRoot,
 } from "../webview-check/link-examples.ts";
 import { omittedProfileSample } from "../webview-check/profile-batch-sample.ts";
-import { channelViewReceipt } from "./account.ts";
+import { browserFixtureTimezone, channelViewReceipt } from "./account.ts";
 import { composerFileIds } from "./composer-file-picker.ts";
 import {
   emojiCatalogIds,
@@ -344,7 +344,7 @@ export async function respondToWorkspace(
     if (path === "users/me") {
       assert.equal(req.method, "GET");
       return json(
-        { id: member, notify_props: props },
+        { id: member, notify_props: props, timezone: browserFixtureTimezone },
         "live-notification-read",
       );
     }
@@ -358,7 +358,10 @@ export async function respondToWorkspace(
       },
     });
     props.desktop_notification_sound = "Ripple";
-    return json({ id: member, notify_props: props }, "live-notification-write");
+    return json(
+      { id: member, notify_props: props, timezone: browserFixtureTimezone },
+      "live-notification-write",
+    );
   }
   if (
     visible?.customStatusActive &&
@@ -375,6 +378,7 @@ export async function respondToWorkspace(
       return json(
         {
           id: member,
+          timezone: browserFixtureTimezone,
           username: "fixture-author",
           roles: "system_user",
           auth_service: "",
@@ -418,6 +422,7 @@ export async function respondToWorkspace(
     const own = visible.ownProfile;
     const fields = () => ({
       id: member,
+      timezone: browserFixtureTimezone,
       username: "fixture-author",
       auth_service: "",
       roles: "system_user",
@@ -483,6 +488,7 @@ export async function respondToWorkspace(
     return json(
       {
         id: member,
+        timezone: browserFixtureTimezone,
         locale: language.locale,
         update_at: language.updatedAt,
       },

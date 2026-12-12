@@ -22,6 +22,7 @@ import {
 } from "./CollectionScroll.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
+import { useAccountTimeZone } from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import type { openMentionList } from "./mention-list.ts";
 import { PageEdge } from "./PageEdge.tsx";
@@ -186,9 +187,15 @@ export function MentionsPane({
     state.edge,
     state.manualPage,
   ]);
+  const timeZone = useAccountTimeZone();
   const date = useMemo(
-    () => new Intl.DateTimeFormat(language, { day: "numeric", month: "long" }),
-    [language],
+    () =>
+      new Intl.DateTimeFormat(language, {
+        day: "numeric",
+        month: "long",
+        timeZone,
+      }),
+    [language, timeZone],
   );
   const canPage = online && state.nextPage !== null && state.status === "ready";
   const edgeFailed = state.edge === "network" || state.edge === "storage";

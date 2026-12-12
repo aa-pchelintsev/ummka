@@ -235,6 +235,7 @@ fn shared_formats_only_a_complete_reply_restores_profiles_with_legacy_refusals()
             remote_username: String::new(),
             name_observation: None,
             time_zone: None,
+            time_zone_automatic: None,
             bot_description: None,
         };
         let query = ProfileQuery {

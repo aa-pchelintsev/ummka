@@ -16,6 +16,7 @@ import type { TimelineMessage } from "./conversation-rows.ts";
 import {
   DisplayPreferences,
   useAccountHourCycle,
+  useAccountTimeZone,
 } from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import {
@@ -83,12 +84,11 @@ const copy = {
     last: "Последний ответ",
   },
 } as const;
-export function useTimelinePostFormat(
-  locale: EntryLanguage,
-  timeZone?: string,
-) {
+export function useTimelinePostFormat(locale: EntryLanguage, zone?: string) {
   const touch = useTimelinePostTouchLayout();
   const hourCycle = useAccountHourCycle();
+  const accountZone = useAccountTimeZone();
+  const timeZone = zone ?? accountZone;
   const format = useMemo(
     () => ({
       clock: new Intl.DateTimeFormat(locale, {
@@ -118,7 +118,11 @@ export function useTimelinePostFormat(
     }),
     [hourCycle, locale, timeZone],
   );
-  return { ...format, today: touch ? format.dayKey.format(Date.now()) : null };
+  return {
+    ...format,
+    timeZone,
+    today: touch ? format.dayKey.format(Date.now()) : null,
+  };
 }
 
 export type TimelineAuthor = (id: string) =>
@@ -176,6 +180,7 @@ function ReplyCount({
     <button
       type="button"
       className="timeline-thread-count"
+      data-post-focus="thread-replies"
       aria-label={[`${text.open}, ${count}`, last && `${text.last}: ${last}`]
         .filter(Boolean)
         .join(", ")}
@@ -465,6 +470,7 @@ export function TimelinePost({
       <button
         type="button"
         className="timeline-thread-count"
+        data-post-focus="thread-replies"
         aria-expanded={expanded}
         onClick={open}
       >

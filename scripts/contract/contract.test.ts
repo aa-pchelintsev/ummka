@@ -4817,6 +4817,16 @@ test("own profile patch is self-scoped, preserves profile strings and the comple
       properties.map((field) => [field, { type: "string" }]),
     ),
     locale: { type: "string", enum: ["ru", "en"] },
+    timezone: {
+      type: "object",
+      additionalProperties: false,
+      required: ["useAutomaticTimezone", "automaticTimezone", "manualTimezone"],
+      properties: {
+        useAutomaticTimezone: { type: "string", enum: ["true", "false"] },
+        automaticTimezone: { type: "string" },
+        manualTimezone: { type: "string" },
+      },
+    },
     notify_props: { type: "object", additionalProperties: { type: "string" } },
   });
   const notifyProps = {
@@ -4836,6 +4846,16 @@ test("own profile patch is self-scoped, preserves profile strings and the comple
     );
     assert.equal(PatchUserRequestFromJSON({ locale }).locale, locale);
   }
+  const timezone = {
+    useAutomaticTimezone: "false",
+    automaticTimezone: "",
+    manualTimezone: "Asia/Kathmandu",
+  } as const;
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(PatchUserRequestToJSON({ timezone }))),
+    { timezone },
+  );
+  assert.deepEqual(PatchUserRequestFromJSON({ timezone }).timezone, timezone);
   assert.equal(at(op, [...schema, "minProperties"]), 1);
   assert.equal(at(op, [...schema, "additionalProperties"]), false);
   assert.equal(at(op, ["requestBody", "required"]), true);

@@ -14,7 +14,7 @@ const origin = { rid: 42, teamId: team, channelId: channel, scroll: 90 };
 const query = {
   teamId: team,
   terms: "release",
-  timeZoneOffsetSeconds: 0,
+  timeZone: "UTC",
   includeDeletedChannels: false,
   isOrSearch: false,
 };

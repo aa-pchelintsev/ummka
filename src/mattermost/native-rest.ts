@@ -53,6 +53,11 @@ import {
   writeAccountDisplaySetting,
 } from "./account-display-setting.ts";
 import {
+  type AccountTimezone,
+  accountDisplayTimezone,
+  accountTimezoneWrites,
+} from "./account-display-timezone.ts";
+import {
   clearWorkingServerDraft,
   openDraftFileWorkspace,
   readDraftCollection,
@@ -175,7 +180,7 @@ import {
   type StoredPostReminder,
   type ThreadSummarySnapshots,
 } from "./channel-post-records.ts";
-import type { ChannelProfile } from "./channel-profiles.ts";
+import { type ChannelProfile, channelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
 import { rememberComposerText } from "./composer-text-history.ts";
 import { composerTyping } from "./composer-typing.ts";
@@ -324,7 +329,7 @@ import {
   projectSavedPostMembership,
   type SavedPostMembership,
 } from "./saved-post-state.ts";
-import { readSearchTimezone } from "./search-timezone.ts";
+import { readSearchProfile, readSearchTimezone } from "./search-timezone.ts";
 import { canonicalServerUrl } from "./server-url.ts";
 import { shareThreadPage } from "./shared-thread-page.ts";
 import {
@@ -2102,6 +2107,11 @@ export async function openAccountRestConnection(
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
     async (signal) =>
       (await readWhileOpen(readWorkspaceSettings, signal)).server,
+  );
+  const timezoneWrites = accountTimezoneWrites(
+    config,
+    userId,
+    accountLifetime.signal,
   );
   const scheduleAttempts = accountScheduleAttempts(
     rid,
@@ -4152,6 +4162,26 @@ export async function openAccountRestConnection(
         );
         await cacheDisplayLanguage(observed, request, active);
         return observed.locale;
+      }, signal);
+    },
+    refreshAccountDisplayTimezone(signal?: AbortSignal, synchronize = false) {
+      return runAccountRequest(async (active) => {
+        let timezone: AccountTimezone | undefined;
+        await refreshAccountProfiles({ ids: [userId] }, active, async () => {
+          const user = await (synchronize
+            ? timezoneWrites.synchronize(active)
+            : readSearchProfile(config, userId, active));
+          timezone = accountDisplayTimezone(user);
+          return [channelProfile(user)];
+        });
+        active.throwIfAborted();
+        if (!timezone) throw new TypeError("Account timezone was not read.");
+        return timezone;
+      }, signal);
+    },
+    updateAccountDisplayTimezone(selection: string, signal?: AbortSignal) {
+      return runAccountRequest(async (active) => {
+        await timezoneWrites.select(selection, active);
       }, signal);
     },
     subscribeToWorkspacePreferences(listener: () => void) {

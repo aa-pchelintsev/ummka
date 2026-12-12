@@ -20,6 +20,7 @@ import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow";
 import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
 import type { EntryLanguage } from "../entry/language";
+import type { AccountTimezone } from "../mattermost/account-display-timezone.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link";
 import type { OwnAccountSecurity } from "../mattermost/own-account-security";
 import { conversationLimits } from "../mattermost/sidebar-display-settings";
@@ -34,6 +35,7 @@ import {
 } from "../updates/AppUpdates";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import {
+  type AccountPreferenceContext,
   AccountPreferenceSettings,
   accountPreferenceNames,
 } from "./AccountPreferenceSettings";
@@ -112,9 +114,11 @@ export default function WorkspaceSettings({
   server,
   close,
   sidebar,
+  preferenceContext,
   saveDrafts,
   preferences,
   workspace,
+  cachedTimezone,
 }: {
   language: EntryLanguage;
   compact: boolean;
@@ -123,8 +127,10 @@ export default function WorkspaceSettings({
   server: ServerPolicy | null;
   close: () => void;
   sidebar: SidebarCommandContext | null;
+  preferenceContext: AccountPreferenceContext;
   saveDrafts: SaveUpdateDrafts;
   workspace: TeamWorkspace;
+  cachedTimezone?: AccountTimezone;
   preferences: WorkspacePreferences | null;
 }) {
   const compact = compactWindow || prefersActionSheet(compactWindow);
@@ -158,6 +164,7 @@ export default function WorkspaceSettings({
   const focusSection = () => panel.current?.focus({ preventScroll: true });
   const [selected, select] = useState<Section | null>(null);
   const active = selected ?? (compact ? null : "notifications");
+  const displayTimezone = workspace.displayTimezone;
   const appearance = useSyncExternalStore(
     windowAppearance.subscribe,
     windowAppearance.getSnapshot,
@@ -345,8 +352,10 @@ export default function WorkspaceSettings({
             {(active === "display" || active === "messages") && (
               <AccountPreferenceSettings
                 page={active}
-                context={sidebar}
+                context={preferenceContext}
                 preferences={preferences}
+                displayTimezone={displayTimezone}
+                cachedTimezone={cachedTimezone}
                 language={language}
                 lockNames={server?.lockNameFormat ?? true}
                 failed={(key, title) => feedback(key, title, false)}
@@ -415,20 +424,51 @@ export default function WorkspaceSettings({
               ) : (
                 <p className="settings-note">{text.unavailable}</p>
               ))}
-            {sidebar &&
-              (active === "messages" ||
-                active === "display" ||
-                active === "sidebar") && (
-                <PreferenceFeedback
-                  key={active}
-                  context={sidebar}
-                  section={active}
-                  language={language}
-                  failures={results.filter((item) => !item.saved)}
-                  beforeRetry={focusSection}
-                  dialog={dialog}
-                />
-              )}
+            {active === "display" && (
+              <p
+                className={
+                  displayTimezone?.readFailed
+                    ? "settings-result"
+                    : "workspace-announcement"
+                }
+              >
+                <span role="status" aria-live="polite">
+                  {displayTimezone?.readFailed &&
+                    (ru
+                      ? "Не удалось загрузить часовой пояс."
+                      : "Couldn’t load the time zone.")}
+                </span>
+                {displayTimezone?.readFailed && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="form-action"
+                      disabled={!workspace.online}
+                      onClick={() => {
+                        focusSection();
+                        displayTimezone.retryRead();
+                      }}
+                    >
+                      {ru ? "Повторить" : "Retry"}
+                    </button>
+                  </>
+                )}
+              </p>
+            )}
+            {(active === "messages" ||
+              active === "display" ||
+              (active === "sidebar" && sidebar)) && (
+              <PreferenceFeedback
+                key={active}
+                context={preferenceContext}
+                section={active}
+                language={language}
+                failures={results.filter((item) => !item.saved)}
+                beforeRetry={focusSection}
+                dialog={dialog}
+              />
+            )}
           </section>
         )}
       </div>
@@ -566,7 +606,7 @@ function PreferenceFeedback({
   beforeRetry,
   dialog,
 }: {
-  context: SidebarCommandContext;
+  context: AccountPreferenceContext;
   section: "messages" | "display" | "sidebar";
   language: EntryLanguage;
   failures: PreferenceResult[];
@@ -577,6 +617,7 @@ function PreferenceFeedback({
     section === "display"
       ? [
           "clock",
+          "accountTimezone",
           "nameFormat",
           "quickReactions",
           "linkPreviews",

@@ -15,7 +15,10 @@ import {
 } from "./CollectionScroll.tsx";
 import { composerAttachments } from "./composer-attachments.ts";
 import { draftFileSize } from "./composer-file-copy.ts";
-import { useAccountHourCycle } from "./display-preferences.ts";
+import {
+  useAccountHourCycle,
+  useAccountTimeZone,
+} from "./display-preferences.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { useWorkingDraftList } from "./use-working-draft-list.ts";
 import type {
@@ -359,6 +362,7 @@ export function WorkingDraftsPane({
     hour: "2-digit",
     minute: "2-digit",
     hourCycle,
+    timeZone: useAccountTimeZone(),
   }).format;
   const basis = useId();
   const running = useRef<Attempt | null>(null);

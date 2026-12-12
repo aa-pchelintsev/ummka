@@ -42,7 +42,10 @@ import {
 import type { ComposerDraftFiles } from "./composer-file-workspace.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
 import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
-import { useAccountHourCycle } from "./display-preferences.ts";
+import {
+  useAccountHourCycle,
+  useAccountTimeZone,
+} from "./display-preferences.ts";
 import { postFileIds } from "./own-post-presentation.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import {
@@ -940,6 +943,7 @@ function OwnPostDialog({
     dateStyle: "short",
     timeStyle: "short",
     hourCycle,
+    timeZone: useAccountTimeZone(),
   });
   return createPortal(
     <WindowDialog

@@ -98,9 +98,9 @@ test("sends a root and a reply reminder with seconds from the signed account's c
     JSON.stringify({
       id: userId,
       timezone: {
-        useAutomaticTimezone: "true",
-        automaticTimezone: "America/New_York",
-        manualTimezone: "Asia/Tokyo",
+        useAutomaticTimezone: "false",
+        automaticTimezone: "",
+        manualTimezone: "America/New_York",
       },
     }),
     ok,
