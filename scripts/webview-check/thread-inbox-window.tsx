@@ -7,7 +7,10 @@ import { createRoot } from "react-dom/client";
 import { App } from "../../src/App.tsx";
 import { isAndroid } from "../../src/build-platform.ts";
 import { clampedTimelineOffset } from "../../src/channels/timeline-scroll-range.ts";
-import { isWithinFollowDistance } from "../../src/channels/timeline-viewport.ts";
+import {
+  isWithinFollowDistance,
+  positionTimelineTarget,
+} from "../../src/channels/timeline-viewport.ts";
 import {
   connectInstallation,
   forgetInstallation,
@@ -55,6 +58,28 @@ function checkTimelineScrollRange() {
   try {
     for (const zoom of ["1", "1.25", "4"]) {
       pane.style.zoom = zoom;
+      const marker = document.createElement("div");
+      content.style.cssText = "height:320px;position:relative;";
+      marker.style.cssText = "position:absolute;top:160px;height:20px;";
+      content.append(marker);
+      for (const position of ["center", 16] as const) {
+        positionTimelineTarget(pane, marker, position);
+        const box = pane.getBoundingClientRect();
+        const row = marker.getBoundingClientRect();
+        const expected =
+          position === "center"
+            ? (box.height - row.height) / 2
+            : position * (pane.currentCSSZoom ?? 1);
+        if (
+          Math.abs(row.top - box.top - expected) >
+          1.1 * (pane.currentCSSZoom ?? 1)
+        )
+          throw Error(
+            `Timeline target at zoom ${zoom} and position ${position}`,
+          );
+      }
+      marker.remove();
+      content.removeAttribute("style");
       for (const height of ["210.5px", "210.75px"]) {
         content.style.height = height;
         pane.scrollTop = pane.scrollHeight;
