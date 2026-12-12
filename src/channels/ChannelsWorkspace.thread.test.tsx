@@ -17508,6 +17508,70 @@ test.each([
   },
 );
 
+test("opening the keyboard reveals the edit caret above the jump button until the reader scrolls", async () => {
+  const fits = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: () => void) {}
+      observe(node: Element) {
+        fits.set(node, this.callback);
+      }
+      unobserve(node: Element) {
+        fits.delete(node);
+      }
+      disconnect() {
+        for (const [node, callback] of fits) {
+          if (callback === this.callback) fits.delete(node);
+        }
+      }
+    },
+  );
+  mount(true, true, { directoryPermissions: ownPostRights });
+  const feed = (await screen.findByText(root.message)).closest<HTMLElement>(
+    ".timeline-scroll",
+  );
+  if (!feed?.parentElement) throw Error("Missing channel timeline");
+  let height = 300;
+  vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, 100, 400, height),
+  );
+  const day = feed.querySelector(".timeline-day");
+  if (!day) throw Error("Missing sticky date");
+  vi.spyOn(day, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 400, 30),
+  );
+  const jump = feed.parentElement.querySelector(".timeline-unread-jump");
+  if (!jump) throw Error("Missing jump to latest");
+  vi.spyOn(jump, "getClientRects").mockImplementation(
+    () =>
+      [new DOMRect(320, 100 + height - 50, 44, 44)] as unknown as DOMRectList,
+  );
+  vi.spyOn(
+    HTMLFormElement.prototype,
+    "getBoundingClientRect",
+  ).mockImplementation(() => new DOMRect(0, 180 - feed.scrollTop, 400, 200));
+  vi.spyOn(
+    HTMLTextAreaElement.prototype,
+    "getBoundingClientRect",
+  ).mockImplementation(() => new DOMRect(0, 220 - feed.scrollTop, 400, 100));
+  await invokeOwnAction(root.message, "Edit");
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Edit message",
+  });
+  expect(document.activeElement).toBe(field);
+  expect(feed.scrollTop).toBe(30);
+  height = 160;
+  fits.get(feed)?.();
+  expect(field.getBoundingClientRect().bottom).toBe(210);
+  feed.scrollTop = 42;
+  fireEvent.scroll(feed);
+  expect(fits.has(feed)).toBe(false);
+  height = 140;
+  fits.get(feed)?.();
+  expect(feed.scrollTop).toBe(42);
+});
+
 test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const rootRow = (await screen.findByText(root.message)).closest("article");
