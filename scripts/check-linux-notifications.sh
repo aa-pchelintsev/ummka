@@ -6,9 +6,9 @@ set -eu
 activation_dir=$(mktemp -d)
 trap 'rm -rf "$activation_dir"' EXIT
 mkdir "$activation_dir/services"
-cat > "$activation_dir/bus.conf" <<XML
+cat > "$activation_dir/bus.conf" <<'XML'
 <busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen>
-<servicedir>$activation_dir/services</servicedir>
+<servicedir>services</servicedir>
 <policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
 </busconfig>
 XML
