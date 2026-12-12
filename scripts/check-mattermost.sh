@@ -22,6 +22,19 @@ COPYFILE_DISABLE=1 tar -cf "$sources" package.json src vendor scripts/contract/c
     scripts/native-http/fixtures/attachment-images/card-oriented.jpg scripts/native-http/fixtures/attachment-images/static.gif \
     node_modules/marked node_modules/entities
 compose up -d --wait --wait-timeout 180 database images gitlab smtp mattermost
+# The startup orphan-draft migration can delete root drafts written by the probe.
+remaining=90
+while :; do
+    migration=$(compose exec -T database psql -U ummka -d mattermost -v ON_ERROR_STOP=1 -Atc \
+        "SELECT value FROM systems WHERE name = 'delete_orphan_drafts_migration'")
+    [ "$migration" != true ] || break
+    if [ "$remaining" -eq 0 ]; then
+        echo 'Mattermost did not complete its orphan-draft startup migration' >&2
+        exit 1
+    fi
+    remaining=$((remaining - 1))
+    sleep 1
+done
 # An inert custom role lets the probe verify that changing scheme roles keeps explicit roles.
 compose exec -T database psql -U ummka -d mattermost -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO roles (id, name, displayname, description, createat, updateat, deleteat, permissions, schememanaged, builtin)
