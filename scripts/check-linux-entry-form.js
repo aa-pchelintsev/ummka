@@ -936,7 +936,7 @@ switch (ARGV[1]) {
     }
     // In the oriented fixture blue is above yellow and red is above green.
     // Look for both pairs inside the same row of the tile or the central photo.
-    function matchesPhoto(pix, expected = true) {
+    function hasPhoto(pix) {
       const width = pix.get_width(),
         height = pix.get_height();
       const pixels = pix.get_pixels(),
@@ -951,23 +951,42 @@ switch (ARGV[1]) {
           const r = pixels[i],
             g = pixels[i + 1],
             b = pixels[i + 2];
-          // A partial or misoriented photo must not pass as a cleared tile.
-          if (!expected) {
-            if (Math.max(r, g, b) - Math.min(r, g, b) > 100) return false;
-            continue;
-          }
           if (r < 50 && g < 75 && b > 165) blue = true;
           if (blue && r > 165 && g < 65 && b < 90) upper = true;
           if (r > 190 && g > 180 && b < 145) yellow = true;
           if (upper && yellow && r < 65 && g > 145 && b < 50) return true;
         }
       }
-      return !expected;
+      return false;
+    }
+    // Focus can return before WebKit repaints the tile. On the light test desktop,
+    // look for the muted image icon on a light background in the 34px thumbnail.
+    function hasImageIcon(pix) {
+      if (pix.get_width() < 44 || pix.get_height() < 44) return false;
+      const pixels = pix.get_pixels();
+      const stride = pix.get_rowstride();
+      const channels = pix.get_n_channels();
+      let background = 0,
+        icon = 0;
+      for (let y = 10; y < 44; y++) {
+        for (let x = 10; x < 44; x++) {
+          const i = y * stride + x * channels;
+          const r = pixels[i],
+            g = pixels[i + 1],
+            b = pixels[i + 2];
+          const light = Math.max(r, g, b),
+            dark = Math.min(r, g, b);
+          if (light - dark > 100) return false;
+          if (dark > 210) background++;
+          if (light < 175 && x >= 19 && x < 35 && y >= 19 && y < 35) icon++;
+        }
+      }
+      return background > 950 && icon >= 12;
     }
     const bounds = (node) => node.get_extents(Atspi.CoordType.SCREEN);
     waitFor(() => {
       const pix = screenshot(bounds(button.get_parent()));
-      return pix && matchesPhoto(pix);
+      return pix && hasPhoto(pix);
     }, "the oriented local thumbnail");
     if (!button.grab_focus())
       throw new Error("Cannot focus the selected photo");
@@ -994,7 +1013,7 @@ switch (ARGV[1]) {
           width: 96,
           height: 180,
         });
-        return pix && matchesPhoto(pix);
+        return pix && hasPhoto(pix);
       }, `the oriented photo at width ${width}`);
       if (!capture) return;
       const r = bounds(dialog);
@@ -1026,18 +1045,18 @@ switch (ARGV[1]) {
     const preview = `/api/v4/files/${fileId}/preview`;
     gallery(400, true);
     key("Escape");
-    function checkTile(stage, expectedPhoto) {
+    function checkTile(stage, matches) {
       const uploaded = control(Atspi.Role.PUSH_BUTTON, name);
       waitFor(() => {
         if (!uploaded.get_state_set().contains(Atspi.StateType.FOCUSED))
           return false;
         const pix = screenshot(bounds(uploaded.get_parent()));
-        if (!pix || !matchesPhoto(pix, expectedPhoto)) return false;
+        if (!pix || !matches(pix)) return false;
         pix.savev(`/gate/draft-gallery-${stage}-400.png`, "png", [], []);
         return true;
       }, `the ${stage} uploaded tile`);
     }
-    checkTile("ready", true);
+    checkTile("ready", hasPhoto);
     if (GLib.unlink("/gate/local-gallery-open") !== 0)
       throw new Error("Cannot release the fixture preview");
     if (newImages().some((line) => line.startsWith(preview + " ")))
@@ -1054,7 +1073,7 @@ switch (ARGV[1]) {
       "the failed preview after HTTP 403",
     );
     key("Escape");
-    checkTile("denied", false);
+    checkTile("denied", hasImageIcon);
     if (GLib.unlink(deny) !== 0)
       throw new Error("Cannot restore preview access");
 
@@ -1066,7 +1085,7 @@ switch (ARGV[1]) {
       "the reopened server preview",
     );
     key("Escape");
-    checkTile("restored", true);
+    checkTile("restored", hasPhoto);
     control(Atspi.Role.PUSH_BUTTON, `Remove ${name}`).do_action(0);
     break;
   }
