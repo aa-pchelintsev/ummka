@@ -116,6 +116,29 @@ pub(super) fn set_membership_at(
     Ok(())
 }
 
+macro_rules! hide_cached {
+    ($condition:literal) => {
+        concat!(
+            "INSERT INTO history_body_access(post_id,channel_id,denied_at,known_version)
+             SELECT p.id,p.channel_id,?4,p.update_at FROM history_post p WHERE p.channel_id=?1 AND ",
+            $condition,
+            " ON CONFLICT(post_id) DO UPDATE SET denied_at=max(coalesce(denied_at,0),excluded.denied_at),
+                 known_version=max(known_version,excluded.known_version)"
+        )
+    };
+}
+
+pub(super) const HIDE_THREAD: &str = hide_cached!(
+    "p.id IN (SELECT ?2 UNION ALL SELECT id FROM history_post INDEXED BY history_post_replies WHERE channel_id=?1 AND root_id=?2)
+     AND (p.create_at<=?3 OR (p.root_id=?2 AND NOT EXISTS(
+        SELECT 1 FROM history_post root WHERE root.id=?2 AND root.create_at>?3)))"
+);
+pub(super) const HIDE_THREAD_POINT: &str =
+    "UPDATE history_body_access SET denied_at=max(coalesce(denied_at,0),?4)
+     WHERE post_id=?2 AND EXISTS (SELECT 1 FROM signed_post_access
+         WHERE channel_id=?1 AND post_id=?2 AND created<=?3 AND observation<=?4)
+       AND NOT EXISTS (SELECT 1 FROM history_post WHERE id=?2)";
+
 fn hide_bodies(
     tx: &Transaction<'_>,
     channel: &str,
@@ -123,26 +146,39 @@ fn hide_bodies(
     cutoff: i64,
     observation: i64,
 ) -> rusqlite::Result<()> {
-    tx.prepare_cached(
-        "INSERT INTO history_body_access(post_id,channel_id,denied_at,known_version)
-         SELECT p.id,p.channel_id,?4,p.update_at FROM history_post p WHERE p.channel_id=?1
-           AND ((?2='' AND p.create_at<=?3) OR (p.id=?2 AND p.create_at<=?3)
-               OR (p.root_id=?2 AND (p.create_at<=?3 OR NOT EXISTS(
-                   SELECT 1 FROM history_post root WHERE root.id=?2 AND root.create_at>?3))))
-         ON CONFLICT(post_id) DO UPDATE SET denied_at=max(coalesce(denied_at,0),excluded.denied_at),
-              known_version=max(known_version,excluded.known_version)",
-    )?
-    .execute(params![channel, thread, cutoff, observation])?;
-    // A point GET may already be displayed while the thread's first page is in flight.
-    tx.prepare_cached(
-        "UPDATE history_body_access SET denied_at=max(coalesce(denied_at,0),?4)
-         WHERE post_id IN (SELECT s.post_id FROM signed_post_access s WHERE s.channel_id=?1
-           AND (?2='' OR s.post_id=?2) AND s.created<=?3 AND s.observation<=?4
-           AND NOT EXISTS (SELECT 1 FROM history_post cached WHERE cached.id=s.post_id))",
-    )?
-    .execute(params![channel, thread, cutoff, observation])?;
+    // A point GET may be on screen before the first thread page arrives.
+    let (bodies, points) = if thread.is_empty() {
+        (
+            hide_cached!("p.create_at<=?3"),
+            "UPDATE history_body_access SET denied_at=max(coalesce(denied_at,0),?4)
+          WHERE post_id IN (SELECT s.post_id FROM signed_post_access s WHERE s.channel_id=?1
+            AND s.created<=?3 AND s.observation<=?4
+            AND NOT EXISTS (SELECT 1 FROM history_post cached WHERE cached.id=s.post_id))",
+        )
+    } else {
+        (HIDE_THREAD, HIDE_THREAD_POINT)
+    };
+    for sql in [bodies, points] {
+        tx.prepare_cached(sql)?
+            .execute(params![channel, thread, cutoff, observation])?;
+    }
     Ok(())
 }
+
+macro_rules! earliest_confirmed {
+    ($scope:literal) => {
+        concat!(
+            "SELECT min(s.created) FROM signed_post_access s
+             JOIN history_body_access b ON b.post_id=s.post_id
+             JOIN history_post p ON p.id=s.post_id
+             WHERE s.channel_id=?1 AND s.observation>?2 AND s.created<=?3
+               AND b.confirmed_at>?2 AND b.body_version=b.known_version AND b.body_version=p.update_at
+               AND (b.denied_at IS NULL OR b.confirmed_at>b.denied_at)",
+            $scope
+        )
+    };
+}
+pub(super) const EARLIEST_THREAD: &str = earliest_confirmed!(" AND s.post_id=?4");
 
 // A later response may confirm one body below a pending cutoff. The signed
 // window is then stale, but the denial still applies to every unconfirmed body.
@@ -187,14 +223,13 @@ fn record_denial(
             .query_row(params![channel,observation,cutoff,thread], |r| r.get(0))?
     };
     let effective = if newer {
-        let earliest: Option<i64> = tx.prepare_cached(
-            "SELECT min(s.created) FROM signed_post_access s
-             JOIN history_body_access b ON b.post_id=s.post_id
-             JOIN history_post p ON p.id=s.post_id
-             WHERE s.channel_id=?1 AND s.observation>?2 AND s.created<=?3 AND (?4='' OR s.post_id=?4)
-               AND b.confirmed_at>?2 AND b.body_version=b.known_version AND b.body_version=p.update_at
-               AND (b.denied_at IS NULL OR b.confirmed_at>b.denied_at)",
-        )?.query_row(params![channel,observation,cutoff,thread], |r| r.get(0))?;
+        let earliest: Option<i64> = if thread.is_empty() {
+            tx.prepare_cached(earliest_confirmed!(""))?
+                .query_row(params![channel, observation, cutoff], |r| r.get(0))?
+        } else {
+            tx.prepare_cached(EARLIEST_THREAD)?
+                .query_row(params![channel, observation, cutoff, thread], |r| r.get(0))?
+        };
         earliest.map_or(cutoff, |created| created - 1)
     } else {
         cutoff
