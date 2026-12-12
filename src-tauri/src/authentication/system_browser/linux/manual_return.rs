@@ -57,6 +57,7 @@ fn completion(complete: &Url, expected: Option<State>, status: u32, address: &st
 }
 
 struct MainDocument {
+    address: gtk::glib::GString,
     issuance: Option<gtk::glib::GString>,
 }
 
@@ -67,7 +68,7 @@ impl MainDocument {
         if web.uri().as_deref() != Some(address.as_str()) {
             return None;
         }
-        Self::from_response(attempt, &address, response.status_code(), || {
+        Self::from_response(attempt, address, response.status_code(), || {
             response
                 .http_headers()
                 .and_then(|headers| headers.list("Token"))
@@ -76,11 +77,12 @@ impl MainDocument {
 
     fn from_response(
         attempt: &ManualReturn,
-        address: &str,
+        address: gtk::glib::GString,
         status: u32,
         issuance: impl FnOnce() -> Option<gtk::glib::GString>,
     ) -> Option<Self> {
-        completion(&attempt.complete, attempt.issued.get(), status, address).then(|| Self {
+        completion(&attempt.complete, attempt.issued.get(), status, &address).then(|| Self {
+            address,
             issuance: issuance(),
         })
     }
@@ -231,8 +233,10 @@ impl ManualReturn {
                 && matches_issued_session(&self.base, raw, issued.as_bytes()))
             .then(|| Ok(raw.to_owned()));
         }
-        // Mattermost's failed exchange links back to SiteURL. No need to load it.
-        (raw.trim_end_matches('/') == self.base).then_some(Err(PresentationError::Unavailable))
+        // An empty SiteURL gives the error link an empty href, which WebKit
+        // resolves to the current document. Neither target needs a new load.
+        (raw == page.address.as_str() || raw.trim_end_matches('/') == self.base)
+            .then_some(Err(PresentationError::Unavailable))
     }
 }
 
@@ -305,7 +309,9 @@ mod tests {
         );
         let decide = |clicked, value: Option<&str>| {
             attempt.clicked_return(clicked, &raw, || {
-                MainDocument::from_response(&attempt, &returned, 200, || value.map(Into::into))
+                MainDocument::from_response(&attempt, returned.as_str().into(), 200, || {
+                    value.map(Into::into)
+                })
             })
         };
         assert_eq!(decide(true, Some("test-session")), Some(Ok(raw.clone())));
@@ -316,13 +322,18 @@ mod tests {
         // A failed exchange uses the same URL with HTTP 200 and no issuance.
         let error_link = |clicked, target| {
             attempt.clicked_return(clicked, target, || {
-                MainDocument::from_response(&attempt, &returned, 200, || None)
+                MainDocument::from_response(&attempt, returned.as_str().into(), 200, || None)
             })
         };
         assert_eq!(
             error_link(true, base),
             Some(Err(PresentationError::Unavailable))
         );
+        assert_eq!(
+            error_link(true, returned.as_str()),
+            Some(Err(PresentationError::Unavailable))
+        );
+        assert_eq!(error_link(false, returned.as_str()), None);
         assert_eq!(error_link(false, base), None);
         assert_eq!(error_link(true, "https://example.test/"), None);
     }
