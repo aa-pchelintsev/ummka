@@ -567,16 +567,17 @@ test("a committed reaction revision survives a late higher-version page, another
     reactions: [reaction],
     reactionObservation: "19",
   });
-  reader.applyReactionSnapshot({
+  const removal = {
     channelId,
     postId: rootId,
     reactions: [],
     observation: "20",
-  });
-  expect(reader.getSnapshot().root).toMatchObject({
-    reactions: [],
-    reactionObservation: "20",
-  });
+  };
+  const cleared = applyChannelReactionPublication(channel, removal);
+  reader.applyReactionSnapshot(removal);
+  for (const row of [cleared.posts[0], reader.getSnapshot().root]) {
+    expect(row).toMatchObject({ reactions: [], reactionObservation: "20" });
+  }
   const persisted = reader.getSnapshot();
   if (!persisted.root) throw Error("Missing committed root");
   const restored = openThreadReplyWindow(
