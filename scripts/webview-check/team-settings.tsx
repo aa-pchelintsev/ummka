@@ -23,9 +23,35 @@ export async function checkTeamSettingsSections() {
   };
   const firstLink = "https://chat.example.test/invite/before";
   const updatedLink = "https://chat.example.test/invite/after";
+  const iconUrl = URL.createObjectURL(
+    new Blob(
+      [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#1466bb"/></svg>',
+      ],
+      { type: "image/svg+xml" },
+    ),
+  );
+  const iconAddress = { url: iconUrl, result: async () => null };
+  const iconAccount = {
+    lifetime: new AbortController().signal,
+    imageSources: {
+      peek: () => iconAddress,
+      acquire: async () => iconAddress,
+    },
+    async readTeamIconVersion() {
+      return 1;
+    },
+    async chooseTeamIcon() {
+      throw Error("The sections fixture must not upload an icon");
+    },
+    async removeTeamIcon() {
+      throw Error("The sections fixture must not remove an icon");
+    },
+  };
   let invitationUrl = firstLink;
   const verifications = new Map();
   const invalidatedLinks = new Map();
+  const iconVerifications = new Map();
   const linkVerifications = new Map();
   let profile = original;
   let membership = {
@@ -80,6 +106,12 @@ export async function checkTeamSettingsSections() {
           allowed
           compact={compact}
           online
+          icon={{
+            account: iconAccount,
+            name: original.displayName,
+            version: 1,
+            verifications: iconVerifications,
+          }}
           access={{
             account,
             verifications,
@@ -114,13 +146,29 @@ export async function checkTeamSettingsSections() {
     let dialog = ui.getByRole("dialog");
     if (compact && ui.queryByRole("button", { name: "Сохранить" }))
       throw Error("The section list has a save action");
+    const icon = compact
+      ? undefined
+      : await waitFor(() => {
+          const image = dialog.querySelector(".team-icon-editor img");
+          if (
+            !(image instanceof HTMLImageElement) ||
+            !image.naturalWidth ||
+            getComputedStyle(image).visibility !== "visible"
+          )
+            throw Error("The team icon did not appear in Info");
+          return image;
+        });
     section("Доступ");
+    if (icon && getComputedStyle(icon).visibility !== "hidden")
+      throw Error("The loaded team icon is visible in Access");
     const checkbox = await ui.findByRole<HTMLInputElement>("checkbox", {
       name: "Разрешить открытое вступление",
     });
     await ui.findByText(firstLink);
     checkbox.click();
     section("О команде");
+    if (icon && getComputedStyle(icon).visibility !== "visible")
+      throw Error("The loaded team icon did not return in Info");
     const description = await ui.findByDisplayValue(original.description);
     fireEvent.input(description, { target: { value: "Новое описание." } });
     ui.getByRole("button", { name: "Сохранить" }).click();
@@ -211,6 +259,7 @@ export async function checkTeamSettingsSections() {
       throw Error("Reopening settings lost the saved membership");
   } finally {
     root.unmount();
+    URL.revokeObjectURL(iconUrl);
     opener.remove();
     host.remove();
   }

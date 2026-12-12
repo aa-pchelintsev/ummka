@@ -20,8 +20,8 @@ test("each displayed copy keeps its initials until its own image loads", () => {
   if (!copy) throw Error("Missing menu image");
   expect(copy.src).toBe(image.src);
   expect(menu.textContent).toBe("AB");
-  expect(copy.style.visibility).toBe("hidden");
+  expect(getComputedStyle(copy).visibility).toBe("hidden");
   fireEvent.load(copy);
-  expect(copy.style.visibility).toBe("visible");
+  expect(getComputedStyle(copy).visibility).toBe("visible");
   expect(menu.textContent).toBe("");
 });
