@@ -562,8 +562,9 @@ test("restores the same team icon URL after its image is verified", async () => 
   const restored = team.querySelector("img");
   expect(restored?.src).toBe(address.url);
   if (!restored) throw Error("Missing retried team icon request");
+  expect(getComputedStyle(restored).visibility).toBe("hidden");
   fireEvent.load(restored);
-  expect(restored.style.visibility).toBe("visible");
+  expect(getComputedStyle(restored).visibility).toBe("visible");
   rerender(<ChannelsFrame {...props} teamIcon={{ ...source, revision: 2 }} />);
   expect(team.querySelector("img")).toBe(restored);
 });
