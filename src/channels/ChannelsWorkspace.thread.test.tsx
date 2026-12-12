@@ -17610,13 +17610,14 @@ test.each(["channel resize", "thread sample", "live post"])(
       value: 1000,
     });
     feed.scrollTop = 20;
-    fireEvent.scroll(feed);
+    if (path !== "channel resize") fireEvent.scroll(feed);
     expect(document.activeElement).toBe(field);
     const selection = field.selectionStart;
     fireEvent.pointerDown(field, { pointerType: "touch", clientY: 240 });
     fireEvent.pointerUp(field, { pointerType: "touch", clientY: 240 });
     expect(feed.scrollTop).toBe(20);
     expect(field.selectionStart).toBe(selection);
+    if (path === "channel resize") fireEvent.scroll(feed);
     height = 160;
     fits.get(feed)?.();
     expect(field.getBoundingClientRect().bottom).toBe(210);
@@ -17852,6 +17853,10 @@ test.each([
     vi.spyOn(field, "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, 260 - pane.scrollTop, 330, 60),
     );
+    Object.defineProperty(field, "clientWidth", {
+      configurable: true,
+      value: 330,
+    });
     if (mode === "keyboard")
       document.documentElement.setAttribute("data-keyboard-navigation", "");
     else fireEvent.pointerDown(field, { pointerType: "touch", clientY: 280 });
@@ -17871,6 +17876,15 @@ test.each([
       vi.spyOn(HTMLSpanElement.prototype, "getClientRects").mockReturnValue([
         new DOMRect(12, 110, 42, 18),
       ] as unknown as DOMRectList);
+      // Word wrap can move the selected line even at a constant height.
+      Object.defineProperty(field, "clientWidth", {
+        configurable: true,
+        value: 230,
+      });
+      fits.get(field)?.();
+      expect(field.scrollTop).toBe(68);
+      expect(field.selectionStart).toBe(4);
+      field.scrollTop = 27;
       height = 120;
       fits.get(pane)?.();
       expect(field.scrollTop).toBe(68);

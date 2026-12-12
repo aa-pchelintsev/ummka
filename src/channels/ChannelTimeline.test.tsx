@@ -19,7 +19,10 @@ import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
 import * as scrollRange from "./timeline-scroll-range.ts";
-import { setTimelineScrollTop } from "./timeline-viewport.ts";
+import {
+  setTimelineScrollTop,
+  trackTimelineReader,
+} from "./timeline-viewport.ts";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(() => {
@@ -2314,11 +2317,12 @@ test("scroll keys on message links and buttons page the channel without activati
 });
 
 test.each([
-  [60, 300],
-  [180, 400],
+  { offset: 60, height: 300, tap: false },
+  { offset: 180, height: 400, tap: false },
+  { offset: 180, height: 400, tap: true },
 ])(
-  "a scrollbar drag sampled by frame resize at %i pages older rows at height %i",
-  async (offset, height) => {
+  "a scrollbar drag sampled by frame resize at $offset pages older rows at height $height (tap $tap)",
+  async ({ offset, height, tap }) => {
     const observers = new Map<Element, ResizeObserverCallback>();
     vi.stubGlobal(
       "ResizeObserver",
@@ -2363,6 +2367,9 @@ test.each([
       screen.getByRole("button", { name: "Jump to latest message" }),
     );
     pane.scrollTop = offset;
+    // A tap must not consume the movement that still needs to trigger paging.
+    const stayed = tap ? trackTimelineReader(pane) : undefined;
+    if (stayed) expect(stayed()).toBe(true);
     const resize = observers.get(frame);
     if (!resize) throw Error("missing frame observer");
     act(() =>
@@ -2383,6 +2390,7 @@ test.each([
     await act(async () => undefined);
     expect(load.mock.calls[0][0].aborted).toBe(true);
     expect(read).toHaveBeenCalledExactlyOnceWith("older", "previous");
+    if (stayed) expect(stayed()).toBe(true);
   },
 );
 

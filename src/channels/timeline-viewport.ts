@@ -9,7 +9,10 @@ type Anchor = { id: string; offset: number; published: boolean };
 // native scroll. Record the applied (possibly clamped) offset at each write.
 // App writes and range clamps keep the same record. Replace it on reader
 // movement, even when a layout pass samples it before the scroll event.
-const scrollOffsets = new WeakMap<HTMLElement, { top: number }>();
+const scrollOffsets = new WeakMap<
+  HTMLElement,
+  { top: number; pendingFrom?: number }
+>();
 
 function scrollRecord(pane: HTMLElement) {
   let record = scrollOffsets.get(pane);
@@ -21,7 +24,14 @@ function scrollRecord(pane: HTMLElement) {
 }
 
 export function trackTimelineReader(pane: HTMLElement) {
-  const opening = scrollRecord(pane);
+  // A tap may precede the scroll event. Start here but leave paging its delta.
+  const prior = scrollRecord(pane);
+  const top = pane.scrollTop;
+  const opening =
+    prior.top === top
+      ? prior
+      : { top, pendingFrom: prior.pendingFrom ?? prior.top };
+  scrollOffsets.set(pane, opening);
   return () =>
     scrollOffsets.get(pane) === opening && opening.top === pane.scrollTop;
 }
@@ -117,16 +127,16 @@ export function observeTimelineContent(
 export function observeTimelineOffset(pane: HTMLElement) {
   const top = pane.scrollTop;
   const record = scrollRecord(pane);
-  const previous = record.top;
-  if (top === previous) return 0;
+  const previous = record.pendingFrom ?? record.top;
+  delete record.pendingFrom;
+  if (top === previous && top === record.top) return 0;
   // Layout can shorten the scroll range before either observer sees it.
   // Only movement within the range that still exists belongs to the reader.
   const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  const movement =
-    Math.min(end, Math.max(0, top)) - Math.min(end, Math.max(0, previous));
-  if (movement) scrollOffsets.set(pane, { top });
+  const clamp = (offset: number) => Math.min(end, Math.max(0, offset));
+  if (clamp(top) !== clamp(record.top)) scrollOffsets.set(pane, { top });
   else record.top = top;
-  return movement;
+  return clamp(top) - clamp(previous);
 }
 
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {

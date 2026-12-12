@@ -234,6 +234,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   let height = 0;
   let jumpVisible = false;
   let fieldHeight = 0;
+  let fieldWidth = 0;
   let side: "start" | "end" | number = "start";
   const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
     if (event instanceof PointerEvent) {
@@ -271,12 +272,15 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
     const visible = Boolean(button);
     const field = control instanceof HTMLTextAreaElement ? control : null;
     const nextHeight = field?.clientHeight ?? 0;
+    const nextWidth = field?.clientWidth ?? 0;
     const changed =
+      nextWidth !== fieldWidth ||
       nextHeight < fieldHeight ||
       viewport.height < height ||
       (visible && !jumpVisible) ||
       (compact && !short);
     fieldHeight = nextHeight;
+    fieldWidth = nextWidth;
     height = viewport.height;
     jumpVisible = visible;
     if (!opening && (!changed || !readerStayed?.())) return;
