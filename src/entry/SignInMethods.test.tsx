@@ -939,6 +939,28 @@ linux.each([
 );
 
 linux(
+  "Linux GitLab explains a missing Site URL and keeps the method available",
+  async () => {
+    signIn.mockRejectedValue({ kind: "browser", cause: "invalid_site_url" });
+    render(
+      <SignInMethods
+        profile={{ ...profile, version: "12.1.0" }}
+        language="ru"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("администратора");
+    expect(alert.textContent).toContain("Site URL");
+    expect(
+      screen.getByRole("button", { name: "GitLab" }).hasAttribute("disabled"),
+    ).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+linux(
   "Linux GitLab cancels before the window opens and lets the user retry from the same button",
   async () => {
     let stop!: () => void;

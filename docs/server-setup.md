@@ -8,6 +8,8 @@ First, open your Mattermost server in a browser and try the **GitLab** button. Y
 
 On Linux with Mattermost 10.10.3 or 12.1.0, enter the server address in Ummka and choose **Sign in with GitLab**. GitLab opens in a separate window. Enter your GitLab password there and, if asked, the one-time code from your authenticator app. After GitLab returns you to Mattermost, select the return link on that page to finish signing in to Ummka. Closing the window cancels sign-in. Each attempt starts a fresh GitLab session. **Passkeys and hardware security keys (FIDO2) are unavailable in this window.** If your organization requires a key, open Mattermost in your usual browser. Other Mattermost versions in the Linux preview support password sign-in when the server offers it.
 
+On Mattermost 12.1.0, use the address configured in **System Console → Environment → Web Server → Site URL**, including any path prefix. If Ummka reports a Site URL issue, ask your administrator to check this setting and use the matching address. Ummka checks it before opening GitLab because Mattermost includes it in the sign-in response.
+
 If you close the window on the final Mattermost page before selecting the link, Ummka cancels sign-in. Mattermost has already created a session. It expires according to your server's mobile session settings. To end it sooner, open Mattermost in a browser and go to [Profile > Security](https://docs.mattermost.com/end-user-guide/preferences/manage-your-security-preferences) to review active sessions.
 
 GitLab may still show its **Passkey** button. To sign in through Ummka, use the password field on that page.

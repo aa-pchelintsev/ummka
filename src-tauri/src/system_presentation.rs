@@ -12,6 +12,8 @@ pub enum PresentationError {
     Unavailable,
     #[cfg(target_os = "linux")]
     InsecureConnection,
+    #[cfg(target_os = "linux")]
+    InvalidSiteUrl,
 }
 
 struct Pending<T> {
