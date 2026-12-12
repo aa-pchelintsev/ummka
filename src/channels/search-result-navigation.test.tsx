@@ -2234,7 +2234,10 @@ test("Back while joining keeps ownership with the waiting dialog and keeps the c
 test.skipIf(!buildPlatform.targetPlatform)(
   "a draft started from Saved messages counts only on return to the collection",
   async () => {
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
+    const width = vi
+      .spyOn(Element.prototype, "clientWidth", "get")
+      .mockReturnValue(1180);
+    onTestFinished(() => width.mockRestore());
     const { account } = fixture();
     account.readDraft.mockResolvedValue({ message: "", revision: null });
     const files = await account.openDraftFileWorkspace();
