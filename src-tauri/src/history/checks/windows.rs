@@ -3584,10 +3584,52 @@ mod thread_evidence {
         })
     }
 
+    fn populate_channel(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<()> {
+        tx.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20000)
+            INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned)
+            SELECT printf('%026d',i),?1,?2,i,i,0,'','unrelated','',0 FROM n", params![CHANNEL,ALICE])?;
+        Ok(())
+    }
+
+    #[test]
+    fn short_thread_recovery_is_bounded_in_a_large_channel() -> Result<(), HistoryError> {
+        use crate::history::sync::THREAD_BODIES;
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(B, 10)]))?;
+        db.write(|tx| {
+            populate_channel(tx)?;
+            for analyze in [false,true] {
+                if analyze { tx.execute_batch("ANALYZE")?; }
+                let plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {THREAD_BODIES}"))?
+                    .query_map(params![CHANNEL,"",A],|r|r.get::<_,String>(3))?
+                    .collect::<Result<Vec<_>,_>>()?.join(" ");
+                assert!(plan.contains("history_post_replies") && !plan.contains("TEMP B-TREE"),"{plan}");
+                let mut query = tx.prepare(THREAD_BODIES)?;
+                let rows = query.query_map(params![CHANNEL,"",A],|r|r.get::<_,String>(0))?
+                    .collect::<Result<Vec<_>,_>>()?;
+                assert_eq!(rows,[A,B]);
+                let steps = query.get_status(rusqlite::StatementStatus::VmStep);
+                assert!(steps<1000,"{steps} instructions: {plan}");
+            }
+            tx.execute("UPDATE history_post SET root_id=?1 WHERE create_at<=61 AND id<?1 AND channel_id=?2",params![A,CHANNEL])?;
+            tx.execute("UPDATE history_body_access SET denied_at=confirmed_at WHERE post_id=?1 AND channel_id=?2",params![B,CHANNEL])?;
+            let mut query=tx.prepare(THREAD_BODIES)?;
+            let mut page=|channel:&str, after:&str|query.query_map(params![channel,after,A],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>();
+            let first=page(CHANNEL,"")?;
+            assert_eq!(first.len(),60);
+            assert_eq!(page(CHANNEL,&first[59])?,[format!("{:026}",61),A.to_owned()]);
+            assert!(page(CHANNEL,A)?.is_empty());
+            assert!(page(BOB,"")?.is_empty());
+            Ok(())
+        })
+    }
+
     #[test]
     fn capped_recovery_checks_a_reply_after_its_thread_membership_disappears()
     -> Result<(), HistoryError> {
-        use crate::history::sync::SAVED_BODIES;
+        use crate::history::sync::{CHANNEL_BODIES, THREAD_BODIES};
         let dir = tempfile::tempdir().unwrap();
         let owner = account(URL, ALICE);
         let mut db = AccountHistory::open(dir.path(), &owner)?;
@@ -3605,13 +3647,13 @@ mod thread_evidence {
                 0
             );
             let ids = tx
-                .prepare(SAVED_BODIES)?
+                .prepare(THREAD_BODIES)?
                 .query_map(params![CHANNEL, "", A], |r| r.get(0))?
                 .collect::<rusqlite::Result<Vec<String>>>()?;
             assert!(ids.iter().any(|id| id == B));
             let steps = tx
-                .prepare(&format!("EXPLAIN QUERY PLAN {SAVED_BODIES}"))?
-                .query_map(params![CHANNEL, "", A], |r| r.get::<_, String>(3))?
+                .prepare(&format!("EXPLAIN QUERY PLAN {CHANNEL_BODIES}"))?
+                .query_map(params![CHANNEL, ""], |r| r.get::<_, String>(3))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
                 .join(" ");
             assert!(
