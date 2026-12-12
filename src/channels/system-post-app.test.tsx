@@ -5095,21 +5095,21 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   await screen.findByRole("button", { name: "Close thread" });
 });
 
-test("entering Display retries a failed time zone read", async () => {
+test("Display offers a retry when the pending time zone read fails", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
   );
   const { account } = publishedConversation("Time zone example");
-  const refresh = vi
-    .fn()
-    .mockRejectedValueOnce(
-      new ResponseError(new Response(null, { status: 503 })),
-    )
-    .mockResolvedValue({
-      selection: "Asia/Vladivostok",
-      manualZone: "Asia/Vladivostok",
-      timeZone: "Asia/Vladivostok",
-    });
+  let refuseRead!: () => void;
+  const pending = new Promise<never>((_, reject) => {
+    refuseRead = () =>
+      reject(new ResponseError(new Response(null, { status: 503 })));
+  });
+  const refresh = vi.fn().mockReturnValueOnce(pending).mockResolvedValue({
+    selection: "Asia/Vladivostok",
+    manualZone: "Asia/Vladivostok",
+    timeZone: "Asia/Vladivostok",
+  });
   Object.assign(account, { refreshAccountDisplayTimezone: refresh });
   await openSyntheticDesign();
   expect(refresh).toHaveBeenCalledOnce();
@@ -5121,6 +5121,14 @@ test("entering Display retries a failed time zone read", async () => {
     dialog.queryByRole("tab", { name: "Display" }) ??
       dialog.getByRole("button", { name: "Display" }),
   );
+  expect(
+    dialog
+      .getByRole("button", { name: "Time zone —" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+  await act(async () => refuseRead());
+  await dialog.findByText("Couldn’t load the time zone.");
+  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
   const picker = await dialog.findByRole("button", {
     name: "Time zone Vladivostok",
   });

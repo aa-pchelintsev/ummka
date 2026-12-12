@@ -1,7 +1,10 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { accountSearch } from "../mattermost/account-search.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
-import { mattermostSearchTerms } from "./search-conditions.ts";
+import {
+  mattermostSearchTerms,
+  searchConditions,
+} from "./search-conditions.ts";
 
 type Account = ReturnType<typeof accountSearch>;
 type Query = Omit<
@@ -116,8 +119,14 @@ export function openSearchResults(account: Account, request: Query) {
   const query = {
     ...search,
     terms: mattermostSearchTerms(search.terms),
-    timeZoneOffsetSeconds: searchTimezoneOffsetSeconds(timeZone),
+    timeZoneOffsetSeconds: searchTimezoneOffsetSeconds(
+      timeZone,
+      new Date(Date.now()),
+    ),
   };
+  const dateFiltered = searchConditions(query.terms).some(
+    ({ key }) => key === "on" || key === "before" || key === "after",
+  );
   const listeners = new Set<() => void>();
   let selected: Kind = "posts",
     closed = false;
@@ -149,6 +158,7 @@ export function openSearchResults(account: Account, request: Query) {
   }
   return {
     timeZone,
+    dateOffsetSeconds: dateFiltered ? query.timeZoneOffsetSeconds : undefined,
     getSnapshot: () => current,
     subscribe(listener: () => void) {
       if (!closed) listeners.add(listener);

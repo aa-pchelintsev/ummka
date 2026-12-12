@@ -25545,7 +25545,8 @@ test.each([
         value: null,
         deviceZone: "UTC",
         refresh: vi.fn(),
-        retryOnDisplay: vi.fn(),
+        readFailed: false,
+        retryRead: vi.fn(),
       },
       additionalProfiles: [
         channelProfile({

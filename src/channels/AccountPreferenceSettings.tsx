@@ -367,7 +367,7 @@ function AccountTimezoneSelect({
   const title = accountPreferenceNames[language][key];
   const ru = language === "ru";
   const { actions, connection, online } = context;
-  const { value, refresh, deviceZone } = preference;
+  const { value, refresh, deviceZone, readFailed } = preference;
   const cities = timezoneCities.map(([value, russian, english]) => ({
     value,
     label: ru ? russian : english,
@@ -418,7 +418,7 @@ function AccountTimezoneSelect({
       options={options}
       disabled={!value || !online || !!actions.blocked([key])}
       disabledReason={
-        !value && online
+        !value && online && !readFailed
           ? ru
             ? "Пояс аккаунта ещё не загружен"
             : "The account time zone hasn’t loaded"

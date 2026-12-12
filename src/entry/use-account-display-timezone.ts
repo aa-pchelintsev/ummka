@@ -13,7 +13,8 @@ export type AccountDisplayTimezone = {
   value: AccountTimezone | null;
   deviceZone: string;
   refresh: (signal: AbortSignal) => Promise<AccountTimezone>;
-  retryOnDisplay: () => void;
+  readFailed: boolean;
+  retryRead: () => void;
 };
 
 export function useAccountDisplayTimezone(
@@ -28,8 +29,9 @@ export function useAccountDisplayTimezone(
   } | null>(null);
   const order = useRef(0);
   const [deviceZone, setDeviceZone] = useState(deviceTimezone);
-  const retryRead = useRef<(() => void) | null>(null);
-  const retryOnDisplay = useCallback(() => retryRead.current?.(), []);
+  const [failedOwner, setFailedOwner] = useState<Connection | null>(null);
+  const load = useRef<(() => void) | null>(null);
+  const retryRead = useCallback(() => load.current?.(), []);
   const refresh = useCallback(
     async (signal: AbortSignal, synchronize = false) => {
       if (!connection)
@@ -52,25 +54,23 @@ export function useAccountDisplayTimezone(
   useEffect(() => {
     if (!connection) return;
     let active: AbortController | undefined;
-    let failed = false;
+    const owner = connection;
     function read() {
       setDeviceZone(deviceTimezone());
       if (!online) return;
       active?.abort();
       active = new AbortController();
-      failed = false;
+      setFailedOwner(null);
       const { signal } = active;
       void refresh(signal, true).catch((error: unknown) => {
         if (signal.aborted) return;
-        failed = true;
+        setFailedOwner(owner);
         const issue = directoryProblem(error);
         if (issue === "session" || issue === "unauthorized")
           sessionIssue(issue);
       });
     }
-    retryRead.current = () => {
-      if (failed) read();
-    };
+    load.current = read;
     read();
     window.addEventListener("focus", read);
     function becameVisible() {
@@ -78,7 +78,7 @@ export function useAccountDisplayTimezone(
     }
     document.addEventListener("visibilitychange", becameVisible);
     return () => {
-      retryRead.current = null;
+      load.current = null;
       active?.abort();
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", becameVisible);
@@ -92,6 +92,7 @@ export function useAccountDisplayTimezone(
         : value,
     refresh,
     deviceZone,
-    retryOnDisplay,
+    readFailed: !value && failedOwner !== null && failedOwner === connection,
+    retryRead,
   };
 }

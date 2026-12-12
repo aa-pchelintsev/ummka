@@ -158,10 +158,7 @@ export default function WorkspaceSettings({
   const focusSection = () => panel.current?.focus({ preventScroll: true });
   const [selected, select] = useState<Section | null>(null);
   const active = selected ?? (compact ? null : "notifications");
-  const retryTimezoneRead = workspace.displayTimezone?.retryOnDisplay;
-  useEffect(() => {
-    if (active === "display") retryTimezoneRead?.();
-  }, [active, retryTimezoneRead]);
+  const displayTimezone = workspace.displayTimezone;
   const appearance = useSyncExternalStore(
     windowAppearance.subscribe,
     windowAppearance.getSnapshot,
@@ -351,7 +348,7 @@ export default function WorkspaceSettings({
                 page={active}
                 context={sidebar}
                 preferences={preferences}
-                displayTimezone={workspace.displayTimezone}
+                displayTimezone={displayTimezone}
                 language={language}
                 lockNames={server?.lockNameFormat ?? true}
                 failed={(key, title) => feedback(key, title, false)}
@@ -420,6 +417,24 @@ export default function WorkspaceSettings({
               ) : (
                 <p className="settings-note">{text.unavailable}</p>
               ))}
+            {active === "display" && displayTimezone?.readFailed && (
+              <p className="settings-result" role="status">
+                {ru
+                  ? "Не удалось загрузить часовой пояс."
+                  : "Couldn’t load the time zone."}{" "}
+                <button
+                  type="button"
+                  className="form-action"
+                  disabled={!workspace.online}
+                  onClick={() => {
+                    focusSection();
+                    displayTimezone.retryRead();
+                  }}
+                >
+                  {ru ? "Повторить" : "Retry"}
+                </button>
+              </p>
+            )}
             {sidebar &&
               (active === "messages" ||
                 active === "display" ||
