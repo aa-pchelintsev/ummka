@@ -15,6 +15,12 @@
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
 
+## Update restarts with unsent attachments
+
+Keep the native draft workspace open while it may hold unsent files. Cancelling an image paste hides the selection immediately. Allow an update restart only after removal succeeds and no other attachments remain, or a fresh snapshot confirms the workspace is empty.
+
+When testing this guard, cancel an upload, fail the removal and then fail the status read. Verify that restart stays blocked until a successful read confirms an empty workspace.
+
 ## Update check analytics
 
 Tagged builds with `UMMKA_RELEASE_UPDATES=1` use the repository variable `POSTHOG_PROJECT_TOKEN` (the public project token for PostHog US). All updater platforms use the same event, `update_check_started`. It counts a random installation UUID and records the installed app version, Tauri platform and check mode. Development and CI test runs do not need a token.

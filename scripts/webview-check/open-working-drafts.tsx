@@ -189,6 +189,9 @@ export async function checkOpenWorkingDrafts(
     );
     input(town, "Local channel draft");
     await ordered([channel]);
+    const draftBadge = () =>
+      host.querySelector(".working-drafts-trigger .workspace-count");
+    check(!draftBadge(), "Typing in the channel revealed the first draft");
     const main = (
       await ui.findByText("Release rehearsal discussion", {}, options)
     ).closest("article");
@@ -216,6 +219,10 @@ export async function checkOpenWorkingDrafts(
     await invoke<void>("prepare_draft_picker_fixture", { choice: "fast" });
     click(within(fileComposer).getByRole("button", { name: "Attach a file" }));
     await ordered([fileChannel, rootId, channel]);
+    check(
+      draftBadge()?.textContent === "2",
+      "The sidebar must count the two departed drafts, not the active attachment",
+    );
     check(
       current?.state.value?.drafts[0]?.fileCount === 1,
       "The picked file did not produce a draft",

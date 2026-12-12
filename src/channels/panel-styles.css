@@ -70,6 +70,14 @@
   font-size: 0.9375rem;
   line-height: 1.375rem;
 }
+.panel-navigation:not(:empty) {
+  display: grid;
+  flex: none;
+  gap: 1px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--on-navigation) 16%, transparent);
+}
 .workspace-row.panel-navigation__item {
   gap: 9px;
   width: calc(100% - 18px);

@@ -2274,6 +2274,90 @@ test("Back while joining keeps ownership with the waiting dialog and keeps the c
   expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
 });
 
+async function setupSavedDraft() {
+  const width = vi
+    .spyOn(Element.prototype, "clientWidth", "get")
+    .mockReturnValue(1180);
+  onTestFinished(() => width.mockRestore());
+  const { account } = fixture();
+  account.readDraft.mockResolvedValue({ message: "", revision: null });
+  const files = await account.openDraftFileWorkspace();
+  vi.spyOn(account, "openDraftFileWorkspace").mockResolvedValue(files);
+  return async (main: HTMLElement, channelId: string) => {
+    const message = "Unsent note";
+    fireEvent.change(main, { target: { value: message } });
+    files.readWorkingDrafts.mockResolvedValue({
+      kind: "list",
+      server: { kind: "available" },
+      drafts: [
+        {
+          channelId,
+          rootId: null,
+          origin: "local",
+          message,
+          fileCount: 0,
+          editedAt: 100,
+          serverAlternative: null,
+        },
+      ],
+    });
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    await act(async () => {
+      notify();
+    });
+  };
+}
+
+test.skipIf(!buildPlatform.targetPlatform).each([false, true])(
+  "the Saved panel beside Home keeps its composer active (opened before typing: %s)",
+  async (opened) => {
+    const typeDraft = await setupSavedDraft();
+    const main = await screen.findByRole("textbox", { name: "Message #Home…" });
+    const open = async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Saved messages" }),
+      );
+      await screen.findByRole("button", { name: /Saved root preview/ });
+    };
+    if (opened) await open();
+    await typeDraft(main, home);
+    if (!opened) await open();
+    expect(screen.getByRole("textbox", { name: "Message #Home…" })).toBe(main);
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Saved root preview/ }));
+    await screen.findByRole("textbox", { name: "Message #Design…" });
+    expect(
+      (await screen.findByRole("button", { name: /^Drafts/ })).textContent,
+    ).toBe("Drafts1");
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a draft started from Saved messages counts only on return to the collection",
+  async () => {
+    const typeDraft = await setupSavedDraft();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Saved messages" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Saved root preview/ }),
+    );
+    const back = await screen.findByRole("button", {
+      name: "Back to saved messages",
+    });
+    const main = await screen.findByRole("textbox", {
+      name: "Message #Design…",
+    });
+    await typeDraft(main, design);
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+    fireEvent.click(back);
+    expect(
+      (await screen.findByRole("button", { name: /^Drafts/ })).textContent,
+    ).toBe("Drafts1");
+  },
+);
+
 test("the header and shortcut scope a conversation reached from Saved messages", async () => {
   fixture();
   fireEvent.click(

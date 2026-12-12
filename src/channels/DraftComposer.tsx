@@ -78,6 +78,7 @@ import "./draft.css";
 export type DraftSelection = [number, number, "forward" | "backward" | "none"];
 
 type FieldProps = {
+  onStartDraft?: (place: VisibleDraft["location"]) => void;
   onQuoteDraft?: (target: QuoteDraft | null) => void;
   maxPostSize?: number;
   formattingKey?: FormattingBarContext;
@@ -475,6 +476,16 @@ function DraftField({
     void sending.begin(amended, textRevision, stageFiles, publishRecalled);
   }
   const installing = useInstallingUpdate();
+  function startDraftIfEmpty() {
+    const draft = editor.getSnapshot();
+    if (
+      !attachments?.hasSelection() &&
+      !draft.stored.adopted?.files.length &&
+      !draft.stored.message.trim() &&
+      !draft.message.trim()
+    )
+      editing.onStartDraft?.(editor.location);
+  }
   function changeMessage(message: string, expected?: string, recalled = false) {
     if (installing) return false;
     if (expected !== undefined) {
@@ -492,6 +503,7 @@ function DraftField({
     setPasteError("");
     setSendError("");
     sending.clearFeedback();
+    if (message.trim()) startDraftIfEmpty();
     editor.edit(message, recalled);
     return true;
   }
@@ -591,7 +603,10 @@ function DraftField({
     }
     setPasteError("");
     setFileAnnouncement(null);
-    return attachments.choose(upload, source, onSelected);
+    return attachments.choose(upload, source, (added) => {
+      if (added) startDraftIfEmpty();
+      onSelected?.();
+    });
   }
   const drop = useComposerFileDrop(attachEnabled, (token) => {
     if (tools.preview) tools.togglePreview();

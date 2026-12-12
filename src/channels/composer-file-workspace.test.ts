@@ -523,25 +523,70 @@ test("adoption passes the shown revision and ordered selection on the same nativ
   space.close();
 });
 
-test("a draft replacement at upload startup releases the new clipboard selection", async () => {
+test.each([false, true])(
+  "cancelling paste at upload startup restores the prior selection (existing file: %s)",
+  async (existing) => {
+    const { space, native } = fixture();
+    const draft = space.draft(channel);
+    if (existing) {
+      native.read.mockResolvedValueOnce({
+        files: [{ ...ready, id: "previous" }],
+        channelDenial: null,
+      });
+      await draft.choose(allowed);
+      native.startUpload.mockClear();
+    }
+    native.choose.mockResolvedValue([{ kind: "added", file: selected }]);
+    const paste = new AbortController();
+    const starting = deferred<void>();
+    const finish = deferred<void>();
+    native.startUpload.mockImplementationOnce(async () => {
+      starting.resolve();
+      await finish.promise;
+      return reading;
+    });
+    const receiver = { revision: "saved-revision" };
+    const choosing = draft.choose(allowed, {
+      images: [new File(["sample"], "sample.png")],
+      signal: paste.signal,
+      receiver,
+    });
+    await starting.promise;
+    expect(draft.hasSelection()).toBe(true);
+    paste.abort();
+    expect(draft.hasSelection()).toBe(existing);
+    finish.resolve();
+    expect(await choosing).toBe(false);
+    expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
+      channel,
+      selected.id,
+      allowed,
+      receiver,
+    );
+    expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
+    expect(draft.hasSelection()).toBe(existing);
+    space.close();
+  },
+);
+
+test("a draft replacement cancels clipboard selection before native removal finishes", async () => {
   const { space, native } = fixture();
   const draft = space.draft(channel);
-  native.choose.mockResolvedValue([{ kind: "added", file: selected }]);
+  const removing = deferred<void>();
+  const finish = deferred<void>();
   native.startUpload.mockRejectedValueOnce("cancelled");
-  const receiver = { revision: "saved-revision" };
-  expect(
-    await draft.choose(allowed, {
-      images: [new File(["sample"], "sample.png")],
-      receiver,
-    }),
-  ).toBe(false);
-  expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
-    channel,
-    selected.id,
-    allowed,
-    receiver,
-  );
-  expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
+  native.remove.mockImplementationOnce(async () => {
+    removing.resolve();
+    await finish.promise;
+  });
+  const result = draft.choose(allowed, {
+    images: [new File(["sample"], "sample.png")],
+    receiver: { revision: "saved-revision" },
+  });
+  await removing.promise;
+  expect(draft.hasSelection()).toBe(false);
+  finish.resolve();
+  expect(await result).toBe(false);
   space.close();
 });
 
@@ -586,6 +631,55 @@ test("denial at paste upload startup removes the batch and preserves prior attac
   space.close();
 });
 
+test.each(["ipc_interrupted", "cancelled"])(
+  "a failed paste rollback (%s) and failed read keep the restart guard until recovery",
+  async (failure) => {
+    const { space, native } = fixture();
+    const draft = space.draft(channel);
+    native.startUpload.mockRejectedValueOnce("cancelled");
+    native.remove.mockRejectedValueOnce(failure);
+    native.read.mockRejectedValueOnce("ipc_interrupted");
+    expect(
+      await draft.choose(allowed, {
+        images: [new File(["image"], "photo.png")],
+        receiver: { revision: "saved" },
+      }),
+    ).toBe(false);
+    expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
+    expect(space.hasUnsentAttachments()).toBe(true);
+    expect(draft.snapshot().syncFailed).toBe("syncFirstFailed");
+    native.read.mockResolvedValueOnce({ files: [], channelDenial: null });
+    await draft.resync();
+    expect(space.hasUnsentAttachments()).toBe(false);
+    expect(draft.hasSelection()).toBe(false);
+    space.close();
+  },
+);
+
+test("a failed paste snapshot retains the restart guard after the paste scope ends", async () => {
+  const { space, native } = fixture();
+  const draft = space.draft(channel);
+  const paste = new AbortController();
+  native.read.mockRejectedValueOnce("ipc_interrupted");
+  expect(
+    await draft.choose(allowed, {
+      images: [new File(["image"], "photo.png")],
+      signal: paste.signal,
+      receiver: { revision: "saved" },
+    }),
+  ).toBe(false);
+  paste.abort();
+  expect(draft.snapshot().syncFailed).toBe("syncFirstFailed");
+  expect(native.remove).not.toHaveBeenCalled();
+  expect(space.hasUnsentAttachments()).toBe(true);
+  expect(draft.hasSelection()).toBe(true);
+  native.read.mockResolvedValueOnce({ files: [], channelDenial: null });
+  await draft.resync();
+  expect(space.hasUnsentAttachments()).toBe(false);
+  expect(draft.hasSelection()).toBe(false);
+  space.close();
+});
+
 test.each(["focus changed", "draft changed"])(
   "the paste receiver owns the final attachment snapshot: %s",
   async (reason) => {
@@ -613,6 +707,7 @@ test.each(["focus changed", "draft changed"])(
     expect(await result).toBe(false);
     expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
     expect(draft.snapshot().files).toEqual([]);
+    expect(draft.hasSelection()).toBe(false);
     space.close();
   },
 );
