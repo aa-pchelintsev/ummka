@@ -17511,99 +17511,142 @@ test.each([
   },
 );
 
-test("opening the keyboard reveals the edit caret above the jump button until the reader scrolls", async () => {
-  const fits = new Map<Element, () => void>();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private callback: () => void) {}
-      observe(node: Element) {
-        fits.set(node, this.callback);
-      }
-      unobserve(node: Element) {
-        fits.delete(node);
-      }
-      disconnect() {
-        for (const [node, callback] of fits) {
-          if (callback === this.callback) fits.delete(node);
+test.each(["channel resize", "thread sample"])(
+  "opening the keyboard reveals the edit caret until a %s detects scrolling",
+  async (path) => {
+    type Resize = (
+      entries?: Pick<ResizeObserverEntry, "target" | "contentRect">[],
+    ) => void;
+    const fits = new Map<Element, Resize>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: Resize) {}
+        observe(node: Element) {
+          fits.set(node, this.callback);
         }
-      }
-    },
-  );
-  mount(true, true, { directoryPermissions: ownPostRights });
-  const feed = (await screen.findByText(root.message)).closest<HTMLElement>(
-    ".timeline-scroll",
-  );
-  if (!feed?.parentElement) throw Error("Missing channel timeline");
-  let height = 300;
-  vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(0, 100, 400, height),
-  );
-  const day = feed.querySelector(".timeline-day");
-  if (!day) throw Error("Missing sticky date");
-  vi.spyOn(day, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 100, 400, 30),
-  );
-  const jump = feed.parentElement.querySelector(".timeline-unread-jump");
-  if (!jump) throw Error("Missing jump to latest");
-  let jumpVisible = false;
-  vi.spyOn(jump, "getClientRects").mockImplementation(
-    () =>
-      (jumpVisible
-        ? [new DOMRect(320, 100 + height - 50, 44, 44)]
-        : []) as unknown as DOMRectList,
-  );
-  vi.spyOn(
-    HTMLTextAreaElement.prototype,
-    "scrollHeight",
-    "get",
-  ).mockReturnValue(480);
-  vi.spyOn(
-    HTMLFormElement.prototype,
-    "getBoundingClientRect",
-  ).mockImplementation(() => new DOMRect(0, 180 - feed.scrollTop, 400, 200));
-  vi.spyOn(
-    HTMLTextAreaElement.prototype,
-    "getBoundingClientRect",
-  ).mockImplementation(() => new DOMRect(0, 220 - feed.scrollTop, 400, 100));
-  await invokeOwnAction(root.message, "Edit");
-  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
-    name: "Edit message",
-  });
-  expect(document.activeElement).toBe(field);
-  expect(field.scrollTop).toBe(480);
-  expect(feed.scrollTop).toBe(0);
-  jumpVisible = true;
-  fits.get(jump)?.();
-  expect(feed.scrollTop).toBe(30);
-  height = 160;
-  // The timeline followed the end while fitting the smaller viewport.
-  setTimelineScrollTop(feed, 170);
-  fireEvent.scroll(feed);
-  fits.get(feed)?.();
-  expect(field.getBoundingClientRect().bottom).toBe(210);
-  // The reader moved to the first line before the keyboard finished opening.
-  field.setSelectionRange(0, 0);
-  field.scrollTop = 0;
-  vi.spyOn(HTMLSpanElement.prototype, "getClientRects").mockReturnValue([
-    new DOMRect(12, 10, 90, 21),
-  ] as unknown as DOMRectList);
-  height = 130;
-  fits.get(feed)?.();
-  expect(field.getBoundingClientRect().top + 10).toBe(130);
-  // A thread layout pass can sample the movement before the scroll event.
-  Object.defineProperty(feed, "scrollHeight", {
-    configurable: true,
-    value: 1000,
-  });
-  feed.scrollTop = 42;
-  expect(observeTimelineOffset(feed)).not.toBe(0);
-  fireEvent.scroll(feed);
-  height = 120;
-  fits.get(feed)?.();
-  expect(fits.has(feed)).toBe(false);
-  expect(feed.scrollTop).toBe(42);
-});
+        unobserve(node: Element) {
+          fits.delete(node);
+        }
+        disconnect() {
+          for (const [node, callback] of fits) {
+            if (callback === this.callback) fits.delete(node);
+          }
+        }
+      },
+    );
+    mount(true, true, { directoryPermissions: ownPostRights });
+    const feed = (await screen.findByText(root.message)).closest<HTMLElement>(
+      ".timeline-scroll",
+    );
+    if (!feed?.parentElement) throw Error("Missing channel timeline");
+    let height = 300;
+    vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 100, 400, height),
+    );
+    const day = feed.querySelector(".timeline-day");
+    if (!day) throw Error("Missing sticky date");
+    vi.spyOn(day, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 400, 30),
+    );
+    const jump = feed.parentElement.querySelector(".timeline-unread-jump");
+    if (!jump) throw Error("Missing jump to latest");
+    let jumpVisible = false;
+    vi.spyOn(jump, "getClientRects").mockImplementation(
+      () =>
+        (jumpVisible
+          ? [new DOMRect(320, 100 + height - 50, 44, 44)]
+          : []) as unknown as DOMRectList,
+    );
+    vi.spyOn(
+      HTMLTextAreaElement.prototype,
+      "scrollHeight",
+      "get",
+    ).mockReturnValue(480);
+    vi.spyOn(
+      HTMLFormElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(() => new DOMRect(0, 180 - feed.scrollTop, 400, 200));
+    vi.spyOn(
+      HTMLTextAreaElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(() => new DOMRect(0, 220 - feed.scrollTop, 400, 100));
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    expect(document.activeElement).toBe(field);
+    expect(field.scrollTop).toBe(480);
+    expect(feed.scrollTop).toBe(0);
+    jumpVisible = true;
+    fits.get(jump)?.();
+    expect(feed.scrollTop).toBe(30);
+    height = 160;
+    // The timeline followed the end while fitting the smaller viewport.
+    setTimelineScrollTop(feed, 170);
+    fireEvent.scroll(feed);
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().bottom).toBe(210);
+    // The reader moved to the first line before the keyboard finished opening.
+    field.setSelectionRange(0, 0);
+    field.scrollTop = 0;
+    vi.spyOn(HTMLSpanElement.prototype, "getClientRects").mockReturnValue([
+      new DOMRect(12, 10, 90, 21),
+    ] as unknown as DOMRectList);
+    height = 130;
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().top + 10).toBe(130);
+    // End leaves the caret before a soft wrap at the same offset as the next line.
+    fireEvent.keyDown(field, { key: "End" });
+    field.setSelectionRange(3, 3);
+    vi.mocked(HTMLSpanElement.prototype.getClientRects).mockImplementation(
+      function (this: HTMLSpanElement) {
+        return [
+          new DOMRect(12, this.previousSibling ? 31 : 10, 90, 21),
+        ] as unknown as DOMRectList;
+      },
+    );
+    setTimelineScrollTop(feed, 110);
+    height = 105;
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().top + 10).toBe(130);
+
+    Object.defineProperty(feed, "scrollHeight", {
+      configurable: true,
+      value: 1000,
+    });
+    if (path === "channel resize") {
+      // The channel follows the end before the browser delivers the scroll event.
+      let top = 895;
+      Object.defineProperties(feed, {
+        clientHeight: {
+          configurable: true,
+          get: () => Number.parseFloat(feed.style.height) || 105,
+        },
+        scrollTop: {
+          configurable: true,
+          get: () => top,
+          set: (value: number) => {
+            top = Math.min(value, 1000 - feed.clientHeight);
+          },
+        },
+      });
+      const frame = feed.parentElement;
+      fits.get(frame)?.([
+        { target: frame, contentRect: new DOMRect(0, 0, 400, 103) },
+      ]);
+      expect(feed.scrollTop).toBe(897);
+    } else {
+      feed.scrollTop = 42;
+      expect(observeTimelineOffset(feed)).not.toBe(0);
+    }
+    fireEvent.scroll(feed);
+    height = 103;
+    fits.get(feed)?.();
+    expect(fits.has(feed)).toBe(false);
+    expect(feed.scrollTop).toBe(path === "channel resize" ? 897 : 42);
+  },
+);
 
 test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });

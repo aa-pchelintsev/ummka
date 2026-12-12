@@ -163,7 +163,12 @@ export function OwnPostDeleteUpdates({
 
 // A textarea has no DOM range for its caret. Only measure wrapped text when
 // the reader has moved off the end and even the field no longer fits.
-function editCaretBounds(field: HTMLTextAreaElement, offset: number) {
+function editCaretBounds(
+  field: HTMLTextAreaElement,
+  offset: number,
+  available: number,
+  atLineEnd: boolean,
+) {
   const style = getComputedStyle(field);
   const mirror = document.createElement("div");
   Object.assign(mirror.style, {
@@ -180,19 +185,30 @@ function editCaretBounds(field: HTMLTextAreaElement, offset: number) {
     letterSpacing: style.letterSpacing,
     tabSize: style.tabSize,
   });
-  const caret = document.createElement("span");
-  // Keep the suffix inline so the marker cannot introduce a word break.
-  caret.textContent = field.value.slice(offset);
-  mirror.append(field.value.slice(0, offset), caret);
+  // The same offset can be on either side of a soft wrap. Keep both
+  // lines visible when possible, and honor End in a one-line viewport.
+  const before = document.createElement("span");
+  const after = document.createElement("span");
+  before.textContent = field.value.slice(0, offset);
+  after.textContent = field.value.slice(offset);
+  mirror.append(before, after);
   field.after(mirror);
-  const line = caret.getClientRects()[0];
+  const lines = before.getClientRects();
+  const previous = lines[lines.length - 1];
+  const next = after.getClientRects()[0];
   const y = mirror.getBoundingClientRect().top;
   mirror.remove();
+  const wrapped =
+    previous && previous.top < next.top && field.value[offset - 1] !== "\n";
+  const both = wrapped && next.bottom - previous.top <= available;
+  const line = wrapped && atLineEnd ? previous : next;
+  const start = both ? previous.top : line.top;
+  const height = both ? next.bottom - start : line.height;
   const top =
     field.getBoundingClientRect().top +
-    (line.top - y) -
+    (start - y) -
     field.scrollTop * (field.currentCSSZoom ?? 1);
-  return { top, bottom: top + line.height, height: line.height };
+  return { top, bottom: top + height, height };
 }
 
 function revealEditControl(control: HTMLElement) {
@@ -207,6 +223,12 @@ function revealEditControl(control: HTMLElement) {
   const field = control instanceof HTMLTextAreaElement ? control : null;
   let height = 0;
   let jumpVisible = false;
+  let atLineEnd = false;
+  const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
+    atLineEnd =
+      event instanceof KeyboardEvent &&
+      (event.key === "End" || (event.metaKey && event.key === "ArrowRight"));
+  };
   const reveal = () => {
     const viewport = pane.getBoundingClientRect();
     const button = jump?.getClientRects()[0];
@@ -234,7 +256,7 @@ function revealEditControl(control: HTMLElement) {
       caret !== undefined &&
       caret !== field.value.length
     )
-      target = editCaretBounds(field, caret);
+      target = editCaretBounds(field, caret, available, atLineEnd);
     const shift =
       target.height > available || target.bottom > bottom
         ? target.bottom - bottom
@@ -260,9 +282,13 @@ function revealEditControl(control: HTMLElement) {
   });
   const stop = () => {
     resize.disconnect();
+    field?.removeEventListener("keydown", rememberNavigation);
+    field?.removeEventListener("pointerdown", rememberNavigation);
     control.removeEventListener("blur", stop);
     control.removeEventListener("input", stop);
   };
+  field?.addEventListener("keydown", rememberNavigation);
+  field?.addEventListener("pointerdown", rememberNavigation);
   control.addEventListener("blur", stop);
   control.addEventListener("input", stop);
   resize.observe(pane);

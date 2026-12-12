@@ -540,6 +540,9 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.viewportChanged()
     )
       return;
+    // A native scroll can precede its event. Sample it before following the
+    // live end changes the offset and obscures the reader's movement.
+    observeTimelineOffset(pane);
     const reading = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
