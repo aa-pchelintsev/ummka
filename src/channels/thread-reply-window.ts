@@ -299,7 +299,12 @@ export function openThreadReplyWindow(
     ...(parked && { up: parked.up, down: parked.down }),
   };
   const requests: Partial<Record<Direction, Promise<void>>> = {};
-  const pendingLocal = new Set<Direction>();
+  const pendingLocal = new Map<Direction, AbortController>();
+  function setLocalEdge(direction: Direction, edge?: RetainedEdge) {
+    if (localEdges[direction] !== edge) pendingLocal.get(direction)?.abort();
+    if (edge) localEdges[direction] = edge;
+    else delete localEdges[direction];
+  }
   const lifetime = new AbortController();
   const listeners = new Set<() => void>();
   let pageReads = new AbortController();
@@ -495,7 +500,7 @@ export function openThreadReplyWindow(
     if (!withheld.has(cursor.id)) accessRevision++;
     withheld.add(cursor.id);
     verified.delete(cursor.id);
-    delete localEdges[direction];
+    setLocalEdge(direction);
     cursors[direction] = undefined;
     publish({
       ...state,
@@ -728,7 +733,7 @@ export function openThreadReplyWindow(
       opposite.status === "error";
     for (const side of ["up", "down"] as const) {
       if (side === other && preserve) continue;
-      localEdges[side] = seed[side];
+      setLocalEdge(side, seed[side]);
       cursors[side] = seed[side].cursor;
     }
     const byId = new Map(projected.map((row) => [row.id, row]));
@@ -791,7 +796,8 @@ export function openThreadReplyWindow(
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
       if (!query && kind === "edge" && savedEdge?.local && cursor) {
-        pendingLocal.add(direction);
+        const local = new AbortController();
+        pendingLocal.set(direction, local);
         const part = await savedEdge.local(direction, cursor, signal);
         signal.throwIfAborted();
         if (
@@ -816,28 +822,46 @@ export function openThreadReplyWindow(
             ).filter((row) => !deleted.has(row.id));
             return { rows, blocked };
           }
-          const labels = preparePageAuthors(part.root, select().rows, signal);
-          if (labels) await labels;
-          signal.throwIfAborted();
-          if (discardLocal()) return;
-          let { rows: visibleRows, blocked } = select();
-          if (hasOpeningQuotes(visibleRows)) {
-            const prepared = await account.prepareOpeningPosts(
-              visibleRows,
-              signal,
-            );
-            signal.throwIfAborted();
-            if (discardLocal()) return;
-            // Another restriction can arrive during either lookup.
-            const current = select();
-            blocked = current.blocked;
-            const allowed = new Set(current.rows.map((row) => row.id));
-            visibleRows = prepared.filter((row) => allowed.has(row.id));
+          const active = AbortSignal.any([signal, local.signal]);
+          // A confirmed body can extend the accessible prefix while an earlier
+          // quote is pending. Only newly eligible rows need a lookup.
+          const prepared = new Map<string, LocalPost>();
+          let selected = select();
+          for (;;) {
+            const fresh = selected.rows.filter((row) => !prepared.has(row.id));
+            if (!fresh.length) break;
+            const labels = preparePageAuthors(part.root, fresh, active);
+            if (labels) await labels;
+            active.throwIfAborted();
+            selected = select();
+            const allowed = new Set(selected.rows.map((row) => row.id));
+            const batch = fresh.filter((row) => allowed.has(row.id));
+            const rows = hasOpeningQuotes(batch)
+              ? await account.prepareOpeningPosts(batch, active)
+              : batch;
+            active.throwIfAborted();
+            for (const [index, row] of batch.entries()) {
+              const projected = rows[index];
+              if (projected?.id !== row.id)
+                throw new TypeError(
+                  "Quote projection changed the reply order.",
+                );
+              prepared.set(row.id, projected);
+            }
+            selected = select();
           }
+          if (discardLocal()) return;
+          const visibleRows = selected.rows.map((row) => {
+            const post = prepared.get(row.id);
+            if (!post) throw new TypeError("Missing selected reply.");
+            return post;
+          });
           const next =
-            blocked < 0 ? part[direction] : { kind: "restricted" as const };
+            selected.blocked < 0
+              ? part[direction]
+              : { kind: "restricted" as const };
           const edge = localEdge(next, savedEdge.local);
-          localEdges[direction] = edge;
+          setLocalEdge(direction, edge);
           cursors[direction] = edge.cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
@@ -859,11 +883,11 @@ export function openThreadReplyWindow(
             const row =
               direction === "up" ? replies[replies.length - 1] : replies[0];
             const cursor = cursorFor(row);
-            localEdges[opposite] = {
+            setLocalEdge(opposite, {
               status: "ready",
               cursor,
               local: savedEdge.local,
-            };
+            });
             cursors[opposite] = cursor;
           }
           finish(direction, {
@@ -967,7 +991,7 @@ export function openThreadReplyWindow(
       }
       readReplies = true;
       if (direction === "down") readForwardPage = true;
-      delete localEdges[direction];
+      setLocalEdge(direction);
       cursors[direction] = visible.page.next ?? undefined;
       const observedRoot = merge(state.root, root, "refresh", stamp);
       const next: ReplyWindow = {
@@ -1210,7 +1234,7 @@ export function openThreadReplyWindow(
     if (last && (visible.detached || lacksOverlap(visible))) {
       // No overlap between the fresh end and the previous end. Leave the gap
       // on the existing forward control; the unread tail is not contiguous.
-      delete localEdges.down;
+      setLocalEdge("down");
       cursors.down = { id: last.id, createAt: last.createAt };
       publish({
         ...state,
@@ -1651,8 +1675,8 @@ export function openThreadReplyWindow(
         openingAtUnread = true;
         opensAtEnd = false;
         cursors.up = cursors.down = undefined;
-        delete localEdges.up;
-        delete localEdges.down;
+        setLocalEdge("up");
+        setLocalEdge("down");
         state = { ...state, ...boundaryEdges(boundary.lastViewedAt) };
       }
       const refreshSide =

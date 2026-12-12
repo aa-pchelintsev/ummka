@@ -1069,7 +1069,7 @@ test.each([false, true])(
   },
 );
 
-test.each(["close", "restrict"])(
+test.each(["close", "restrict", "quote", "restore"])(
   "local paging prepares only new replies and cancels discarded quote and author reads on %s",
   async (action) => {
     ipc.mockResolvedValueOnce(27);
@@ -1180,24 +1180,84 @@ test.each(["close", "restrict"])(
       const held = new Promise<void>((resolve) => {
         release = resolve;
       });
-      ipc.mockClear().mockImplementationOnce(async () => {
-        await held;
-        return {
-          ...part,
-          replies: [{ ...earlier, id: "c".repeat(26), createAt: 4, cards }],
-        };
-      });
+      const closest = { ...earlier, id: "c".repeat(26), createAt: 4, cards };
+      const middle = { ...earlier, id: "b".repeat(26), createAt: 3 };
+      const oldest = {
+        ...earlier,
+        id: "a".repeat(26),
+        createAt: 2,
+        cards: previous.cards,
+      };
+      const incoming = {
+        ...part,
+        up: { kind: "end" },
+        replies: action === "restore" ? [oldest, middle, closest] : [closest],
+      };
+      ipc.mockClear();
+      if (action === "quote" || action === "restore") {
+        ipc
+          .mockImplementationOnce(async () => {
+            if (action === "restore")
+              reader.restrictHistory({
+                kind: "unavailable",
+                postId: middle.id,
+              });
+            return incoming;
+          })
+          .mockImplementationOnce(async () => {
+            await held;
+            return [reply];
+          });
+        if (action === "restore")
+          ipc
+            .mockResolvedValueOnce({ profiles: {}, usernames: {} })
+            .mockResolvedValueOnce([earlier])
+            .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+      } else
+        ipc.mockImplementationOnce(async () => {
+          await held;
+          return incoming;
+        });
       const pending = reader.more("up");
-      await vi.waitFor(() => expect(ipc).toHaveBeenCalledOnce());
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledTimes(
+          action === "quote" || action === "restore" ? 2 : 1,
+        ),
+      );
       if (action === "close") reader.close();
+      else if (action === "restore")
+        reader.confirmBodies([{ ...middle, kind: "save" }]);
       else reader.restrictHistory({ kind: "unavailable", postId: previous.id });
       release();
       await pending;
-      if (action === "restrict")
-        expect(reader.getSnapshot().up.status).toBe("restricted");
-      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
-        "read_thread_window",
-      ]);
+      if (action === "restore") {
+        expect(reader.getSnapshot().up.status).toBe("end");
+        expect(
+          reader
+            .getSnapshot()
+            .replies.slice(0, 3)
+            .map((row) => row.id),
+        ).toEqual([oldest.id, middle.id, closest.id]);
+        const refs = ipc.mock.calls
+          .filter(([cmd]) => cmd === "read_saved_quotes")
+          .map(([, args]) => args);
+        expect(refs).toEqual(
+          [reply, earlier].map((post) => ({
+            rid: 27,
+            references: [{ channelId, postId: post.id }],
+          })),
+        );
+        const link = reader.getSnapshot().replies[0].cards?.[0].linkPreview;
+        if (link?.kind !== "permalink") throw Error("missing restored quote");
+        expect(quoteForOpening(link)?.post).toEqual(earlier);
+      } else {
+        if (action !== "close")
+          expect(reader.getSnapshot().up.status).toBe("restricted");
+        expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+          "read_thread_window",
+          ...(action === "quote" ? ["read_saved_quotes"] : []),
+        ]);
+      }
     } finally {
       reader.close();
       await account.close();
