@@ -110,7 +110,7 @@ type State =
   | {
       kind: "switching";
       serverUrl: string;
-      initialCheck?: true;
+      checking?: "manual" | "registry";
       wait?: PostWait;
     }
   | {
@@ -511,18 +511,25 @@ export function useSystemPermalink(
         const wait = waitToken
           ? { token: waitToken, expectedUserId: userId }
           : undefined;
-        setState({
-          kind: "switching",
-          serverUrl: target.serverUrl,
-          ...((first || wait) && { initialCheck: true }),
-          wait,
-        });
-        // The user can retry or dismiss an incoming post while a manual
-        // selection is still writing. Never cancel that selection with the post.
+        // A pending manual selection still owns the server picker. Only a
+        // timed post for the open account can offer actions during this wait.
         if (!gate.source) {
+          if (wait)
+            setState({
+              kind: "switching",
+              serverUrl: target.serverUrl,
+              checking: "manual",
+              wait,
+            });
           await lastSelection.current.catch(() => {});
           signal.throwIfAborted();
         }
+        setState({
+          kind: "switching",
+          serverUrl: target.serverUrl,
+          checking: first || wait ? "registry" : undefined,
+          wait,
+        });
         const { installations, selected } = await readInstallationSelection();
         signal.throwIfAborted();
         if (sourceCancelled()) return;
@@ -948,10 +955,11 @@ export function useSystemPermalink(
         !blockingStartup &&
         !otherServer) ||
       (active.kind === "switching" &&
-        active.initialCheck &&
         !slowPost &&
-        !blockingStartup &&
-        (!visibleServer || active.serverUrl === visibleServer));
+        (active.checking === "manual" ||
+          (active.checking === "registry" &&
+            !blockingStartup &&
+            (!visibleServer || active.serverUrl === visibleServer))));
     const state = quiet ? routing : active;
     if (!state) return null;
     if (state.kind === "routing") {
