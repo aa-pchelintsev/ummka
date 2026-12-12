@@ -47,6 +47,7 @@ import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { showPostArrival } from "./post-arrival.ts";
 import {
+  affectsThreadAccess,
   readSavedThread,
   type SavedThread,
   type ThreadOpeningResult,
@@ -346,12 +347,7 @@ export function ThreadPane(props: Props) {
         }
         if (relevant?.length || access?.length || reaction) {
           if (
-            access?.some(
-              (rule) =>
-                rule.kind !== "cutoff" ||
-                !rule.rootId ||
-                rule.rootId === rootId,
-            ) ||
+            affectsThreadAccess(rootId, access) ||
             relevant?.some((row) =>
               row.kind === "save"
                 ? !row.cachedProjection
