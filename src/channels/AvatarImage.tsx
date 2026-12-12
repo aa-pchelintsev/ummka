@@ -20,7 +20,7 @@ export function AvatarImage({
         ref={(image) => {
           if (image?.complete && image.naturalWidth) setLoaded(true);
         }}
-        style={{ visibility: loaded ? "visible" : "hidden" }}
+        style={{ visibility: loaded ? undefined : "hidden" }}
         onLoad={() => setLoaded(true)}
         onError={onError}
       />

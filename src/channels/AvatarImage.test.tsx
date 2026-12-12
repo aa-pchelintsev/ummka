@@ -22,6 +22,6 @@ test("each displayed copy keeps its initials until its own image loads", () => {
   expect(menu.textContent).toBe("AB");
   expect(copy.style.visibility).toBe("hidden");
   fireEvent.load(copy);
-  expect(copy.style.visibility).toBe("visible");
+  expect(copy.style.visibility).toBe("");
   expect(menu.textContent).toBe("");
 });
