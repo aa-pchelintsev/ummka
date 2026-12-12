@@ -172,8 +172,14 @@ impl DesktopService {
     }
 
     fn available(&self) -> Result<bool> {
-        // Activation belongs to preflight, outside the ordered card worker.
-        self.bus_request("StartServiceByName", (SERVICE, 0u32).to_variant(), "(u)")?;
+        // Shells such as Cinnamon own the name without an activation file.
+        // Only preflight may start a missing service, never the card worker.
+        let running = self
+            .bus_request("NameHasOwner", (SERVICE,).to_variant(), "(b)")?
+            .child_get::<bool>(0);
+        if !running {
+            self.bus_request("StartServiceByName", (SERVICE, 0u32).to_variant(), "(u)")?;
+        }
         let owner = self.server()?;
         Ok(self.banners_allowed(&owner)?
             && self
@@ -805,6 +811,7 @@ mod service_tests {
             resources: PathBuf::new(),
         };
         let account = Account::new("https://south.example", "eeeeeeeeeeeeeeeeeeeeeeeeee").unwrap();
+        assert!(center.service.available().unwrap());
         let mut original = notice();
         original.delivery = Some(DeliveryMark {
             run: "current".into(),
