@@ -2,6 +2,7 @@
 use super::{PresentationError, finish};
 use crate::authentication::browser::matches_issued_session;
 use crate::installation_url::has_credentials;
+use gtk::gdk::{ModifierType, keys};
 use gtk::prelude::*;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
@@ -9,8 +10,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use uuid::Uuid;
 use webkit2gtk::{
-    LoadEvent, URIRequest, URIRequestExt, URIResponse, URIResponseExt, WebResourceExt, WebView,
-    WebViewExt,
+    LoadEvent, URIRequest, URIRequestExt, URIResponse, URIResponseExt, UserContentInjectedFrames,
+    UserContentManagerExt, UserStyleLevel, UserStyleSheet, WebResourceExt, WebView, WebViewExt,
 };
 
 type State = [u8; 32];
@@ -85,6 +86,51 @@ impl MainDocument {
     }
 }
 
+fn exports_selection(key: keys::Key, modifiers: ModifierType) -> bool {
+    use keys::constants as keyval;
+    let key = key.to_lower();
+    matches!(key, keyval::Copy | keyval::Cut)
+        || (modifiers.contains(ModifierType::CONTROL_MASK)
+            && matches!(
+                key,
+                keyval::c | keyval::x | keyval::Insert | keyval::KP_Insert
+            ))
+        || (modifiers.contains(ModifierType::SHIFT_MASK)
+            && matches!(key, keyval::Delete | keyval::KP_Delete))
+}
+
+// The return link contains a live session. Prevent WebKit from starting a
+// desktop drag or offering a clipboard action, while leaving activation native.
+fn protect_return_page(web: &WebView, complete: &Url) {
+    let pattern = format!("https://*{}*", complete.path());
+    web.user_content_manager().expect("WebKit view content manager").add_style_sheet(
+        &UserStyleSheet::new(
+            "* { -webkit-user-drag: none !important; -webkit-user-select: none !important; user-select: none !important; }",
+            UserContentInjectedFrames::TopFrame,
+            UserStyleLevel::User,
+            &[&pattern],
+            &[],
+        ),
+    );
+    let complete = complete.clone();
+    let on_return = move |web: &WebView| {
+        web.main_resource()
+            .and_then(|resource| resource.uri())
+            .and_then(|uri| Url::parse(&uri).ok())
+            .is_some_and(|url| url.origin() == complete.origin() && url.path() == complete.path())
+    };
+    web.connect_context_menu(
+        gtk::glib::clone!(@strong on_return => move |web, _, _, _| on_return(web)),
+    );
+    web.connect_key_press_event(move |web, event| {
+        if exports_selection(event.keyval(), event.state()) && on_return(web) {
+            gtk::glib::Propagation::Stop
+        } else {
+            gtk::glib::Propagation::Proceed
+        }
+    });
+}
+
 pub(super) struct ManualReturn {
     issued: Cell<Option<State>>,
     complete: Url,
@@ -99,6 +145,7 @@ impl ManualReturn {
         complete: Url,
         notice: gtk::Label,
     ) -> Rc<Self> {
+        protect_return_page(web, &complete);
         let base = start.join("../../").expect("fixed GitLab sign-in route");
         let pending = Rc::new(Self {
             issued: Cell::new(None),
@@ -189,6 +236,20 @@ impl ManualReturn {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completion_preserves_activation_and_paste_but_blocks_copy_shortcuts() {
+        use keys::constants as key;
+        let ctrl = ModifierType::CONTROL_MASK;
+        for value in [key::c, key::C, key::x, key::Insert, key::KP_Insert] {
+            assert!(exports_selection(value, ctrl));
+        }
+        assert!(exports_selection(key::Copy, ModifierType::empty()));
+        assert!(exports_selection(key::Delete, ModifierType::SHIFT_MASK));
+        assert!(!exports_selection(key::Return, ModifierType::empty()));
+        assert!(!exports_selection(key::v, ctrl));
+        assert!(!exports_selection(key::Insert, ModifierType::SHIFT_MASK));
+    }
+
     #[test]
     fn completion_matches_the_first_server_redirect_and_its_state() {
         let start = Url::parse("https://chat.example.test/team/oauth/gitlab/mobile_login").unwrap();
