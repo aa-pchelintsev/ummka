@@ -2369,7 +2369,12 @@ test.each([
     pane.scrollTop = offset;
     // A tap must not consume the movement that still needs to trigger paging.
     const stayed = tap ? trackTimelineReader(pane) : undefined;
-    if (stayed) expect(stayed()).toBe(true);
+    if (stayed) {
+      expect(stayed()).toBe(true);
+      // The editor can correct the offset before the frame or scroll handler.
+      setTimelineScrollTop(pane, 195);
+      setTimelineScrollTop(pane, 190);
+    }
     const resize = observers.get(frame);
     if (!resize) throw Error("missing frame observer");
     act(() =>

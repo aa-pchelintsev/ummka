@@ -17889,6 +17889,15 @@ test.each([
       fits.get(pane)?.();
       expect(field.scrollTop).toBe(68);
       expect(field.getBoundingClientRect().bottom).toBe(220);
+      // A deliberate scroll inside the textarea ends the opening correction.
+      if (mode === "touch") fireEvent.touchMove(field);
+      else fireEvent.wheel(field, { deltaY: -41 });
+      field.scrollTop = 27;
+      fireEvent.scroll(field);
+      height = 115;
+      fits.get(pane)?.();
+      expect(field.scrollTop).toBe(27);
+      expect(field.getBoundingClientRect().bottom).toBe(220);
     } finally {
       document.documentElement.removeAttribute("data-keyboard-navigation");
     }

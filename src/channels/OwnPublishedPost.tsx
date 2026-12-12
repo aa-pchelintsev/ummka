@@ -355,6 +355,10 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   editor.addEventListener("input", stop);
   resize.observe(pane);
   const field = editor.querySelector("textarea");
+  // Scroll events also follow programmatic caret reveals. Only a reader
+  // gesture inside the field should end the correction.
+  field?.addEventListener("wheel", stop, { passive: true });
+  field?.addEventListener("touchmove", stop, { passive: true });
   if (field) resize.observe(field);
   if (jump) resize.observe(jump);
   if (editor.contains(document.activeElement)) focus();
@@ -365,6 +369,8 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
     editor.removeEventListener("focusin", focus);
     editor.removeEventListener("focusout", blur);
     editor.removeEventListener("input", stop);
+    field?.removeEventListener("wheel", stop);
+    field?.removeEventListener("touchmove", stop);
     blur();
   };
 }

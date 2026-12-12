@@ -11,27 +11,33 @@ type Anchor = { id: string; offset: number; published: boolean };
 // movement, even when a layout pass samples it before the scroll event.
 const scrollOffsets = new WeakMap<
   HTMLElement,
-  { top: number; pendingFrom?: number }
+  { top: number; movement: number }
 >();
 
+// Sample without consuming the reader's direction. A tap or editor correction
+// can run before the frame and scroll handlers that use it for paging.
 function scrollRecord(pane: HTMLElement) {
-  let record = scrollOffsets.get(pane);
-  if (!record) {
-    record = { top: pane.scrollTop };
-    scrollOffsets.set(pane, record);
+  const top = pane.scrollTop;
+  const previous = scrollOffsets.get(pane);
+  if (previous?.top === top) return previous;
+  let movement = 0;
+  if (previous) {
+    // A shorter scroll range can clamp the offset without reader input.
+    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    const clamp = (offset: number) => Math.min(end, Math.max(0, offset));
+    movement = clamp(top) - clamp(previous.top);
+    if (!movement) {
+      previous.top = top;
+      return previous;
+    }
   }
+  const record = { top, movement };
+  scrollOffsets.set(pane, record);
   return record;
 }
 
 export function trackTimelineReader(pane: HTMLElement) {
-  // A tap may precede the scroll event. Start here but leave paging its delta.
-  const prior = scrollRecord(pane);
-  const top = pane.scrollTop;
-  const opening =
-    prior.top === top
-      ? prior
-      : { top, pendingFrom: prior.pendingFrom ?? prior.top };
-  scrollOffsets.set(pane, opening);
+  const opening = scrollRecord(pane);
   return () =>
     scrollOffsets.get(pane) === opening && opening.top === pane.scrollTop;
 }
@@ -125,26 +131,16 @@ export function observeTimelineContent(
 }
 
 export function observeTimelineOffset(pane: HTMLElement) {
-  const top = pane.scrollTop;
   const record = scrollRecord(pane);
-  const previous = record.pendingFrom ?? record.top;
-  delete record.pendingFrom;
-  if (top === previous && top === record.top) return 0;
-  // Layout can shorten the scroll range before either observer sees it.
-  // Only movement within the range that still exists belongs to the reader.
-  const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  const clamp = (offset: number) => Math.min(end, Math.max(0, offset));
-  if (clamp(top) !== clamp(record.top)) scrollOffsets.set(pane, { top });
-  else record.top = top;
-  return clamp(top) - clamp(previous);
+  const movement = record.movement;
+  record.movement = 0;
+  return movement;
 }
 
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
-  // A commit can overwrite a reader's movement before the browser delivers
-  // its scroll event. Keep that movement distinct from every app write.
-  observeTimelineOffset(pane);
+  const record = scrollRecord(pane);
   pane.scrollTop = top;
-  scrollRecord(pane).top = pane.scrollTop;
+  record.top = pane.scrollTop;
 }
 
 export function isReadingVisible(pane: HTMLElement) {
