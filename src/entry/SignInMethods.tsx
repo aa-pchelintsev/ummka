@@ -130,7 +130,7 @@ export function SignInMethods({
   const name = profile.siteName.trim() || address.host;
   const linuxGitLab =
     targetPlatform === "linux" &&
-    profile.version === "10.10.3" &&
+    (profile.version === "10.10.3" || profile.version === "12.1.0") &&
     profile.ssoProviders.includes("gitlab");
   const browserAvailable = targetPlatform !== "linux" || linuxGitLab;
   const browserOnlyUnavailable =

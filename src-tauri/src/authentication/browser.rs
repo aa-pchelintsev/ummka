@@ -59,7 +59,7 @@ impl BrowserSignIn {
         let config = read
             .await
             .map_err(|e| SystemSignInError::SignIn(SignInError::Authentication(e)))?;
-        if config.version != "10.10.3" || config.enabled != "true" {
+        if !matches!(config.version.as_str(), "10.10.3" | "12.1.0") || config.enabled != "true" {
             return Err(unsupported);
         }
         Ok(())

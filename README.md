@@ -30,4 +30,4 @@ Client-side Mattermost plugins are outside the project scope.
 
 [Build from source](docs/build-from-source.md)
 
-For GitLab sign-in on macOS, Android and Linux, ask your Mattermost administrator to allow the return to Ummka once per server. The Linux preview supports GitLab on Mattermost 10.10.3 with a password and an authenticator code. [Sign-in and server setup](docs/server-setup.md#sign-in-with-gitlab)
+For GitLab sign-in on macOS, Android and Linux, ask your Mattermost administrator to allow the return to Ummka once per server. The Linux preview supports GitLab on Mattermost 10.10.3 and 12.1.0 with a password and an authenticator code. [Sign-in and server setup](docs/server-setup.md#sign-in-with-gitlab)
