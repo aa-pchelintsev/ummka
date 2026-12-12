@@ -98,11 +98,13 @@ export type SignedLinkOpening = {
   retry: () => void;
   dismiss: () => void;
 };
+type Decision = "retry" | "dismiss";
 type Routing = {
+  route?: AccountChannelsLink | null;
   kind: "routing";
   link: SystemChannelsLink;
   waitToken: symbol;
-  decide: (action: "retry" | "dismiss") => void;
+  decide: (action: Decision) => void;
 };
 type State =
   | {
@@ -318,7 +320,7 @@ export function useSystemPermalink(
     { kind: "inbox" }
   > | null>(null);
   const [routing, setRouting] = useState<Routing>();
-  const state = routeState ?? inboxError ?? routing;
+  const active = routeState ?? inboxError;
   const returnFocus = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (routeState || !returnFocus.current) return;
@@ -703,13 +705,24 @@ export function useSystemPermalink(
     [enqueueSelection, finish, reopen],
   );
   const run = useCallback(
-    async (gate: Gate, signal?: AbortSignal) => {
+    async (
+      gate: Gate,
+      inbox?: { signal: AbortSignal; decision: Promise<Decision> },
+    ) => {
       while (current.current) {
-        await current.current.settled;
-        if (signal?.aborted || (gate.source && pendingPost.current !== gate))
+        const busy = current.current.settled;
+        const action = inbox
+          ? await Promise.race([busy, inbox.decision])
+          : await busy;
+        if (action) return action;
+        if (
+          inbox?.signal.aborted ||
+          (gate.source && pendingPost.current !== gate)
+        )
           return;
       }
       if (gate.source && !gate.source.origin.isConnected) return;
+      if (inbox) setRouting(undefined);
       current.current = gate;
       void start(gate);
       await gate.settled;
@@ -758,23 +771,31 @@ export function useSystemPermalink(
     // Registry reads belong to the inbox. Reserve workspace navigation only
     // after the route is known, so a published link can still open meanwhile.
     const begin = async (link: SystemChannelsLink) => {
-      while (!signal.aborted) {
-        const waitToken = Symbol();
-        const decision = new Promise<"retry" | "dismiss">((decide) =>
-          setRouting({ kind: "routing", link, waitToken, decide }),
-        );
-        const route = await Promise.race([
-          link.resolveRoute(),
-          decision,
-        ]).finally(() => {
-          if (!signal.aborted) setRouting(undefined);
-        });
-        if (signal.aborted || route === "dismiss") return;
-        if (route === "retry") continue;
-        return run(
-          { ...makeGate(link.id, route), recipient: link.recipient, waitToken },
-          signal,
-        );
+      try {
+        while (!signal.aborted) {
+          const waitToken = Symbol();
+          const decision = new Promise<Decision>((decide) =>
+            setRouting({ kind: "routing", link, waitToken, decide }),
+          );
+          const route = await Promise.race([link.resolveRoute(), decision]);
+          if (signal.aborted || route === "dismiss") return;
+          if (route === "retry") continue;
+          // A published link can still own the workspace. Keep this inbox
+          // entry cancellable until it actually acquires navigation.
+          if (current.current)
+            setRouting((pending) => pending && { ...pending, route });
+          const action = await run(
+            {
+              ...makeGate(link.id, route),
+              recipient: link.recipient,
+              waitToken,
+            },
+            { signal, decision },
+          );
+          if (action !== "retry") return;
+        }
+      } finally {
+        if (!signal.aborted) setRouting(undefined);
       }
     };
     function subscribe() {
@@ -817,12 +838,10 @@ export function useSystemPermalink(
       observer.current = null;
     };
   }, [run]);
-  const request = state?.kind === "target" ? state.request : undefined;
+  const request = active?.kind === "target" ? active.request : undefined;
   const waitToken =
-    state?.kind === "target" ||
-    state?.kind === "switching" ||
-    state?.kind === "routing"
-      ? state.waitToken
+    active?.kind === "target" || active?.kind === "switching"
+      ? active.waitToken
       : undefined;
   const [elapsed, setElapsed] = useState<symbol>();
   const deadline = routing?.waitToken ?? waitToken;
@@ -831,26 +850,23 @@ export function useSystemPermalink(
     const timer = window.setTimeout(() => setElapsed(deadline), 3000);
     return () => window.clearTimeout(timer);
   }, [deadline]);
-  const slowPost = waitToken !== undefined && elapsed === waitToken;
   const installations =
-    state?.kind === "target" ? state.installations : undefined;
+    active?.kind === "target" ? active.installations : undefined;
   const entryResult: EntryLinkResult | undefined =
-    state?.kind === "unknown" || state?.kind === "unsupported"
+    active?.kind === "unknown" || active?.kind === "unsupported"
       ? {
-          ...state,
-          waiting: waiting?.id === state.id ? waiting.count : undefined,
+          ...active,
+          waiting: waiting?.id === active.id ? waiting.count : undefined,
         }
       : undefined;
   function dismiss() {
-    if (state?.kind === "routing") return state.decide("dismiss");
-    if (state?.kind === "inbox") {
-      if (state.id) observer.current?.dismiss(state.id);
+    if (active?.kind === "inbox") {
+      if (active.id) observer.current?.dismiss(active.id);
       setInboxError(null);
     } else if (current.current) finish(current.current, "dismissed");
   }
   function retry(reload: boolean) {
-    if (state?.kind === "routing") return state.decide("retry");
-    if (state?.kind === "inbox") {
+    if (active?.kind === "inbox") {
       setInboxError(null);
       if (observer.current) observer.current.retry();
       else subscribeAgain.current?.();
@@ -863,16 +879,16 @@ export function useSystemPermalink(
     route?.status === "sign_in_required" &&
     route.target.kind === "permalink";
   const openingStatus =
-    state?.kind === "target" || state?.kind === "switching"
+    active?.kind === "target" || active?.kind === "switching"
       ? "waiting"
-      : state?.kind === "paused" && state.offline
+      : active?.kind === "paused" && active.offline
         ? "offline"
-        : state?.kind === "failed"
+        : active?.kind === "failed"
           ? "failed"
           : undefined;
   const membership =
-    state && "memberships" in state && state.memberships
-      ? membershipConfirmationText(state.memberships, language)
+    active && "memberships" in active && active.memberships
+      ? membershipConfirmationText(active.memberships, language)
       : "";
   const opening: SignedLinkOpening | undefined =
     signedOpening && openingStatus
@@ -896,42 +912,55 @@ export function useSystemPermalink(
       blockingStartup?: boolean;
     } = {},
   ) {
+    function isOpenAccountPost(resolved: Gate["route"] | undefined) {
+      return (
+        resolved?.status === "ready" &&
+        resolved.userId === visibleUser &&
+        resolved.target.serverUrl === visibleServer &&
+        isPostTarget(resolved.target)
+      );
+    }
+    const slowPost =
+      waitToken !== undefined &&
+      elapsed === waitToken &&
+      isOpenAccountPost(route);
+    const otherServer = Boolean(
+      active?.kind === "target" &&
+        visibleServer &&
+        active.request.target.serverUrl !== visibleServer,
+    );
+    const quiet =
+      !active ||
+      (active.kind === "target" &&
+        !active.actions &&
+        !slowPost &&
+        !needsSignIn &&
+        !blockingStartup &&
+        !otherServer) ||
+      (active.kind === "switching" &&
+        active.initialCheck &&
+        !slowPost &&
+        !blockingStartup &&
+        (!visibleServer || active.serverUrl === visibleServer));
+    const state = quiet ? routing : active;
     if (!state) return null;
     if (state.kind === "routing") {
-      // Only offer actions for a potential post in the open account.
-      // The registry and recipient checks still authorize the actual route.
       const { recipient, href } = state.link;
       if (
-        !slowPost ||
+        elapsed !== state.waitToken ||
         !visibleServer ||
         !visibleUser ||
         (recipient &&
           (recipient.serverUrl !== visibleServer ||
             recipient.userId !== visibleUser)) ||
-        !isPostTarget(parseChannelsLink(visibleServer, href) ?? undefined)
+        (state.route === undefined
+          ? !isPostTarget(parseChannelsLink(visibleServer, href) ?? undefined)
+          : !isOpenAccountPost(state.route))
       )
         return null;
     }
-    const otherServer = Boolean(
-      state.kind === "target" &&
-        visibleServer &&
-        state.request.target.serverUrl !== visibleServer,
-    );
-    if (
-      (state.kind === "target" &&
-        !state.actions &&
-        !slowPost &&
-        !needsSignIn &&
-        !blockingStartup &&
-        !otherServer) ||
-      (state.kind === "switching" &&
-        state.initialCheck &&
-        !slowPost &&
-        !blockingStartup &&
-        (!visibleServer || state.serverUrl === visibleServer))
-    )
-      return null;
-    const target = route?.target;
+    const pending = state.kind === "routing" ? state : undefined;
+    const target = pending ? undefined : route?.target;
     const place =
       state.kind !== "inbox" &&
       isChannelTarget(target) &&
@@ -942,6 +971,7 @@ export function useSystemPermalink(
         : undefined;
     const text = { ...copy[language], ...place };
     const canRetry =
+      pending !== undefined ||
       slowPost ||
       state.kind === "failed" ||
       state.kind === "external" ||
@@ -955,7 +985,8 @@ export function useSystemPermalink(
         : "serverUrl" in state && state.kind !== "unsupported"
           ? state.serverUrl
           : undefined;
-    const source = state.kind === "inbox" ? undefined : current.current?.source;
+    const source =
+      state.kind === "inbox" || pending ? undefined : current.current?.source;
     const message =
       state.kind === "target" || state.kind === "routing" || slowPost
         ? needsSignIn
@@ -985,7 +1016,9 @@ export function useSystemPermalink(
           <button
             type="button"
             aria-describedby={description}
-            onClick={() => retry(otherServer)}
+            onClick={() =>
+              pending ? pending.decide("retry") : retry(otherServer)
+            }
           >
             {text.retry}
           </button>
@@ -994,7 +1027,7 @@ export function useSystemPermalink(
           <button
             type="button"
             aria-describedby={description}
-            onClick={dismiss}
+            onClick={() => (pending ? pending.decide("dismiss") : dismiss())}
           >
             {text.close}
           </button>

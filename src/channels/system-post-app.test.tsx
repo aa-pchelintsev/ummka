@@ -3432,6 +3432,61 @@ test("an unresolved route lets a published link finish first", async () => {
   ]);
 });
 
+test.each(["retry", "decline"])(
+  "a desktop banner offers %s behind a published link without cancelling it",
+  async (decision) => {
+    const { account } = publishedConversation(
+      `[Open reply](${href(reply.id)})`,
+    );
+    await openSyntheticDesign();
+    const held = deferred();
+    const read = account.readPostDestination.getMockImplementation();
+    if (!read) throw Error("Missing destination fixture");
+    account.readPostDestination.mockImplementationOnce(async (id) => {
+      await held.promise;
+      return read(id);
+    });
+    fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+    await waitFor(() =>
+      expect(account.readPostDestination).toHaveBeenCalledOnce(),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "banner",
+          href: href(root.id),
+          recipient: { serverUrl: base, userId: user },
+        });
+        enqueue("next", href(reply.id));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(2999));
+      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      const retry = screen.getByRole("button", { name: "Try again" });
+      expect(acks).toEqual([]);
+      if (decision === "retry") {
+        await act(async () => fireEvent.click(retry));
+        expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+        await act(async () => vi.advanceTimersByTimeAsync(3000));
+      }
+      await act(async () => closeLink());
+      expect(acks.map(({ id }) => id)).toEqual(["banner"]);
+      expect(account.readPostDestination).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+    await act(async () => held.resolve());
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["banner", "next"]),
+    );
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      reply.id,
+      reply.id,
+    ]);
+  },
+);
+
 test("a reply waits for its clipping frame to grow after verification", async () => {
   const observers = new Map<Element, Set<() => void>>();
   vi.stubGlobal(
@@ -3531,9 +3586,10 @@ test.each(["decline", "retry"])(
   },
 );
 
-test.each(["held", "released"] as const)(
+test.each(["held", "released", "other account"] as const)(
   "a desktop banner counts the installation check toward its deadline (%s)",
   async (check) => {
+    const serverUrl = check === "other account" ? nested : base;
     const { account } = boot();
     await screen.findByRole("textbox", { name: "Message #Home…" });
     const native = vi.mocked(invoke);
@@ -3554,8 +3610,11 @@ test.each(["held", "released"] as const)(
       await act(async () => {
         queue.push({
           id: "registry",
-          href: href(root.id),
-          recipient: { serverUrl: base, userId: user },
+          href: href(root.id, serverUrl),
+          recipient: {
+            serverUrl,
+            userId: serverUrl === base ? user : otherUser,
+          },
         });
         wake?.();
         await started.promise;
@@ -3565,14 +3624,18 @@ test.each(["held", "released"] as const)(
       await act(async () => vi.advanceTimersByTimeAsync(499));
       expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
       await act(async () => vi.advanceTimersByTimeAsync(1));
-      expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
-      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(Boolean(screen.queryByText(/The linked message is waiting/))).toBe(
+        serverUrl === base,
+      );
+      expect(Boolean(screen.queryByRole("button", { name: "Try again" }))).toBe(
+        serverUrl === base,
+      );
       expect(acks).toEqual([]);
       closeLink();
       await act(async () => held.resolve());
       expect(acks.map(({ id }) => id)).toEqual(["registry"]);
       expect(account.readPostDestination).toHaveBeenCalledTimes(
-        check === "held" ? 0 : 1,
+        check === "released" ? 1 : 0,
       );
     } finally {
       vi.useRealTimers();
