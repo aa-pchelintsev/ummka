@@ -3222,7 +3222,10 @@ export function ChannelsWorkspace({
   const threadPaneId = !draftVisible && settings ? paneId : undefined;
   const sidebarDrafts = useSidebarDrafts(
     workingDraftsView.state.value?.drafts,
-    onChannelPage && !(compact && threadPaneId) ? chosen : null,
+    (onChannelPage || collectionDestination) &&
+      !(compact && (threadPaneId || drawerOpener))
+      ? chosen
+      : null,
     compact && drawerOpener ? undefined : threadPaneId,
   );
   const navigationHeader = (

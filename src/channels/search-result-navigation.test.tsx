@@ -2231,6 +2231,56 @@ test("Back while joining keeps ownership with the waiting dialog and keeps the c
   expect(account.changeOwnMembership).toHaveBeenCalledTimes(1);
 });
 
+test.skipIf(!buildPlatform.targetPlatform)(
+  "a draft started from Saved messages counts only on return to the collection",
+  async () => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
+    const { account } = fixture();
+    account.readDraft.mockResolvedValue({ message: "", revision: null });
+    const files = await account.openDraftFileWorkspace();
+    vi.spyOn(account, "openDraftFileWorkspace").mockResolvedValue(files);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Saved messages" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Saved root preview/ }),
+    );
+    const back = await screen.findByRole("button", {
+      name: "Back to saved messages",
+    });
+    const main = await screen.findByRole("textbox", {
+      name: "Message #Design…",
+    });
+    const message = "Design note";
+    fireEvent.change(main, { target: { value: message } });
+    files.readWorkingDrafts.mockResolvedValue({
+      kind: "list",
+      server: { kind: "available" },
+      drafts: [
+        {
+          channelId: design,
+          rootId: null,
+          origin: "local",
+          message,
+          fileCount: 0,
+          editedAt: 100,
+          serverAlternative: null,
+        },
+      ],
+    });
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    await act(async () => {
+      notify();
+    });
+    expect(screen.queryByRole("button", { name: /^Drafts/ })).toBeNull();
+    fireEvent.click(back);
+    expect(
+      (await screen.findByRole("button", { name: /^Drafts/ })).textContent,
+    ).toBe("Drafts1");
+  },
+);
+
 test("the header and shortcut scope a conversation reached from Saved messages", async () => {
   fixture();
   fireEvent.click(

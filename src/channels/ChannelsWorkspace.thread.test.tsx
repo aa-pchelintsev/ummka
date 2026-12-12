@@ -19935,35 +19935,68 @@ test.runIf(isAndroid)(
   },
 );
 
+function mountSidebarPicker(
+  initial: Promise<DraftList>,
+  picker?: Promise<void>,
+) {
+  const file = {
+    id: "selected-id",
+    document: { name: "notes.txt", size: "16", mimeType: "text/plain" },
+    upload: {
+      kind: "ready",
+      id: "a".repeat(26),
+      name: "notes.txt",
+      size: "16",
+    },
+  } as const;
+  let attached = false;
+  return mountSidebarDrafts(initial, {
+    directoryPermissions: [...ownPostRights, "upload_file"],
+    fileActions: {
+      choose: async () => {
+        await picker;
+        attached = true;
+        return [{ kind: "added", file }];
+      },
+      startUpload: async () => file,
+      read: async () => ({
+        files: attached ? [file] : [],
+        channelDenial: null,
+      }),
+    },
+  });
+}
+
+test.runIf(buildPlatform.hasDocumentPicker && !isMobile)(
+  "a late attachment does not expose a new draft in the next channel",
+  async () => {
+    const picker = deferred<void>();
+    const { entry, publish } = mountSidebarPicker(
+      Promise.resolve(draftList([])),
+      picker.promise,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Attach a file" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    const main = await screen.findByRole("textbox", {
+      name: "Message #Design…",
+    });
+    const text = { ...channelDraft, channelId: design };
+    fireEvent.change(main, { target: { value: text.message } });
+    await publish([text]);
+    expect(entry()).toBeNull();
+    await act(async () => picker.resolve());
+    await publish([text, { ...channelDraft, message: "", fileCount: 1 }]);
+    expect(entry()?.textContent).toBe("Drafts1");
+  },
+);
+
 test.runIf(buildPlatform.hasDocumentPicker && !isMobile)(
   "attaching to a restored draft before the sidebar finishes loading keeps it visible",
   async () => {
     const list = deferred<DraftList>();
-    const file = {
-      id: "selected-id",
-      document: { name: "notes.txt", size: "16", mimeType: "text/plain" },
-      upload: {
-        kind: "ready",
-        id: "a".repeat(26),
-        name: "notes.txt",
-        size: "16",
-      },
-    } as const;
-    let attached = false;
-    const { account, entry } = mountSidebarDrafts(list.promise, {
-      directoryPermissions: [...ownPostRights, "upload_file"],
-      fileActions: {
-        choose: async () => {
-          attached = true;
-          return [{ kind: "added", file }];
-        },
-        startUpload: async () => file,
-        read: async () => ({
-          files: attached ? [file] : [],
-          channelDenial: null,
-        }),
-      },
-    });
+    const { account, entry } = mountSidebarPicker(list.promise);
     account.readDraft.mockResolvedValue({
       message: channelDraft.message,
       revision: "saved",

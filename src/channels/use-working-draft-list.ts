@@ -86,6 +86,20 @@ export function useWorkingDraftList(
   return { state, reopen, prepareSelection };
 }
 
+function useDraftComposer(id: string | null | undefined) {
+  const [composer, setComposer] = useState({ id, started: false });
+  if (composer.id !== id) setComposer({ id, started: false });
+
+  function start(target: string) {
+    if (composer.id !== target || composer.started) return;
+    // A file picker may finish after we left this composer, even after a return.
+    setComposer((current) =>
+      current === composer ? { id, started: true } : current,
+    );
+  }
+  return { hidden: composer.started ? id : undefined, start };
+}
+
 // Saving is independent of navigation. Only a new draft started in this
 // window waits for its composer to close before joining the sidebar count.
 export function useSidebarDrafts(
@@ -93,10 +107,8 @@ export function useSidebarDrafts(
   channelId: string | null,
   rootId: string | undefined,
 ) {
-  const [channel, setChannel] = useState<string>();
-  const [thread, setThread] = useState<string>();
-  if (channel && channel !== channelId) setChannel(undefined);
-  if (thread && thread !== rootId) setThread(undefined);
+  const { hidden: channel, start: startChannel } = useDraftComposer(channelId);
+  const { hidden: thread, start: startThread } = useDraftComposer(rootId);
 
   function start(place: DraftLocation) {
     if (
@@ -107,8 +119,8 @@ export function useSidebarDrafts(
       )
     )
       return;
-    if (place.rootId) setThread(place.rootId);
-    else setChannel(place.channelId);
+    if (place.rootId) startThread(place.rootId);
+    else startChannel(place.channelId);
   }
 
   const count = useMemo(() => {
