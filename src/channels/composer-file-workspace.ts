@@ -137,7 +137,11 @@ export function createComposerFileWorkspace(
     const ready: DraftFile[] = [];
     let revision = 0;
     let hasSnapshot = false;
-    let hasSelection = false;
+    // A paste may lose its receiver while native upload startup is still pending.
+    let pendingFiles: { signal: AbortSignal | undefined } | null = null;
+    const hasSelection = () =>
+      view.files.length > 0 ||
+      (pendingFiles !== null && !pendingFiles.signal?.aborted);
     let retried: string | undefined;
 
     function publish(change: Partial<View>) {
@@ -177,7 +181,7 @@ export function createComposerFileWorkspace(
       retried = undefined;
       if (snapshot.channelDenial) forbid(place);
       hasSnapshot = true;
-      hasSelection = snapshot.files.length > 0;
+      pendingFiles = null;
       publish({
         files: snapshot.files,
         ...(snapshot.retainedFileIds && {
@@ -217,7 +221,7 @@ export function createComposerFileWorkspace(
         if (!closed && !retired && ticket === revision) {
           transferring.delete(draft);
           const failure =
-            !hasSnapshot && hasSelection ? "syncFirstFailed" : "syncFailed";
+            !hasSnapshot && hasSelection() ? "syncFirstFailed" : "syncFailed";
           publish({ syncFailed: failure });
           announce({ kind: failure });
         }
@@ -273,11 +277,11 @@ export function createComposerFileWorkspace(
     const draft = {
       place,
       snapshot: () => view,
-      hasSelection: () => hasSelection,
+      hasSelection,
       needsFileSession: () =>
         view.busy ||
         view.files.length > 0 ||
-        (hasSelection && view.syncFailed !== null),
+        (hasSelection() && view.syncFailed !== null),
       subscribe(listener: () => void) {
         listeners.add(listener);
         return () => {
@@ -331,15 +335,14 @@ export function createComposerFileWorkspace(
           if (choices.length) onSelected?.(added.length > 0);
           let pending: PendingSelection | undefined;
           if (added.length) {
-            const hadSelection = hasSelection;
-            hasSelection = true;
             const paste =
               typeof source === "object" && "images" in source
                 ? source
                 : undefined;
-            const removeAdded = async () => {
-              await Promise.all(added.map(({ id }) => workspace.remove(id)));
-              hasSelection = hadSelection;
+            pendingFiles = { signal: paste?.signal };
+            const removeAdded = () => {
+              pendingFiles = null;
+              return Promise.all(added.map(({ id }) => workspace.remove(id)));
             };
             if (paste?.signal?.aborted) {
               await removeAdded();
@@ -479,7 +482,6 @@ export function createComposerFileWorkspace(
           const result = await workspace.submit(place, textRevision, ids);
           if (result.kind === "sending") {
             revision++;
-            hasSelection = false;
             publish({ files: [], notice: null });
           }
           return result;

@@ -537,14 +537,26 @@ test.each([false, true])(
       native.startUpload.mockClear();
     }
     native.choose.mockResolvedValue([{ kind: "added", file: selected }]);
-    native.startUpload.mockRejectedValueOnce("cancelled");
+    const paste = new AbortController();
+    const starting = deferred<void>();
+    const finish = deferred<void>();
+    native.startUpload.mockImplementationOnce(async () => {
+      starting.resolve();
+      await finish.promise;
+      return reading;
+    });
     const receiver = { revision: "saved-revision" };
-    expect(
-      await draft.choose(allowed, {
-        images: [new File(["sample"], "sample.png")],
-        receiver,
-      }),
-    ).toBe(false);
+    const choosing = draft.choose(allowed, {
+      images: [new File(["sample"], "sample.png")],
+      signal: paste.signal,
+      receiver,
+    });
+    await starting.promise;
+    expect(draft.hasSelection()).toBe(true);
+    paste.abort();
+    expect(draft.hasSelection()).toBe(existing);
+    finish.resolve();
+    expect(await choosing).toBe(false);
     expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
       channel,
       selected.id,
@@ -556,6 +568,27 @@ test.each([false, true])(
     space.close();
   },
 );
+
+test("a draft replacement cancels clipboard selection before native removal finishes", async () => {
+  const { space, native } = fixture();
+  const draft = space.draft(channel);
+  const removing = deferred<void>();
+  const finish = deferred<void>();
+  native.startUpload.mockRejectedValueOnce("cancelled");
+  native.remove.mockImplementationOnce(async () => {
+    removing.resolve();
+    await finish.promise;
+  });
+  const result = draft.choose(allowed, {
+    images: [new File(["sample"], "sample.png")],
+    receiver: { revision: "saved-revision" },
+  });
+  await removing.promise;
+  expect(draft.hasSelection()).toBe(false);
+  finish.resolve();
+  expect(await result).toBe(false);
+  space.close();
+});
 
 test("denial at paste upload startup removes the batch and preserves prior attachments", async () => {
   const { space, native } = fixture();
