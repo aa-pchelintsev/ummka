@@ -19832,6 +19832,90 @@ test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
 );
 
 test.skipIf(!buildPlatform.targetPlatform)(
+  "new drafts join the sidebar independently when leaving each composer",
+  async () => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
+    const channelDraft = {
+      channelId: general,
+      rootId: null,
+      origin: "local" as const,
+      message: "Channel draft",
+      editedAt: 100,
+      fileCount: 0,
+      serverAlternative: null,
+    };
+    const replyDraft = {
+      ...channelDraft,
+      rootId: root.id,
+      message: "Reply draft",
+    };
+    const readWorkingDrafts = vi
+      .fn<DraftFileOwner["readWorkingDrafts"]>()
+      .mockResolvedValue({
+        kind: "list",
+        server: { kind: "available" },
+        drafts: [],
+      });
+    const account = mount(true, true, {
+      workingDrafts: {
+        readWorkingDrafts,
+        readWorkingDraft: vi.fn(),
+        adoptWorkingServerDraft: vi.fn(),
+      },
+    });
+    const main = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    const entry = () => screen.queryByRole("button", { name: /^Drafts/ });
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    const publish = async (
+      drafts: (typeof channelDraft | typeof replyDraft)[],
+    ) => {
+      readWorkingDrafts.mockResolvedValue({
+        kind: "list",
+        server: { kind: "available" },
+        drafts,
+      });
+      await act(async () => {
+        notify();
+      });
+    };
+    const switcher = screen.getByRole("button", { name: "Find a channel" });
+    const threads = await screen.findByRole("button", { name: /^Threads/ });
+    for (const control of [switcher, threads]) {
+      expect(control.closest(".channels-sidebar")).toBeTruthy();
+      expect(control.closest(".channels-pane-body")).toBeNull();
+    }
+    fireEvent.change(main, { target: { value: channelDraft.message } });
+    fireEvent.blur(main);
+    await publish([channelDraft]);
+    expect(entry()).toBeNull();
+    await publish([{ ...channelDraft, channelId: design }, channelDraft]);
+    expect(entry()?.textContent).toBe("Drafts1");
+    await publish([channelDraft]);
+    expect(entry()).toBeNull();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const reply = await screen.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    fireEvent.change(reply, { target: { value: replyDraft.message } });
+    await publish([replyDraft, channelDraft]);
+    expect(entry()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
+    expect(entry()?.textContent).toBe("Drafts1");
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("heading", { name: "Design" });
+    expect(entry()?.textContent).toBe("Drafts2");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    expect(entry()?.textContent).toBe("Drafts2");
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
   "the first working draft shows the sidebar entry and removing the last hides it",
   async () => {
     const draft = {

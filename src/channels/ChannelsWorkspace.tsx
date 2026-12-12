@@ -282,6 +282,7 @@ import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
 import { useTeamThreadRead } from "./use-team-thread-read.ts";
 import {
   useObserveWorkingDrafts,
+  useSidebarDrafts,
   useWorkingDraftList,
 } from "./use-working-draft-list.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
@@ -2905,65 +2906,6 @@ export function ChannelsWorkspace({
   );
   const nav = (
     <>
-      {quickSwitch.trigger}
-      <div className="panel-navigation">
-        {inbox.model && (
-          <button
-            type="button"
-            className="workspace-row panel-navigation__item inbox-trigger"
-            aria-label={inboxName}
-            data-surface={inbox.visible ? "selected-navigation" : undefined}
-            aria-current={inbox.visible ? "page" : undefined}
-            onClick={() => {
-              claimVisibleSource();
-              if (inbox.visible) {
-                setPage("conversation");
-                return;
-              }
-              if (
-                !inbox.show(() => {
-                  dismissDrafts();
-                  search.dismiss();
-                  workspace.messages.clear();
-                  collections.close(false);
-                  setDirectoryOpen(false);
-                  closeThread();
-                  rememberInboxChannel();
-                  setPage("conversation");
-                })
-              )
-                inboxList.current = undefined;
-            }}
-          >
-            <ThreadMark />
-            <span className="panel-navigation__label">{inboxText.title}</span>
-            {counts && counts.totalUnreadMentions > 0 ? (
-              <span className="workspace-count" aria-hidden="true">
-                {counts.totalUnreadUrgentMentions > 0 ? "!" : ""}
-                {counts.totalUnreadMentions}
-              </span>
-            ) : counts && counts.totalUnreadThreads > 0 ? (
-              <span className="workspace-unread" aria-hidden="true" />
-            ) : null}
-          </button>
-        )}
-        {Boolean(workingDraftsView.state.value?.drafts.length) && (
-          <button
-            type="button"
-            className="workspace-row panel-navigation__item working-drafts-trigger"
-            aria-current={draftVisible ? "page" : undefined}
-            data-surface={draftVisible ? "selected-navigation" : undefined}
-            onClick={showDrafts}
-          >
-            <WorkingDraftMark />
-            <span className="panel-navigation__label">{draftsText.title}</span>
-
-            <span className="workspace-count">
-              {workingDraftsView.state.value?.drafts.length}
-            </span>
-          </button>
-        )}
-      </div>
       {workingDraftsView.state.status === "failed" &&
         !workingDraftsView.state.value?.drafts.length &&
         notice(draftsText.failed, workingDraftsView.reopen, true)}
@@ -3278,6 +3220,72 @@ export function ChannelsWorkspace({
     : activeThread;
   const paneId = selection?.id ?? activeThread?.id;
   const threadPaneId = !draftVisible && settings ? paneId : undefined;
+  const sidebarDrafts = useSidebarDrafts(
+    workingDraftsView.state.value?.drafts,
+    channelVisible && !(compact && threadPaneId) ? chosen : null,
+    compact && drawerOpener ? undefined : threadPaneId,
+  );
+  const navigationHeader = (
+    <>
+      {quickSwitch.trigger}
+      <div className="panel-navigation">
+        {inbox.model && (
+          <button
+            type="button"
+            className="workspace-row panel-navigation__item inbox-trigger"
+            aria-label={inboxName}
+            data-surface={inbox.visible ? "selected-navigation" : undefined}
+            aria-current={inbox.visible ? "page" : undefined}
+            onClick={() => {
+              claimVisibleSource();
+              if (inbox.visible) {
+                setPage("conversation");
+                return;
+              }
+              if (
+                !inbox.show(() => {
+                  dismissDrafts();
+                  search.dismiss();
+                  workspace.messages.clear();
+                  collections.close(false);
+                  setDirectoryOpen(false);
+                  closeThread();
+                  rememberInboxChannel();
+                  setPage("conversation");
+                })
+              )
+                inboxList.current = undefined;
+            }}
+          >
+            <ThreadMark />
+            <span className="panel-navigation__label">{inboxText.title}</span>
+            {counts && counts.totalUnreadMentions > 0 ? (
+              <span className="workspace-count" aria-hidden="true">
+                {counts.totalUnreadUrgentMentions > 0 ? "!" : ""}
+                {counts.totalUnreadMentions}
+              </span>
+            ) : counts && counts.totalUnreadThreads > 0 ? (
+              <span className="workspace-unread" aria-hidden="true" />
+            ) : null}
+          </button>
+        )}
+        {sidebarDrafts.count > 0 && (
+          <button
+            type="button"
+            className="workspace-row panel-navigation__item working-drafts-trigger"
+            aria-current={draftVisible ? "page" : undefined}
+            data-surface={draftVisible ? "selected-navigation" : undefined}
+            onClick={showDrafts}
+          >
+            <WorkingDraftMark />
+            <span className="panel-navigation__label">{draftsText.title}</span>
+
+            <span className="workspace-count">{sidebarDrafts.count}</span>
+          </button>
+        )}
+      </div>
+    </>
+  );
   useLayoutEffect(() => {
     if (!compact || !sidebarReturn || drawerOpener) return;
     const opener = bearButton.current ?? returnOpener;
@@ -5394,6 +5402,7 @@ export function ChannelsWorkspace({
         connection={connection}
         channelId={target.id}
         rootId={rootId}
+        onStartDraft={sidebarDrafts.start}
         typing={connection}
         typingAuthor={typingAuthor}
         formattingKey={rootId && !selection ? "comment" : "post"}
@@ -6469,6 +6478,7 @@ export function ChannelsWorkspace({
           directoryButton.current = opener;
           setAccountOverlay({ kind: "menu", opener });
         }}
+        navigationHeader={navigationHeader}
         navigation={nav}
         inboxPlaceholder={
           inbox.visible

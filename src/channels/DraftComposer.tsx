@@ -78,6 +78,7 @@ import "./draft.css";
 export type DraftSelection = [number, number, "forward" | "backward" | "none"];
 
 type FieldProps = {
+  onStartDraft?: (place: VisibleDraft["location"]) => void;
   onQuoteDraft?: (target: QuoteDraft | null) => void;
   maxPostSize?: number;
   formattingKey?: FormattingBarContext;
@@ -492,6 +493,8 @@ function DraftField({
     setPasteError("");
     setSendError("");
     sending.clearFeedback();
+    if (message.trim() && !editor.getSnapshot().message.trim())
+      editing.onStartDraft?.(editor.location);
     editor.edit(message, recalled);
     return true;
   }
@@ -591,7 +594,10 @@ function DraftField({
     }
     setPasteError("");
     setFileAnnouncement(null);
-    return attachments.choose(upload, source, onSelected);
+    return attachments.choose(upload, source, () => {
+      editing.onStartDraft?.(editor.location);
+      onSelected?.();
+    });
   }
   const drop = useComposerFileDrop(attachEnabled, (token) => {
     if (tools.preview) tools.togglePreview();

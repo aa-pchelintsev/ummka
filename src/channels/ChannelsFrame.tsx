@@ -97,6 +97,7 @@ type FrameProps = {
   dismissNavigation?: { label: string; run: () => void };
   onTeam: (opener: HTMLButtonElement) => void;
   onAccount: () => void;
+  navigationHeader?: ReactNode;
   navigation: ReactNode;
   children: ReactNode;
   searchTrigger?: ReactNode;
@@ -225,6 +226,7 @@ export function ChannelsFrame({
   dismissNavigation,
   onTeam,
   onAccount,
+  navigationHeader,
   navigation,
   children,
   searchTrigger,
@@ -823,6 +825,7 @@ export function ChannelsFrame({
               </svg>
             </button>
           )}
+          {navigationHeader}
           <div className="channels-pane-body">
             <AvatarPresenceScope
               value={
