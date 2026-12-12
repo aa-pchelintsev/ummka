@@ -36,6 +36,7 @@ import {
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
+import { resolveAccountDisplayTimezone } from "../mattermost/account-display-timezone.ts";
 import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
@@ -54,7 +55,6 @@ import type {
 import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
-import { defaultManualTimezone } from "../mattermost/profile-timezone.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
@@ -2498,13 +2498,17 @@ export function ChannelsWorkspace({
   const reopenStatus = chosen ? reopen.status(chosen) : undefined;
   const reopenText = reopenConversationCopy[language];
   const own = profiles.byId.get(userId);
-  const cachedTimeZone =
-    own?.timeZoneAutomatic === false
-      ? (own.timeZone ?? defaultManualTimezone)
-      : undefined;
+  const cachedTimezone =
+    own?.timeZoneAutomatic === undefined
+      ? undefined
+      : resolveAccountDisplayTimezone(
+          own.timeZoneAutomatic,
+          own.timeZoneAutomatic ? undefined : own.timeZone,
+          workspace.displayTimezone?.deviceZone,
+        );
   const timeZone =
     workspace.displayTimezone?.value?.timeZone ??
-    cachedTimeZone ??
+    cachedTimezone?.timeZone ??
     workspace.displayTimezone?.deviceZone;
   const displayPreferences = useMemo(
     () => ({
@@ -7035,6 +7039,7 @@ export function ChannelsWorkspace({
               actions: sidebarActions,
             }}
             workspace={workspace}
+            cachedTimezone={cachedTimezone}
             preferences={settings}
             language={language}
             close={() => setSettingsOpen(null)}

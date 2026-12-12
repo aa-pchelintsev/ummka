@@ -20,6 +20,7 @@ import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow";
 import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
 import type { EntryLanguage } from "../entry/language";
+import type { AccountTimezone } from "../mattermost/account-display-timezone.ts";
 import { openExternalPostLink } from "../mattermost/external-post-link";
 import type { OwnAccountSecurity } from "../mattermost/own-account-security";
 import { conversationLimits } from "../mattermost/sidebar-display-settings";
@@ -117,6 +118,7 @@ export default function WorkspaceSettings({
   saveDrafts,
   preferences,
   workspace,
+  cachedTimezone,
 }: {
   language: EntryLanguage;
   compact: boolean;
@@ -128,6 +130,7 @@ export default function WorkspaceSettings({
   preferenceContext: AccountPreferenceContext;
   saveDrafts: SaveUpdateDrafts;
   workspace: TeamWorkspace;
+  cachedTimezone?: AccountTimezone;
   preferences: WorkspacePreferences | null;
 }) {
   const compact = compactWindow || prefersActionSheet(compactWindow);
@@ -352,6 +355,7 @@ export default function WorkspaceSettings({
                 context={preferenceContext}
                 preferences={preferences}
                 displayTimezone={displayTimezone}
+                cachedTimezone={cachedTimezone}
                 language={language}
                 lockNames={server?.lockNameFormat ?? true}
                 failed={(key, title) => feedback(key, title, false)}

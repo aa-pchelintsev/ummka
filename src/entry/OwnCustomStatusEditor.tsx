@@ -81,7 +81,10 @@ export function OwnCustomStatusEditor({
 }) {
   const c = ownStatusCopy[language],
     id = useId();
-  const timeZone = useAccountTimeZone() ?? profileTimeZone ?? deviceTimezone();
+  const accountTimeZone = useAccountTimeZone();
+  const [timeZone] = useState(
+    () => accountTimeZone ?? profileTimeZone ?? deviceTimezone(),
+  );
   const model = useOwnCustomStatusEditor(workspace, completed, (issue) =>
     announce(c.errors[issue]),
   );

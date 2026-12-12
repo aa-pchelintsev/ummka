@@ -14,7 +14,10 @@ import {
   matchesAccountDisplaySetting,
   previewAccountDisplaySetting,
 } from "../mattermost/account-display-setting";
-import { automaticTimezone } from "../mattermost/account-display-timezone.ts";
+import {
+  type AccountTimezone,
+  automaticTimezone,
+} from "../mattermost/account-display-timezone.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
 import type { SidebarCommandContext } from "./SidebarCommands";
@@ -69,6 +72,7 @@ export function AccountPreferenceSettings({
   page,
   preferences,
   displayTimezone,
+  cachedTimezone,
   context,
   language,
   lockNames,
@@ -81,6 +85,7 @@ export function AccountPreferenceSettings({
   page: "display" | "messages";
   preferences: WorkspacePreferences | null;
   displayTimezone?: AccountDisplayTimezone;
+  cachedTimezone?: AccountTimezone;
   context: AccountPreferenceContext;
   language: EntryLanguage;
   lockNames: boolean;
@@ -350,6 +355,7 @@ export function AccountPreferenceSettings({
       {displayTimezone && (
         <AccountTimezoneSelect
           preference={displayTimezone}
+          cached={cachedTimezone}
           context={context}
           language={language}
           offlineId={reason && offlineId}
@@ -370,6 +376,7 @@ export function AccountPreferenceSettings({
 
 function AccountTimezoneSelect({
   preference,
+  cached,
   context,
   language,
   offlineId,
@@ -377,6 +384,7 @@ function AccountTimezoneSelect({
   failed,
 }: {
   preference: AccountDisplayTimezone;
+  cached?: AccountTimezone;
   context: AccountPreferenceContext;
   language: EntryLanguage;
   offlineId?: string;
@@ -395,8 +403,9 @@ function AccountTimezoneSelect({
   const zoneLabel = (zone: string) =>
     cities.find(({ value }) => value === zone)?.label ??
     (zone.split("/").at(-1) ?? zone).replaceAll("_", " ");
-  const manual = value?.manualZone;
-  const selection = value?.selection ?? "";
+  const shown = value ?? cached;
+  const manual = shown?.manualZone;
+  const selection = shown?.selection ?? "";
   function namedOffset(zone: string) {
     const offset = Math.trunc(searchTimezoneOffsetSeconds(zone) / 60);
     const hours = Math.floor(Math.abs(offset) / 60);
@@ -423,7 +432,7 @@ function AccountTimezoneSelect({
       ? [
           {
             value: "",
-            label: value ? (ru ? "Выберите пояс" : "Select a time zone") : "—",
+            label: shown ? (ru ? "Выберите пояс" : "Select a time zone") : "—",
             disabledReason: ru
               ? "Текущий пояс недоступен"
               : "Current time zone is unavailable",

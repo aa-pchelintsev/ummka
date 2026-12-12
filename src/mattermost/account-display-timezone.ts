@@ -20,13 +20,22 @@ import { readSearchProfile } from "./search-timezone.ts";
 export const automaticTimezone = "auto";
 
 export function accountDisplayTimezone(user: User) {
-  const manualZone = validTimezone(user.timezone?.manualTimezone);
-  const automatic = automaticProfileTimezone(user);
+  return resolveAccountDisplayTimezone(
+    automaticProfileTimezone(user),
+    validTimezone(user.timezone?.manualTimezone),
+  );
+}
+
+export function resolveAccountDisplayTimezone(
+  automatic: boolean,
+  manualZone: string | undefined,
+  deviceZone?: string,
+) {
   return {
     selection: automatic ? automaticTimezone : (manualZone ?? ""),
     manualZone,
     timeZone: automatic
-      ? deviceTimezone()
+      ? (deviceZone ?? deviceTimezone())
       : (manualZone ?? defaultManualTimezone),
   };
 }

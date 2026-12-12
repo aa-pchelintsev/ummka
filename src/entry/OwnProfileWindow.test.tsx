@@ -151,8 +151,8 @@ function fixture(
   } as unknown as TeamWorkspace;
 
   const announce = vi.fn();
-  const accountView = (current: TeamWorkspace) => (
-    <DisplayPreferences value={{ timeZone: options.timeZone }}>
+  const accountView = (current: TeamWorkspace, timeZone = options.timeZone) => (
+    <DisplayPreferences value={{ timeZone }}>
       <TestAccount
         current={current}
         cached={options.cached}
@@ -161,8 +161,8 @@ function fixture(
     </DisplayPreferences>
   );
   const view = render(accountView(workspace));
-  function show(current: Partial<TeamWorkspace>) {
-    view.rerender(accountView({ ...workspace, ...current }));
+  function show(current: Partial<TeamWorkspace>, timeZone?: string) {
+    view.rerender(accountView({ ...workspace, ...current }, timeZone));
   }
   return {
     connection,
@@ -813,12 +813,12 @@ test("profile entry preserves expiry and an offline draft, then returns focus to
 });
 
 test.each(["avatar menu", "My profile"] as const)(
-  "editing custom status from %s uses the resolved account time zone",
+  "editing custom status from %s keeps one time zone until the editor closes",
   async (entry) => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date("2027-07-01T22:00:00Z"));
-      const { connection } = fixture({
+      const { connection, show } = fixture({
         customStatuses: true,
         cached: { ...identity, timeZone: "UTC", timeZoneAutomatic: true },
         timeZone: "Asia/Vladivostok",
@@ -844,6 +844,9 @@ test.each(["avatar menu", "My profile"] as const)(
       const date = screen.getByLabelText<HTMLInputElement>("Date and time");
       expect(date.value).toBe("2027-07-02T09:45");
       fireEvent.change(date, { target: { value: "2027-07-02T10:45" } });
+      show({}, "UTC");
+      expect(date.value).toBe("2027-07-02T10:45");
+      expect(screen.getByText(/10:45 AM/)).toBeTruthy();
       click("Save");
       await act(async () => {});
       expect(connection.writeOwnCustomStatus).toHaveBeenCalledWith(

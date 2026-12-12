@@ -5097,18 +5097,48 @@ test("the saved click-to-reply preference applies to the desktop message gesture
 });
 
 test.each([
-  ["restored team", "Asia/Vladivostok", "UTC", "9:45 AM", "Thursday, July 2"],
-  ["chosen team", "Asia/Vladivostok", "UTC", "9:45 AM", "Thursday, July 2"],
+  [
+    "restored team",
+    "false",
+    "Asia/Vladivostok",
+    "UTC",
+    "9:45 AM",
+    "Thursday, July 2",
+    "Vladivostok",
+  ],
+  [
+    "chosen team",
+    "false",
+    "Asia/Vladivostok",
+    "UTC",
+    "9:45 AM",
+    "Thursday, July 2",
+    "Vladivostok",
+  ],
   [
     "unavailable manual zone",
+    "false",
     "Mars/Olympus",
     "Asia/Vladivostok",
     "11:45 PM",
     "Wednesday, July 1",
+    "Select a time zone",
+  ],
+  [
+    "automatic profile",
+    "true",
+    "UTC",
+    "Asia/Vladivostok",
+    "9:45 AM",
+    "Thursday, July 2",
+    "Automatic · Vladivostok",
   ],
 ] as const)(
-  "the first offline history window uses the prepared own profile for %s",
-  async (entry, manualTimezone, deviceZone, clock, day) => {
+  "cold offline history and Display use the prepared own profile for %s",
+  async (entry, useAutomaticTimezone, manualTimezone, deviceZone, clock, day, selection) => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue(deviceZone);
     const { account } = boot({
@@ -5119,7 +5149,7 @@ test.each([
       id: user,
       username: "reader",
       timezone: {
-        useAutomaticTimezone: "false",
+        useAutomaticTimezone,
         automaticTimezone: "UTC",
         manualTimezone,
       },
@@ -5154,6 +5184,18 @@ test.each([
     const row = (await screen.findByText(midnight.message)).closest("article");
     expect(row?.querySelector("time")?.textContent).toBe(clock);
     expect(screen.getByText(day)).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Settings" }),
+    );
+    fireEvent.click(
+      dialog.queryByRole("tab", { name: "Display" }) ??
+        dialog.getByRole("button", { name: "Display" }),
+    );
+    const picker = dialog.getByRole("button", {
+      name: `Time zone ${selection}`,
+    });
+    expect(picker.getAttribute("aria-disabled")).toBe("true");
   },
 );
 
