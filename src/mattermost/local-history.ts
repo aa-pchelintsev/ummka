@@ -6,6 +6,8 @@ type Saved = Extract<
 >;
 // The local history IPC allows up to 200 posts in one window.
 export const localHistoryWindowLimit = 200;
+// The thread IPC bounds replies separately from the root.
+export const localThreadWindowLimit = 120;
 
 type ChannelScope = { channelId: string; collapsedThreads: boolean };
 

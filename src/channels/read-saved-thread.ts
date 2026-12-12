@@ -6,6 +6,7 @@ import type {
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "../mattermost/local-history.ts";
+import { localThreadWindowLimit } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
@@ -127,7 +128,7 @@ export async function readSavedThread(
     savedPlace = false,
   ) {
     signal.throwIfAborted();
-    const query = { ...address, position, limit: 120 };
+    const query = { ...address, position, limit: localThreadWindowLimit };
     async function readWindow() {
       const window = await account.readThreadWindow(query, { signal });
       signal.throwIfAborted();
@@ -360,13 +361,13 @@ export function threadHistoryAccount(
       };
       const readWindow = (
         position: ThreadWindowQuery["position"],
-        inspect?: true,
+        limit = localThreadWindowLimit,
       ) =>
         connection.readThreadWindow(
           {
             ...address,
             position,
-            limit: inspect ? 1 : 120,
+            limit,
           },
           { signal },
         );
@@ -470,7 +471,7 @@ export function threadHistoryAccount(
         if (continuation && middle?.id !== continuation.id) {
           const access = await readWindow(
             { kind: "aroundCursor", cursor: continuation },
-            true,
+            1,
           );
           signal?.throwIfAborted();
           if (access.kind === "unavailable")

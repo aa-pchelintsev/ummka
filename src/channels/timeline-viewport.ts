@@ -113,6 +113,30 @@ export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   scrollOffsets.set(pane, pane.scrollTop);
 }
 
+// DOM rectangles include CSS zoom. scrollTop, the requested inset and
+// the temporary entrance translation are all in layout pixels.
+export function positionTimelineTarget(
+  pane: HTMLElement,
+  target: Element,
+  position: "center" | number,
+  entranceY = 0,
+) {
+  // WebKit can still be applying the previous zoom to the scroll offset.
+  // Read it before measuring the target so both belong to the same layout.
+  const current = pane.scrollTop;
+  const viewport = pane.getBoundingClientRect();
+  const bounds = target.getBoundingClientRect();
+  const zoom = pane.currentCSSZoom ?? 1;
+  const inset =
+    position === "center"
+      ? (viewport.height - bounds.height) / (2 * zoom)
+      : position;
+  setTimelineScrollTop(
+    pane,
+    current + (bounds.top - viewport.top) / zoom - inset - entranceY,
+  );
+}
+
 export function isReadingVisible(pane: HTMLElement) {
   return pane.ownerDocument.visibilityState === "visible";
 }

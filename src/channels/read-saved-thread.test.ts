@@ -1,7 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { reply, root } from "./navigation-app.test-utils.tsx";
-import { readSavedThread, threadHistoryAccount } from "./read-saved-thread.ts";
+import {
+  readSavedThread,
+  savedThreadSeed,
+  threadHistoryAccount,
+} from "./read-saved-thread.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -377,6 +381,38 @@ test.each([
     });
   },
 );
+
+test("both local edges keep the address, tuple and current paging signal", async () => {
+  const readThreadWindow = vi
+    .fn<WorkspaceConnection["readThreadWindow"]>()
+    .mockResolvedValue({ kind: "missing" });
+  const address = {
+    teamId: "t".repeat(26),
+    channelId: root.channelId,
+    rootId: root.id,
+    collapsedThreads: true,
+  };
+  const cursor = { id: reply.id, createAt: reply.createAt };
+  const seed = savedThreadSeed({ readThreadWindow }, address, {
+    kind: "ready",
+    root,
+    replies: [reply],
+    up: { kind: "local", cursor },
+    down: { kind: "local", cursor },
+  });
+  for (const direction of ["up", "down"] as const) {
+    const signal = new AbortController().signal;
+    await seed[direction].local?.(direction, cursor, signal);
+    expect(readThreadWindow).toHaveBeenLastCalledWith(
+      {
+        ...address,
+        position: { kind: direction === "up" ? "before" : "after", cursor },
+        limit: 60,
+      },
+      { signal },
+    );
+  }
+});
 
 test("restores the pixel position within a root and selects its adjacent reply window", async () => {
   const snapshot = {
@@ -962,6 +998,75 @@ test.each(["up", "down"] as const)(
     reader.close();
   },
 );
+
+test("a completed signed refresh keeps the older SQLite edge across a timestamp tie", async () => {
+  const [older, next] = numberedReplies(2);
+  const current = { ...next, createAt: older.createAt };
+  const cursor = { id: current.id, createAt: current.createAt };
+  const readThreadPage = vi
+    .fn<WorkspaceConnection["readThreadPage"]>()
+    .mockResolvedValueOnce({
+      kind: "page",
+      root: { ...root, rootId: "", messageSource: undefined },
+      replies: [{ ...current, rootId: root.id, messageSource: undefined }],
+      next: cursor,
+    });
+  const readThreadWindow = vi
+    .fn<WorkspaceConnection["readThreadWindow"]>()
+    .mockResolvedValueOnce({
+      kind: "ready",
+      root,
+      replies: [current],
+      up: { kind: "local", cursor },
+      down: { kind: "end" },
+    })
+    .mockResolvedValueOnce({
+      kind: "ready",
+      root,
+      replies: [older],
+      up: { kind: "end" },
+      down: {
+        kind: "local",
+        cursor: { id: older.id, createAt: older.createAt },
+      },
+    });
+  const account = threadHistoryAccount(
+    {
+      lifetime: new AbortController().signal,
+      readThreadPage,
+      readThreadWindow,
+      completeThreadHistory: vi.fn(async () => {}),
+      prepareOpeningPosts: vi.fn(),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+    },
+    "t".repeat(26),
+  );
+  const reader = openThreadReplyWindow(account, scope);
+  try {
+    await reader.open();
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
+      current.id,
+    ]);
+    await reader.more("up");
+    expect(readThreadPage).toHaveBeenCalledOnce();
+    expect(readThreadWindow).toHaveBeenLastCalledWith(
+      {
+        ...scope,
+        teamId: "t".repeat(26),
+        position: { kind: "before", cursor },
+        limit: 60,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
+      older.id,
+      current.id,
+    ]);
+    expect(reader.getSnapshot().up.status).toBe("end");
+  } finally {
+    reader.close();
+  }
+});
 
 test.each([false, true])(
   "signed overlap keeps the saved continuation outside the viewport (midpoint removed: %s)",

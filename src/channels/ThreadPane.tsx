@@ -99,6 +99,7 @@ import {
   isTimelineScrollPosition,
   observeTimelineContent,
   observeTimelineOffset,
+  positionTimelineTarget,
   recordTimelineScroll,
   restoreTimelineAnchor,
   setTimelineScrollTop,
@@ -560,7 +561,6 @@ export function ThreadPane(props: Props) {
         const rows = reader.getSnapshot().replies;
         const index = rows.findIndex((row) => row.id === place.id);
         if (index >= 0) {
-          place.createAt = rows[index].createAt;
           place.previousId = rows[index - 1]?.id;
           place.nextId = rows[index + 1]?.id;
         }
@@ -1913,13 +1913,7 @@ class ThreadFeed extends Component<FeedProps> {
       return;
     const marker = pane.querySelector<HTMLElement>("[data-live-unread]");
     if (!marker) return;
-    setTimelineScrollTop(
-      pane,
-      pane.scrollTop +
-        marker.getBoundingClientRect().top -
-        pane.getBoundingClientRect().top -
-        Math.min(64, pane.clientHeight / 5),
-    );
+    positionTimelineTarget(pane, marker, Math.min(64, pane.clientHeight / 5));
     this.placedUnread = true;
   }
 
@@ -1943,15 +1937,7 @@ class ThreadFeed extends Component<FeedProps> {
         this.clearArrival?.();
         row.focus({ preventScroll: true });
       }
-      const bounds = row.getBoundingClientRect();
-      setTimelineScrollTop(
-        pane,
-        pane.scrollTop +
-          bounds.top -
-          threadReplyEntranceY(row) -
-          pane.getBoundingClientRect().top -
-          (pane.clientHeight - bounds.height) / 2,
-      );
+      positionTimelineTarget(pane, row, "center", threadReplyEntranceY(row));
       if (focus) {
         this.lastArrival = this.props.arrivalRequest;
         this.clearArrival = showPostArrival(row);

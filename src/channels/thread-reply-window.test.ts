@@ -8,6 +8,7 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { applyChannelReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import {
@@ -510,18 +511,36 @@ test("a committed reaction revision survives a late higher-version page, another
     [],
     new AbortController().signal,
   );
-  reader.applyReactionSnapshot({
-    channelId,
-    postId: rootId,
-    reactions: [reaction],
-    observation: "19",
-  });
-  reader.applyReactionSnapshot({
-    channelId: "x".repeat(26),
-    postId: rootId,
-    reactions: [],
-    observation: "21",
-  });
+  const first = reader.getSnapshot().root;
+  if (!first) throw Error("Missing root");
+  const end = { kind: "end" } as const;
+  let channel = {
+    posts: [first],
+    newer: end,
+    older: end,
+    firstInaccessiblePostTime: 0,
+  };
+  for (const publication of [
+    { channelId, postId: rootId, reactions: [reaction], observation: "19" },
+    { channelId, postId: rootId, reactions: [], observation: "18" },
+    { channelId, postId: rootId, reactions: [], observation: "19" },
+    {
+      channelId: "x".repeat(26),
+      postId: rootId,
+      reactions: [],
+      observation: "21",
+    },
+  ]) {
+    const before = reader.getSnapshot();
+    const page = applyChannelReactionPublication(channel, publication);
+    reader.applyReactionSnapshot(publication);
+    if (publication.reactions.length === 0) {
+      expect(reader.getSnapshot()).toBe(before);
+      expect(page).toBe(channel);
+    }
+    expect(reader.getSnapshot().root).toEqual(page.posts[0]);
+    channel = { ...channel, posts: page.posts };
+  }
   const staleRoot = {
     ...initial.root,
     updateAt: 400,
@@ -548,16 +567,17 @@ test("a committed reaction revision survives a late higher-version page, another
     reactions: [reaction],
     reactionObservation: "19",
   });
-  reader.applyReactionSnapshot({
+  const removal = {
     channelId,
     postId: rootId,
     reactions: [],
     observation: "20",
-  });
-  expect(reader.getSnapshot().root).toMatchObject({
-    reactions: [],
-    reactionObservation: "20",
-  });
+  };
+  const cleared = applyChannelReactionPublication(channel, removal);
+  reader.applyReactionSnapshot(removal);
+  for (const row of [cleared.posts[0], reader.getSnapshot().root]) {
+    expect(row).toMatchObject({ reactions: [], reactionObservation: "20" });
+  }
   const persisted = reader.getSnapshot();
   if (!persisted.root) throw Error("Missing committed root");
   const restored = openThreadReplyWindow(

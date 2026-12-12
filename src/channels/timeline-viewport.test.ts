@@ -5,6 +5,7 @@ import {
   appendedMessagePosition,
   isWithinFollowDistance,
   measureTimeline,
+  positionTimelineTarget,
 } from "./timeline-viewport.ts";
 
 const platform = vi.hoisted(() => ({ isAndroid: false, isMobile: false }));
@@ -27,6 +28,27 @@ function viewport(distance: number, zoom = 1) {
   pane.setAttribute("data-reading-end", "");
   return pane;
 }
+
+test.each([1, 1.25, 4])(
+  "centers a tall reply and offsets unread dividers at zoom %s",
+  (zoom) => {
+    const pane = viewport(760, zoom);
+    const row = document.createElement("article");
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 40, 300, 320 * zoom),
+    );
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(0, 40 + (500 - pane.scrollTop + 3) * zoom, 300, 420 * zoom),
+    );
+    positionTimelineTarget(pane, row, "center", 3);
+    expect(pane.scrollTop).toBeCloseTo(550);
+    for (const inset of [64, 95]) {
+      positionTimelineTarget(pane, row, inset, 3);
+      expect(pane.scrollTop).toBeCloseTo(500 - inset);
+    }
+  },
+);
 
 test.each([0, 6, 9, 10, 20, 80])(
   "desktop follow and read at %i CSS pixels",

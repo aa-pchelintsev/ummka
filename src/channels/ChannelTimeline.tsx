@@ -64,6 +64,7 @@ import {
   measureTimeline,
   observeTimelineContent,
   observeTimelineOffset,
+  positionTimelineTarget,
   recordTimelineScroll,
   restoreTimelineAnchor,
   setTimelineScrollTop,
@@ -320,14 +321,7 @@ class TimelineScroller extends Component<ScrollProps> {
       (row.closest<HTMLElement>("article[data-post-id]") ?? row).focus({
         preventScroll: true,
       });
-    const bounds = row.getBoundingClientRect();
-    const viewport = pane.getBoundingClientRect();
-    const offset =
-      bounds.top - viewport.top - (viewport.height - bounds.height) / 2;
-    setTimelineScrollTop(
-      pane,
-      pane.scrollTop + offset / (pane.currentCSSZoom ?? 1),
-    );
+    positionTimelineTarget(pane, row, "center");
     this.rememberReading(pane);
     if (!threadContext) this.clearArrival = showPostArrival(row);
     return true;
@@ -340,12 +334,10 @@ class TimelineScroller extends Component<ScrollProps> {
     const divider = row?.previousElementSibling;
     if (!pane?.clientHeight || !divider?.matches("[data-live-unread]"))
       return false;
-    setTimelineScrollTop(
+    positionTimelineTarget(
       pane,
-      pane.scrollTop +
-        divider.getBoundingClientRect().top -
-        pane.getBoundingClientRect().top -
-        Math.min(95, pane.clientHeight * 0.17),
+      divider,
+      Math.min(95, pane.clientHeight * 0.17),
     );
     this.followedEndAt = undefined;
     this.rememberReading(pane);
