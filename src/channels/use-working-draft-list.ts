@@ -12,11 +12,10 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { loadingWorkingDrafts } from "./working-draft-list.ts";
-import {
-  hasDraftContent,
-  type WorkingDraftFiles,
-  type WorkingDraftRow,
-  type WorkingDraftSelection,
+import type {
+  WorkingDraftFiles,
+  WorkingDraftRow,
+  WorkingDraftSelection,
 } from "./working-draft-selection.ts";
 
 export function useObserveWorkingDrafts(
@@ -111,14 +110,7 @@ export function useSidebarDrafts(
   const { hidden: thread, start: startThread } = useDraftComposer(rootId);
 
   function start(place: DraftLocation) {
-    if (
-      rows?.some(
-        (row) =>
-          row.channelId === place.channelId &&
-          row.rootId === (place.rootId ?? null),
-      )
-    )
-      return;
+    // The editor knows it was empty. The list can still contain a previous send.
     if (place.rootId) startThread(place.rootId);
     else startChannel(place.channelId);
   }
@@ -128,11 +120,9 @@ export function useSidebarDrafts(
     if (!channel && !thread) return rows.length;
     let visible = rows.length;
     for (const row of rows) {
-      if (row.origin !== "local") continue;
-      if (row.rootId ? row.rootId !== thread : row.channelId !== channel)
-        continue;
-      const other = row.serverAlternative;
-      if (!other || !hasDraftContent(other.message, other.fileCount)) visible--;
+      if (row.origin !== "local" || row.serverAlternative) continue;
+      if (row.rootId ? row.rootId === thread : row.channelId === channel)
+        visible--;
     }
     return visible;
   }, [rows, channel, thread]);

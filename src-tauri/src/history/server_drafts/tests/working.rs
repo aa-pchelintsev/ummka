@@ -41,8 +41,15 @@ fn projected(
             .cloned();
         if let Some(row) = wanted.as_ref() {
             assert_eq!(detail["origin"], row["origin"]);
+            let server = &detail["serverDraft"];
+            let selectable = server["message"]
+                .as_str()
+                .is_some_and(crate::history::has_text)
+                || server["fileIds"]
+                    .as_array()
+                    .is_some_and(|ids| !ids.is_empty());
             assert_eq!(
-                !detail["serverDraft"].is_null() && detail["origin"] != "server",
+                selectable && detail["origin"] != "server",
                 !row["serverAlternative"].is_null()
             );
         }
@@ -1570,6 +1577,37 @@ fn an_explicit_clear_compares_both_observations_and_preserves_an_edited_or_hidde
         a.clear_working_server_draft(TEAM, ROOM, Some(ROOT), None, changed_version),
         Err(HistoryError::StaleOwner)
     );
+}
+
+#[test]
+fn working_list_checks_the_full_server_alternative_before_shortening_it() {
+    let dir = tempdir().unwrap();
+    let mut view = open(dir.path());
+    seed(&mut view);
+    for root in [None, Some(ROOT), Some(SECOND_ROOT)] {
+        saved(view.save_draft(ROOM, root, None, "On device").unwrap());
+    }
+    let spaces = " ".repeat(256);
+    let load = begin(&mut view, TEAM);
+    let mut file = plain(ROOM, Some(SECOND_ROOT), 200, "");
+    file.file_ids = vec![FILE.into()];
+    publish(
+        &mut view,
+        load,
+        vec![
+            plain(ROOM, None, 200, &spaces),
+            plain(ROOM, Some(ROOT), 200, &format!("{spaces}Text")),
+            file,
+        ],
+    );
+
+    let (detail, row) = address(&mut view, ROOM, None);
+    assert_eq!(detail["serverDraft"]["message"], spaces);
+    assert!(row.unwrap()["serverAlternative"].is_null());
+    let (_, row) = address(&mut view, ROOM, Some(ROOT));
+    assert_eq!(row.unwrap()["serverAlternative"]["message"], spaces);
+    let (_, row) = address(&mut view, ROOM, Some(SECOND_ROOT));
+    assert_eq!(row.unwrap()["serverAlternative"]["fileCount"], 1);
 }
 
 #[test]

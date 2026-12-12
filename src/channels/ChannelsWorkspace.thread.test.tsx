@@ -20014,6 +20014,40 @@ test.runIf(buildPlatform.hasDocumentPicker && !isMobile)(
 );
 
 test.skipIf(!buildPlatform.targetPlatform)(
+  "a new draft after sending stays hidden while the sidebar still has the previous draft",
+  async () => {
+    const { account, entry, publish } = mountSidebarDrafts(
+      Promise.resolve(draftList([channelDraft])),
+    );
+    account.readDraft.mockResolvedValue({
+      message: channelDraft.message,
+      revision: "saved",
+    });
+    account.submitDraft.mockResolvedValue({
+      kind: "sending",
+      draft: { message: "", revision: "sent", clearedBySubmission: true },
+      completion: Promise.resolve({ kind: "confirmed" }),
+    });
+    const main = await screen.findByDisplayValue<HTMLTextAreaElement>(
+      channelDraft.message,
+    );
+    await screen.findByRole("button", { name: /^Drafts/ });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Send message" }),
+    );
+    await waitFor(() => expect(main.value).toBe(""));
+    expect(entry()?.textContent).toBe("Drafts1");
+    const next = { ...channelDraft, message: "Second note" };
+    fireEvent.change(main, { target: { value: next.message } });
+    await publish([next]);
+    expect(entry()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("heading", { name: "Design" });
+    expect(entry()?.textContent).toBe("Drafts1");
+  },
+);
+
+test.skipIf(!buildPlatform.targetPlatform)(
   "new drafts join the sidebar independently when leaving each composer",
   async () => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
@@ -20036,12 +20070,13 @@ test.skipIf(!buildPlatform.targetPlatform)(
     fireEvent.blur(main);
     await publish([channelDraft]);
     expect(entry()).toBeNull();
-    const alternative = { message: "  ", fileCount: 0, editedAt: 100 };
+    // The server text continues beyond the preview. Only storage sees the full copy.
+    const alternative = {
+      message: " ".repeat(256),
+      fileCount: 0,
+      editedAt: 100,
+    };
     await publish([{ ...channelDraft, serverAlternative: alternative }]);
-    expect(entry()).toBeNull();
-    await publish([
-      { ...channelDraft, serverAlternative: { ...alternative, fileCount: 1 } },
-    ]);
     expect(entry()?.textContent).toBe("Drafts1");
     await publish([{ ...channelDraft, channelId: design }, channelDraft]);
     expect(entry()?.textContent).toBe("Drafts1");

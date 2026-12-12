@@ -25,10 +25,6 @@ export type WorkingDraftSelection =
     }
   | { kind: "missing" | "unavailable" | "cancelled" | "failed" };
 
-export function hasDraftContent(message: string, fileCount: number) {
-  return fileCount > 0 || message.trim().length > 0;
-}
-
 export async function prepareWorkingDraftSelection({
   files,
   teamId,
@@ -56,10 +52,7 @@ export async function prepareWorkingDraftSelection({
     const { draft } = detail;
     const copy = draft?.serverDraft;
     const enabled = serverEnabled() || detail.server.kind !== "available";
-    if (
-      enabled &&
-      (!copy || hasDraftContent(copy.message, copy.fileIds.length))
-    )
+    if (enabled && (!copy || copy.message.trim() || copy.fileIds.length))
       return detail;
     // Exact storage retains empty server rows. They have no selectable content.
     return {

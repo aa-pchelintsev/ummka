@@ -608,7 +608,8 @@ pub(crate) fn working_drafts(
             }
             let server_alternative = server
                 .as_ref()
-                .filter(|_| origin != WorkingDraftOrigin::Server)
+                // Exact storage retains empty copies. Decide before truncating the preview.
+                .filter(|_| server_has_content && origin != WorkingDraftOrigin::Server)
                 .map(server_preview);
             let preview = match origin {
                 WorkingDraftOrigin::Server => server_preview(server.as_ref()?),
