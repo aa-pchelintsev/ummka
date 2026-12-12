@@ -15,6 +15,13 @@
   font-size: 1rem;
 }
 
+.custom-user-status-mark[data-in-control] {
+  margin-inline-start: 0;
+  min-width: 0;
+  width: 16px;
+  font-size: 16px;
+}
+
 .custom-user-status-emoji {
   font-size: 1.25rem;
 }
@@ -90,5 +97,7 @@
 
 .channels-account[data-custom-status] .channels-account-glyph {
   flex: none;
+  /* Safari 14 does not support gap in a flex container. */
+  margin-left: 6px;
   width: 26px;
 }

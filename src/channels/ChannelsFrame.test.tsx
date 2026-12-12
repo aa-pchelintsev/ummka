@@ -22,6 +22,7 @@ import * as platform from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
+import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { ChannelsFrame, ConversationPaneVisible } from "./ChannelsFrame";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { CodePreview, PublishedCodeReader } from "./PublishedCodeReader.tsx";
@@ -1182,3 +1183,41 @@ test.each(["thread", "panel"])(
     expect(register).toHaveBeenCalledTimes(2);
   },
 );
+
+test("the account keeps one tooltip and opens from the emoji before the avatar", () => {
+  const props = frame();
+  const id = "a".repeat(26);
+  const profiles = createWarmAuthorProfiles();
+  const { getByRole } = render(
+    <ProfileCardSettings value={{ statusProfiles: profiles }}>
+      <ChannelsFrame
+        {...props}
+        accountDescription="Alex"
+        accountProfile={{ id, lastPictureUpdate: null }}
+      />
+    </ProfileCardSettings>,
+  );
+  const account = getByRole("button", { name: labels.account });
+  const status = { emoji: "mattermost", text: "", expiresAt: null };
+  act(() => profiles.observeStatus(id, 6, status));
+  const mark = account.querySelector(".custom-user-status-mark");
+  expect(
+    mark?.nextElementSibling?.classList.contains("channels-account-glyph"),
+  ).toBe(true);
+  expect(account.dataset.tooltip).toBe("Alex");
+  expect(account.querySelector("[data-tooltip]")).toBeNull();
+  expect(
+    getByRole("button", {
+      name: labels.account,
+      description: "Alex. mattermost",
+    }),
+  ).toBe(account);
+  if (!mark) throw Error("Status emoji missing");
+  fireEvent.click(mark);
+  expect(props.onAccount).toHaveBeenCalledOnce();
+  act(() => profiles.observeStatus(id, 7, { ...status, text: "On call" }));
+  expect(account.dataset.tooltip).toBe("Alex · On call");
+  act(() => profiles.observeStatus(id, 8, null));
+  expect(account.hasAttribute("data-custom-status")).toBe(false);
+  expect(account.dataset.tooltip).toBe("Alex");
+});
