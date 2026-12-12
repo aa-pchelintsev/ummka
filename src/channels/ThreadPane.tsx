@@ -560,7 +560,6 @@ export function ThreadPane(props: Props) {
         const rows = reader.getSnapshot().replies;
         const index = rows.findIndex((row) => row.id === place.id);
         if (index >= 0) {
-          place.createAt = rows[index].createAt;
           place.previousId = rows[index - 1]?.id;
           place.nextId = rows[index + 1]?.id;
         }

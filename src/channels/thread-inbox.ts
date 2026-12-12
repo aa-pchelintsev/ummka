@@ -86,7 +86,6 @@ export type ThreadReadingPlace = {
   id?: string;
   offset?: number;
   atEnd: boolean;
-  createAt?: number;
   previousId?: string;
   nextId?: string;
   composerHeight?: number;

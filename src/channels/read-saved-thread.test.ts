@@ -1,7 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { reply, root } from "./navigation-app.test-utils.tsx";
-import { readSavedThread, threadHistoryAccount } from "./read-saved-thread.ts";
+import {
+  readSavedThread,
+  savedThreadSeed,
+  threadHistoryAccount,
+} from "./read-saved-thread.ts";
 import { openThreadReplyWindow } from "./thread-reply-window.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -377,6 +381,38 @@ test.each([
     });
   },
 );
+
+test("both local edges keep the address, tuple and current paging signal", async () => {
+  const readThreadWindow = vi
+    .fn<WorkspaceConnection["readThreadWindow"]>()
+    .mockResolvedValue({ kind: "missing" });
+  const address = {
+    teamId: "t".repeat(26),
+    channelId: root.channelId,
+    rootId: root.id,
+    collapsedThreads: true,
+  };
+  const cursor = { id: reply.id, createAt: reply.createAt };
+  const seed = savedThreadSeed({ readThreadWindow }, address, {
+    kind: "ready",
+    root,
+    replies: [reply],
+    up: { kind: "local", cursor },
+    down: { kind: "local", cursor },
+  });
+  for (const direction of ["up", "down"] as const) {
+    const signal = new AbortController().signal;
+    await seed[direction].local?.(direction, cursor, signal);
+    expect(readThreadWindow).toHaveBeenLastCalledWith(
+      {
+        ...address,
+        position: { kind: direction === "up" ? "before" : "after", cursor },
+        limit: 60,
+      },
+      { signal },
+    );
+  }
+});
 
 test("restores the pixel position within a root and selects its adjacent reply window", async () => {
   const snapshot = {

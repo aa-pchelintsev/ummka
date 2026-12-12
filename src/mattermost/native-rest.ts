@@ -133,6 +133,7 @@ import {
   type CheckedThreadPreviews,
   createChannelHistoryChanges,
 } from "./channel-history-changes.ts";
+import { historyPageSize } from "./channel-history-page.ts";
 import {
   type ChannelReactionUpdates,
   type ChannelRefreshRequest,
@@ -2326,7 +2327,7 @@ export async function openAccountRestConnection(
               direction: query.direction,
               cursor: query.cursor,
               fromCreateAt: query.fromCreateAt,
-              limit: query.perPage ?? 60,
+              limit: query.perPage ?? historyPageSize,
               next: page.next,
             },
           },

@@ -27,6 +27,7 @@ import type {
   LocalPost,
   ThreadWindowEdge,
 } from "../mattermost/local-history.ts";
+import { localThreadWindowLimit } from "../mattermost/local-history.ts";
 import { retryPostObservation } from "../mattermost/message-anchors.ts";
 import {
   isMattermostId,
@@ -872,11 +873,11 @@ export function openThreadReplyWindow(
             seen.add(row.id);
           }
           const ordered = [...rows.values()].sort(compareReplies);
-          const trimmed = ordered.length > 120;
+          const trimmed = ordered.length > localThreadWindowLimit;
           const replies = trimmed
             ? direction === "up"
-              ? ordered.slice(0, 120)
-              : ordered.slice(-120)
+              ? ordered.slice(0, localThreadWindowLimit)
+              : ordered.slice(-localThreadWindowLimit)
             : ordered;
           const opposite = direction === "up" ? "down" : "up";
           if (trimmed) {
