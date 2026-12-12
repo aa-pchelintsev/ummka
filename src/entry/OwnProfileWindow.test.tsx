@@ -15,6 +15,7 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import "../channels/workspace-dom.test-utils.ts";
 import { isMobile } from "../build-platform.ts";
 import { statusExpiryLabel } from "../channels/CustomUserStatus.tsx";
+import { DisplayPreferences } from "../channels/display-preferences.ts";
 import { ProfileCardSettings } from "../channels/profile-card-settings.ts";
 import {
   useAccountPolicy,
@@ -119,6 +120,7 @@ function fixture(
     profile?: OwnProfile;
     cached?: ChannelProfile;
     customStatuses?: boolean;
+    timeZone?: string;
   } = {},
 ) {
   const read = vi
@@ -149,21 +151,18 @@ function fixture(
   } as unknown as TeamWorkspace;
 
   const announce = vi.fn();
-  const view = render(
-    <TestAccount
-      current={workspace}
-      cached={options.cached}
-      announce={announce}
-    />,
-  );
-  function show(current: Partial<TeamWorkspace>) {
-    view.rerender(
+  const accountView = (current: TeamWorkspace) => (
+    <DisplayPreferences value={{ timeZone: options.timeZone }}>
       <TestAccount
-        announce={announce}
-        current={{ ...workspace, ...current }}
+        current={current}
         cached={options.cached}
-      />,
-    );
+        announce={announce}
+      />
+    </DisplayPreferences>
+  );
+  const view = render(accountView(workspace));
+  function show(current: Partial<TeamWorkspace>) {
+    view.rerender(accountView({ ...workspace, ...current }));
   }
   return {
     connection,
@@ -812,6 +811,50 @@ test("profile entry preserves expiry and an offline draft, then returns focus to
   });
   expect(document.activeElement).toBe(button("Set a custom status"));
 });
+
+test.each(["avatar menu", "My profile"] as const)(
+  "editing custom status from %s uses the resolved account time zone",
+  async (entry) => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2027-07-01T22:00:00Z"));
+      const { connection } = fixture({
+        customStatuses: true,
+        cached: { ...identity, timeZone: "UTC", timeZoneAutomatic: true },
+        timeZone: "Asia/Vladivostok",
+      });
+      connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+        duration: "date_and_time",
+        status: {
+          emoji: "apple",
+          text: "Focus",
+          expiresAt: Date.parse("2027-07-01T23:45:00Z"),
+        },
+      });
+      connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+      connection.writeOwnCustomStatus = vi.fn().mockResolvedValue(undefined);
+      click("Account");
+      if (entry === "My profile") click("My profile");
+      click("Set a custom status");
+      await act(async () => {});
+      fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+      fireEvent.click(
+        screen.getByRole("option", { name: "Choose date and time" }),
+      );
+      const date = screen.getByLabelText<HTMLInputElement>("Date and time");
+      expect(date.value).toBe("2027-07-02T09:45");
+      fireEvent.change(date, { target: { value: "2027-07-02T10:45" } });
+      click("Save");
+      await act(async () => {});
+      expect(connection.writeOwnCustomStatus).toHaveBeenCalledWith(
+        expect.objectContaining({ expiresAt: "2027-07-02T00:45:00.000Z" }),
+      );
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("a submitted status is verified after dismissal without closing the reopened account menu", async () => {
   const f = fixture({ customStatuses: true });

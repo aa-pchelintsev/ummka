@@ -6333,7 +6333,6 @@ export function ChannelsWorkspace({
                     language={language}
                     accountName={accountName}
                     ownProfile={own}
-                    timeZone={timeZone}
                     address={serverAddress}
                     anchor={() => accountButton.current}
                     compact={compact}

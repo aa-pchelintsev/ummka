@@ -34,13 +34,32 @@ import {
 export function captureTimelineDayFocus(control?: HTMLElement) {
   const eventFocus = captureSystemEventFocus(control);
   if (eventFocus) return eventFocus;
-  const postId = control?.closest<HTMLElement>("article[data-post-id]")?.dataset
-    .postId;
-  if (postId)
-    return (pane: Element) =>
-      pane.querySelector<HTMLElement>(
-        `article[data-post-id="${CSS.escape(postId)}"]`,
-      );
+  const post = control?.closest<HTMLElement>("article[data-post-id]");
+  const postId = post?.dataset.postId;
+  if (!control || !post || !postId) return;
+  const attributes = ["href", "aria-label", "name", "type"] as const;
+  const values = attributes.map((name) => control.getAttribute(name));
+  const label = control.textContent?.trim();
+  const tag = CSS.escape(control.localName);
+  function matchingControls(row: HTMLElement) {
+    return Array.from(row.querySelectorAll<HTMLElement>(tag)).filter(
+      (candidate) =>
+        attributes.every(
+          (name, index) => candidate.getAttribute(name) === values[index],
+        ) && candidate.textContent?.trim() === label,
+    );
+  }
+  const index = control === post ? -1 : matchingControls(post).indexOf(control);
+  return (pane: Element) => {
+    const row = pane.querySelector<HTMLElement>(
+      `article[data-post-id="${CSS.escape(postId)}"]`,
+    );
+    if (!row || index < 0) return row;
+    const candidate = matchingControls(row)[index];
+    return candidate && !candidate.closest("[inert], [hidden], :disabled")
+      ? candidate
+      : row;
+  };
 }
 
 function eligibleMemberEvent(post: TimelineMessage) {

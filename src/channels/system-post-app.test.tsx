@@ -5157,9 +5157,14 @@ test.each([
   },
 );
 
-test.each(["channel", "thread"] as const)(
-  "a foreground time zone refresh keeps focus on a regrouped %s message",
-  async (surface) => {
+test.each([
+  ["channel", "message"],
+  ["channel", "link"],
+  ["thread", "message"],
+  ["thread", "link"],
+] as const)(
+  "a foreground time zone refresh keeps focus in a regrouped %s %s",
+  async (surface, target) => {
     const { account } = boot();
     let timeZone = "UTC";
     const refresh = vi.fn(async () => ({
@@ -5168,9 +5173,11 @@ test.each(["channel", "thread"] as const)(
       timeZone,
     }));
     Object.assign(account, { refreshAccountDisplayTimezone: refresh });
+    const label = "Focused midnight message";
     const midnight = {
       ...(surface === "channel" ? root : reply),
-      message: "Focused midnight message",
+      message:
+        target === "link" ? `[${label}](https://example.test/guide)` : label,
       createAt: Date.UTC(2026, 6, 1, 23, 45),
     };
     account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
@@ -5193,23 +5200,26 @@ test.each(["channel", "thread"] as const)(
       fireEvent.click(
         await screen.findByRole("button", { name: "Open thread" }),
       );
-    const row = (await screen.findByText(midnight.message)).closest("article");
+    const row = (await screen.findByText(label)).closest("article");
     const pane = row?.closest<HTMLElement>(".thread-feed, .timeline-scroll");
     if (!row || !pane) throw Error("Missing message timeline");
     vi.spyOn(pane, "clientHeight", "get").mockReturnValue(500);
     const history = within(pane);
     expect(history.getByText("Wednesday, July 1")).toBeTruthy();
-    row.focus();
-    expect(document.activeElement).toBe(row);
+    const first =
+      target === "link" ? within(row).getByRole("link", { name: label }) : row;
+    first.focus();
+    expect(document.activeElement).toBe(first);
     timeZone = "Asia/Vladivostok";
     await act(async () => window.dispatchEvent(new Event("focus")));
     await history.findByText("Thursday, July 2");
-    expect(document.activeElement).toBe(
-      history.getByText(midnight.message).closest("article"),
-    );
-    expect(document.activeElement?.querySelector("time")?.textContent).toBe(
-      "9:45 AM",
-    );
+    const currentRow = history.getByText(label).closest("article");
+    const current =
+      target === "link"
+        ? history.getByRole("link", { name: label })
+        : currentRow;
+    expect(document.activeElement).toBe(current);
+    expect(currentRow?.querySelector("time")?.textContent).toBe("9:45 AM");
   },
 );
 
