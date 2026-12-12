@@ -31,17 +31,25 @@ import {
   timelinePostPresentation,
 } from "./use-own-published-post.ts";
 
-export function captureTimelineDayFocus(control?: HTMLElement) {
+export function captureTimelineDayFocus(
+  control?: HTMLElement,
+  regrouped = true,
+) {
   const eventFocus = captureSystemEventFocus(control);
-  if (eventFocus) return eventFocus;
+  if (eventFocus)
+    return (pane: Element) => eventFocus(pane)?.focus({ preventScroll: true });
+  if (!regrouped) return;
   const post = control?.closest<HTMLElement>("article[data-post-id]");
   const postId = post?.dataset.postId;
   if (!control || !post || !postId) return;
   const href = control.getAttribute("href");
+  const action = control.getAttribute("data-post-focus");
   const attributes =
     href !== null
       ? (["href", "class"] as const)
-      : (["aria-label", "name", "type"] as const);
+      : action !== null
+        ? (["data-post-focus"] as const)
+        : (["aria-label", "name", "type"] as const);
   const values = attributes.map((name) => control.getAttribute(name));
   const label = control.textContent?.trim();
   const tag = CSS.escape(control.localName);
@@ -51,19 +59,37 @@ export function captureTimelineDayFocus(control?: HTMLElement) {
         attributes.every(
           (name, index) => candidate.getAttribute(name) === values[index],
         ) &&
-        (href !== null || candidate.textContent?.trim() === label),
+        (href !== null ||
+          action !== null ||
+          candidate.textContent?.trim() === label),
     );
   }
   const index = control === post ? -1 : matchingControls(post).indexOf(control);
+  const selection =
+    control instanceof HTMLTextAreaElement
+      ? {
+          start: control.selectionStart,
+          end: control.selectionEnd,
+          direction: control.selectionDirection,
+        }
+      : undefined;
   return (pane: Element) => {
     const row = pane.querySelector<HTMLElement>(
       `article[data-post-id="${CSS.escape(postId)}"]`,
     );
-    if (!row || index < 0) return row;
-    const candidate = matchingControls(row)[index];
-    return candidate && !candidate.closest("[inert], [hidden], :disabled")
-      ? candidate
-      : row;
+    if (!row) return;
+    const candidate = index < 0 ? undefined : matchingControls(row)[index];
+    const target =
+      candidate && !candidate.closest("[inert], [hidden], :disabled")
+        ? candidate
+        : row;
+    target.focus({ preventScroll: true });
+    if (selection && target instanceof HTMLTextAreaElement)
+      target.setSelectionRange(
+        selection.start,
+        selection.end,
+        selection.direction,
+      );
   };
 }
 

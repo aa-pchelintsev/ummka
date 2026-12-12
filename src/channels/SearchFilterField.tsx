@@ -106,8 +106,12 @@ export function SearchFilterField({
     caret === token?.end &&
     /^\d{4}-\d{2}-\d{2}$/.test(prefix) &&
     searchDays(prefix, prefix)[0] === prefix;
-  const accountZone = useAccountTimeZone();
-  const signedZone = useRef<string | null>(null);
+  const displayZone = useAccountTimeZone();
+  const signedZone = useRef<{
+    account: SearchAccount;
+    displayZone?: string;
+    value: string;
+  }>(null);
   const request =
     (directory && teamId) || (date && !completeDate)
       ? JSON.stringify([teamId, key, prefix, token?.start])
@@ -164,12 +168,13 @@ export function SearchFilterField({
           };
         });
       }
+      const previous = signedZone.current;
       const zone =
-        accountZone ??
-        signedZone.current ??
-        (await account.readSearchTimezone(signal));
+        previous?.account === account && previous.displayZone === displayZone
+          ? previous.value
+          : await account.readSearchTimezone(signal);
       signal.throwIfAborted();
-      signedZone.current = zone;
+      signedZone.current = { account, displayZone, value: zone };
       const today = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(
         new Date(),
       );
@@ -204,7 +209,7 @@ export function SearchFilterField({
     account,
     nameFormat,
     language,
-    accountZone,
+    displayZone,
   ]);
   const current = reply?.request === request ? reply : null;
   const exact =

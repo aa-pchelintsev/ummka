@@ -2213,8 +2213,7 @@ class ThreadFeed extends Component<FeedProps> {
     }
     this.rememberPlace();
     this.observeUnread();
-    if (document.activeElement === document.body)
-      postFocus?.(pane)?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) postFocus?.(pane);
     if (
       !edge ||
       previous.state[edge].status !== "loading" ||

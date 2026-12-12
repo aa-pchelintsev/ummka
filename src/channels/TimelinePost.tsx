@@ -180,6 +180,7 @@ function ReplyCount({
     <button
       type="button"
       className="timeline-thread-count"
+      data-post-focus="thread-replies"
       aria-label={[`${text.open}, ${count}`, last && `${text.last}: ${last}`]
         .filter(Boolean)
         .join(", ")}
@@ -469,6 +470,7 @@ export function TimelinePost({
       <button
         type="button"
         className="timeline-thread-count"
+        data-post-focus="thread-replies"
         aria-expanded={expanded}
         onClick={open}
       >

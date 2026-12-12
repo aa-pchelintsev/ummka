@@ -5206,10 +5206,13 @@ test.each([
   ["channel", "link"],
   ["channel", "timestamp"],
   ["channel", "quote"],
+  ["channel", "reply count"],
+  ["channel", "editor"],
   ["thread", "message"],
   ["thread", "link"],
   ["thread", "timestamp"],
   ["thread", "quote"],
+  ["thread", "editor"],
 ] as const)(
   "a foreground time zone refresh keeps focus in a regrouped %s %s",
   async (surface, target) => {
@@ -5228,6 +5231,34 @@ test.each([
         target === "link" ? `[${label}](https://example.test/guide)` : label,
       createAt: Date.UTC(2026, 6, 1, 23, 45),
     };
+    if (target === "reply count")
+      midnight.threadSummary = {
+        replyCount: 1,
+        lastReplyAt: midnight.createAt,
+        participantIds: [],
+      };
+    if (target === "editor") {
+      const settings = await account.readWorkspaceSettings();
+      account.readWorkspaceSettings.mockResolvedValue({
+        ...settings,
+        server: { ...settings.server, postEditLimitSeconds: "-1" },
+      });
+      account.readSavedTeamRoles.mockResolvedValue({
+        systemRoles: "",
+        definitions: [
+          {
+            name: "writer",
+            permissions: ["create_post", "read_channel_content", "edit_post"],
+          },
+        ],
+      });
+      account.readPostAnchor.mockResolvedValue({
+        postId: midnight.id,
+        channelId: midnight.channelId,
+        rootId: midnight.rootId,
+        post: midnight,
+      });
+    }
     if (target === "quote") {
       const source = {
         ...root,
@@ -5292,6 +5323,21 @@ test.each([
     vi.spyOn(pane, "clientHeight", "get").mockReturnValue(500);
     const history = within(pane);
     expect(history.getByText("Wednesday, July 1")).toBeTruthy();
+    const draft = "Keep the edited selection";
+    if (target === "editor") {
+      fireEvent.click(
+        await within(row).findByRole("button", { name: /Message actions/ }),
+      );
+      const menu = within(
+        await screen.findByRole("dialog", { name: "Message actions" }),
+      );
+      fireEvent.click(await menu.findByRole("button", { name: "Edit" }));
+      const editor = await history.findByRole<HTMLTextAreaElement>("textbox", {
+        name: "Edit message",
+      });
+      fireEvent.change(editor, { target: { value: draft } });
+      editor.setSelectionRange(2, 9, "backward");
+    }
     function focusedTarget(article: HTMLElement) {
       if (target === "link")
         return within(article).getByRole("link", { name: label });
@@ -5301,6 +5347,14 @@ test.each([
         );
       if (target === "quote")
         return article.querySelector<HTMLElement>(".message-quote a");
+      if (target === "reply count")
+        return within(article).getByRole("button", {
+          name: /Open thread, 1 reply/,
+        });
+      if (target === "editor")
+        return within(article).getByRole<HTMLTextAreaElement>("textbox", {
+          name: "Edit message",
+        });
       return article;
     }
     const first = await waitFor(() => {
@@ -5313,14 +5367,57 @@ test.each([
     timeZone = "Asia/Vladivostok";
     await act(async () => window.dispatchEvent(new Event("focus")));
     await history.findByText("Thursday, July 2");
-    const currentRow = history.getByText(label).closest("article");
+    const currentRow = pane.querySelector<HTMLElement>(
+      `article[data-post-id="${midnight.id}"]`,
+    );
     if (!currentRow) throw Error("Missing regrouped message");
     const current = focusedTarget(currentRow);
     expect(current).toBeTruthy();
     expect(document.activeElement).toBe(current);
-    expect(currentRow?.querySelector("time")?.textContent).toBe("9:45 AM");
+    if (current instanceof HTMLTextAreaElement) {
+      expect(current.value).toBe(draft);
+      expect([
+        current.selectionStart,
+        current.selectionEnd,
+        current.selectionDirection,
+      ]).toEqual([2, 9, "backward"]);
+    } else {
+      expect(currentRow.querySelector("time")?.textContent).toBe("9:45 AM");
+    }
   },
 );
+
+test("date suggestions use the signed search zone while the display profile is loading", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-07-01T23:45:00Z"));
+    vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue("UTC");
+    const { account } = boot();
+    const display = vi.fn(() => new Promise<never>(() => {}));
+    Object.assign(account, { refreshAccountDisplayTimezone: display });
+    account.readSearchTimezone.mockResolvedValue("Asia/Vladivostok");
+    fireEvent.click(await screen.findByRole("button", { name: "Search" }));
+    const form = within(await screen.findByRole("dialog"));
+    const field = form.getByRole<HTMLInputElement>("combobox");
+    fireEvent.change(field, { target: { value: "on:" } });
+    const first = (await form.findAllByRole("option"))[0];
+    expect(first.textContent).toContain("2026-07-02");
+    expect(display).toHaveBeenCalledOnce();
+    fireEvent.click(first);
+    fireEvent.click(form.getByRole("button", { name: "Search" }));
+    await waitFor(() =>
+      expect(account.readPostSearchPage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          terms: "on:2026-07-02",
+          timeZoneOffsetSeconds: 36000,
+        }),
+        expect.any(AbortSignal),
+      ),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test.each(["missing display block", "failed settings read"] as const)(
   "Display can save a signed time zone with %s",
