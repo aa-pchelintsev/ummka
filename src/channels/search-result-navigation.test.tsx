@@ -4184,6 +4184,7 @@ test("a collection return requests the visible channel anchor from local history
         channelId: home,
         postId: anchor.id,
       }),
+      { signal: expect.any(AbortSignal) },
     ),
   );
   expect(account.readSavedPosts).toHaveBeenCalledTimes(1);

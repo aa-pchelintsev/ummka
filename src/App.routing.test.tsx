@@ -2136,12 +2136,15 @@ test.each([
     });
     render(<App language="en" />);
     await waitFor(() =>
-      expect(connection.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
-        channelId,
-        collapsedThreads: false,
-        kind: "latest",
-        limit: 60,
-      }),
+      expect(connection.readChannelWindow).toHaveBeenCalledExactlyOnceWith(
+        {
+          channelId,
+          collapsedThreads: false,
+          kind: "latest",
+          limit: 60,
+        },
+        { signal: expect.any(AbortSignal) },
+      ),
     );
     await screen.findByText("Saved in General");
     expect(connection.readWorkspaceSettings).toHaveBeenCalledOnce();
@@ -2174,12 +2177,15 @@ test("offline startup still opens cached history when a concurrent preference re
   await act(async () => release(saved));
 
   await screen.findByText("Saved in General");
-  expect(connection.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
-    channelId,
-    collapsedThreads: false,
-    kind: "latest",
-    limit: 60,
-  });
+  expect(connection.readChannelWindow).toHaveBeenCalledExactlyOnceWith(
+    {
+      channelId,
+      collapsedThreads: false,
+      kind: "latest",
+      limit: 60,
+    },
+    { signal: expect.any(AbortSignal) },
+  );
   expect(connection.refreshWorkspaceServerPolicy).not.toHaveBeenCalled();
 });
 

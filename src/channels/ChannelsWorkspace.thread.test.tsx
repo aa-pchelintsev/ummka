@@ -10095,14 +10095,17 @@ async function unreadWorkspace({
     await screen.findByText(past.message);
     pane.scrollTop = 42;
     fireEvent.scroll(pane);
-    expect(account.readChannelWindow).toHaveBeenCalledWith({
-      kind: "around",
-      channelId: general,
-      collapsedThreads: true,
-      postId: root.id,
-      newer: expect.any(Number),
-      older: 60,
-    });
+    expect(account.readChannelWindow).toHaveBeenCalledWith(
+      {
+        kind: "around",
+        channelId: general,
+        collapsedThreads: true,
+        postId: root.id,
+        newer: expect.any(Number),
+        older: 60,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
   };
   return { ...live, pane, own, peer, later, past, finishAndPageBack };
 }
@@ -10842,12 +10845,15 @@ test("the first signed post enters an empty latest channel while minimized", asy
   visibility.mockReturnValue("hidden");
   fireEvent(document, new Event("visibilitychange"));
   await deliver({ ...liveRoot, postId: peer.id });
-  expect(account.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
-    kind: "latest",
-    channelId: general,
-    collapsedThreads: true,
-    limit: 60,
-  });
+  expect(account.readChannelWindow).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: "latest",
+      channelId: general,
+      collapsedThreads: true,
+      limit: 60,
+    },
+    { signal: expect.any(AbortSignal) },
+  );
   const first = await screen.findByText(peer.message);
   expect(pane.contains(first)).toBe(true);
   visibility.mockReturnValue("visible");
@@ -11395,6 +11401,7 @@ test("a jump from older history lands on the first peer in the revised signed sa
       kind: "aroundFirst",
       candidates: expect.arrayContaining([first.id, second.id]),
     }),
+    { signal: expect.any(AbortSignal) },
   );
   await waitFor(() => expect(document.activeElement).toBe(row));
 });
@@ -27542,6 +27549,7 @@ test.each([
           rootId: destination.id,
           position: { kind: "unread", lastViewedAt: 190 },
         }),
+        { signal: expect.any(AbortSignal) },
       ),
     );
     const edited = {
@@ -27573,6 +27581,7 @@ test.each([
         expect.objectContaining({
           position: { kind: "unread", lastViewedAt: 195 },
         }),
+        { signal: expect.any(AbortSignal) },
       );
     }
     await waitFor(() =>
@@ -27670,6 +27679,7 @@ test("switching away from an addressed reply keeps it visible until the saved de
   await waitFor(() =>
     expect(account.readThreadWindow).toHaveBeenCalledWith(
       expect.objectContaining({ rootId: secondRoot.id }),
+      { signal: expect.any(AbortSignal) },
     ),
   );
   expect(pane().getByText(reply.message)).toBeTruthy();

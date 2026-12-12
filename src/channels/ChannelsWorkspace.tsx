@@ -2351,12 +2351,15 @@ export function ChannelsWorkspace({
                 recentPreferences?.groupShown[room.id]);
           if (!shown) continue;
           const saved = await connection
-            .readChannelWindow({
-              kind: "latest",
-              channelId: room.id,
-              limit: 1,
-              collapsedThreads: settings?.collapsedThreads ?? false,
-            })
+            .readChannelWindow(
+              {
+                kind: "latest",
+                channelId: room.id,
+                limit: 1,
+                collapsedThreads: settings?.collapsedThreads ?? false,
+              },
+              { inspect: true },
+            )
             .catch(() => null);
           if (!current()) return true;
           if (saved) {

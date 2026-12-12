@@ -535,14 +535,17 @@ export function useWorkspaceThreadInbox(
           hideRoot(id, "limited");
           return;
         }
-        const snapshot = await connection.readThreadWindow({
-          teamId,
-          channelId: address.channelId,
-          rootId: id,
-          collapsedThreads: true,
-          position: { kind: "latest" },
-          limit: 1,
-        });
+        const snapshot = await connection.readThreadWindow(
+          {
+            teamId,
+            channelId: address.channelId,
+            rootId: id,
+            collapsedThreads: true,
+            position: { kind: "latest" },
+            limit: 1,
+          },
+          { signal, inspect: true },
+        );
         if (!current()) return;
         if (snapshot.kind !== "unavailable" || snapshot.reason !== "deleted") {
           hideRoot(id, "forbidden");

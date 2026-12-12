@@ -1522,6 +1522,7 @@ test("returns the same local rows before either refresh finishes and updates aro
         newer: 30,
         older: 30,
       },
+      { signal: expect.any(AbortSignal) },
     ],
   ]);
   expect(view.result.current.page).toBe(previous);
@@ -1726,14 +1727,17 @@ test("opening an unread destination reads one local window and leaves the curren
     );
   });
   expect(view.result.current.page).toBe(current);
-  expect(native.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
-    kind: "aroundFirst",
-    channelId,
-    collapsedThreads: true,
-    candidates: [newer.id],
-    newer: 30,
-    older: 30,
-  });
+  expect(native.readChannelWindow).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: "aroundFirst",
+      channelId,
+      collapsedThreads: true,
+      candidates: [newer.id],
+      newer: 30,
+      older: 30,
+    },
+    { signal: expect.any(AbortSignal) },
+  );
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 

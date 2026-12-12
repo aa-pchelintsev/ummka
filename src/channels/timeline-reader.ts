@@ -286,19 +286,25 @@ export function createTimelineReader(
     async function check(postId: string) {
       try {
         const [near, saved] = await Promise.all([
-          account.readChannelWindow({
-            ...scope,
-            kind: "around",
-            postId,
-            newer: 1,
-            older: 0,
-          }),
-          account.readChannelWindow({
-            ...scope,
-            kind: "latest",
-            limit: 1,
-            includeHistorical: true,
-          }),
+          account.readChannelWindow(
+            {
+              ...scope,
+              kind: "around",
+              postId,
+              newer: 1,
+              older: 0,
+            },
+            { signal: operation.signal, inspect: true },
+          ),
+          account.readChannelWindow(
+            {
+              ...scope,
+              kind: "latest",
+              limit: 1,
+              includeHistorical: true,
+            },
+            { signal: operation.signal, inspect: true },
+          ),
         ]);
         if (operation.signal.aborted) return;
         const savedNewerEdge =
@@ -310,14 +316,17 @@ export function createTimelineReader(
             other &&
               other !== postId &&
               (
-                await account.readChannelWindow({
-                  ...scope,
-                  kind: "aroundFirst",
-                  candidates: [postId, other],
-                  newestFirst: true,
-                  newer: 0,
-                  older: 0,
-                })
+                await account.readChannelWindow(
+                  {
+                    ...scope,
+                    kind: "aroundFirst",
+                    candidates: [postId, other],
+                    newestFirst: true,
+                    newer: 0,
+                    older: 0,
+                  },
+                  { signal: operation.signal, inspect: true },
+                )
               )?.posts[0]?.id === other,
           );
         if (
@@ -389,13 +398,16 @@ export function createTimelineReader(
       let requested = false;
       try {
         while (!signal.aborted && !pending && visible) {
-          const page = await account.readChannelWindow({
-            ...scope,
-            kind: "around",
-            postId,
-            newer: channelPageSize,
-            older: 0,
-          });
+          const page = await account.readChannelWindow(
+            {
+              ...scope,
+              kind: "around",
+              postId,
+              newer: channelPageSize,
+              older: 0,
+            },
+            { signal, inspect: true },
+          );
           if (signal.aborted || pending || !visible) return;
           if (!page || page.posts.at(-1)?.id !== postId) {
             prefetchFailed = true;
@@ -528,13 +540,16 @@ export function createTimelineReader(
         boundary &&
         !paged &&
         state.page?.gapsBefore?.length
-          ? await account.readChannelWindow({
-              ...scope,
-              kind: "unread",
-              lastViewedAt: boundary.lastViewedAt,
-              newer: channelPageSize / 2,
-              older: channelPageSize / 2,
-            })
+          ? await account.readChannelWindow(
+              {
+                ...scope,
+                kind: "unread",
+                lastViewedAt: boundary.lastViewedAt,
+                newer: channelPageSize / 2,
+                older: channelPageSize / 2,
+              },
+              { signal: operation.signal },
+            )
           : null;
       const keepsPlace =
         entry &&
@@ -1050,12 +1065,15 @@ export function createTimelineReader(
           read: async () => {
             const unread =
               boundary &&
-              (await account.readChannelWindow({
-                ...scope,
-                kind: "unread",
-                ...size,
-                lastViewedAt: boundary.lastViewedAt,
-              }));
+              (await account.readChannelWindow(
+                {
+                  ...scope,
+                  kind: "unread",
+                  ...size,
+                  lastViewedAt: boundary.lastViewedAt,
+                },
+                { signal },
+              ));
             signal.throwIfAborted();
             const previous = state.page ?? undefined;
             if (unread)
@@ -1341,12 +1359,15 @@ export function createTimelineReader(
               time: result.firstInaccessiblePostTime,
             });
         }
-        const page = await account.readChannelWindow({
-          ...scope,
-          kind: "latest",
-          limit: channelPageSize,
-          ...(!verifyOnline && { includeHistorical: true }),
-        });
+        const page = await account.readChannelWindow(
+          {
+            ...scope,
+            kind: "latest",
+            limit: channelPageSize,
+            ...(!verifyOnline && { includeHistorical: true }),
+          },
+          { signal },
+        );
         signal.throwIfAborted();
         if (!page?.posts.length || (verifyOnline && page.newer.kind !== "end"))
           return null;
@@ -1416,14 +1437,17 @@ export function createTimelineReader(
         publish({ ...state, edges });
       }
       try {
-        const result = await account.readChannelWindow({
-          kind: "aroundFirst",
-          channelId,
-          collapsedThreads,
-          candidates,
-          newer: channelPageSize / 2,
-          older: channelPageSize / 2,
-        });
+        const result = await account.readChannelWindow(
+          {
+            kind: "aroundFirst",
+            channelId,
+            collapsedThreads,
+            candidates,
+            newer: channelPageSize / 2,
+            older: channelPageSize / 2,
+          },
+          { signal: operation.signal },
+        );
         if (operation.signal.aborted || !result) return false;
         const page = restrictedPage(result, confirmedCutoff, hides);
         const visibleCandidates = new Set(candidates);

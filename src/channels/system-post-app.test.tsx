@@ -1082,6 +1082,7 @@ test("a named destination takes priority over the channel's warm latest window",
   await waitFor(() =>
     expect(account.readChannelWindow).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "latest", channelId: design }),
+      { signal: expect.any(AbortSignal) },
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: /^(# )?Home$/ }));

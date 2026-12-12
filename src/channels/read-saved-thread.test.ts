@@ -344,11 +344,14 @@ test("restores the pixel position within a root and selects its adjacent reply w
     new AbortController().signal,
   );
   expect(result).toEqual({ snapshot, place });
-  expect(account.readThreadWindow).toHaveBeenCalledWith({
-    ...address,
-    limit: 120,
-    position: { kind: "around", postId: reply.id },
-  });
+  expect(account.readThreadWindow).toHaveBeenCalledWith(
+    {
+      ...address,
+      limit: 120,
+      position: { kind: "around", postId: reply.id },
+    },
+    { signal: expect.any(AbortSignal) },
+  );
   expect(
     await readSavedThread(
       account,
@@ -838,6 +841,7 @@ test.each([false, true])(
         expect.objectContaining({
           position: { kind: "around", postId: midpoint },
         }),
+        { signal: expect.any(AbortSignal) },
       );
     await reader.more("down");
     if (reader.hasLocalEdge("down")) await reader.more("down");
@@ -947,6 +951,7 @@ test.each(["up", "down"] as const)(
         position: { kind: "aroundCursor", cursor: at },
         limit: 1,
       }),
+      { inspect: true },
     );
   },
 );

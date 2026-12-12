@@ -69,7 +69,7 @@ export async function readSavedThread(
   ) {
     signal.throwIfAborted();
     const query = { ...address, position, limit: 120 };
-    const result = await account.readThreadWindow(query);
+    const result = await account.readThreadWindow(query, { signal });
     signal.throwIfAborted();
     if (
       result.kind !== "unavailable" ||
@@ -115,7 +115,7 @@ export async function readSavedThread(
         signal,
       );
       signal.throwIfAborted();
-      return await account.readThreadWindow(query);
+      return await account.readThreadWindow(query, { signal });
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ResponseError) {
@@ -269,16 +269,19 @@ export function threadHistoryAccount(
         : requestPosition();
       const readWindow = (
         position: ThreadWindowQuery["position"],
-        limit = 120,
+        inspect?: true,
       ) =>
-        connection.readThreadWindow({
-          channelId: query.channelId,
-          rootId: query.rootId,
-          collapsedThreads: query.collapsedThreads,
-          teamId,
-          position,
-          limit,
-        });
+        connection.readThreadWindow(
+          {
+            channelId: query.channelId,
+            rootId: query.rootId,
+            collapsedThreads: query.collapsedThreads,
+            teamId,
+            position,
+            limit: inspect ? 1 : 120,
+          },
+          { signal, inspect },
+        );
       const continuation =
         signed.replies.length && !verifyTail
           ? pagingPosition?.cursor
@@ -379,7 +382,7 @@ export function threadHistoryAccount(
         if (continuation && middle?.id !== continuation.id) {
           const access = await readWindow(
             { kind: "aroundCursor", cursor: continuation },
-            1,
+            true,
           );
           signal?.throwIfAborted();
           if (access.kind === "unavailable")

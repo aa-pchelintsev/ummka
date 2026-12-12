@@ -47,6 +47,7 @@ import * as membership from "./own-membership.ts";
 import { pictureFormats, standardPictureFormats } from "./picture-formats.ts";
 import * as recipient from "./recipient-conversation.ts";
 import { ComposerPreferenceBusyError } from "./saved-composer-preferences.ts";
+import { quoteForOpening } from "./saved-permalink-quotes.ts";
 import * as searchClock from "./search-timezone.ts";
 import { refreshNavigationSidebar } from "./sidebar-read-queue.ts";
 import { channelUnreadCounts } from "./sidebar-rows.ts";
@@ -1059,6 +1060,92 @@ test.each([false, true])(
     }
   },
 );
+
+test("edge checks skip permalink projection and visible windows prepare the saved quote", async () => {
+  ipc.mockResolvedValueOnce(27);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const source = {
+    id: "p".repeat(26),
+    channelId: localQuery.channelId,
+    userId: "u".repeat(26),
+  };
+  const root = {
+    cards: [
+      {
+        linkPreview: {
+          kind: "permalink",
+          postId: source.id,
+          channelId: source.channelId,
+          channelType: "D",
+        },
+      },
+    ],
+  };
+  const query = {
+    channelId: source.channelId,
+    teamId: "t".repeat(26),
+    rootId: "r".repeat(26),
+    collapsedThreads: true,
+    position: { kind: "latest" },
+    limit: 1,
+  } as const;
+  const thread = { kind: "ready", root, replies: [] };
+  const channel = { posts: [root] };
+  try {
+    ipc
+      .mockClear()
+      .mockResolvedValueOnce(channel)
+      .mockResolvedValueOnce(thread);
+    await account.readChannelWindow(localQuery, { inspect: true });
+    await account.readThreadWindow(query, { inspect: true });
+    expect(ipc.mock.calls).toEqual([
+      ["read_channel_window", { rid: 27, query: localQuery }],
+      ["read_thread_window", { rid: 27, query }],
+    ]);
+    ipc
+      .mockResolvedValueOnce(thread)
+      .mockResolvedValueOnce([source])
+      .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+    const result = await account.readThreadWindow(query);
+    const ref =
+      result.kind === "ready" ? result.root.cards?.[0].linkPreview : undefined;
+    if (ref?.kind !== "permalink") throw Error("missing quote");
+    expect(quoteForOpening(ref)?.post).toEqual(source);
+    ipc
+      .mockResolvedValueOnce(channel)
+      .mockRejectedValueOnce("history_storage_unavailable");
+    await expect(account.readChannelWindow(localQuery)).resolves.toMatchObject(
+      channel,
+    );
+    const stages = [
+      ["read_channel_window", channel],
+      ["read_saved_quotes", [source]],
+      ["read_saved_profiles", { profiles: {}, usernames: {} }],
+    ] as const;
+    for (const [cancelAt] of stages) {
+      const controller = new AbortController();
+      ipc.mockClear();
+      const expected = [];
+      for (const [command, response] of stages) {
+        expected.push(command);
+        ipc.mockImplementationOnce(async () => {
+          if (cancelAt === command) controller.abort();
+          return response;
+        });
+        if (cancelAt === command) break;
+      }
+      await expect(
+        account.readChannelWindow(localQuery, { signal: controller.signal }),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual(expected);
+    }
+  } finally {
+    await account.close();
+  }
+});
 
 test("a local read uses only this account's native resource and keeps an unknown window distinct", async () => {
   ipc.mockResolvedValueOnce(27);

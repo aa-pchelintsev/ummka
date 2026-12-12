@@ -39,7 +39,7 @@ export async function prepareFocusedConversation(
     older: neighbors,
     newer: neighbors,
   };
-  let page = await account.readChannelWindow(around);
+  let page = await account.readChannelWindow(around, { signal });
   signal.throwIfAborted();
   if (!page) {
     if (!online) return { status: "offline" } as const;
@@ -60,7 +60,7 @@ export async function prepareFocusedConversation(
         status: "inaccessible",
         firstInaccessiblePostTime: result.firstInaccessiblePostTime,
       } as const;
-    page = await account.readChannelWindow(around);
+    page = await account.readChannelWindow(around, { signal });
     signal.throwIfAborted();
   }
   if (

@@ -382,7 +382,7 @@ export async function readTimelineEdge(
       (direction === "older" ? index < page.posts.length - 1 : index > 0)
     );
   };
-  const cached = await connection.readChannelWindow(query);
+  const cached = await connection.readChannelWindow(query, { signal });
   signal.throwIfAborted();
   const saved =
     cached && advanced(cached)
@@ -426,7 +426,7 @@ export async function readTimelineEdge(
       status: "inaccessible",
       firstInaccessiblePostTime: write.firstInaccessiblePostTime,
     };
-  const published = await connection.readChannelWindow(query);
+  const published = await connection.readChannelWindow(query, { signal });
   signal.throwIfAborted();
   if (anchorIndex(published) === -1) return { status: "missing" };
   return published && advanced(published)

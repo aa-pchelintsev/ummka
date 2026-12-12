@@ -409,6 +409,12 @@ import {
   loadWorkspaceConfiguration,
 } from "./workspace-server.ts";
 
+type WindowReadOptions = {
+  signal?: AbortSignal;
+  /** Only checking membership, position or edges. No cards will be displayed. */
+  inspect?: true;
+};
+
 export async function getCurrentAccountId(
   serverUrl: string,
 ): Promise<string | null> {
@@ -582,6 +588,7 @@ export async function openAccountRestConnection(
     signal?: AbortSignal,
   ) {
     if (retired) throw retired;
+    signal?.throwIfAborted();
     const result = await read();
     if (retired) throw "cancelled";
     signal?.throwIfAborted();
@@ -2442,9 +2449,13 @@ export async function openAccountRestConnection(
       signal,
     );
   }
-  function readStoredThreadWindow(query: ThreadWindowQuery) {
-    return readWhileOpen(() =>
-      invoke<LocalThreadWindow>("read_thread_window", { rid, query }),
+  function readStoredThreadWindow(
+    query: ThreadWindowQuery,
+    signal?: AbortSignal,
+  ) {
+    return readWhileOpen(
+      () => invoke<LocalThreadWindow>("read_thread_window", { rid, query }),
+      signal,
     );
   }
   const sharedThreadPage = shareThreadPage(
@@ -4685,25 +4696,35 @@ export async function openAccountRestConnection(
       );
     },
     prepareOpeningPosts,
-    async readThreadWindow(query: ThreadWindowQuery) {
-      const window = await readStoredThreadWindow(query);
-      if (window.kind !== "ready") return window;
-      const [root, ...replies] = await prepareOpeningPosts([
-        window.root,
-        ...window.replies,
-      ]);
+    async readThreadWindow(
+      query: ThreadWindowQuery,
+      { signal, inspect }: WindowReadOptions = {},
+    ) {
+      const window = await readStoredThreadWindow(query, signal);
+      if (inspect || window.kind !== "ready") return window;
+      const [root, ...replies] = await prepareOpeningPosts(
+        [window.root, ...window.replies],
+        signal,
+      );
       return { ...window, root, replies };
     },
-    async readChannelWindow(query: ChannelWindowQuery) {
-      const window = await readWhileOpen(() =>
-        invoke<LocalChannelWindow | null>("read_channel_window", {
-          rid,
-          query,
-        }),
+    async readChannelWindow(
+      query: ChannelWindowQuery,
+      { signal, inspect }: WindowReadOptions = {},
+    ) {
+      const window = await readWhileOpen(
+        () =>
+          invoke<LocalChannelWindow | null>("read_channel_window", {
+            rid,
+            query,
+          }),
+        signal,
       );
-      return (
-        window && { ...window, posts: await prepareOpeningPosts(window.posts) }
-      );
+      if (inspect || !window) return window;
+      return {
+        ...window,
+        posts: await prepareOpeningPosts(window.posts, signal),
+      };
     },
     async signOut() {
       const result = await invoke<AccountSignOut>("sign_out_account", { rid });
@@ -4912,12 +4933,15 @@ export async function openAccountRestConnection(
         return result;
       },
       async tail(channelId, collapsedThreads) {
-        const page = await api.readChannelWindow({
-          kind: "latest",
-          channelId,
-          collapsedThreads,
-          limit: 1,
-        });
+        const page = await api.readChannelWindow(
+          {
+            kind: "latest",
+            channelId,
+            collapsedThreads,
+            limit: 1,
+          },
+          { inspect: true },
+        );
         return page?.posts[0]?.id;
       },
       async verifyPost(channelId, postId, signal) {

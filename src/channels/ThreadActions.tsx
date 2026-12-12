@@ -146,12 +146,15 @@ export function ThreadActions({
     const current = currentLastReply?.();
     if (current) return current;
     if (lastReplyAt !== undefined) {
-      const saved = await account.readThreadWindow({
-        ...target,
-        collapsedThreads: true,
-        position: { kind: "latest" },
-        limit: 1,
-      });
+      const saved = await account.readThreadWindow(
+        {
+          ...target,
+          collapsedThreads: true,
+          position: { kind: "latest" },
+          limit: 1,
+        },
+        { signal, inspect: true },
+      );
       signal.throwIfAborted();
       if (!available()) return null;
       if (saved.kind === "unavailable") throw inaccessiblePage;
