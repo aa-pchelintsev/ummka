@@ -11,6 +11,7 @@ import {
 } from "./account-directory-error.ts";
 import {
   automaticProfileTimezone,
+  defaultManualTimezone,
   deviceTimezone,
   validTimezone,
 } from "./profile-timezone.ts";
@@ -24,7 +25,9 @@ export function accountDisplayTimezone(user: User) {
   return {
     selection: automatic ? automaticTimezone : (manualZone ?? ""),
     manualZone,
-    timeZone: automatic ? deviceTimezone() : (manualZone ?? "UTC"),
+    timeZone: automatic
+      ? deviceTimezone()
+      : (manualZone ?? defaultManualTimezone),
   };
 }
 

@@ -15,6 +15,7 @@ import {
   PrivateSystemMessage,
 } from "./PrivateSystemMessages.tsx";
 import {
+  captureSystemEventFocus,
   EventProfileFocus,
   type EventProfileGroup,
   type GroupedMember,
@@ -29,6 +30,18 @@ import {
   type PostSurface,
   timelinePostPresentation,
 } from "./use-own-published-post.ts";
+
+export function captureTimelineDayFocus(control?: HTMLElement) {
+  const eventFocus = captureSystemEventFocus(control);
+  if (eventFocus) return eventFocus;
+  const postId = control?.closest<HTMLElement>("article[data-post-id]")?.dataset
+    .postId;
+  if (postId)
+    return (pane: Element) =>
+      pane.querySelector<HTMLElement>(
+        `article[data-post-id="${CSS.escape(postId)}"]`,
+      );
+}
 
 function eligibleMemberEvent(post: TimelineMessage) {
   return !post.outgoing &&

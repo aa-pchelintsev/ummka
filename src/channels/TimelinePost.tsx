@@ -118,7 +118,11 @@ export function useTimelinePostFormat(locale: EntryLanguage, zone?: string) {
     }),
     [hourCycle, locale, timeZone],
   );
-  return { ...format, today: touch ? format.dayKey.format(Date.now()) : null };
+  return {
+    ...format,
+    timeZone,
+    today: touch ? format.dayKey.format(Date.now()) : null,
+  };
 }
 
 export type TimelineAuthor = (id: string) =>

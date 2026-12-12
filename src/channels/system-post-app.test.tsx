@@ -5096,13 +5096,23 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   await screen.findByRole("button", { name: "Close thread" });
 });
 
-test.each(["restored", "chosen"] as const)(
-  "the first offline history window in a %s team uses the prepared own-profile time zone",
-  async (entry) => {
+test.each([
+  ["restored team", "Asia/Vladivostok", "UTC", "9:45 AM", "Thursday, July 2"],
+  ["chosen team", "Asia/Vladivostok", "UTC", "9:45 AM", "Thursday, July 2"],
+  [
+    "unavailable manual zone",
+    "Mars/Olympus",
+    "Asia/Vladivostok",
+    "11:45 PM",
+    "Wednesday, July 1",
+  ],
+] as const)(
+  "the first offline history window uses the prepared own profile for %s",
+  async (entry, manualTimezone, deviceZone, clock, day) => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue("UTC");
+    vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue(deviceZone);
     const { account } = boot({
-      initialTeam: entry === "chosen" ? null : winter,
+      initialTeam: entry === "chosen team" ? null : winter,
     });
     const pending = deferred();
     const profile = channelProfile({
@@ -5111,7 +5121,7 @@ test.each(["restored", "chosen"] as const)(
       timezone: {
         useAutomaticTimezone: "false",
         automaticTimezone: "UTC",
-        manualTimezone: "Asia/Vladivostok",
+        manualTimezone,
       },
     });
     account.readSavedProfiles.mockImplementation(async ({ ids }) => {
@@ -5131,7 +5141,7 @@ test.each(["restored", "chosen"] as const)(
       older: { kind: "end" },
       firstInaccessiblePostTime: 0,
     });
-    if (entry === "chosen")
+    if (entry === "chosen team")
       fireEvent.click(await screen.findByRole("button", { name: "Winter" }));
     await waitFor(() =>
       expect(account.readSavedProfiles).toHaveBeenCalledWith({
@@ -5142,8 +5152,64 @@ test.each(["restored", "chosen"] as const)(
     expect(screen.queryByText(midnight.message)).toBeNull();
     await act(async () => pending.resolve());
     const row = (await screen.findByText(midnight.message)).closest("article");
-    expect(row?.querySelector("time")?.textContent).toBe("9:45 AM");
-    expect(screen.getByText("Thursday, July 2")).toBeTruthy();
+    expect(row?.querySelector("time")?.textContent).toBe(clock);
+    expect(screen.getByText(day)).toBeTruthy();
+  },
+);
+
+test.each(["channel", "thread"] as const)(
+  "a foreground time zone refresh keeps focus on a regrouped %s message",
+  async (surface) => {
+    const { account } = boot();
+    let timeZone = "UTC";
+    const refresh = vi.fn(async () => ({
+      selection: timeZone,
+      manualZone: timeZone,
+      timeZone,
+    }));
+    Object.assign(account, { refreshAccountDisplayTimezone: refresh });
+    const midnight = {
+      ...(surface === "channel" ? root : reply),
+      message: "Focused midnight message",
+      createAt: Date.UTC(2026, 6, 1, 23, 45),
+    };
+    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+      posts:
+        channelId === design ? [surface === "channel" ? midnight : root] : [],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    }));
+    account.readThreadPage.mockResolvedValue({
+      kind: "page",
+      root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
+      replies: [
+        { ...midnight, messageSource: undefined, rootId: root.id, deleteAt: 0 },
+      ],
+      next: null,
+    });
+    await openSyntheticDesign();
+    if (surface === "thread")
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open thread" }),
+      );
+    const row = (await screen.findByText(midnight.message)).closest("article");
+    const pane = row?.closest<HTMLElement>(".thread-feed, .timeline-scroll");
+    if (!row || !pane) throw Error("Missing message timeline");
+    vi.spyOn(pane, "clientHeight", "get").mockReturnValue(500);
+    const history = within(pane);
+    expect(history.getByText("Wednesday, July 1")).toBeTruthy();
+    row.focus();
+    expect(document.activeElement).toBe(row);
+    timeZone = "Asia/Vladivostok";
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await history.findByText("Thursday, July 2");
+    expect(document.activeElement).toBe(
+      history.getByText(midnight.message).closest("article"),
+    );
+    expect(document.activeElement?.querySelector("time")?.textContent).toBe(
+      "9:45 AM",
+    );
   },
 );
 

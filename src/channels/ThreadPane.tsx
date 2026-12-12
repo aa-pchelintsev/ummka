@@ -60,7 +60,7 @@ import {
 } from "./reading-disclosure.ts";
 import { ThreadActions } from "./ThreadActions.tsx";
 import { ThreadFollowButton } from "./ThreadFollowButton.tsx";
-import { TimelineDays } from "./TimelineDays.tsx";
+import { captureTimelineDayFocus, TimelineDays } from "./TimelineDays.tsx";
 import {
   formatReplyCount,
   type TimelineAuthor,
@@ -1366,6 +1366,7 @@ function ThreadContent({
       >
         <ThreadFeed
           ref={feedRef}
+          timeZone={time.timeZone}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
           firstUnread={firstUnread}
@@ -1703,6 +1704,7 @@ function ThreadEdge({
 
 type FeedProps = {
   messages: readonly TimelineMessage[];
+  timeZone?: string;
   state: WindowState;
   focusedId?: string;
   arrivalRequest?: number;
@@ -1718,7 +1720,11 @@ type FeedProps = {
   children: ReactNode;
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
-type FeedSnapshot = { place: FeedPlace; edge?: Direction };
+type FeedSnapshot = {
+  place: FeedPlace;
+  edge?: Direction;
+  postFocus?: ReturnType<typeof captureTimelineDayFocus>;
+};
 
 class ThreadFeed extends Component<FeedProps> {
   private readonly frame = createRef<HTMLDivElement>();
@@ -1987,6 +1993,12 @@ class ThreadFeed extends Component<FeedProps> {
     return {
       place: append ? { ...place, atEnd: append === "end" } : place,
       edge: edge === "up" || edge === "down" ? edge : undefined,
+      postFocus:
+        previous.timeZone !== this.props.timeZone &&
+        focused instanceof HTMLElement &&
+        pane.contains(focused)
+          ? captureTimelineDayFocus(focused)
+          : undefined,
     };
   }
 
@@ -2138,7 +2150,7 @@ class ThreadFeed extends Component<FeedProps> {
   ) {
     const pane = this.pane.current;
     if (!pane || !snapshot) return;
-    const { place, edge } = snapshot;
+    const { place, edge, postFocus } = snapshot;
     this.watchContent(pane);
     const { state } = this.props;
     const liveEnd =
@@ -2201,6 +2213,8 @@ class ThreadFeed extends Component<FeedProps> {
     }
     this.rememberPlace();
     this.observeUnread();
+    if (document.activeElement === document.body)
+      postFocus?.(pane)?.focus({ preventScroll: true });
     if (
       !edge ||
       previous.state[edge].status !== "loading" ||

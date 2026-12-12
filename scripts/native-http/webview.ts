@@ -2903,10 +2903,10 @@ export function webviewServers(
         const reads = visits.filter(
           (visit) => visit === "design-reconnect-profile",
         ).length;
-        // The account language refresh can read the same profile concurrently.
+        // Language and time zone refreshes can read the same profile concurrently.
         assert(
-          reads === 1 || reads === 2,
-          `Expected a profile read for the Design roles and at most one language refresh, got ${reads}`,
+          reads >= 1 && reads <= 3,
+          `Expected the profile read for the Design roles and up to two display refreshes, got ${reads}`,
         );
         visits.push("design-reconnect-roles");
         reconnectingDesignRoles = false;
@@ -5519,10 +5519,13 @@ export function webviewServers(
         ...accountRoster,
         ...peerCatalog,
         ...primaryCatalog,
-        // The account language is also read when the workspace regains focus.
+        // Focus can refresh the signed profile alongside the foreground action.
         "browser-action-confirmed",
         "design-reconnect-profile",
         "live-account-language-read",
+        "live-notification-read",
+        "live-own-status-read",
+        "live-own-profile-read",
         "empty-room-posts",
         "account-channel-delta",
         ...["c", "d", "s"].map((id) => `live-posts-${id.repeat(26)}`),

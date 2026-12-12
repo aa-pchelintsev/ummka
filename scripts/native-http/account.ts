@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { json as readJson } from "node:stream/consumers";
 
+export const browserFixtureTimezone = {
+  useAutomaticTimezone: "false",
+  manualTimezone: "Asia/Kathmandu",
+  automaticTimezone: "UTC",
+};
+
 export async function channelViewReceipt(req: IncomingMessage, url: URL) {
   assert.equal(req.method, "POST");
   assert.equal(url.search, "");
@@ -60,11 +66,7 @@ export function respondToAccount(
             channel: "false",
           }),
         },
-        timezone: {
-          useAutomaticTimezone: "false",
-          manualTimezone: "Asia/Kathmandu",
-          automaticTimezone: "UTC",
-        },
+        timezone: browserFixtureTimezone,
       }),
     );
     return "browser-action-confirmed";

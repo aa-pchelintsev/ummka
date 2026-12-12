@@ -54,6 +54,7 @@ import type {
 import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
+import { defaultManualTimezone } from "../mattermost/profile-timezone.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
@@ -2498,7 +2499,9 @@ export function ChannelsWorkspace({
   const reopenText = reopenConversationCopy[language];
   const own = profiles.byId.get(userId);
   const cachedTimeZone =
-    own?.timeZoneAutomatic === false ? own.timeZone : undefined;
+    own?.timeZoneAutomatic === false
+      ? (own.timeZone ?? defaultManualTimezone)
+      : undefined;
   const timeZone =
     workspace.displayTimezone?.value?.timeZone ??
     cachedTimeZone ??

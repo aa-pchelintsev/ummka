@@ -1,5 +1,7 @@
 import type { User } from "../../vendor/mattermost/index.js";
 
+export const defaultManualTimezone = "UTC";
+
 export function selectedProfileTimezone({ timezone }: User) {
   return timezone?.useAutomaticTimezone === "true"
     ? timezone.automaticTimezone

@@ -41,7 +41,7 @@ import {
   TimelineLayoutScrollOwner,
 } from "./reading-disclosure.ts";
 import { captureSystemEventFocus } from "./SystemEvent.tsx";
-import { TimelineDays } from "./TimelineDays.tsx";
+import { captureTimelineDayFocus, TimelineDays } from "./TimelineDays.tsx";
 import {
   type TimelineAuthor,
   TimelinePost,
@@ -158,6 +158,7 @@ export type TimelineProps = {
 
 type ScrollProps = {
   channelId: string;
+  timeZone?: string;
   label: string;
   children: ReactNode;
   viewport?: TimelineViewport;
@@ -178,7 +179,7 @@ type ReadingSnapshot = {
 };
 type ScrollSnapshot = ReadingSnapshot & {
   focused?: HTMLElement;
-  eventFocus?: ReturnType<typeof captureSystemEventFocus>;
+  postFocus?: ReturnType<typeof captureTimelineDayFocus>;
   edge?: { direction: TimelineDirection; gapId?: string };
 };
 
@@ -601,7 +602,10 @@ class TimelineScroller extends Component<ScrollProps> {
         edgeLoading(previous.edgeReads) !== edgeLoading(this.props.edgeReads)
           ? focused
           : undefined,
-      eventFocus: captureSystemEventFocus(focused),
+      postFocus:
+        previous.timeZone !== this.props.timeZone
+          ? captureTimelineDayFocus(focused)
+          : captureSystemEventFocus(focused),
       edge:
         direction === "older" || direction === "newer"
           ? { direction, gapId }
@@ -655,7 +659,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (previous.page !== this.props.page || edgeLoading(previous.edgeReads))
       this.lastScrollEdge = undefined;
     if (snapshot !== "hidden" && document.activeElement === document.body)
-      snapshot.eventFocus?.(pane)?.focus({ preventScroll: true });
+      snapshot.postFocus?.(pane)?.focus({ preventScroll: true });
     if (snapshot !== "hidden" && snapshot.edge)
       this.restoreEdgeFocus(pane, snapshot.edge, previous, snapshot.place);
     else if (
@@ -1218,6 +1222,7 @@ export function ChannelTimeline({
       <TimelineScroller
         ref={scroller}
         channelId={channelId}
+        timeZone={time.timeZone}
         label={text.history}
         viewport={viewport}
         restoredPosition={restoredPosition}
