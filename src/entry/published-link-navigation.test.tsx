@@ -234,7 +234,11 @@ test("an OS delivery waits for the source link and is acknowledged only by its o
   await act(async () => {
     void Promise.resolve(
       receive(
-        { id: "system", href: "https://unknown.example/", route: null },
+        {
+          id: "system",
+          href: "https://unknown.example/",
+          resolveRoute: async () => null,
+        },
         osLife,
       ),
     ).then(acknowledged);

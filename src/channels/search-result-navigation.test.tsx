@@ -1805,7 +1805,7 @@ test.each(["channel", "team", "system permalink"] as const)(
           {
             id: "fixture-system-link",
             href: `${serverUrl}/winter/pl/${reply.id}`,
-            route: {
+            resolveRoute: async () => ({
               status: "ready",
               userId: user,
               target: {
@@ -1814,7 +1814,7 @@ test.each(["channel", "team", "system permalink"] as const)(
                 team: "winter",
                 postId: reply.id,
               },
-            },
+            }),
           },
           lifetime,
         );

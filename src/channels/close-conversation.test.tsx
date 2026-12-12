@@ -766,7 +766,7 @@ test("a system permalink retires the close confirmation before returning to the 
       {
         id: "close-confirmation-system-link",
         href: `${serverUrl}/winter/pl/${root.id}`,
-        route: {
+        resolveRoute: async () => ({
           status: "ready",
           userId: accountId,
           target: {
@@ -775,7 +775,7 @@ test("a system permalink retires the close confirmation before returning to the 
             team: "winter",
             postId: root.id,
           },
-        },
+        }),
       },
       signal,
     );

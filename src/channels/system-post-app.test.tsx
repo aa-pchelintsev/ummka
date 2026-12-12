@@ -157,6 +157,13 @@ function holdSystemInbox() {
   });
   return inbox;
 }
+async function waitForPostActions() {
+  await screen.findByText(
+    /The linked message is waiting/,
+    {},
+    { timeout: 4000 },
+  );
+}
 function closeLink() {
   fireEvent.click(screen.getByRole("button", { name: "Don’t open this link" }));
 }
@@ -624,9 +631,19 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
       await within(notice).findByText("The linked message is waiting.");
       expect(account.readPostAnchor).not.toHaveBeenCalled();
       expect(acks).toEqual([]);
+      visible = false;
       fireEvent.click(
         within(notice).getByRole("button", { name: "Try again" }),
       );
+      await waitForPostActions();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(acks).toEqual([]);
+      const row = document.querySelector<HTMLElement>(
+        `[data-post-id="${root.id}"]`,
+      );
+      if (!row) throw Error("Missing replacement login destination");
+      visible = true;
+      fireEvent.scroll(row);
     }
     await waitFor(() =>
       expect(acks).toEqual([{ id: delivery, row: root.id, thread: false }]),
@@ -1572,40 +1589,51 @@ test("a seeded reply is not acknowledged before the thread history check complet
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
-test("blurring a focused reply during its history check lets the next link proceed", async () => {
+test("a desktop banner releases the queue when its visible reply loses focus during history verification", async () => {
   const { account } = publishedConversation("Source message");
   const readThreadPage = account.readThreadPage.getMockImplementation();
   if (!readThreadPage) throw Error("Missing thread history fixture");
-  let releaseHistory: (() => void) | undefined;
+  const held = deferred();
   account.readThreadPage.mockImplementation(async (query) => {
-    await new Promise<void>((resolve) => {
-      releaseHistory = resolve;
-    });
+    await held.promise;
     return readThreadPage(query);
   });
   const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  act(() => enqueue("first", href(reply.id)));
+  act(() => {
+    queue.push({
+      id: "first",
+      href: href(reply.id),
+      recipient: { serverUrl: base, userId: user },
+    });
+    wake?.();
+  });
   await waitFor(() => {
-    expect(releaseHistory).toBeTypeOf("function");
+    expect(account.readThreadPage).toHaveBeenCalled();
     expect((document.activeElement as HTMLElement).dataset.postId).toBe(
       reply.id,
     );
   });
-  act(() => (document.activeElement as HTMLElement).blur());
-  act(() => enqueue("next", href(root.id)));
-  await act(async () => releaseHistory?.());
+  const editor = await screen.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  act(() => editor.focus());
   nativeFocus.mockReturnValue(true);
   fireEvent.focus(window);
-  await screen.findByText(/The linked message is waiting/);
-  expect(acks).toEqual([]);
-  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
-    reply.id,
-  ]);
-  closeLink();
-  await waitFor(() =>
-    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  await act(
+    async () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
-  expect(acks[1]?.row).toBe(root.id);
+  expect(acks).toEqual([]);
+  expect(document.activeElement).toBe(editor);
+  act(() => enqueue("next", href(root.id)));
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect(acks).toEqual([
+      { id: "first", row: undefined, thread: false },
+      { id: "next", row: root.id, thread: false },
+    ]),
+  );
+  expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
 });
 
 test("opening another timeline thread during a reply history check lets the next link proceed", async () => {
@@ -1647,7 +1675,7 @@ test("opening another timeline thread during a reply history check lets the next
   act(() => enqueue("next", href(root.id)));
   nativeFocus.mockReturnValue(true);
   fireEvent.focus(window);
-  await screen.findByText(/The linked message is waiting/);
+  await waitForPostActions();
   expect(acks).toEqual([]);
   expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
     reply.id,
@@ -3195,7 +3223,7 @@ test("hidden scrolls and a stale visible notification never acknowledge a row be
   );
 });
 
-test("a modal intercepting the initial post focus leaves the link dismissible after close", async () => {
+test("a modal prevents confirmation only until the target is uncovered", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
   );
@@ -3237,11 +3265,6 @@ test("a modal intercepting the initial post focus leaves the link dismissible af
   expect(acks).toEqual([]);
   act(() => enqueue("next", href(reply.id)));
   fireEvent(appearance, new Event("cancel", { cancelable: true }));
-  await screen.findByText(/The linked message is waiting/);
-  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
-    root.id,
-  ]);
-  closeLink();
   await waitFor(() =>
     expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
   );
@@ -3299,63 +3322,496 @@ test("a visible window waits for native input focus even with its destination al
   );
 });
 
-test.each(["composer", "body", "scrolled row"] as const)(
-  "leaving the focused system destination for %s before confirmation lets the next link proceed",
+test.each(["composer", "body"] as const)(
+  "a visible system destination for %s does not reclaim focus on activation",
   async (nextFocus) => {
     const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    queue.push(
-      { id: "first", href: href(root.id) },
-      { id: "next", href: href(reply.id) },
-    );
-    const { account } = boot();
+    queue.push({ id: "first", href: href(root.id) });
+    boot();
     await waitFor(() =>
       expect((document.activeElement as HTMLElement).dataset.postId).toBe(
         root.id,
       ),
     );
-    expect(
-      screen.queryByRole("complementary", { name: "Message link" }),
-    ).toBeNull();
-    const composer = await screen.findByRole("textbox", {
-      name: "Message #Design…",
-    });
-    if (nextFocus === "composer") {
-      act(() => composer.focus());
-      nativeFocus.mockReturnValue(true);
-      fireEvent(window, new Event("focus"));
-    } else if (nextFocus === "scrolled row") {
-      visible = false;
-      nativeFocus.mockReturnValue(true);
-      fireEvent(window, new Event("focus"));
-      fireEvent.scroll(document.activeElement as Element);
-    } else {
-      // A non-focusable pointer target sends focusout with no replacement focusin.
-      nativeFocus.mockReturnValue(true);
-      act(() => (document.activeElement as HTMLElement).blur());
-    }
-    await screen.findByText(/The linked message is waiting/);
+    const composer = screen.getByRole("textbox", { name: "Message #Design…" });
+    if (nextFocus === "composer") act(() => composer.focus());
+    else act(() => (document.activeElement as HTMLElement).blur());
+    nativeFocus.mockReturnValue(true);
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
     expect(document.activeElement).toBe(
-      nextFocus === "composer"
-        ? composer
-        : nextFocus === "body"
-          ? document.body
-          : document.querySelector(`[data-post-id="${root.id}"]`),
+      nextFocus === "composer" ? composer : document.body,
     );
-    expect(acks).toEqual([]);
-    expect(account.readPostDestination).toHaveBeenCalledOnce();
-    if (nextFocus === "scrolled row") {
-      visible = true;
-      act(() => composer.focus());
-    }
-    closeLink();
-    await waitFor(() =>
-      expect(acks).toEqual([
-        { id: "first", row: undefined, thread: false },
-        { id: "next", row: reply.id, thread: true },
-      ]),
-    );
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
   },
 );
+
+test("a desktop banner in another account offers retry after losing the visible row before activation", async () => {
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  queue.push({
+    id: "other",
+    href: href(root.id, nested),
+    recipient: { serverUrl: nested, userId: otherUser },
+  });
+  boot();
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      root.id,
+    ),
+  );
+  expect(selected).toBe(nested);
+  visible = false;
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(acks).toEqual([]);
+  visible = true;
+  fireEvent.click(retry);
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["other"]));
+});
+
+function holdFirstRegistryRead() {
+  const native = vi.mocked(invoke);
+  const original = native.getMockImplementation();
+  if (!original) throw Error("Missing installation fixture");
+  const started = deferred();
+  const held = deferred();
+  let first = true;
+  native.mockImplementation(async (command, args, options) => {
+    if (first && command === "list_installations") {
+      first = false;
+      started.resolve();
+      await held.promise;
+    }
+    return original(command, args, options);
+  });
+  return { started, held };
+}
+
+test.each([
+  "channel",
+  "other server",
+  "other user",
+  "overlap",
+  "recorded",
+  "post",
+] as const)(
+  "an unresolved route only offers timed post actions for this account (%s)",
+  async (kind) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const { started } = holdFirstRegistryRead();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "test",
+          href:
+            kind === "channel"
+              ? base + "/winter/channels/design"
+              : kind === "overlap" || kind === "recorded"
+                ? `${nested}/messages/pl/${reply.id}`
+                : href(reply.id, kind === "other server" ? nested : base),
+          ...(kind === "recorded" && {
+            recipient: { serverUrl: base, userId: user },
+          }),
+          ...(kind === "other user" && {
+            recipient: { serverUrl: base, userId: otherUser },
+          }),
+        });
+        wake?.();
+        await started.promise;
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(3000));
+      expect(Boolean(screen.queryByText(/The linked message is waiting/))).toBe(
+        kind === "post" || kind === "recorded",
+      );
+      expect(acks).toEqual([]);
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.each(["desktop banner", "other account post", "channel"])(
+  "only the current desktop banner can be dismissed during a pending manual server choice (%s)",
+  async (kind) => {
+    const { account } = namedPost();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const held = deferred();
+    const started = deferred();
+    const original = vi.mocked(invoke).getMockImplementation();
+    if (!original) throw Error("Missing registry fixture");
+    vi.mocked(invoke).mockImplementation(async (command, args, options) => {
+      if (command === "select_installation") {
+        started.resolve();
+        await held.promise;
+      }
+      return original(command, args, options);
+    });
+    const inbox = vi.mocked(useSystemPermalink).mock.results.at(-1)?.value;
+    if (!inbox) throw Error("Missing saved-server picker");
+    const selection = inbox.selectSaved(nested);
+    await started.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        if (kind !== "desktop banner") {
+          enqueue(
+            "incoming",
+            kind === "channel"
+              ? `${nested}/winter/channels/design`
+              : href(root.id, nested),
+          );
+          return;
+        }
+        queue.push({
+          id: "banner",
+          href: href(root.id),
+          recipient: { serverUrl: base, userId: user },
+        });
+        wake?.();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(3000));
+      if (kind === "desktop banner") {
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+        await act(async () => closeLink());
+        expect(acks.map(({ id }) => id)).toEqual(["banner"]);
+      } else {
+        expect(
+          screen.queryByRole("button", { name: "Don’t open this link" }),
+        ).toBeNull();
+        expect(acks).toEqual([]);
+      }
+      expect(selected).toBe(base);
+    } finally {
+      vi.useRealTimers();
+    }
+    await act(async () => {
+      held.resolve();
+      await selection;
+    });
+    expect(selected).toBe(nested);
+    if (kind !== "desktop banner") {
+      await waitFor(() =>
+        expect(acks.map(({ id }) => id)).toEqual(["incoming"]),
+      );
+    }
+    if (kind !== "other account post")
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+  },
+);
+
+test("an unresolved route lets a published link finish first", async () => {
+  const { account } = publishedConversation(`[Open reply](${href(reply.id)})`);
+  await openSyntheticDesign();
+  const link = await screen.findByRole("link", { name: "Open reply" });
+  const { started, held } = holdFirstRegistryRead();
+  await act(async () => {
+    enqueue("incoming", href(root.id));
+    await started.promise;
+  });
+  fireEvent.click(link);
+  await waitForPublishedReceipt(reply.id);
+  expect(acks).toEqual([]);
+  await act(async () => held.resolve());
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["incoming"]));
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    reply.id,
+    root.id,
+  ]);
+});
+
+test.each(["retry", "decline"])(
+  "a desktop banner offers %s behind a published link without cancelling it",
+  async (decision) => {
+    const { account } = publishedConversation(
+      `[Open reply](${href(reply.id)})`,
+    );
+    await openSyntheticDesign();
+    const held = deferred();
+    const read = account.readPostDestination.getMockImplementation();
+    if (!read) throw Error("Missing destination fixture");
+    account.readPostDestination.mockImplementationOnce(async (id) => {
+      await held.promise;
+      return read(id);
+    });
+    fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+    await waitFor(() =>
+      expect(account.readPostDestination).toHaveBeenCalledOnce(),
+    );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "banner",
+          href: href(root.id),
+          recipient: { serverUrl: base, userId: user },
+        });
+        enqueue("next", href(reply.id));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(2999));
+      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      const retry = screen.getByRole("button", { name: "Try again" });
+      expect(acks).toEqual([]);
+      if (decision === "retry") {
+        await act(async () => fireEvent.click(retry));
+        expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+        await act(async () => vi.advanceTimersByTimeAsync(3000));
+      }
+      await act(async () => closeLink());
+      expect(acks.map(({ id }) => id)).toEqual(["banner"]);
+      expect(account.readPostDestination).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+    await act(async () => held.resolve());
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["banner", "next"]),
+    );
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      reply.id,
+      reply.id,
+    ]);
+  },
+);
+
+test("when a published link fails its actions cannot dismiss the waiting desktop banner", async () => {
+  const { account } = publishedConversation(`[Open reply](${href(reply.id)})`);
+  await openSyntheticDesign();
+  const held = deferred();
+  account.readPostDestination.mockImplementationOnce(async () => {
+    await held.promise;
+    throw new TypeError("Published lookup failed");
+  });
+  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+  await waitFor(() =>
+    expect(account.readPostDestination).toHaveBeenCalledOnce(),
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      queue.push({
+        id: "banner",
+        href: href(root.id),
+        recipient: { serverUrl: base, userId: user },
+      });
+      enqueue("next", href(reply.id));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    await act(async () => held.resolve());
+    expect(screen.getByText(/Couldn’t open the linked message/)).toBeTruthy();
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(acks).toEqual([]);
+    visible = false;
+    await act(async () => closeLink());
+    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+      reply.id,
+      root.id,
+    ]);
+    expect(acks).toEqual([]);
+    visible = true;
+    await act(async () => closeLink());
+  } finally {
+    vi.useRealTimers();
+  }
+  await waitFor(() =>
+    expect(acks.map(({ id }) => id)).toEqual(["banner", "next"]),
+  );
+  expect(acks[1]?.row).toBe(reply.id);
+});
+
+test("a reply waits for its clipping frame to grow after verification", async () => {
+  const observers = new Map<Element, Set<() => void>>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      trigger = () => this.callback([], this);
+      observe(element: Element) {
+        const callbacks = observers.get(element) ?? new Set();
+        callbacks.add(this.trigger);
+        observers.set(element, callbacks);
+      }
+      unobserve(element: Element) {
+        observers.get(element)?.delete(this.trigger);
+      }
+      disconnect() {
+        for (const callbacks of observers.values())
+          callbacks.delete(this.trigger);
+      }
+    },
+  );
+  const { account } = publishedConversation("Source message");
+  const held = deferred();
+  const read = account.readThreadPage.getMockImplementation();
+  if (!read) throw Error("Missing thread history fixture");
+  account.readThreadPage.mockImplementation(async (query) => {
+    await held.promise;
+    return read(query);
+  });
+  act(() => enqueue("clipped", href(reply.id)));
+  const editor = await screen.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  const frame = document
+    .querySelector(".thread-feed")
+    ?.closest(".timeline-frame");
+  if (!frame) throw Error("Missing clipping frame");
+  let height = 15;
+  Object.defineProperty(frame, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 0, 400, height),
+  });
+  act(() => editor.focus());
+  await act(async () => held.resolve());
+  await act(
+    async () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(acks).toEqual([]);
+  height = 500;
+  act(() => {
+    for (const callback of observers.get(frame) ?? []) callback();
+  });
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["clipped"]));
+  expect(document.activeElement).toBe(editor);
+});
+
+test.each(["decline", "retry"])(
+  "a desktop banner offers %s before routing finishes and ignores late registry reads",
+  async (decision) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const { started, held } = holdFirstRegistryRead();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "first",
+          href: href(reply.id),
+          recipient: { serverUrl: base, userId: user },
+        });
+        enqueue("next", href(root.id));
+        await started.promise;
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(2999));
+      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+      expect(acks).toEqual([]);
+      const retry = screen.getByRole("button", { name: "Try again" });
+      if (decision === "decline") closeLink();
+      else fireEvent.click(retry);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() =>
+      expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+    );
+    expect(acks[1]?.row).toBe(root.id);
+    await act(async () => held.resolve());
+    expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual(
+      decision === "retry" ? [reply.id, root.id] : [root.id],
+    );
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+  },
+);
+
+test.each(["held", "released", "other account"] as const)(
+  "a desktop banner counts the installation check toward its deadline (%s)",
+  async (check) => {
+    const serverUrl = check === "other account" ? nested : base;
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const native = vi.mocked(invoke);
+    const original = native.getMockImplementation();
+    if (!original) throw Error("Missing installation fixture");
+    const held = deferred();
+    const started = deferred();
+    native.mockImplementation(async (command, args, options) => {
+      if (command === "read_installation_selection") {
+        started.resolve();
+        await held.promise;
+      }
+      return original(command, args, options);
+    });
+    visible = false;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "registry",
+          href: href(root.id, serverUrl),
+          recipient: {
+            serverUrl,
+            userId: serverUrl === base ? user : otherUser,
+          },
+        });
+        wake?.();
+        await started.promise;
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(2500));
+      if (check === "released") await act(async () => held.resolve());
+      await act(async () => vi.advanceTimersByTimeAsync(499));
+      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(Boolean(screen.queryByText(/The linked message is waiting/))).toBe(
+        serverUrl === base,
+      );
+      expect(Boolean(screen.queryByRole("button", { name: "Try again" }))).toBe(
+        serverUrl === base,
+      );
+      expect(acks).toEqual([]);
+      closeLink();
+      await act(async () => held.resolve());
+      expect(acks.map(({ id }) => id)).toEqual(["registry"]);
+      expect(account.readPostDestination).toHaveBeenCalledTimes(
+        check === "released" ? 1 : 0,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("a system post waits three seconds off screen and clears its actions on visibility", async () => {
+  visible = false;
+  const { account } = boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    act(() => enqueue("slow", href(root.id)));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    const row = document.querySelector<HTMLElement>(
+      `[data-post-id="${root.id}"]`,
+    );
+    if (!row) throw Error("Missing destination row");
+    act(() => row.blur());
+    await act(async () => vi.advanceTimersByTimeAsync(2999));
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    expect(acks).toEqual([]);
+    visible = true;
+    fireEvent.scroll(row);
+    await act(
+      async () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect(acks.map(({ id }) => id)).toEqual(["slow"]);
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(account.readPostDestination).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test.each(["cold", "warm"] as const)(
   "a $0 link to another server can be declined during the installation read",
@@ -3438,14 +3894,8 @@ test.each(["installation read", "destination lookup"] as const)(
       ...(stage === "destination lookup" ? [reply.id] : []),
     ]);
     expect(acks).toEqual([]);
-    if (stage === "destination lookup") {
-      const notice = screen.getByRole("complementary", {
-        name: "Message link",
-      });
-      expect(
-        within(notice).getByText("The linked message is waiting."),
-      ).toBeTruthy();
-    }
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    await waitForPostActions();
     closeLink();
     await waitFor(() =>
       expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
@@ -4668,6 +5118,7 @@ test("a focused published link in the incoming destination allows its visible OS
     configurable: true,
     value: () => new DOMRect(0, 550, 50, 20),
   });
+  visible = false;
   nativeFocus.mockReturnValue(true);
   fireEvent(window, new Event("focus"));
   await act(async () => {
@@ -4676,7 +5127,8 @@ test("a focused published link in the incoming destination allows its visible OS
     );
   });
   expect(acks).toEqual([]);
-  Reflect.deleteProperty(link, "getBoundingClientRect");
+  // The message has entered the viewport. Its nested link is still below it.
+  visible = true;
   fireEvent.scroll(link);
   await waitFor(() => {
     expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]);
@@ -4874,7 +5326,7 @@ test.each(["already focused", "still loading"] as const)(
     act(() => enqueue("next", href(reply.id)));
     nativeFocus.mockReturnValue(true);
     fireEvent.focus(window);
-    await screen.findByText(/The linked message is waiting/);
+    await waitForPostActions();
     expect(acks).toEqual([]);
     expect(
       account.readPostDestination.mock.calls.map(([id]) => id),
@@ -7796,7 +8248,7 @@ test("wide Channel info covering a pending reply lets the next link proceed afte
   act(() => enqueue("next", href(root.id)));
   nativeFocus.mockReturnValue(true);
   fireEvent.focus(window);
-  await screen.findByText(/The linked message is waiting/);
+  await waitForPostActions();
   expect(acks).toEqual([]);
   expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
     reply.id,

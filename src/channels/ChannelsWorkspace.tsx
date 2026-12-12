@@ -440,13 +440,14 @@ function intersectsVisibleWindow(bounds: DOMRect[]) {
   );
 }
 
-function postPositionVisible(row: HTMLElement, control: HTMLElement) {
+function postPositionVisible(row: HTMLElement, control = row) {
   const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
   const workspace = row.closest(".channels-panes")?.getBoundingClientRect();
-  if (!pane || !workspace) return false;
+  const frame = row.closest(".timeline-frame")?.getBoundingClientRect();
+  if (!pane || !workspace || !frame) return false;
   const box = row.getBoundingClientRect();
   const focus = control === row ? box : control.getBoundingClientRect();
-  return intersectsVisibleWindow([pane, workspace, box, focus]);
+  return intersectsVisibleWindow([pane, frame, workspace, box, focus]);
 }
 
 function confirmVisiblePost(
@@ -5038,8 +5039,34 @@ export function ChannelsWorkspace({
           ? "visible"
           : "absent";
       }
+      if (
+        !timeline.focus ||
+        timeline.focus.requestId !== position.request.requestId
+      )
+        return "absent";
+      // Focus can move to the composer before the thread check finishes.
+      if (!request.published) {
+        if (
+          chosen !== targetChannel ||
+          (inThread && timeline.focus.focusedReply !== panePost)
+        )
+          return "absent";
+        const pane = inThread
+          ? ".channels-thread .thread-feed"
+          : ".channels-conversation .timeline-scroll";
+        const row = scene.querySelector<HTMLElement>(
+          `${pane} [data-post-id="${CSS.escape(destinationId)}"]`,
+        );
+        if (
+          !row ||
+          row.closest("[inert], [hidden]") ||
+          getComputedStyle(row).visibility !== "visible"
+        )
+          return "absent";
+        return postPositionVisible(row) ? "visible" : "positioned";
+      }
       const focused = document.activeElement;
-      if (!timeline.focus || !(focused instanceof HTMLElement)) return "absent";
+      if (!(focused instanceof HTMLElement)) return "absent";
       const row = targetPostRow(request, scene, focused, inThread);
       if (!row) return "absent";
       return postPositionVisible(row, focused) ? "visible" : "positioned";
@@ -5116,6 +5143,8 @@ export function ChannelsWorkspace({
     scene.addEventListener("scroll", schedule, true);
     const observer = new ResizeObserver(schedule);
     observer.observe(scene);
+    for (const viewport of panes.querySelectorAll(".timeline-frame"))
+      observer.observe(viewport);
     const pageObserver = new MutationObserver(schedule);
     pageObserver.observe(panes, { attributeFilter: ["data-page"] });
     schedule();
@@ -5135,6 +5164,7 @@ export function ChannelsWorkspace({
     position,
     workspace.systemPost,
     timeline.focus,
+    panePost,
     timeline.status,
     confirmedThread,
     channelRequest,

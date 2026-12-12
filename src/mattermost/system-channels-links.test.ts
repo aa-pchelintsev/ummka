@@ -59,7 +59,9 @@ beforeEach(() => {
     return true;
   });
   route.mockResolvedValue({ status: "sign_in_required", target });
-  navigate.mockResolvedValue(undefined);
+  navigate.mockImplementation(async ({ resolveRoute }) => {
+    await resolveRoute();
+  });
 });
 afterEach(() => active.abort());
 
@@ -82,7 +84,7 @@ test("drains cold and warm links in order with only one active navigation", asyn
   await vi.waitFor(() => expect(queue).toHaveLength(0));
   expect(delivered()).toEqual(["1", "2", "3"]);
   expect(navigate.mock.calls[0]).toEqual([
-    { id: "1", href: url, route: { status: "sign_in_required", target } },
+    { id: "1", href: url, resolveRoute: expect.any(Function) },
     active.signal,
   ]);
   expect(errors).not.toHaveBeenCalled();
@@ -98,7 +100,7 @@ test("a warm notification during an empty native read is retained", async () => 
   gate.resolve(null);
   await vi.waitFor(() => expect(queue).toHaveLength(0));
   expect(navigate).toHaveBeenCalledWith(
-    { id: "new", href: url, route: null },
+    { id: "new", href: url, resolveRoute: expect.any(Function) },
     active.signal,
   );
 });
@@ -305,7 +307,11 @@ test("disposal during account resolution leaves the destination for the next vie
   gate.resolve(null);
   await gate.promise;
   expect(unlisten).toHaveBeenCalledTimes(1);
-  expect(navigate).not.toHaveBeenCalled();
+  expect(delivered()).toEqual(["1"]);
+  expect(read).not.toHaveBeenCalledWith(
+    "acknowledge_channels_link",
+    expect.anything(),
+  );
   expect(queue).toHaveLength(1);
 });
 
@@ -330,11 +336,11 @@ test("skipping a failed route acknowledges only the observed head", async () => 
   );
   await vi.waitFor(() => expect(errors).toHaveBeenCalledOnce());
   observer.dismiss("2");
-  expect(delivered()).toEqual([]);
+  expect(delivered()).toEqual(["1"]);
   expect(queue).toHaveLength(2);
   observer.dismiss("1");
   await vi.waitFor(() => expect(queue).toHaveLength(0));
-  expect(delivered()).toEqual(["2"]);
+  expect(delivered()).toEqual(["1", "2"]);
 });
 test("a failed read before any ID was observed cannot be dismissed", async () => {
   queue.push({ id: "1", href: url });
