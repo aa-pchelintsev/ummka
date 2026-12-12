@@ -59,6 +59,7 @@ function account(rid = 1) {
     subscribeToChannelHistory: changes.subscribe,
     notify: changes.notify,
     notifyReaction: changes.notifyReaction,
+    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn<TimelineAccount["readChannelWindow"]>(),
     refreshChannelHistory: vi
       .fn<TimelineAccount["refreshChannelHistory"]>()

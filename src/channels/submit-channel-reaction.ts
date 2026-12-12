@@ -108,7 +108,7 @@ export async function submitChannelReaction(
           collapsedThreads,
           limit: channelPageSize,
         },
-        { signal, inspect: true },
+        { signal },
       );
       postId = page ? latestReactionTarget(channelId, page.posts) : undefined;
     }

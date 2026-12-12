@@ -409,12 +409,6 @@ import {
   loadWorkspaceConfiguration,
 } from "./workspace-server.ts";
 
-type WindowReadOptions = {
-  signal?: AbortSignal;
-  /** Only checking membership, position or edges. No cards will be displayed. */
-  inspect?: true;
-};
-
 export async function getCurrentAccountId(
   serverUrl: string,
 ): Promise<string | null> {
@@ -4696,23 +4690,19 @@ export async function openAccountRestConnection(
       );
     },
     prepareOpeningPosts,
-    async readThreadWindow(
+    // A window can be a probe or one slice of a larger visited span.
+    // The reader prepares quotes once, after selecting its display rows.
+    readThreadWindow(
       query: ThreadWindowQuery,
-      { signal, inspect }: WindowReadOptions = {},
+      { signal }: { signal?: AbortSignal } = {},
     ) {
-      const window = await readStoredThreadWindow(query, signal);
-      if (inspect || window.kind !== "ready") return window;
-      const [root, ...replies] = await prepareOpeningPosts(
-        [window.root, ...window.replies],
-        signal,
-      );
-      return { ...window, root, replies };
+      return readStoredThreadWindow(query, signal);
     },
-    async readChannelWindow(
+    readChannelWindow(
       query: ChannelWindowQuery,
-      { signal, inspect }: WindowReadOptions = {},
+      { signal }: { signal?: AbortSignal } = {},
     ) {
-      const window = await readWhileOpen(
+      return readWhileOpen(
         () =>
           invoke<LocalChannelWindow | null>("read_channel_window", {
             rid,
@@ -4720,11 +4710,6 @@ export async function openAccountRestConnection(
           }),
         signal,
       );
-      if (inspect || !window) return window;
-      return {
-        ...window,
-        posts: await prepareOpeningPosts(window.posts, signal),
-      };
     },
     async signOut() {
       const result = await invoke<AccountSignOut>("sign_out_account", { rid });
@@ -4933,15 +4918,12 @@ export async function openAccountRestConnection(
         return result;
       },
       async tail(channelId, collapsedThreads) {
-        const page = await api.readChannelWindow(
-          {
-            kind: "latest",
-            channelId,
-            collapsedThreads,
-            limit: 1,
-          },
-          { inspect: true },
-        );
+        const page = await api.readChannelWindow({
+          kind: "latest",
+          channelId,
+          collapsedThreads,
+          limit: 1,
+        });
         return page?.posts[0]?.id;
       },
       async verifyPost(channelId, postId, signal) {

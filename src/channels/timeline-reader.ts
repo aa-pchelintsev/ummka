@@ -30,7 +30,11 @@ import {
   type TimelinePlace,
   type TimelineViewport,
 } from "./timeline-viewport.ts";
-import { readVisitedSpan, restrictedPage } from "./timeline-window-span.ts";
+import {
+  prepareChannelWindow,
+  readVisitedSpan,
+  restrictedPage,
+} from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
   channelPageSize,
@@ -107,6 +111,7 @@ export type TimelineAccount = Pick<
   WorkspaceConnection,
   | "rid"
   | "readChannelWindow"
+  | "prepareOpeningPosts"
   | "readPostAnchor"
   | "refreshChannelHistory"
   | "subscribeToChannelHistory"
@@ -294,7 +299,7 @@ export function createTimelineReader(
               newer: 1,
               older: 0,
             },
-            { signal: operation.signal, inspect: true },
+            { signal: operation.signal },
           ),
           account.readChannelWindow(
             {
@@ -303,7 +308,7 @@ export function createTimelineReader(
               limit: 1,
               includeHistorical: true,
             },
-            { signal: operation.signal, inspect: true },
+            { signal: operation.signal },
           ),
         ]);
         if (operation.signal.aborted) return;
@@ -325,7 +330,7 @@ export function createTimelineReader(
                     newer: 0,
                     older: 0,
                   },
-                  { signal: operation.signal, inspect: true },
+                  { signal: operation.signal },
                 )
               )?.posts[0]?.id === other,
           );
@@ -406,7 +411,7 @@ export function createTimelineReader(
               newer: channelPageSize,
               older: 0,
             },
-            { signal, inspect: true },
+            { signal },
           );
           if (signal.aborted || pending || !visible) return;
           if (!page || page.posts.at(-1)?.id !== postId) {
@@ -1359,7 +1364,7 @@ export function createTimelineReader(
               time: result.firstInaccessiblePostTime,
             });
         }
-        const page = await account.readChannelWindow(
+        const stored = await account.readChannelWindow(
           {
             ...scope,
             kind: "latest",
@@ -1369,8 +1374,13 @@ export function createTimelineReader(
           { signal },
         );
         signal.throwIfAborted();
-        if (!page?.posts.length || (verifyOnline && page.newer.kind !== "end"))
+        if (
+          !stored?.posts.length ||
+          (verifyOnline && stored.newer.kind !== "end")
+        )
           return null;
+        const page = await prepareChannelWindow(account, stored, signal);
+        signal.throwIfAborted();
         // The route may still have a Back destination. Release only this
         // reader's focused window so late refreshes cannot land on it again.
         target = undefined;
@@ -1449,10 +1459,16 @@ export function createTimelineReader(
           { signal: operation.signal },
         );
         if (operation.signal.aborted || !result) return false;
-        const page = restrictedPage(result, confirmedCutoff, hides);
+        const selected = restrictedPage(result, confirmedCutoff, hides);
         const visibleCandidates = new Set(candidates);
-        if (!page.posts.some((row) => visibleCandidates.has(row.id)))
+        if (!selected.posts.some((row) => visibleCandidates.has(row.id)))
           return false;
+        const page = await prepareChannelWindow(
+          account,
+          selected,
+          operation.signal,
+        );
+        operation.signal.throwIfAborted();
         target = undefined;
         restored = undefined;
         returnPlace = undefined;

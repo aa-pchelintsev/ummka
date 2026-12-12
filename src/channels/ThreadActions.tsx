@@ -153,7 +153,7 @@ export function ThreadActions({
           position: { kind: "latest" },
           limit: 1,
         },
-        { signal, inspect: true },
+        { signal },
       );
       signal.throwIfAborted();
       if (!available()) return null;

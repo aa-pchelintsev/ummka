@@ -13,7 +13,7 @@ import {
 } from "./workspace-data.ts";
 
 export async function readCommittedTimeline(
-  account: Pick<TimelineAccount, "readChannelWindow">,
+  account: Pick<TimelineAccount, "readChannelWindow" | "prepareOpeningPosts">,
   scope: { channelId: string; collapsedThreads: boolean },
   position: ReadingPosition,
   signal: AbortSignal,
@@ -54,7 +54,7 @@ export async function readCommittedTimeline(
                 newer: 0,
                 older: 0,
               },
-              { signal, inspect: true },
+              { signal },
             )
           )?.posts[0];
         signal.throwIfAborted();

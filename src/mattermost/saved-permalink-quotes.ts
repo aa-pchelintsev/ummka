@@ -105,3 +105,9 @@ export async function preparePermalinkQuotes(
     };
   });
 }
+
+export function hasOpeningQuotes(posts: readonly LocalPost[]) {
+  return posts.some((post) =>
+    post.cards?.some((card) => card.linkPreview?.kind === "permalink"),
+  );
+}

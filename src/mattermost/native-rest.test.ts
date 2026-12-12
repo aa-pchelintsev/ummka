@@ -20,12 +20,17 @@ import {
   UsersApi,
 } from "../../vendor/mattermost/index.js";
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
-import { savedThreadSeed } from "../channels/read-saved-thread.ts";
+import {
+  readSavedThread,
+  savedThreadSeed,
+} from "../channels/read-saved-thread.ts";
 import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
 import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
+import { readCommittedTimeline } from "../channels/timeline-reprojection.ts";
+import { readTimelineEdge } from "../channels/workspace-data.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
@@ -1159,11 +1164,15 @@ test("edge checks skip permalink projection and visible windows prepare the save
     "a".repeat(26),
   );
   const source = {
+    type: "",
     id: "p".repeat(26),
     channelId: localQuery.channelId,
     userId: "u".repeat(26),
   };
   const root = {
+    id: "r".repeat(26),
+    channelId: source.channelId,
+    type: "",
     cards: [
       {
         linkPreview: {
@@ -1184,14 +1193,19 @@ test("edge checks skip permalink projection and visible windows prepare the save
     limit: 1,
   } as const;
   const thread = { kind: "ready", root, replies: [] };
-  const channel = { posts: [root] };
+  const channel = {
+    posts: [root],
+    older: { kind: "more", postId: source.id },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  };
   try {
     ipc
       .mockClear()
       .mockResolvedValueOnce(channel)
       .mockResolvedValueOnce(thread);
-    await account.readChannelWindow(localQuery, { inspect: true });
-    await account.readThreadWindow(query, { inspect: true });
+    await account.readChannelWindow(localQuery);
+    await account.readThreadWindow(query);
     expect(ipc.mock.calls).toEqual([
       ["read_channel_window", { rid: 27, query: localQuery }],
       ["read_thread_window", { rid: 27, query }],
@@ -1200,17 +1214,79 @@ test("edge checks skip permalink projection and visible windows prepare the save
       .mockResolvedValueOnce(thread)
       .mockResolvedValueOnce([source])
       .mockResolvedValueOnce({ profiles: {}, usernames: {} });
-    const result = await account.readThreadWindow(query);
+    const { snapshot: result } = await readSavedThread(
+      account,
+      query,
+      undefined,
+      undefined,
+      undefined,
+      new AbortController().signal,
+    );
     const ref =
       result.kind === "ready" ? result.root.cards?.[0].linkPreview : undefined;
     if (ref?.kind !== "permalink") throw Error("missing quote");
     expect(quoteForOpening(ref)?.post).toEqual(source);
+    ipc.mockResolvedValueOnce(channel);
+    const current = await account.readChannelWindow(localQuery);
+    if (!current) throw Error("missing timeline");
+    const signal = new AbortController().signal;
+    const edge = () =>
+      readTimelineEdge(
+        account,
+        source.channelId,
+        true,
+        current,
+        "older",
+        source.id,
+        false,
+        signal,
+      );
+    ipc.mockClear().mockResolvedValueOnce(channel);
+    await expect(edge()).resolves.toEqual({ status: "offline" });
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "read_channel_window",
+    ]);
+    const stored = { profiles: {}, usernames: {} };
+    ipc
+      .mockClear()
+      .mockResolvedValueOnce({ ...channel, posts: [root, source] })
+      .mockResolvedValueOnce([source])
+      .mockResolvedValueOnce(stored);
+    const advanced = await edge();
+    if (advanced.status !== "ready") throw Error("expected saved progress");
+    const link = advanced.page.posts[0].cards?.[0].linkPreview;
+    if (link?.kind !== "permalink") throw Error("missing edge link");
+    expect(quoteForOpening(link)?.post).toEqual(source);
+    ipc
+      .mockClear()
+      .mockResolvedValueOnce(channel)
+      .mockResolvedValueOnce(channel)
+      .mockResolvedValueOnce([source])
+      .mockResolvedValueOnce(stored);
+    const span = await readCommittedTimeline(
+      account,
+      localQuery,
+      "latest",
+      signal,
+      { ...current, gapsBefore: [root.id] },
+    );
+    const selected = span.page?.posts[0]?.cards?.[0].linkPreview;
+    if (selected?.kind !== "permalink") throw Error("missing span link");
+    expect(quoteForOpening(selected)?.post).toEqual(source);
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "read_channel_window",
+      "read_channel_window",
+      "read_saved_quotes",
+      "read_saved_profiles",
+    ]);
+    const display = (signal: AbortSignal) =>
+      readCommittedTimeline(account, localQuery, "latest", signal);
     ipc
       .mockResolvedValueOnce(channel)
       .mockRejectedValueOnce("history_storage_unavailable");
-    await expect(account.readChannelWindow(localQuery)).resolves.toMatchObject(
-      channel,
-    );
+    await expect(display(new AbortController().signal)).resolves.toMatchObject({
+      page: channel,
+    });
     const stages = [
       ["read_channel_window", channel],
       ["read_saved_quotes", [source]],
@@ -1228,9 +1304,9 @@ test("edge checks skip permalink projection and visible windows prepare the save
         });
         if (cancelAt === command) break;
       }
-      await expect(
-        account.readChannelWindow(localQuery, { signal: controller.signal }),
-      ).rejects.toMatchObject({ name: "AbortError" });
+      await expect(display(controller.signal)).rejects.toMatchObject({
+        name: "AbortError",
+      });
       expect(ipc.mock.calls.map(([command]) => command)).toEqual(expected);
     }
   } finally {

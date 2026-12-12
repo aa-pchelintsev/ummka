@@ -170,7 +170,7 @@ type EventCountConnection = Pick<
   "refreshChannelHistory" | "readPostAnchor" | "subscribeToChannelHistory"
 >;
 type TimelineConnection = EventCountConnection &
-  Pick<Connection, "readChannelWindow">;
+  Pick<Connection, "readChannelWindow" | "prepareOpeningPosts">;
 export type StartedHistoryRead = {
   result: ReturnType<TimelineConnection["refreshChannelHistory"]>;
   confirmedCounts: ReadonlySet<string>;

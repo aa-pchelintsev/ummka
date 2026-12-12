@@ -1199,7 +1199,6 @@ test("a proven open conversation and a stored empty feed can be the desktop dest
   );
   expect(account.account.readChannelWindow).toHaveBeenCalledWith(
     expect.objectContaining({ kind: "latest", channelId: other, limit: 1 }),
-    { inspect: true },
   );
   await screen.findByRole("heading", { name: "Next group", level: 1 });
 });

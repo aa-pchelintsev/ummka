@@ -544,7 +544,7 @@ export function useWorkspaceThreadInbox(
             position: { kind: "latest" },
             limit: 1,
           },
-          { signal, inspect: true },
+          { signal },
         );
         if (!current()) return;
         if (snapshot.kind !== "unavailable" || snapshot.reason !== "deleted") {

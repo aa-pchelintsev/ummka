@@ -189,6 +189,7 @@ test.each([true, false])(
     const returned = await readTimelineEdge(
       {
         ...a,
+        prepareOpeningPosts: vi.fn(),
         readChannelWindow: async () => ({
           ...current,
           posts: [boundary, cached],
@@ -240,6 +241,7 @@ test("returning online to a cached event observes its first reply after a failed
   };
   const connection = {
     ...a,
+    prepareOpeningPosts: vi.fn(),
     readChannelWindow: async () => ({ ...current, posts: [boundary, event()] }),
   };
   a.readSavedPost.mockImplementation(async () => event());

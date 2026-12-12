@@ -55,7 +55,7 @@ test("a reaction reads the latest window, targets the eligible post, and clears 
       collapsedThreads: true,
       limit: 60,
     },
-    { signal: expect.any(AbortSignal), inspect: true },
+    { signal: expect.any(AbortSignal) },
   );
   expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
     postId,

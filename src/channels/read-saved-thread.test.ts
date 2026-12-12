@@ -7,6 +7,7 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 test("a new visit rechecks a saved refusal and only displays a newly readable SQLite window", async () => {
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(),
     readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(),
     readPostAnchor: vi.fn<WorkspaceConnection["readPostAnchor"]>(),
@@ -51,6 +52,7 @@ test("a new visit rechecks a saved refusal and only displays a newly readable SQ
 test("a fresh visit to a deleted root exposes no draft or saved bodies", async () => {
   const refusal = { kind: "unavailable", reason: "deleted" } as const;
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn().mockResolvedValue(refusal),
     readThreadPage: vi.fn(),
     readPostAnchor: vi.fn(),
@@ -83,6 +85,7 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
     readThreadPage: vi
       .fn()
       .mockResolvedValue({ kind: "page", root, replies: [], next: null }),
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
       async ({ position }) =>
         position.kind === "latest"
@@ -115,6 +118,7 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
 
 test("uses a saved neighbor before trying to revalidate a deleted reading anchor", async () => {
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi
       .fn<WorkspaceConnection["readThreadWindow"]>()
       .mockResolvedValueOnce({ kind: "unavailable", reason: "reply" })
@@ -192,6 +196,7 @@ test.each([
           next: null,
         };
       }),
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position, limit }) => {
           if (
@@ -323,6 +328,7 @@ test("restores the pixel position within a root and selects its adjacent reply w
     down: { kind: "end" },
   } as const;
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn().mockResolvedValue(snapshot),
     readThreadPage: vi.fn(),
     readPostAnchor: vi.fn(),
@@ -401,6 +407,7 @@ test.each(["sort cursor", "terminal reply"] as const)(
           next: null,
         }),
       ),
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
           if (position.kind === "around") {
@@ -494,6 +501,7 @@ test.each([false, true])(
             return { profiles: {}, usernames: {} };
           }),
           readThreadPage,
+          prepareOpeningPosts: vi.fn(),
           readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
             async ({ position }) => {
               if (position.kind !== "around") return { kind: "missing" };
@@ -563,6 +571,7 @@ test("a superseded tail check obtains a fresh page before confirming the remaini
         completeThreadHistory: vi.fn(async () => {}),
         readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
         readThreadPage,
+        prepareOpeningPosts: vi.fn(),
         readThreadWindow: vi
           .fn<WorkspaceConnection["readThreadWindow"]>()
           .mockResolvedValue({
@@ -624,6 +633,7 @@ test("reconciliation removes only genuine omissions when the reader scrolls outs
         next: null,
       };
     }),
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
       async ({ position }) => ({
         kind: "ready",
@@ -761,6 +771,7 @@ test.each([false, true])(
           next: rows[121],
         }),
       ),
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
           if (
@@ -924,6 +935,7 @@ test.each(["up", "down"] as const)(
         lifetime: new AbortController().signal,
         completeThreadHistory: vi.fn(async () => {}),
         readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+        prepareOpeningPosts: vi.fn(),
         readThreadWindow,
         readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
           async () => ({
@@ -951,7 +963,7 @@ test.each(["up", "down"] as const)(
         position: { kind: "aroundCursor", cursor: at },
         limit: 1,
       }),
-      { inspect: true },
+      { signal: undefined },
     );
   },
 );
@@ -982,6 +994,7 @@ test.each(["SQLite", "during author load", "interior reply"] as const)(
           next: null,
         }),
       ),
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
           if (
@@ -1120,6 +1133,7 @@ test.each([
   ],
 ] as const)("reopens a parked thread with %s", async (_label, mark, kind) => {
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi
       .fn()
       .mockResolvedValue({ kind: "ready", root, replies: [reply] }),
@@ -1179,6 +1193,7 @@ test.each(["ready", "missing", "unavailable"] as const)(
           ? { kind }
           : { kind, reason: "channel" };
     const account = {
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi
         .fn()
         .mockResolvedValueOnce(result)
@@ -1213,6 +1228,7 @@ test.each(["ready", "missing", "unavailable"] as const)(
 
 test("a missing confirmed unread boundary opens with the root even when the parked replies are cached", async () => {
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
       async ({ position }) =>
         position.kind === "unread"

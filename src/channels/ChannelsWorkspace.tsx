@@ -56,6 +56,7 @@ import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
+import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
   channelUnreadCounts,
@@ -779,7 +780,16 @@ export function ChannelsWorkspace({
   const [mobilePage, renderPage] = useState<PageSelection>("conversation");
   // A later navigation can claim the page before React commits the pending selection.
   const latestPage = useRef<PageSelection>(mobilePage);
+  const choicePreparation = useRef<AbortController | null>(null);
   const setPage = useCallback((page: PageSelection) => {
+    const current = latestPage.current;
+    if (
+      current !== page &&
+      typeof current !== "string" &&
+      "from" in current &&
+      current.choice
+    )
+      choicePreparation.current?.abort();
     latestPage.current = page;
     renderPage(page);
   }, []);
@@ -889,7 +899,6 @@ export function ChannelsWorkspace({
   const suppressLatest = useRef(Boolean(workspace.systemPost));
   if (!workspace.systemPost || position?.system) suppressLatest.current = false;
   const choice = useRef(0);
-  const choicePreparation = useRef<AbortController | null>(null);
   const invalidateChoice = useCallback(() => {
     choicePreparation.current?.abort();
     choicePreparation.current = null;
@@ -2044,14 +2053,7 @@ export function ChannelsWorkspace({
       prepareRetained: retained
         ? async (signal) => {
             const window = retainedChannels.get(id);
-            if (
-              !window?.page.posts.some((post) =>
-                post.cards?.some(
-                  (card) => card.linkPreview?.kind === "permalink",
-                ),
-              )
-            )
-              return;
+            if (!window || !hasOpeningQuotes(window.page.posts)) return;
             const page = window.page;
             const prepared = await connection.prepareOpeningPosts(
               page.posts,
@@ -2160,18 +2162,14 @@ export function ChannelsWorkspace({
         return false;
       let receipt: Awaited<ReturnType<typeof connection.selectSidebarChannel>> =
         null;
+      const controller = prepareRetained ? new AbortController() : null;
       try {
-        if (prepareRetained) {
-          const controller = new AbortController();
+        if (controller && prepareRetained) {
           choicePreparation.current = controller;
-          try {
-            await prepareRetained(controller.signal);
-          } finally {
-            if (choicePreparation.current === controller)
-              choicePreparation.current = null;
-          }
+          await prepareRetained(controller.signal);
         }
         if (
+          controller?.signal.aborted ||
           active.current !== owner ||
           version !== choice.current ||
           lostSource()
@@ -2179,7 +2177,11 @@ export function ChannelsWorkspace({
           return false;
         receipt = await connection.selectSidebarChannel(team.id, id);
       } catch {
+        if (controller?.signal.aborted) return false;
         /* The local choice is acknowledged only by SQLite. */
+      } finally {
+        if (choicePreparation.current === controller)
+          choicePreparation.current = null;
       }
       const accepted = receipt !== null;
       if (lostSource()) {
@@ -2370,15 +2372,12 @@ export function ChannelsWorkspace({
                 recentPreferences?.groupShown[room.id]);
           if (!shown) continue;
           const saved = await connection
-            .readChannelWindow(
-              {
-                kind: "latest",
-                channelId: room.id,
-                limit: 1,
-                collapsedThreads: settings?.collapsedThreads ?? false,
-              },
-              { inspect: true },
-            )
+            .readChannelWindow({
+              kind: "latest",
+              channelId: room.id,
+              limit: 1,
+              collapsedThreads: settings?.collapsedThreads ?? false,
+            })
             .catch(() => null);
           if (!current()) return true;
           if (saved) {

@@ -1,10 +1,11 @@
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { prepareChannelWindow } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Account = Pick<
   WorkspaceConnection,
-  "readChannelWindow" | "refreshChannelHistory"
+  "prepareOpeningPosts" | "readChannelWindow" | "refreshChannelHistory"
 >;
 
 const neighbors = 30;
@@ -71,21 +72,25 @@ export async function prepareFocusedConversation(
     return { status: "unavailable" } as const;
   return {
     status: "ready" as const,
-    page: reading
-      ? {
-          ...page,
-          posts: page.posts.map((row) =>
-            row.id === anchorId
-              ? // SQLite already ordered the point observation against overlapping history reads.
-                mergePostObservation(
-                  row,
-                  { ...row, ...anchor, threadSummary: row.threadSummary },
-                  "refresh",
-                )
-              : row,
-          ),
-        }
-      : page,
+    page: await prepareChannelWindow(
+      account,
+      reading
+        ? {
+            ...page,
+            posts: page.posts.map((row) =>
+              row.id === anchorId
+                ? // SQLite already ordered the point observation against overlapping history reads.
+                  mergePostObservation(
+                    row,
+                    { ...row, ...anchor, threadSummary: row.threadSummary },
+                    "refresh",
+                  )
+                : row,
+            ),
+          }
+        : page,
+      signal,
+    ),
     anchorId,
     ...(focusedReply && { focusedReply }),
   };

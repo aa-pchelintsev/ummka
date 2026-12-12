@@ -35,6 +35,7 @@ function stored(...posts: LocalPost[]): LocalChannelWindow {
 type Account = Parameters<typeof prepareFocusedConversation>[0];
 function account() {
   return {
+    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn<Account["readChannelWindow"]>(),
     refreshChannelHistory: vi.fn<Account["refreshChannelHistory"]>(),
   };

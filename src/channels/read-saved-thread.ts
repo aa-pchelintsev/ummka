@@ -7,6 +7,7 @@ import type {
 } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
+import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import {
   hasNewThreadUnread,
   type ThreadOpeningMark,
@@ -21,6 +22,7 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Reader = Pick<
   WorkspaceConnection,
+  | "prepareOpeningPosts"
   | "readThreadWindow"
   | "readThreadPage"
   | "readPostAnchor"
@@ -32,8 +34,35 @@ export type ThreadAddress = Pick<
 >;
 export type SavedThread = Extract<LocalThreadWindow, { kind: "ready" }>;
 
+type WindowReader = Pick<Reader, "readThreadWindow" | "prepareOpeningPosts">;
+
+async function prepareThreadWindow(
+  account: WindowReader,
+  window: SavedThread,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const posts = [window.root, ...window.replies];
+  if (!hasOpeningQuotes(posts)) return window;
+  const [root, ...replies] = await account.prepareOpeningPosts(posts, signal);
+  signal?.throwIfAborted();
+  return { ...window, root, replies };
+}
+
+async function displayedThreadWindow(
+  account: WindowReader,
+  query: ThreadWindowQuery,
+  signal: AbortSignal,
+) {
+  const window = await account.readThreadWindow(query, { signal });
+  signal.throwIfAborted();
+  return window.kind === "ready"
+    ? prepareThreadWindow(account, window, signal)
+    : window;
+}
+
 export function savedThreadSeed(
-  connection: Pick<Reader, "readThreadWindow">,
+  connection: WindowReader,
   address: ThreadAddress,
   snapshot: SavedThread,
   opensAtEnd = false,
@@ -41,13 +70,14 @@ export function savedThreadSeed(
   return threadHistorySeed(
     snapshot,
     (direction, cursor, signal) =>
-      connection.readThreadWindow(
+      displayedThreadWindow(
+        connection,
         {
           ...address,
           position: { kind: direction === "up" ? "before" : "after", cursor },
           limit: historyPageSize,
         },
-        { signal },
+        signal,
       ),
     opensAtEnd,
   );
@@ -91,7 +121,7 @@ export async function readSavedThread(
   ) {
     signal.throwIfAborted();
     const query = { ...address, position, limit: 120 };
-    const result = await account.readThreadWindow(query, { signal });
+    const result = await displayedThreadWindow(account, query, signal);
     signal.throwIfAborted();
     if (
       result.kind !== "unavailable" ||
@@ -137,7 +167,7 @@ export async function readSavedThread(
         signal,
       );
       signal.throwIfAborted();
-      return await account.readThreadWindow(query, { signal });
+      return await displayedThreadWindow(account, query, signal);
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof ResponseError) {
@@ -218,6 +248,7 @@ export function threadHistoryAccount(
   connection: Pick<
     WorkspaceConnection,
     | "readThreadPage"
+    | "prepareOpeningPosts"
     | "readThreadWindow"
     | "readSavedProfiles"
     | "lifetime"
@@ -305,7 +336,7 @@ export function threadHistoryAccount(
             position,
             limit: inspect ? 1 : 120,
           },
-          { signal, inspect },
+          { signal },
         );
       const continuation =
         signed.replies.length && !verifyTail
@@ -417,15 +448,20 @@ export function threadHistoryAccount(
           const moved = lookup();
           if (moved) return project(moved);
         }
-        const bodies = new Map(snapshot.replies.map((row) => [row.id, row]));
+        const selected = await prepareThreadWindow(
+          connection,
+          snapshot,
+          signal,
+        );
+        const bodies = new Map(selected.replies.map((row) => [row.id, row]));
         return {
           ...signed,
           signedReplyIds,
           continuation,
           recheckPlace,
           recheckAccess,
-          stored: savedThreadSeed(connection, address, snapshot),
-          root: { ...signed.root, storedBody: snapshot.root },
+          stored: savedThreadSeed(connection, address, selected),
+          root: { ...signed.root, storedBody: selected.root },
           replies: signed.replies.flatMap((row) => {
             const body = bodies.get(row.id);
             return body ? [{ ...row, storedBody: body }] : [];
