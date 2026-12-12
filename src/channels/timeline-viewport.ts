@@ -108,6 +108,11 @@ export function observeTimelineOffset(pane: HTMLElement) {
   return Math.min(end, Math.max(0, top)) - Math.min(end, Math.max(0, previous));
 }
 
+// A capture listener runs before the timeline consumes a native scroll event.
+export function isRecordedTimelineOffset(pane: HTMLElement) {
+  return scrollOffsets.get(pane) === pane.scrollTop;
+}
+
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   pane.scrollTop = top;
   scrollOffsets.set(pane, pane.scrollTop);

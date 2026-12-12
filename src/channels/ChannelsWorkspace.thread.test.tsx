@@ -17543,10 +17543,18 @@ test("opening the keyboard reveals the edit caret above the jump button until th
   );
   const jump = feed.parentElement.querySelector(".timeline-unread-jump");
   if (!jump) throw Error("Missing jump to latest");
+  let jumpVisible = false;
   vi.spyOn(jump, "getClientRects").mockImplementation(
     () =>
-      [new DOMRect(320, 100 + height - 50, 44, 44)] as unknown as DOMRectList,
+      (jumpVisible
+        ? [new DOMRect(320, 100 + height - 50, 44, 44)]
+        : []) as unknown as DOMRectList,
   );
+  vi.spyOn(
+    HTMLTextAreaElement.prototype,
+    "scrollHeight",
+    "get",
+  ).mockReturnValue(480);
   vi.spyOn(
     HTMLFormElement.prototype,
     "getBoundingClientRect",
@@ -17560,8 +17568,15 @@ test("opening the keyboard reveals the edit caret above the jump button until th
     name: "Edit message",
   });
   expect(document.activeElement).toBe(field);
+  expect(field.scrollTop).toBe(480);
+  expect(feed.scrollTop).toBe(0);
+  jumpVisible = true;
+  fits.get(jump)?.();
   expect(feed.scrollTop).toBe(30);
   height = 160;
+  // The timeline followed the end while fitting the smaller viewport.
+  setTimelineScrollTop(feed, 170);
+  fireEvent.scroll(feed);
   fits.get(feed)?.();
   expect(field.getBoundingClientRect().bottom).toBe(210);
   feed.scrollTop = 42;
@@ -17672,8 +17687,21 @@ test("own post mutation checks a lost response once and hides published material
   const form = edit.closest("form");
   if (!form) throw Error("Missing inline editor");
   fireEvent.change(edit, { target: { value: "My private unsaved text" } });
+  const feed = form.closest<HTMLElement>(".timeline-scroll");
+  if (!feed) throw Error("Missing timeline");
+  vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 400, 200),
+  );
+  vi.spyOn(form, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 400, 450),
+  );
+  vi.spyOn(
+    HTMLButtonElement.prototype,
+    "getBoundingClientRect",
+  ).mockImplementation(() => new DOMRect(0, 370 - feed.scrollTop, 60, 30));
   fireEvent.submit(form);
   const check = await screen.findByRole("button", { name: "Check" });
+  expect(feed.scrollTop).toBe(100);
   expect(document.activeElement).toBe(check);
   fireEvent.submit(form);
   fireEvent.click(check);

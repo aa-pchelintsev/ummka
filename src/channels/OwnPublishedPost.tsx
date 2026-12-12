@@ -58,7 +58,10 @@ import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
-import { setTimelineScrollTop } from "./timeline-viewport.ts";
+import {
+  isRecordedTimelineOffset,
+  setTimelineScrollTop,
+} from "./timeline-viewport.ts";
 import { useComposerSuggestions } from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import {
@@ -158,80 +161,70 @@ export function OwnPostDeleteUpdates({
     ));
 }
 
-function revealEditControl(
-  control: HTMLElement,
-  pane: HTMLElement,
-  viewport: DOMRect,
-) {
+function revealEditControl(control: HTMLElement) {
+  const pane = control.closest<HTMLElement>(".timeline-scroll");
+  if (!pane) return;
   const day = control
     .closest(".timeline-day-group")
     ?.querySelector(".timeline-day");
-  const top = viewport.top + (day?.getBoundingClientRect().height ?? 0);
   const jump = pane.parentElement?.querySelector(
     ":scope > .timeline-unread-jump",
   );
-  const bottom = jump?.getClientRects()[0]?.top ?? viewport.bottom;
-  const available = bottom - top;
-  if (available <= 0) return;
-  const editor = control.closest(".own-post-editor")?.getBoundingClientRect();
-  const target =
-    editor && editor.height <= available
-      ? editor
-      : control.getBoundingClientRect();
-  // Initial focus places the caret on the last line, even in a very short feed.
-  const shift =
-    target.height > available || target.bottom > bottom
-      ? target.bottom - bottom
-      : Math.min(0, target.top - top);
-  if (shift)
-    setTimelineScrollTop(
-      pane,
-      pane.scrollTop + shift / (pane.currentCSSZoom ?? 1),
-    );
-}
-
-function revealEditAction({
-  currentTarget,
-}: React.FocusEvent<HTMLButtonElement>) {
-  if (!currentTarget.matches(":focus-visible")) return;
-  const pane = currentTarget.closest<HTMLElement>(".timeline-scroll");
-  if (pane)
-    revealEditControl(currentTarget, pane, pane.getBoundingClientRect());
-}
-
-function revealEditField(field: HTMLTextAreaElement) {
-  const pane = field.closest<HTMLElement>(".timeline-scroll");
-  if (!pane) return;
-  const initial = pane.getBoundingClientRect();
-  revealEditControl(field, pane, initial);
-  // A docked keyboard can shrink the pane in several steps after focus.
-  let height = initial.height;
-  let position = pane.scrollTop;
+  const field = control instanceof HTMLTextAreaElement ? control : null;
+  let height = 0;
+  let jumpVisible = false;
+  const reveal = () => {
+    const viewport = pane.getBoundingClientRect();
+    const button = jump?.getClientRects()[0];
+    height = viewport.height;
+    jumpVisible = Boolean(button);
+    const top = viewport.top + (day?.getBoundingClientRect().height ?? 0);
+    const bottom = button?.top ?? viewport.bottom;
+    const available = bottom - top;
+    if (available <= 0) return;
+    // WebKit can leave the first line showing after selection moves to the end.
+    if (field && field.selectionStart === field.value.length)
+      field.scrollTop = field.scrollHeight;
+    const editor = control.closest(".own-post-editor")?.getBoundingClientRect();
+    const target =
+      editor && editor.height <= available
+        ? editor
+        : control.getBoundingClientRect();
+    const shift =
+      target.height > available || target.bottom > bottom
+        ? target.bottom - bottom
+        : Math.min(0, target.top - top);
+    if (shift)
+      setTimelineScrollTop(
+        pane,
+        pane.scrollTop + shift / (pane.currentCSSZoom ?? 1),
+      );
+  };
+  reveal();
+  // A docked keyboard can shrink the pane in steps. Scrolling up can also
+  // make the jump button appear after the timeline restores its anchor.
   const resize = new ResizeObserver(() => {
-    if (
-      field.ownerDocument.activeElement !== field ||
-      pane.scrollTop !== position
-    )
-      return;
-    const view = pane.getBoundingClientRect();
-    if (view.height >= height) return;
-    revealEditControl(field, pane, view);
-    height = view.height;
-    position = pane.scrollTop;
+    if (control.ownerDocument.activeElement !== control) return;
+    const next = pane.getBoundingClientRect().height;
+    const visible = Boolean(jump?.getClientRects().length);
+    if (next < height || (visible && !jumpVisible)) reveal();
+    height = next;
+    jumpVisible = visible;
   });
   const stop = () => {
     resize.disconnect();
-    pane.removeEventListener("scroll", onScroll);
-    field.removeEventListener("blur", stop);
-    field.removeEventListener("input", stop);
+    pane.removeEventListener("scroll", onScroll, true);
+    control.removeEventListener("blur", stop);
+    control.removeEventListener("input", stop);
   };
-  const onScroll = () => {
-    if (pane.scrollTop !== position) stop();
+  const onScroll = (event: Event) => {
+    if (event.target === pane && !isRecordedTimelineOffset(pane)) stop();
   };
-  pane.addEventListener("scroll", onScroll);
-  field.addEventListener("blur", stop);
-  field.addEventListener("input", stop);
+  pane.addEventListener("scroll", onScroll, true);
+  control.addEventListener("blur", stop);
+  control.addEventListener("input", stop);
   resize.observe(pane);
+  if (jump) resize.observe(jump);
   return stop;
 }
 
@@ -334,14 +327,30 @@ export function OwnPostInlineEditor({
   }, [focus, hidden, takeEditFocus]);
   // The timeline restores its reading anchor after child layout effects.
   useEffect(() => {
-    const input = field.current;
-    if (
-      !hidden &&
-      focus.target === "field" &&
-      input &&
-      document.activeElement === input
-    )
-      return revealEditField(input);
+    if (hidden) return;
+    const control = { field, confirm: save, cancel, check }[focus.target]
+      .current;
+    const editor = control?.form;
+    if (!editor) return;
+    let stop =
+      document.activeElement === control
+        ? revealEditControl(control)
+        : undefined;
+    function keyboardAction(event: FocusEvent) {
+      const target = event.target;
+      if (
+        !(target instanceof HTMLButtonElement) ||
+        !document.documentElement.hasAttribute("data-keyboard-navigation")
+      )
+        return;
+      stop?.();
+      stop = revealEditControl(target);
+    }
+    editor.addEventListener("focusin", keyboardAction);
+    return () => {
+      editor.removeEventListener("focusin", keyboardAction);
+      stop?.();
+    };
   }, [focus, hidden]);
   useEffect(() => {
     const known = new Set(
@@ -760,7 +769,6 @@ export function OwnPostInlineEditor({
       <div className="own-post-editor__footer">
         <button
           ref={cancel}
-          onFocus={revealEditAction}
           type="button"
           disabled={form.busy}
           onClick={actions.close}
@@ -770,7 +778,6 @@ export function OwnPostInlineEditor({
         {!unavailable && (
           <button
             ref={save}
-            onFocus={revealEditAction}
             type="submit"
             className="own-post-primary"
             disabled={message.length > limit}
