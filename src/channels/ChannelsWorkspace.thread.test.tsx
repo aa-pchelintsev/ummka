@@ -17902,8 +17902,11 @@ test("own post mutation checks a lost response once and hides published material
   ).mockImplementation(() => new DOMRect(0, 370 - feed.scrollTop, 60, 30));
   fireEvent.submit(form);
   const check = await screen.findByRole("button", { name: "Check" });
-  expect(feed.scrollTop).toBe(100);
-  expect(document.activeElement).toBe(check);
+  // The button mounts before the post-layout visibility effect runs.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(check);
+    expect(feed.scrollTop).toBe(100);
+  });
   fireEvent.submit(form);
   fireEvent.click(check);
   await screen.findByText(
