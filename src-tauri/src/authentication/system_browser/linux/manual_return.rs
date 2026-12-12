@@ -1,6 +1,6 @@
 //! Match a clicked private return to issuance in the main HTTP response of this attempt.
 use super::{PresentationError, finish};
-use crate::authentication::browser::matches_issued_session;
+use crate::authentication::browser::{CALLBACK, matches_issued_session};
 use crate::installation_url::has_credentials;
 use gtk::gdk::{ModifierType, keys};
 use gtk::prelude::*;
@@ -102,10 +102,13 @@ fn exports_selection(key: keys::Key, modifiers: ModifierType) -> bool {
 // The return link contains a live session. Prevent WebKit from starting a
 // desktop drag or offering a clipboard action, while leaving activation native.
 fn protect_return_page(web: &WebView, complete: &Url) {
+    // WebKitGTK routes navigation from every frame to the same policy signal.
+    // Keep only the main document interactive on this one server-owned page.
     let pattern = format!("https://*{}*", complete.path());
     web.user_content_manager().expect("WebKit view content manager").add_style_sheet(
         &UserStyleSheet::new(
-            "* { -webkit-user-drag: none !important; -webkit-user-select: none !important; user-select: none !important; }",
+            "iframe, frame, object, embed { display: none !important; }
+             * { -webkit-user-drag: none !important; -webkit-user-select: none !important; user-select: none !important; }",
             UserContentInjectedFrames::TopFrame,
             UserStyleLevel::User,
             &[&pattern],
@@ -222,14 +225,14 @@ impl ManualReturn {
         if !clicked {
             return None;
         }
-        let matches = document()
-            .and_then(|page| page.issuance)
-            .is_some_and(|issued| matches_issued_session(&self.base, raw, issued.as_bytes()));
-        Some(if matches {
-            Ok(raw.to_owned())
-        } else {
-            Err(PresentationError::Unavailable)
-        })
+        let page = document()?;
+        if let Some(issued) = page.issuance {
+            return (raw.split(['?', '#']).next() == Some(CALLBACK)
+                && matches_issued_session(&self.base, raw, issued.as_bytes()))
+            .then(|| Ok(raw.to_owned()));
+        }
+        // Mattermost's failed exchange links back to SiteURL. No need to load it.
+        (raw.trim_end_matches('/') == self.base).then_some(Err(PresentationError::Unavailable))
     }
 }
 
@@ -306,15 +309,24 @@ mod tests {
             })
         };
         assert_eq!(decide(true, Some("test-session")), Some(Ok(raw.clone())));
-        // Mattermost's error page has the same URL and HTTP 200, but no issuance.
-        assert_eq!(
-            decide(true, None),
-            Some(Err(PresentationError::Unavailable))
-        );
-        assert_eq!(
-            decide(true, Some("other")),
-            Some(Err(PresentationError::Unavailable))
-        );
+        assert_eq!(decide(true, None), None);
+        assert_eq!(decide(true, Some("other")), None);
         assert_eq!(decide(false, Some("test-session")), None);
+
+        // A failed exchange uses the same URL with HTTP 200 and no issuance.
+        let error_link = |clicked, target| {
+            attempt.clicked_return(clicked, target, || {
+                MainDocument::from_response(&attempt, &returned, 200, || None)
+            })
+        };
+        assert_eq!(
+            error_link(true, base),
+            Some(Err(PresentationError::Unavailable))
+        );
+        assert_eq!(error_link(false, base), None);
+        assert_eq!(error_link(true, "https://example.test/"), None);
     }
 }
+
+#[cfg(test)]
+mod desktop_check;

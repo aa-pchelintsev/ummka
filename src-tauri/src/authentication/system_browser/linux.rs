@@ -3,7 +3,6 @@
 mod manual_return;
 
 use super::{PRESENTATION, PresentationError, Returned, SystemSignInError};
-use crate::authentication::browser::CALLBACK;
 use crate::entry_language::Language;
 use crate::installation_url::has_credentials;
 use gtk::prelude::*;
@@ -170,15 +169,12 @@ fn present(
             .and_then(|action| action.request())
             .and_then(|request| request.uri());
         if let Some(raw) = uri {
-            if raw.split(['?', '#']).next() == Some(CALLBACK) {
+            let clicked = action.is_some_and(|action| {
+                action.is_user_gesture() && action.navigation_type() == NavigationType::LinkClicked
+            });
+            if let Some(result) = manual.decide(web, clicked, &raw) {
                 decision.ignore();
-                let clicked = action.is_some_and(|action| {
-                    action.is_user_gesture()
-                        && action.navigation_type() == NavigationType::LinkClicked
-                });
-                if let Some(result) = manual.decide(web, clicked, &raw) {
-                    finish(id, result);
-                }
+                finish(id, result);
                 return true;
             }
             if Url::parse(&raw).is_ok_and(|url| url.scheme() == "https" && !has_credentials(&url)) {
