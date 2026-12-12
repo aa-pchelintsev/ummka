@@ -13,6 +13,8 @@ mod android;
 pub(crate) mod android_check;
 #[cfg(all(feature = "webview-check", target_os = "macos"))]
 pub(crate) mod checks;
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -40,6 +42,8 @@ impl<R: Runtime> Drop for Owner<R> {
 }
 
 fn dismiss<R: Runtime>(_app: &AppHandle<R>, _id: Uuid) {
+    #[cfg(target_os = "linux")]
+    linux::dismiss(_app, _id);
     #[cfg(target_os = "macos")]
     macos::dismiss(_app, _id);
     #[cfg(target_os = "android")]
@@ -62,16 +66,29 @@ pub(crate) fn owner_closed<R: Runtime>(app: &AppHandle<R>) {
 
 impl BrowserSignIn {
     /// The caller supplies a native window and a verified installation-bound attempt.
-    pub async fn sign_in_using_system_browser<R: Runtime>(
+    pub(crate) async fn sign_in_using_system_browser<R: Runtime>(
         self,
         window: &WebviewWindow<R>,
         sessions: &AccountSessions,
+        language: crate::entry_language::Language,
         on_reserved: impl FnOnce(Uuid) -> Result<(), PresentationError>,
     ) -> Result<Account, SystemSignInError> {
         let url = self.browser_url();
         let (owner, receive) = reserve(window, on_reserved).map_err(SystemSignInError::Browser)?;
+        #[cfg(target_os = "linux")]
+        let receive = linux::while_checking(receive, self.check_linux_gitlab()).await?;
+        #[cfg(not(target_os = "linux"))]
+        let _ = language;
         let handoff = tauri::async_runtime::spawn(self.receive_callback(sessions.clone(), receive));
-        if let Err(error) = open(window, owner.id, url).await {
+        if let Err(error) = open(
+            window,
+            owner.id,
+            url,
+            #[cfg(target_os = "linux")]
+            language,
+        )
+        .await
+        {
             PRESENTATION.deliver(owner.id, Err(error));
         }
         handoff
@@ -141,7 +158,10 @@ use macos::open;
 #[cfg(target_os = "android")]
 use android::open;
 
-#[cfg(not(any(target_os = "macos", target_os = "android")))]
+#[cfg(target_os = "linux")]
+use linux::open;
+
+#[cfg(not(any(target_os = "macos", target_os = "android", target_os = "linux")))]
 async fn open<R: Runtime>(
     _window: &WebviewWindow<R>,
     _id: Uuid,

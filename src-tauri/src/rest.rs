@@ -48,6 +48,7 @@ pub(crate) enum ErrorBodyPolicy {
 
 #[derive(Deserialize)]
 struct Operation<'a> {
+    id: &'a str,
     method: &'a str,
     path: &'a str,
     body: Option<BodyKind>,
@@ -249,6 +250,20 @@ static OPERATIONS: LazyLock<Vec<Operation<'static>>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../contracts/mattermost/operations.json"))
         .expect("the verified Mattermost operation catalog must be valid")
 });
+
+/// The same public operation is used before sign-in and by signed file checks.
+/// The caller controls authorization, cancellation and timeouts.
+pub(crate) fn client_config_request(base: &str) -> Request {
+    let op = OPERATIONS
+        .iter()
+        .find(|op| op.id == "GetClientConfig")
+        .expect("verified client configuration operation");
+    let method = reqwest::Method::from_bytes(op.method.as_bytes()).expect("verified HTTP method");
+    let mut url = Url::parse(&format!("{}{}", base.trim_end_matches('/'), op.path))
+        .expect("canonical installation and verified client configuration path");
+    url.query_pairs_mut().append_pair("format", "old");
+    Request::new(method, url)
+}
 
 /// A pool whose requests are bound to the selected installation and REST contract.
 pub struct RestConnection {
@@ -575,6 +590,28 @@ impl RestConnection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_config_uses_the_verified_old_format_under_the_installation() {
+        for base in [
+            "https://chat.example.test/team",
+            "https://chat.example.test/team/",
+        ] {
+            let request = client_config_request(base);
+            assert_eq!(request.method(), reqwest::Method::GET);
+            assert_eq!(
+                request.url().as_str(),
+                "https://chat.example.test/team/api/v4/config/client?format=old"
+            );
+            assert!(request.headers().is_empty());
+            assert!(
+                RestConnection::new("https://chat.example.test/team")
+                    .unwrap()
+                    .check_request(&request)
+                    .is_ok()
+            );
+        }
+    }
 
     #[test]
     fn channel_archiving_rejects_all_query_strings_and_requires_an_empty_request() {

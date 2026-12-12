@@ -2,7 +2,7 @@
 
 use super::{RestConnection, TransportError};
 use crate::{app_error, native_http::limited_body, sessions::SessionToken};
-use reqwest::{Method, Request, Response, StatusCode};
+use reqwest::{Response, StatusCode};
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
@@ -82,13 +82,7 @@ impl RestConnection {
             .account
             .as_ref()
             .ok_or(Transport(TransportError::SessionUnavailable))?;
-        let mut url = self.base.clone();
-        url.path_segments_mut()
-            .map_err(|_| Transport(TransportError::OutsideInstallation))?
-            .pop_if_empty()
-            .extend(["api", "v4", "config", "client"]);
-        url.set_query(Some("format=old"));
-        let mut request = Request::new(Method::GET, url);
+        let mut request = super::client_config_request(self.base.as_str());
         self.check_request(&request).map_err(Transport)?;
         tokio::select! {
             biased;

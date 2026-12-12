@@ -10,6 +10,8 @@ pub enum PresentationError {
     Cancelled,
     Unsupported,
     Unavailable,
+    #[cfg(target_os = "linux")]
+    InsecureConnection,
 }
 
 struct Pending<T> {

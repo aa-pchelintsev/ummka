@@ -1,4 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { EntryLanguage } from "../entry/language.ts";
 import type { loadInstallationProfile } from "./installation-profile.ts";
 import { canonicalServerUrl } from "./server-url.ts";
 
@@ -10,6 +11,7 @@ export async function signInWithBrowser(
   serverUrl: string,
   provider: BrowserProvider,
   onStarted: (requestId: string) => void,
+  language: EntryLanguage,
 ): Promise<string> {
   const url = canonicalServerUrl(serverUrl);
   const channel = new Channel<string>();
@@ -17,6 +19,7 @@ export async function signInWithBrowser(
   return invoke<string>("sign_in_with_browser", {
     serverUrl: url,
     provider,
+    language,
     onStarted: channel,
   });
 }

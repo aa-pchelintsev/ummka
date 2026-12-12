@@ -2249,6 +2249,7 @@ test.skipIf(targetPlatform === "linux")(
       base,
       "gitlab",
       expect.any(Function),
+      "en",
     );
     expect(document.activeElement).toBe(
       form.getByRole("heading", { name: "Continue in your browser" }),

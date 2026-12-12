@@ -1,3 +1,4 @@
+use crate::entry_language::Language;
 use crate::{
     authentication::{NativeAuthentication, form::PasswordForm},
     registry_ipc::read_installation_selection,
@@ -24,22 +25,6 @@ impl Drop for Reservation {
 #[tauri::command]
 pub(super) fn dismiss_password_sign_in(request_id: uuid::Uuid) -> bool {
     PAGES.deliver(request_id, Ok(()))
-}
-
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum Language {
-    En,
-    Ru,
-}
-
-impl Language {
-    fn text(self, en: &'static str, ru: &'static str) -> &'static str {
-        match self {
-            Self::En => en,
-            Self::Ru => ru,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Deserialize)]

@@ -30,9 +30,14 @@ function matches(actual: unknown, fields: Record<string, string>) {
 export async function checkBrowserAction(port: string, controlPort: string) {
   const server = `https://127.0.0.1:${port}/browser-action-check`;
   const unchanged = await fixtureStep("reject-unselected-browser-sign-in", () =>
-    signInWithBrowser(server, "gitlab", () => {
-      throw Error("a browser opened for an unselected installation");
-    }).catch((error: unknown) => error),
+    signInWithBrowser(
+      server,
+      "gitlab",
+      () => {
+        throw Error("a browser opened for an unselected installation");
+      },
+      "en",
+    ).catch((error: unknown) => error),
   );
   if (!matches(unchanged, { kind: "selection_changed" })) {
     throw Error(
@@ -77,9 +82,14 @@ async function checkAndroidBrowserSignIn(server: string) {
   await connectInstallation(server);
   await waitForAppForeground();
   let googleId: string | undefined;
-  const pending = signInWithBrowser(server, "google", (id) => {
-    googleId = id;
-  }).catch((error: unknown) => error);
+  const pending = signInWithBrowser(
+    server,
+    "google",
+    (id) => {
+      googleId = id;
+    },
+    "en",
+  ).catch((error: unknown) => error);
   const opened = await waitFor(
     () => {
       if (!googleId || document.visibilityState !== "hidden")
@@ -96,9 +106,14 @@ async function checkAndroidBrowserSignIn(server: string) {
   }
   await waitForAppForeground();
   let requestId: string | undefined;
-  const user = await signInWithBrowser(server, "gitlab", (id) => {
-    requestId = id;
-  });
+  const user = await signInWithBrowser(
+    server,
+    "gitlab",
+    (id) => {
+      requestId = id;
+    },
+    "en",
+  );
   if (
     user !== "f".repeat(26) ||
     user !== (await getCurrentAccountId(server)) ||

@@ -469,9 +469,8 @@ impl RestConnection {
     }
 
     async fn card_image_proxy_enabled(&self) -> Result<bool, CardImageDeliveryError> {
-        let mut url = installation_route(&self.base, &["api", "v4", "config", "client"]);
-        url.set_query(Some("format=old"));
-        read_proxy_configuration(self.send(Request::new(Method::GET, url)).await?).await
+        let request = super::client_config_request(self.base.as_str());
+        read_proxy_configuration(self.send(request).await?).await
     }
 
     async fn read_card_target(

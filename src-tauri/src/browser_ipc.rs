@@ -79,6 +79,7 @@ pub(crate) async fn sign_in_with_browser<R: Runtime>(
     webview: Webview<R>,
     server_url: String,
     provider: BrowserProvider,
+    language: crate::entry_language::Language,
     on_started: Channel<String>,
 ) -> Result<String, BrowserActionError> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -99,7 +100,7 @@ pub(crate) async fn sign_in_with_browser<R: Runtime>(
             })?;
     let sessions = webview.state::<AccountSessions>();
     let account = BrowserSignIn::new(client, provider)
-        .sign_in_using_system_browser(&window, &sessions, |id| {
+        .sign_in_using_system_browser(&window, &sessions, language, |id| {
             on_started
                 .send(id.to_string())
                 .map_err(|_| PresentationError::Unavailable)

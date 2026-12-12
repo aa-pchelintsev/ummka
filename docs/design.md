@@ -109,6 +109,7 @@ Underline inline links on hover and keyboard focus. A link distinguished by colo
 
 ## Native sign-in forms
 
+- Keep links that carry a sign-in session inside the temporary window. On the completion page, prevent copying and dragging the link to the desktop. Preserve pointer and keyboard activation and allow paste in provider fields. Use an inert test link to check clipboard and drag behavior.
 - Above the fields, name the server and show its full address, including any path prefix. Use visible labels and platform autofill hints for the username, current password and one-time code.
 - Show missing values and invalid one-time codes under their fields. Focus the first field that needs attention. Show rejected credentials above the fields and keep the username for the next attempt.
 - While a request is pending, make fields read-only, show progress on the primary button and ignore repeated submissions. Back and Cancel stay unavailable until it settles. After a connection failure, send again only when the person chooses Retry.

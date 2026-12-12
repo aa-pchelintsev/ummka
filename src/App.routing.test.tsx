@@ -224,6 +224,7 @@ test.each([true, false])(
         origin,
         "gitlab",
         expect.any(Function),
+        "en",
       );
     expect(open).toHaveBeenCalledExactlyOnceWith(origin, current);
     expect(screen.getByText(tooltipText(origin)).textContent).toBe(

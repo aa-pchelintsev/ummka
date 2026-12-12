@@ -102,6 +102,7 @@ browser(
       profile.serverUrl,
       "gitlab",
       expect.any(Function),
+      "en",
     );
     await waitFor(() =>
       expect(changed).toHaveBeenCalledExactlyOnceWith({
@@ -855,3 +856,97 @@ test("reads server sign-in settings and explains a failed reset on older macOS W
     [sessionText.en.resetVerify, sessionText.en.resetRevoke].join(" "),
   );
 });
+
+linux.each([false, true])(
+  "Linux offers GitLab on 10.10.3, describes authenticator support and restores focus after cancellation (GitLab only: %s)",
+  async (only) => {
+    const providers = only ? ["gitlab" as const] : profile.ssoProviders;
+    signIn.mockRejectedValue({ kind: "browser", cause: "cancelled" });
+    render(
+      <SignInMethods
+        profile={{ ...profile, version: "10.10.3", ssoProviders: providers }}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    const button = screen.getByRole("button", { name: /GitLab/i });
+    expect(button.getAttribute("aria-describedby")).toBe(
+      screen.getByText(/Passkeys and hardware security keys/).id,
+    );
+    expect(screen.queryByRole("button", { name: "Google" })).toBeNull();
+    expect(signIn).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    expect(screen.getByText("Continue in the GitLab window")).toBeDefined();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: /GitLab/i }),
+      ),
+    );
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+
+linux.each([
+  [profile.serverUrl, { kind: "browser", cause: "insecure_connection" }],
+  [
+    "http://chat.example.test",
+    { kind: "transport", cause: "cleartext_denied" },
+  ],
+] as const)(
+  "Linux GitLab explains an insecure connection on %s in the active entry language",
+  async (serverUrl, error) => {
+    signIn.mockRejectedValue(error);
+    render(
+      <SignInMethods
+        profile={{ ...profile, serverUrl, version: "10.10.3" }}
+        language="ru"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
+    expect(signIn).toHaveBeenCalledWith(
+      serverUrl,
+      "gitlab",
+      expect.any(Function),
+      "ru",
+    );
+    expect((await screen.findByRole("alert")).textContent).toContain("HTTPS");
+  },
+);
+
+linux(
+  "Linux GitLab cancels before the window opens and lets the user retry from the same button",
+  async () => {
+    let stop!: () => void;
+    signIn
+      .mockImplementationOnce((_server, _provider, started) => {
+        started("held-configuration");
+        return new Promise((_resolve, reject) => {
+          stop = () => reject({ kind: "browser", cause: "cancelled" });
+        });
+      })
+      .mockResolvedValueOnce("a".repeat(26));
+    cancel.mockImplementationOnce(async () => {
+      stop();
+      return true;
+    });
+    render(
+      <SignInMethods
+        profile={{ ...profile, version: "10.10.3" }}
+        language="en"
+        onAccountChanged={changed}
+      />,
+    );
+    const method = () => screen.getByRole("button", { name: "GitLab" });
+    fireEvent.click(method());
+    const cancelButton = screen
+      .getAllByRole("button", { name: "Cancel sign-in" })
+      .at(-1);
+    if (!cancelButton) throw Error("Missing cancel control");
+    fireEvent.click(cancelButton);
+    await waitFor(() => expect(document.activeElement).toBe(method()));
+    expect(cancel).toHaveBeenCalledWith("held-configuration");
+    fireEvent.click(method());
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  },
+);

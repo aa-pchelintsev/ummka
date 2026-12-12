@@ -16,7 +16,7 @@ fn only_local_main_can_start_or_cancel_and_only_for_its_selected_server() {
     let main = window.as_ref();
     let other = sibling(main);
     let server = "https://chat.example.test/team";
-    let start = json!({"serverUrl": server, "provider": "gitlab", "onStarted":"__CHANNEL__:1"});
+    let start = json!({"serverUrl": server, "provider": "gitlab", "language":"en", "onStarted":"__CHANNEL__:1"});
     let cancel = json!({"requestId": Uuid::new_v4().to_string()});
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let reset = json!({"rid": 1, "confirm": true});

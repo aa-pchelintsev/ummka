@@ -27,6 +27,8 @@ export const sessionText = {
     cancel: "Cancel sign-in",
     cancelling: "Finishing sign-in…",
     unsupported: "This device has no browser that supports secure sign-in.",
+    insecureConnection:
+      "Ask your administrator to check that Mattermost and the sign-in provider both use HTTPS with a certificate trusted on this computer.",
     unavailable: "Couldn’t open the system browser. Try again.",
     busy: "Another sign-in is in progress.",
     exchange: "Couldn’t verify the sign-in with Mattermost. Try again.",
@@ -55,6 +57,8 @@ export const sessionText = {
     cancel: "Отменить вход",
     cancelling: "Завершаем вход…",
     unsupported: "На устройстве нет браузера с поддержкой защищённого входа.",
+    insecureConnection:
+      "Попросите администратора проверить HTTPS на Mattermost и у провайдера входа. Для обоих сайтов нужны сертификаты, которым доверяет этот компьютер.",
     unavailable: "Не удалось открыть системный браузер. Попробуйте ещё раз.",
     busy: "Другой вход уже выполняется.",
     exchange:

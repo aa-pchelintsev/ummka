@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { Configuration, UsersApi } from "../../../vendor/mattermost/index.js";
+import {
+  Configuration,
+  SystemApi,
+  UsersApi,
+} from "../../../vendor/mattermost/index.js";
 import { checkProviderOwnProfileFields } from "./own-profile-fields.ts";
 
 const callback = "io.github.muxx.ummka.auth://callback";
@@ -45,7 +49,9 @@ export async function checkBrowserSignIn(
   version: string,
   fixture: { username: string; password: string; email: string; id: string },
 ) {
-  const config = await fetch(`${base}/api/v4/config/client?format=old`);
+  const system = new SystemApi(new Configuration({ basePath: base }));
+  const { raw: config } = await system.getClientConfigRaw({ format: "old" });
+  assert.equal(config.url, `${base}/api/v4/config/client?format=old`);
   assert.equal(config.status, 200);
   const profile = await config.json();
   assert.equal(profile.Version, version);

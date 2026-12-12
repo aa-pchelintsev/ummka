@@ -31,6 +31,7 @@ mod rest_ipc;
 pub mod sessions;
 
 pub use rest_ipc::draft_files;
+mod entry_language;
 #[cfg(target_os = "linux")]
 mod linux_file_dialog;
 #[cfg(target_os = "linux")]

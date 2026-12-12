@@ -13,6 +13,11 @@ export const entryText = {
     linkCancelledTitle: "Sign-in canceled",
     linkCancelled: "The message will still open when you sign in.",
     declineLink: "Don’t open this link",
+    gitlabWindowHint:
+      "In the separate GitLab window, use your password and a code from your authenticator app. Passkeys and hardware security keys are unavailable in this window.",
+    gitlabWindowWaiting: "Continue in the GitLab window",
+    gitlabWindowUnavailable:
+      "Couldn’t complete sign-in in the GitLab window. Try again.",
     browserMethod: "Opens the system browser",
     linuxBrowserMethod: "Not yet available in Ummka for Linux",
     linuxBrowserOnly:
@@ -74,6 +79,11 @@ export const entryText = {
     linkCancelledTitle: "Вход отменён",
     linkCancelled: "Сообщение не открыто. Оно откроется, когда вы войдёте.",
     declineLink: "Не открывать ссылку",
+    gitlabWindowHint:
+      "В отдельном окне можно войти с паролем и кодом из приложения. Ключи доступа (passkey) и аппаратные ключи здесь не поддерживаются.",
+    gitlabWindowWaiting: "Продолжите в окне GitLab",
+    gitlabWindowUnavailable:
+      "Не удалось завершить вход в окне GitLab. Попробуйте ещё раз.",
     browserMethod: "Откроется системный браузер",
     linuxBrowserMethod: "Пока недоступно в Ummka для Linux",
     linuxBrowserOnly:

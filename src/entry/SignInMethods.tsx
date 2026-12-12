@@ -49,6 +49,7 @@ export function explainSignInError(
   error: unknown,
   text: Text,
   unavailable: string = text.exchange,
+  browserUnavailable: string = text.unavailable,
 ): string {
   if (!error || typeof error !== "object" || !("kind" in error))
     return unavailable;
@@ -72,14 +73,21 @@ export function explainSignInError(
   }
   if (error.kind === "browser" && "cause" in error) {
     if (error.cause === "unsupported") return text.unsupported;
+    if (error.cause === "insecure_connection") return text.insecureConnection;
     if (error.cause === "busy") return text.busy;
     if (error.cause === "cancelled") return "";
-    return text.unavailable;
+    return browserUnavailable;
   }
   if (error.kind === "not_saved" && "revocation_confirmed" in error)
     return error.revocation_confirmed === true
       ? text.notSaved
       : text.unconfirmed;
+  if (
+    error.kind === "transport" &&
+    "cause" in error &&
+    error.cause === "cleartext_denied"
+  )
+    return text.insecureConnection;
   if (error.kind === "registry") return text.storage;
   if (
     error.kind === "server" &&
@@ -120,7 +128,11 @@ export function SignInMethods({
   const labels = sessionText[language];
   const address = new URL(profile.serverUrl);
   const name = profile.siteName.trim() || address.host;
-  const browserAvailable = targetPlatform !== "linux";
+  const linuxGitLab =
+    targetPlatform === "linux" &&
+    profile.version === "10.10.3" &&
+    profile.ssoProviders.includes("gitlab");
+  const browserAvailable = targetPlatform !== "linux" || linuxGitLab;
   const browserOnlyUnavailable =
     !browserAvailable &&
     profile.ssoProviders.length > 0 &&
@@ -417,7 +429,12 @@ export function SignInMethods({
         }
         userId = outcome.user_id;
       } else {
-        userId = await signInWithBrowser(profile.serverUrl, provider, started);
+        userId = await signInWithBrowser(
+          profile.serverUrl,
+          provider,
+          started,
+          language,
+        );
       }
     } catch (error) {
       if (
@@ -444,6 +461,7 @@ export function SignInMethods({
           error,
           labels,
           provider === "password" ? text.passwordUnavailable : labels.exchange,
+          linuxGitLab ? text.gitlabWindowUnavailable : labels.unavailable,
         );
         if (provider === "password") passwordButton.current?.focus();
         setMessage([initialMessage, detail].filter(Boolean).join(" "));
@@ -559,7 +577,7 @@ export function SignInMethods({
             tabIndex={-1}
             ref={heading}
           >
-            {labels.waiting}
+            {linuxGitLab ? text.gitlabWindowWaiting : labels.waiting}
           </h1>
           <p role="status">
             {cancelling ? labels.cancelling : providerNames[waiting]}
@@ -660,7 +678,8 @@ export function SignInMethods({
               )}
               {profile.ssoProviders.map((provider) => (
                 <li key={provider}>
-                  {!browserAvailable ? (
+                  {!browserAvailable ||
+                  (linuxGitLab && provider !== "gitlab") ? (
                     <span className="entry-link-method entry-ordinary-unavailable">
                       <strong>{providerNames[provider]}</strong>
                       <small>{text.linuxBrowserMethod}</small>
@@ -699,7 +718,9 @@ export function SignInMethods({
                         <span className="entry-link-method">
                           <strong>{providerNames[provider]}</strong>
                           <small id={providerDescription + provider}>
-                            {text.browserMethod}
+                            {linuxGitLab
+                              ? text.gitlabWindowHint
+                              : text.browserMethod}
                           </small>
                         </span>
                       )}
@@ -725,7 +746,7 @@ export function SignInMethods({
           )}
           {gitlabOnly && (
             <p id={providerDescription} className="entry-hint entry-link-hint">
-              {text.browserHint}
+              {linuxGitLab ? text.gitlabWindowHint : text.browserHint}
             </p>
           )}
           {link && (
