@@ -523,27 +523,39 @@ test("adoption passes the shown revision and ordered selection on the same nativ
   space.close();
 });
 
-test("a draft replacement at upload startup releases the new clipboard selection", async () => {
-  const { space, native } = fixture();
-  const draft = space.draft(channel);
-  native.choose.mockResolvedValue([{ kind: "added", file: selected }]);
-  native.startUpload.mockRejectedValueOnce("cancelled");
-  const receiver = { revision: "saved-revision" };
-  expect(
-    await draft.choose(allowed, {
-      images: [new File(["sample"], "sample.png")],
+test.each([false, true])(
+  "cancelling paste at upload startup restores the prior selection (existing file: %s)",
+  async (existing) => {
+    const { space, native } = fixture();
+    const draft = space.draft(channel);
+    if (existing) {
+      native.read.mockResolvedValueOnce({
+        files: [{ ...ready, id: "previous" }],
+        channelDenial: null,
+      });
+      await draft.choose(allowed);
+      native.startUpload.mockClear();
+    }
+    native.choose.mockResolvedValue([{ kind: "added", file: selected }]);
+    native.startUpload.mockRejectedValueOnce("cancelled");
+    const receiver = { revision: "saved-revision" };
+    expect(
+      await draft.choose(allowed, {
+        images: [new File(["sample"], "sample.png")],
+        receiver,
+      }),
+    ).toBe(false);
+    expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
+      channel,
+      selected.id,
+      allowed,
       receiver,
-    }),
-  ).toBe(false);
-  expect(native.startUpload).toHaveBeenCalledExactlyOnceWith(
-    channel,
-    selected.id,
-    allowed,
-    receiver,
-  );
-  expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
-  space.close();
-});
+    );
+    expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
+    expect(draft.hasSelection()).toBe(existing);
+    space.close();
+  },
+);
 
 test("denial at paste upload startup removes the batch and preserves prior attachments", async () => {
   const { space, native } = fixture();
@@ -613,6 +625,7 @@ test.each(["focus changed", "draft changed"])(
     expect(await result).toBe(false);
     expect(native.remove).toHaveBeenCalledExactlyOnceWith(channel, selected.id);
     expect(draft.snapshot().files).toEqual([]);
+    expect(draft.hasSelection()).toBe(false);
     space.close();
   },
 );

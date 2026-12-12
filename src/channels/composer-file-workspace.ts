@@ -331,13 +331,16 @@ export function createComposerFileWorkspace(
           if (choices.length) onSelected?.(added.length > 0);
           let pending: PendingSelection | undefined;
           if (added.length) {
+            const hadSelection = hasSelection;
             hasSelection = true;
             const paste =
               typeof source === "object" && "images" in source
                 ? source
                 : undefined;
-            const removeAdded = () =>
-              Promise.all(added.map(({ id }) => workspace.remove(id)));
+            const removeAdded = async () => {
+              await Promise.all(added.map(({ id }) => workspace.remove(id)));
+              hasSelection = hadSelection;
+            };
             if (paste?.signal?.aborted) {
               await removeAdded();
               throw "cancelled";
