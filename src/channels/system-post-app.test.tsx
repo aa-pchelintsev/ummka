@@ -29,6 +29,7 @@ import {
 } from "../mattermost/browser-sign-in.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { inspectInstallation } from "../mattermost/inspect-installation.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
 import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import {
   getCurrentAccountId,
@@ -37,6 +38,7 @@ import {
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { presentPasswordSignIn } from "../mattermost/password-sign-in";
 import * as profileTimezone from "../mattermost/profile-timezone.ts";
+import { preparePermalinkQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import { createDirectoryReadQueue } from "../mattermost/sidebar-read-queue";
 import {
   type SidebarPreferences,
@@ -5202,8 +5204,12 @@ test.each([
 test.each([
   ["channel", "message"],
   ["channel", "link"],
+  ["channel", "timestamp"],
+  ["channel", "quote"],
   ["thread", "message"],
   ["thread", "link"],
+  ["thread", "timestamp"],
+  ["thread", "quote"],
 ] as const)(
   "a foreground time zone refresh keeps focus in a regrouped %s %s",
   async (surface, target) => {
@@ -5216,12 +5222,50 @@ test.each([
     }));
     Object.assign(account, { refreshAccountDisplayTimezone: refresh });
     const label = "Focused midnight message";
-    const midnight = {
+    let midnight: LocalPost = {
       ...(surface === "channel" ? root : reply),
       message:
         target === "link" ? `[${label}](https://example.test/guide)` : label,
       createAt: Date.UTC(2026, 6, 1, 23, 45),
     };
+    if (target === "quote") {
+      const source = {
+        ...root,
+        id: "q".repeat(26),
+        createAt: midnight.createAt,
+      };
+      const author = channelProfile({ id: user, username: "reader" });
+      [midnight] = await preparePermalinkQuotes(
+        [
+          {
+            ...midnight,
+            cards: [
+              {
+                fields: [],
+                linkPreview: {
+                  kind: "permalink",
+                  postId: source.id,
+                  channelId: design,
+                  team: "winter",
+                  channelName: "design",
+                  channelType: "O",
+                },
+              },
+            ],
+          },
+        ],
+        async () => [source],
+        async () => () => author,
+        () => ({ guard: () => () => true, finish: () => {} }),
+      );
+      Object.assign(account, {
+        readPermalinkPost: vi.fn().mockResolvedValue(source),
+      });
+      account.readSavedProfiles.mockResolvedValue({
+        profiles: { [user]: author },
+        usernames: { reader: user },
+      });
+    }
     account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
       posts:
         channelId === design ? [surface === "channel" ? midnight : root] : [],
@@ -5248,18 +5292,31 @@ test.each([
     vi.spyOn(pane, "clientHeight", "get").mockReturnValue(500);
     const history = within(pane);
     expect(history.getByText("Wednesday, July 1")).toBeTruthy();
-    const first =
-      target === "link" ? within(row).getByRole("link", { name: label }) : row;
+    function focusedTarget(article: HTMLElement) {
+      if (target === "link")
+        return within(article).getByRole("link", { name: label });
+      if (target === "timestamp")
+        return article.querySelector<HTMLElement>(
+          "time .message-metadata-link",
+        );
+      if (target === "quote")
+        return article.querySelector<HTMLElement>(".message-quote a");
+      return article;
+    }
+    const first = await waitFor(() => {
+      const element = focusedTarget(row);
+      if (!element) throw Error("Missing focus target");
+      return element;
+    });
     first.focus();
     expect(document.activeElement).toBe(first);
     timeZone = "Asia/Vladivostok";
     await act(async () => window.dispatchEvent(new Event("focus")));
     await history.findByText("Thursday, July 2");
     const currentRow = history.getByText(label).closest("article");
-    const current =
-      target === "link"
-        ? history.getByRole("link", { name: label })
-        : currentRow;
+    if (!currentRow) throw Error("Missing regrouped message");
+    const current = focusedTarget(currentRow);
+    expect(current).toBeTruthy();
     expect(document.activeElement).toBe(current);
     expect(currentRow?.querySelector("time")?.textContent).toBe("9:45 AM");
   },

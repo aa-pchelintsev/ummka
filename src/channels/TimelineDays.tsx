@@ -37,7 +37,11 @@ export function captureTimelineDayFocus(control?: HTMLElement) {
   const post = control?.closest<HTMLElement>("article[data-post-id]");
   const postId = post?.dataset.postId;
   if (!control || !post || !postId) return;
-  const attributes = ["href", "aria-label", "name", "type"] as const;
+  const href = control.getAttribute("href");
+  const attributes =
+    href !== null
+      ? (["href", "class"] as const)
+      : (["aria-label", "name", "type"] as const);
   const values = attributes.map((name) => control.getAttribute(name));
   const label = control.textContent?.trim();
   const tag = CSS.escape(control.localName);
@@ -46,7 +50,8 @@ export function captureTimelineDayFocus(control?: HTMLElement) {
       (candidate) =>
         attributes.every(
           (name, index) => candidate.getAttribute(name) === values[index],
-        ) && candidate.textContent?.trim() === label,
+        ) &&
+        (href !== null || candidate.textContent?.trim() === label),
     );
   }
   const index = control === post ? -1 : matchingControls(post).indexOf(control);
