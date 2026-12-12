@@ -69,15 +69,13 @@ export async function prepareFocusedConversation(
     signal.throwIfAborted();
   }
   if (page) page = select(page);
-  if (
-    !page?.posts.some(
+  const hasAnchor = (page: LocalChannelWindow) =>
+    page.posts.some(
       (row) => row.id === anchorId && row.channelId === scope.channelId,
-    )
-  )
-    return { status: "unavailable" } as const;
-  return {
-    status: "ready" as const,
-    page: await prepareChannelWindow(
+    );
+  if (!page || !hasAnchor(page)) return { status: "unavailable" } as const;
+  const prepared = select(
+    await prepareChannelWindow(
       account,
       reading
         ? {
@@ -96,6 +94,12 @@ export async function prepareFocusedConversation(
         : page,
       signal,
     ),
+  );
+  signal.throwIfAborted();
+  if (!hasAnchor(prepared)) return { status: "unavailable" } as const;
+  return {
+    status: "ready" as const,
+    page: prepared,
     anchorId,
     ...(focusedReply && { focusedReply }),
   };

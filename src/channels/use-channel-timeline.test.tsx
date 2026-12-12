@@ -1844,6 +1844,69 @@ test.each([1, 2])(
   },
 );
 
+test.each(["unread", "surviving", "latest"] as const)(
+  "a %s jump rechecks access after the quote read before leaving the focused page",
+  async (kind) => {
+    const native = account();
+    const current = page(root);
+    native.readChannelWindow.mockResolvedValue(current);
+    const channel = open(native, { request: focus(), online: false });
+    await waitFor(() => expect(channel.result.current.page).toBe(current));
+    const candidate = {
+      ...newer,
+      cards: [
+        {
+          fields: [],
+          linkPreview: {
+            kind: "permalink" as const,
+            postId: root.id,
+            channelId,
+            channelName: "General",
+            team: teamId,
+            channelType: "O",
+          },
+        },
+      ],
+    };
+    const destination =
+      kind === "latest" ? end(candidate) : page(candidate, old);
+    native.readChannelWindow.mockResolvedValueOnce(destination);
+    const held = deferred<void>();
+    native.prepareOpeningPosts.mockImplementation(async (rows: LocalPost[]) => {
+      await held.promise;
+      return rows;
+    });
+    const jump =
+      kind === "latest"
+        ? channel.result.current.loadLatest(new AbortController().signal)
+        : channel.result.current.loadUnread(
+            kind === "surviving" ? [candidate.id, old.id] : [candidate.id],
+          );
+    await waitFor(() =>
+      expect(native.prepareOpeningPosts).toHaveBeenCalledOnce(),
+    );
+    act(() =>
+      channel.result.current.restrictHistory({
+        kind: "unavailable",
+        postId: candidate.id,
+      }),
+    );
+    await act(async () => {
+      held.resolve();
+      await expect(jump).resolves.toBe(
+        kind === "latest" ? null : kind === "surviving",
+      );
+    });
+    if (kind === "surviving") {
+      expect(channel.result.current.page?.posts).toEqual([old]);
+      expect(channel.result.current.focus).toBeNull();
+    } else {
+      expect(channel.result.current.page).toBe(current);
+      expect(channel.result.current.focus?.anchorId).toBe(root.id);
+    }
+  },
+);
+
 test("opening an unread destination reads one local window and leaves the current page on a miss", async () => {
   const native = account();
   const current = page(old);

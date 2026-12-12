@@ -1414,8 +1414,9 @@ export function createTimelineReader(
           (verifyOnline && stored.newer.kind !== "end")
         )
           return null;
-        const page = await preparePage(stored, signal);
+        const page = permittedPage(await preparePage(stored, signal));
         signal.throwIfAborted();
+        if (!page.posts.length) return null;
         // The route may still have a Back destination. Release only this
         // reader's focused window so late refreshes cannot land on it again.
         target = undefined;
@@ -1496,14 +1497,14 @@ export function createTimelineReader(
         if (operation.signal.aborted || !result) return false;
         const selected = permittedPage(result);
         const visibleCandidates = new Set(candidates);
-        if (!selected.posts.some((row) => visibleCandidates.has(row.id)))
-          return false;
-        const page = await prepareChannelWindow(
-          account,
-          selected,
-          operation.signal,
+        const hasTarget = (page: LocalChannelWindow) =>
+          page.posts.some((row) => visibleCandidates.has(row.id));
+        if (!hasTarget(selected)) return false;
+        const page = permittedPage(
+          await prepareChannelWindow(account, selected, operation.signal),
         );
         operation.signal.throwIfAborted();
+        if (!hasTarget(page)) return false;
         target = undefined;
         restored = undefined;
         returnPlace = undefined;
