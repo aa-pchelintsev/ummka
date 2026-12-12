@@ -93,7 +93,10 @@ import * as threadInbox from "./thread-inbox.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
-import { setTimelineScrollTop } from "./timeline-viewport.ts";
+import {
+  observeTimelineOffset,
+  setTimelineScrollTop,
+} from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
   type NotificationReadingAddress,
@@ -17577,6 +17580,276 @@ test("the update waits for an inline ArrowUp edit and protects both composers th
   );
 });
 
+test.each([
+  { position: "below the feed", top: 530, height: 180, shift: 310 },
+  { position: "already visible", top: 160, height: 180, shift: 0 },
+  { position: "taller than the feed", top: 530, height: 500, shift: 250 },
+])(
+  "ArrowUp reveals an editor $position before typing and respects later scrolling",
+  async ({ top, height, shift }) => {
+    mount(true, true, { directoryPermissions: ownPostRights });
+    const draft = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    const feed = (await screen.findByText(root.message)).closest<HTMLElement>(
+      ".timeline-scroll",
+    );
+    if (!feed) throw Error("Missing channel timeline");
+    vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 400, 300),
+    );
+    vi.spyOn(
+      HTMLFormElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(
+      () => new DOMRect(0, top - feed.scrollTop, 400, height),
+    );
+    vi.spyOn(
+      HTMLTextAreaElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(
+      () => new DOMRect(0, top + 60 - feed.scrollTop, 400, 60),
+    );
+    draft.focus();
+    fireEvent.keyDown(draft, { key: "ArrowUp" });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(field.value.length);
+    expect(feed.scrollTop).toBe(shift);
+    feed.scrollTop = 40;
+    fireEvent.change(field, { target: { value: "Keep reading" } });
+    expect(feed.scrollTop).toBe(40);
+  },
+);
+
+function watchEditSizes() {
+  type Resize = (
+    entries?: Pick<ResizeObserverEntry, "target" | "contentRect">[],
+  ) => void;
+  const fits = new Map<Element, Resize>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: Resize) {}
+      observe(node: Element) {
+        fits.set(node, this.callback);
+      }
+      unobserve(node: Element) {
+        fits.delete(node);
+      }
+      disconnect() {
+        for (const [node, callback] of fits) {
+          if (callback === this.callback) fits.delete(node);
+        }
+      }
+    },
+  );
+  return fits;
+}
+
+test.each(["channel resize", "thread sample", "live post"])(
+  "opening the keyboard reveals the edit caret until a %s detects scrolling",
+  async (path) => {
+    const fits = watchEditSizes();
+    const slot: { current: OpenEventTarget | null } = { current: null };
+    const rootStyle = document.documentElement.style;
+    const original = rootStyle.fontSize;
+    rootStyle.fontSize = "10px";
+    onTestFinished(() => {
+      rootStyle.fontSize = original;
+    });
+    const account = mount(true, true, {
+      directoryPermissions: ownPostRights,
+      eventSlot: slot,
+    });
+    const feed = (await screen.findByText(root.message)).closest<HTMLElement>(
+      ".timeline-scroll",
+    );
+    if (!feed?.parentElement) throw Error("Missing channel timeline");
+    let height = 300;
+    vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 100, 400, height),
+    );
+    const day = feed.querySelector<HTMLElement>(".timeline-day");
+    if (!day) throw Error("Missing sticky date");
+    vi.spyOn(day, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 100, 400, 30),
+    );
+    const jump = feed.parentElement.querySelector(".timeline-unread-jump");
+    if (!jump) throw Error("Missing jump to latest");
+    let jumpVisible = false;
+    vi.spyOn(jump, "getClientRects").mockImplementation(
+      () =>
+        (jumpVisible
+          ? [new DOMRect(320, 100 + height - 50, 44, 44)]
+          : []) as unknown as DOMRectList,
+    );
+    vi.spyOn(
+      HTMLTextAreaElement.prototype,
+      "scrollHeight",
+      "get",
+    ).mockReturnValue(480);
+    vi.spyOn(
+      HTMLFormElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(() => new DOMRect(0, 180 - feed.scrollTop, 400, 200));
+    vi.spyOn(
+      HTMLTextAreaElement.prototype,
+      "getBoundingClientRect",
+    ).mockImplementation(() => new DOMRect(0, 220 - feed.scrollTop, 400, 100));
+    await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    expect(document.activeElement).toBe(field);
+    expect(field.scrollTop).toBe(480);
+    expect(feed.scrollTop).toBe(0);
+    jumpVisible = true;
+    fits.get(jump)?.();
+    expect(feed.scrollTop).toBe(30);
+    height = 160;
+    // The timeline followed the end while fitting the smaller viewport.
+    setTimelineScrollTop(feed, 170);
+    fireEvent.scroll(feed);
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().bottom).toBe(210);
+    // Android Back hides the keyboard without blurring the textarea.
+    height = 300;
+    fits.get(feed)?.();
+    Object.defineProperty(feed, "scrollHeight", {
+      configurable: true,
+      value: 1000,
+    });
+    feed.scrollTop = 20;
+    if (path !== "channel resize") fireEvent.scroll(feed);
+    expect(document.activeElement).toBe(field);
+    const selection = field.selectionStart;
+    fireEvent.pointerDown(field, { pointerType: "touch", clientY: 240 });
+    fireEvent.pointerUp(field, { pointerType: "touch", clientY: 240 });
+    expect(feed.scrollTop).toBe(20);
+    expect(field.selectionStart).toBe(selection);
+    if (path === "channel resize") fireEvent.scroll(feed);
+    height = 160;
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().bottom).toBe(210);
+    // The reader moved to the first line before the keyboard finished opening.
+    field.setSelectionRange(0, 0);
+    field.scrollTop = 0;
+    vi.spyOn(HTMLSpanElement.prototype, "getClientRects").mockReturnValue([
+      new DOMRect(12, 10, 90, 21),
+    ] as unknown as DOMRectList);
+    height = 130;
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().top + 10).toBe(130);
+    // End leaves the caret before a soft wrap at the same offset as the next line.
+    fireEvent.keyDown(field, { key: "End" });
+    field.setSelectionRange(3, 3);
+    fireEvent.keyDown(field, { key: "Shift" });
+    fireEvent.keyUp(field, { key: "Shift" });
+    vi.mocked(HTMLSpanElement.prototype.getClientRects).mockImplementation(
+      function (this: HTMLSpanElement) {
+        return [
+          new DOMRect(12, this.previousSibling ? 31 : 10, 90, 21),
+        ] as unknown as DOMRectList;
+      },
+    );
+    setTimelineScrollTop(feed, 110);
+    height = 105;
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().top + 10).toBe(130);
+
+    fireEvent.pointerDown(field, { clientY: 140 });
+    setTimelineScrollTop(feed, 110);
+    height = 104;
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().top + 10).toBe(130);
+
+    // In a short timeline the date scrolls away and the jump is hidden.
+    height = 80;
+    jumpVisible = false;
+    field.setSelectionRange(field.value.length, field.value.length);
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().bottom).toBe(180);
+    expect(feed.parentElement.hasAttribute("data-short-edit")).toBe(true);
+
+    Object.defineProperty(feed, "scrollHeight", {
+      configurable: true,
+      value: 1000,
+    });
+    if (path !== "thread sample") {
+      // The channel follows the end before the browser delivers the scroll event.
+      let top = 920;
+      Object.defineProperties(feed, {
+        clientHeight: {
+          configurable: true,
+          get: () => Number.parseFloat(feed.style.height) || 80,
+        },
+        scrollTop: {
+          configurable: true,
+          get: () => top,
+          set: (value: number) => {
+            top = Math.min(value, 1000 - feed.clientHeight);
+          },
+        },
+      });
+      if (path === "live post") {
+        const peer = {
+          ...localRoot(),
+          id: "n".repeat(26),
+          userId: foreign,
+          createAt: 300,
+          updateAt: 300,
+          message: "Arrived before scroll",
+        };
+        account.refreshChannelHistory.mockImplementation(async (_q, signal) => {
+          account.notifyChannelHistoryChanged(
+            general,
+            signal,
+            [{ ...peer, kind: "save" }],
+            [peer.id],
+          );
+          return { kind: "applied" };
+        });
+        const target = slot.current;
+        if (!target) throw Error("No channel receiver");
+        account.readChannelWindow.mockResolvedValue({
+          posts: [localRoot(), peer],
+          older: { kind: "end" },
+          newer: { kind: "end" },
+          firstInaccessiblePostTime: 0,
+        });
+        await act(async () =>
+          target.apply(
+            { kind: "posts", changes: [{ ...liveRoot, postId: peer.id }] },
+            target.signal,
+          ),
+        );
+        await screen.findByText(peer.message);
+        expect(feed.scrollTop).toBe(920);
+      } else {
+        const frame = feed.parentElement;
+        fits.get(frame)?.([
+          { target: frame, contentRect: new DOMRect(0, 0, 400, 78) },
+        ]);
+        expect(feed.scrollTop).toBe(922);
+      }
+    } else {
+      feed.scrollTop = 42;
+      expect(observeTimelineOffset(feed)).not.toBe(0);
+    }
+    fireEvent.scroll(feed);
+    height = 78;
+    fits.get(feed)?.();
+    expect(feed.scrollTop).toBe(
+      { "channel resize": 922, "thread sample": 42, "live post": 920 }[path],
+    );
+    field.blur();
+    expect(feed.parentElement.hasAttribute("data-short-edit")).toBe(false);
+  },
+);
+
 test("own post mutation ArrowUp respects the active input before opening the latest reply", async () => {
   const account = mount(true, true, { directoryPermissions: ownPostRights });
   const rootRow = (await screen.findByText(root.message)).closest("article");
@@ -17652,6 +17925,110 @@ test("own post mutation relays a newer external revision and ignores a late resp
   expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
+test.each([
+  ["channel", "keyboard"],
+  ["thread", "keyboard"],
+  ["channel", "touch"],
+  ["thread", "touch"],
+])(
+  "own post mutation returns from Check to the %s field by %s as the pane shrinks",
+  async (place, mode) => {
+    const fits = watchEditSizes();
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    account.editPublishedPostMessage.mockRejectedValue(
+      new TypeError("response lost"),
+    );
+    if (place === "thread") {
+      const row = (await screen.findByText(root.message)).closest("article");
+      if (!row) throw Error("Missing root");
+      fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+      const pane = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      await invokeOwnAction(reply.message, "Edit", pane);
+    } else await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    const pane = field.closest<HTMLElement>(".timeline-scroll");
+    if (!pane || !field.form) throw Error("Missing edit pane");
+    fireEvent.change(field, { target: { value: "Edited copy" } });
+    fireEvent.submit(field.form);
+    const check = await screen.findByRole("button", { name: "Check" });
+    expect(document.activeElement).toBe(check);
+    let height = 300;
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 100, 400, height),
+    );
+    vi.spyOn(field.form, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 400, 480),
+    );
+    vi.spyOn(field, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 260 - pane.scrollTop, 330, 60),
+    );
+    Object.defineProperty(field, "clientWidth", {
+      configurable: true,
+      value: 330,
+    });
+    if (mode === "keyboard")
+      document.documentElement.setAttribute("data-keyboard-navigation", "");
+    else fireEvent.pointerDown(field, { pointerType: "touch", clientY: 280 });
+    try {
+      act(() => field.focus());
+      expect(document.activeElement).toBe(field);
+      height = 140;
+      fits.get(pane)?.();
+      expect(field.getBoundingClientRect().bottom).toBe(240);
+      // The pane can still fit the entire field while the field clips a moved caret.
+      field.setSelectionRange(4, 4);
+      Object.defineProperty(field, "scrollHeight", {
+        value: 310,
+        configurable: true,
+      });
+      field.scrollTop = 27;
+      vi.spyOn(HTMLSpanElement.prototype, "getClientRects").mockReturnValue([
+        new DOMRect(12, 110, 42, 18),
+      ] as unknown as DOMRectList);
+      // Word wrap can move the selected line even at a constant height.
+      Object.defineProperty(field, "clientWidth", {
+        configurable: true,
+        value: 230,
+      });
+      fits.get(field)?.();
+      expect(field.scrollTop).toBe(68);
+      expect(field.selectionStart).toBe(4);
+      field.scrollTop = 27;
+      height = 120;
+      fits.get(pane)?.();
+      expect(field.scrollTop).toBe(68);
+      expect(field.getBoundingClientRect().bottom).toBe(220);
+      // A scrollbar drag changes neither the selection nor the outer timeline.
+      fireEvent.scroll(field);
+      field.setSelectionRange(3, 3);
+      fireEvent.pointerDown(field, { pointerType: "mouse", clientX: 240 });
+      field.scrollTop = 15;
+      fireEvent.scroll(field);
+      fireEvent.pointerUp(field, { pointerType: "mouse", clientX: 240 });
+      height = 118;
+      fits.get(pane)?.();
+      expect(field.scrollTop).toBe(15);
+      expect(field.getBoundingClientRect().bottom).toBe(220);
+      fireEvent.pointerDown(field, { pointerType: "touch", clientY: 200 });
+      // A deliberate scroll inside the textarea ends the opening correction.
+      if (mode === "touch") fireEvent.touchMove(field);
+      else fireEvent.wheel(field, { deltaY: -41 });
+      field.scrollTop = 27;
+      fireEvent.scroll(field);
+      height = 115;
+      fits.get(pane)?.();
+      expect(field.scrollTop).toBe(27);
+      expect(field.getBoundingClientRect().bottom).toBe(220);
+    } finally {
+      document.documentElement.removeAttribute("data-keyboard-navigation");
+    }
+  },
+);
+
 test("own post mutation checks a lost response once and hides published material after 403", async () => {
   const file = "f".repeat(26);
   const account = mount(true, true, {
@@ -17677,9 +18054,25 @@ test("own post mutation checks a lost response once and hides published material
   const form = edit.closest("form");
   if (!form) throw Error("Missing inline editor");
   fireEvent.change(edit, { target: { value: "My private unsaved text" } });
+  const feed = form.closest<HTMLElement>(".timeline-scroll");
+  if (!feed) throw Error("Missing timeline");
+  vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 400, 200),
+  );
+  vi.spyOn(form, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 400, 450),
+  );
+  vi.spyOn(
+    HTMLButtonElement.prototype,
+    "getBoundingClientRect",
+  ).mockImplementation(() => new DOMRect(0, 370 - feed.scrollTop, 60, 30));
   fireEvent.submit(form);
   const check = await screen.findByRole("button", { name: "Check" });
-  expect(document.activeElement).toBe(check);
+  // The button mounts before the post-layout visibility effect runs.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(check);
+    expect(feed.scrollTop).toBe(100);
+  });
   fireEvent.submit(form);
   fireEvent.click(check);
   await screen.findByText(

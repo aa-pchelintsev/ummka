@@ -6,6 +6,7 @@ People spend hours reading Channels. Make a conversation easy to scan, comfortab
 
 ## Layout and type
 
+- When editing a message in place, reveal the form in its own timeline before typing, clear of the sticky date and the jump button. Prioritize the field and the line with the caret. In a timeline shorter than 9rem, let the date scroll with the posts and hide the jump while the inline editor has focus. Account for the opening keyboard, then respect the reader’s own scrolling.
 - On desktop, keep channels on the left, the conversation in the center and the open thread on the right. On a phone, give the conversation and the thread their own screens. Back returns to the message or list row that opened the thread.
 - In Channels on Linux, the system titlebar handles window dragging. Show the compact bear and wordmark at the start of the search row. In the single-column layout (740 CSS pixels or narrower), show only the same small bear as on mobile. On macOS the window controls and fullscreen lockup share the space above the sidebar. On mobile, show the small bear beside search. Keep the bear and wordmark together on sign-in and recovery screens. On mobile, center the lockup horizontally, including when the keyboard shortens the window.
 - Integrate desktop window controls into the first row of the application. In Channels the row can also contain navigation and search. During sign-in it can show Back and the selected server.

@@ -7,7 +7,43 @@ type Anchor = { id: string; offset: number; published: boolean };
 
 // A browser scroll event does not distinguish an app-requested jump from a
 // native scroll. Record the applied (possibly clamped) offset at each write.
-const scrollOffsets = new WeakMap<HTMLElement, number>();
+// App writes and range clamps keep the same record. Replace it on reader
+// movement, even when a layout pass samples it before the scroll event.
+const scrollOffsets = new WeakMap<
+  HTMLElement,
+  { top: number; readerTop: number; movement: number }
+>();
+
+// Sample without consuming the reader's direction. A tap or editor correction
+// can run before the frame and scroll handlers that use it for paging.
+function scrollRecord(pane: HTMLElement) {
+  const top = pane.scrollTop;
+  const previous = scrollOffsets.get(pane);
+  if (previous?.top === top) return previous;
+  let movement = 0;
+  if (previous) {
+    // A shorter scroll range can clamp the offset without reader input.
+    const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+    const clamp = (offset: number) => Math.min(end, Math.max(0, offset));
+    if (clamp(top) === clamp(previous.top)) {
+      previous.top = top;
+      return previous;
+    }
+    // During a drag, an intervening app write can be on the other side
+    // of the pointer. Compare consecutive reader positions until delivery.
+    const from = previous.movement ? previous.readerTop : previous.top;
+    movement = clamp(top) - clamp(from) || previous.movement;
+  }
+  const record = { top, readerTop: top, movement };
+  scrollOffsets.set(pane, record);
+  return record;
+}
+
+export function trackTimelineReader(pane: HTMLElement) {
+  const opening = scrollRecord(pane);
+  return () =>
+    scrollOffsets.get(pane) === opening && opening.top === pane.scrollTop;
+}
 
 function timelineExtent(pane: HTMLElement) {
   // The zero-height flex items move together on scroll. Their separation
@@ -98,19 +134,16 @@ export function observeTimelineContent(
 }
 
 export function observeTimelineOffset(pane: HTMLElement) {
-  const top = pane.scrollTop;
-  const previous = scrollOffsets.get(pane) ?? top;
-  scrollOffsets.set(pane, top);
-  if (top === previous) return 0;
-  // Layout can shorten the scroll range before either observer sees it.
-  // Only movement within the range that still exists belongs to the reader.
-  const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  return Math.min(end, Math.max(0, top)) - Math.min(end, Math.max(0, previous));
+  const record = scrollRecord(pane);
+  const movement = record.movement;
+  record.movement = 0;
+  return movement;
 }
 
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
+  const record = scrollRecord(pane);
   pane.scrollTop = top;
-  scrollOffsets.set(pane, pane.scrollTop);
+  record.top = pane.scrollTop;
 }
 
 // DOM rectangles include CSS zoom. scrollTop, the requested inset and

@@ -19,7 +19,10 @@ import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
 import * as scrollRange from "./timeline-scroll-range.ts";
-import { setTimelineScrollTop } from "./timeline-viewport.ts";
+import {
+  setTimelineScrollTop,
+  trackTimelineReader,
+} from "./timeline-viewport.ts";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(() => {
@@ -2312,6 +2315,95 @@ test("scroll keys on message links and buttons page the channel without activati
     ["older", "before"],
   ]);
 });
+
+test.each([
+  { offset: 60, height: 300, tap: false, continued: false },
+  { offset: 180, height: 400, tap: false, continued: false },
+  { offset: 180, height: 400, tap: true, continued: false },
+  { offset: 180, height: 400, tap: true, continued: true },
+])(
+  "a scrollbar drag sampled by frame resize at $offset pages older rows at height $height (tap $tap, continued $continued)",
+  async ({ offset, height, tap, continued }) => {
+    const observers = new Map<Element, ResizeObserverCallback>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(node: Element) {
+          observers.set(node, this.callback);
+        }
+        unobserve(node: Element) {
+          observers.delete(node);
+        }
+        disconnect() {}
+      },
+    );
+    const read = vi.fn();
+    const load = vi.fn(
+      (signal: AbortSignal) =>
+        new Promise<null>((resolve) =>
+          signal.addEventListener("abort", () => resolve(null)),
+        ),
+    );
+    const history = page(post("saved", 1));
+    history.older = { kind: "more", postId: "previous" };
+    history.newer = { kind: "more", postId: "latest" };
+    render(
+      <ChannelTimeline
+        {...base}
+        page={history}
+        onReadEdge={read}
+        onLoadLatest={load}
+      />,
+    );
+    const pane = screen.getByRole("region", { name: "Channel messages" });
+    const frame = pane.parentElement;
+    if (!frame) throw Error("missing timeline frame");
+    Object.defineProperties(pane, {
+      clientHeight: { get: () => Number.parseFloat(pane.style.height) || 300 },
+      scrollHeight: { value: 1000 },
+    });
+    setTimelineScrollTop(pane, 300);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Jump to latest message" }),
+    );
+    pane.scrollTop = offset;
+    // A tap must not consume the movement that still needs to trigger paging.
+    const stayed = tap ? trackTimelineReader(pane) : undefined;
+    if (stayed) {
+      expect(stayed()).toBe(true);
+      // The editor can correct the offset before the frame or scroll handler.
+      setTimelineScrollTop(pane, 195);
+      setTimelineScrollTop(pane, 190);
+      if (continued) {
+        // The drag continues upward after the editor wrote a smaller offset.
+        setTimelineScrollTop(pane, 100);
+        pane.scrollTop = 170;
+      }
+    }
+    const resize = observers.get(frame);
+    if (!resize) throw Error("missing frame observer");
+    act(() =>
+      resize(
+        [
+          {
+            target: frame,
+            borderBoxSize: [],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+            contentRect: new DOMRect(0, 0, 500, height),
+          },
+        ],
+        {} as ResizeObserver,
+      ),
+    );
+    fireEvent.scroll(pane);
+    await act(async () => undefined);
+    expect(load.mock.calls[0][0].aborted).toBe(true);
+    expect(read).toHaveBeenCalledExactlyOnceWith("older", "previous");
+    if (stayed) expect(stayed()).toBe(!continued);
+  },
+);
 
 test("a scrollbar drag continues through a live post edit", () => {
   const before = post("before", 10),

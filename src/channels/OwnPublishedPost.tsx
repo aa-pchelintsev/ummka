@@ -58,6 +58,10 @@ import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
+import {
+  setTimelineScrollTop,
+  trackTimelineReader,
+} from "./timeline-viewport.ts";
 import { useComposerSuggestions } from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import {
@@ -157,6 +161,240 @@ export function OwnPostDeleteUpdates({
     ));
 }
 
+// A textarea has no DOM range for its caret. Only measure wrapped text when
+// the reader has moved off the end and even the field no longer fits.
+function editCaretBounds(
+  field: HTMLTextAreaElement,
+  offset: number,
+  available: number,
+  side: "start" | "end" | number,
+) {
+  const style = getComputedStyle(field);
+  const mirror = document.createElement("div");
+  Object.assign(mirror.style, {
+    position: "fixed",
+    visibility: "hidden",
+    pointerEvents: "none",
+    boxSizing: "border-box",
+    width: `${field.clientWidth}px`,
+    font: style.font,
+    lineHeight: style.lineHeight,
+    padding: style.padding,
+    whiteSpace: style.whiteSpace,
+    overflowWrap: style.overflowWrap,
+    letterSpacing: style.letterSpacing,
+    tabSize: style.tabSize,
+  });
+  // The same offset can be on either side of a soft wrap. Keep both
+  // lines visible when possible, and honor End in a one-line viewport.
+  const before = document.createElement("span");
+  const after = document.createElement("span");
+  before.textContent = field.value.slice(0, offset);
+  after.textContent = field.value.slice(offset);
+  mirror.append(before, after);
+  field.after(mirror);
+  const lines = before.getClientRects();
+  const previous = lines[lines.length - 1];
+  const next = after.getClientRects()[0];
+  const y = mirror.getBoundingClientRect().top;
+  mirror.remove();
+  const wrapped =
+    previous && previous.top < next.top && field.value[offset - 1] !== "\n";
+  const bounds = field.getBoundingClientRect();
+  const both =
+    wrapped && next.bottom - previous.top <= Math.min(available, bounds.height);
+  // A pointer gives the visual row in text coordinates, before the resize.
+  const scale = field.currentCSSZoom ?? 1;
+  const atEnd =
+    side === "end" || (typeof side === "number" && side * scale < next.top - y);
+  const line = wrapped && atEnd ? previous : next;
+  const start = both ? previous.top : line.top;
+  const height = both ? next.bottom - start : line.height;
+  // The field's own scrollport can shrink independently of the timeline.
+  const row = start - y;
+  const offsetY = row - field.scrollTop * scale;
+  if (offsetY < 0) field.scrollTop = row / scale;
+  else if (offsetY + height > bounds.height)
+    field.scrollTop = (row + height - bounds.height) / scale;
+  const top = bounds.top + row - field.scrollTop * scale;
+  return { top, bottom: top + height, height };
+}
+
+function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
+  const editor = initial.form;
+  const pane = initial.closest<HTMLElement>(".timeline-scroll");
+  const frame = pane?.parentElement;
+  if (!editor || !pane || !frame) return;
+  const day = initial
+    .closest(".timeline-day-group")
+    ?.querySelector(".timeline-day");
+  const jump = frame.querySelector(".timeline-unread-jump");
+  let control: Element = initial;
+  let readerStayed: (() => boolean) | undefined;
+  let height = 0;
+  let jumpVisible = false;
+  let fieldHeight = 0;
+  let fieldWidth = 0;
+  let fieldScroll = 0;
+  let fieldCaret: number | undefined;
+  const caretOffset = (field: HTMLTextAreaElement) =>
+    field.selectionDirection === "backward"
+      ? field.selectionStart
+      : field.selectionEnd;
+  let side: "start" | "end" | number = "start";
+  const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
+    if (event instanceof PointerEvent) {
+      const field = event.target;
+      if (field instanceof HTMLTextAreaElement) {
+        fieldScroll = field.scrollTop;
+        fieldCaret = caretOffset(field);
+        // A tap can reopen the keyboard without a new focusin after Android Back.
+        if (
+          document.activeElement === field &&
+          !field.readOnly &&
+          !field.disabled
+        )
+          readerStayed = trackTimelineReader(pane);
+        side =
+          (event.clientY - field.getBoundingClientRect().top) /
+            (field.currentCSSZoom ?? 1) +
+          field.scrollTop;
+      }
+    } else if (/^(Arrow|Home$|End$|Page)/.test(event.key))
+      side =
+        event.key === "End" || (event.metaKey && event.key === "ArrowRight")
+          ? "end"
+          : "start";
+  };
+  const layout = (opening = false) => {
+    const viewport = pane.getBoundingClientRect();
+    const unit = Number.parseFloat(
+      getComputedStyle(document.documentElement).fontSize,
+    );
+    const short = viewport.height < 9 * unit * (pane.currentCSSZoom ?? 1);
+    const compact = frame.hasAttribute("data-short-edit");
+    if (short && editor.contains(document.activeElement))
+      frame.setAttribute("data-short-edit", "");
+    else frame.removeAttribute("data-short-edit");
+    const button = jump?.getClientRects()[0];
+    const visible = Boolean(button);
+    const field = control instanceof HTMLTextAreaElement ? control : null;
+    const nextHeight = field?.clientHeight ?? 0;
+    const nextWidth = field?.clientWidth ?? 0;
+    const changed =
+      nextWidth !== fieldWidth ||
+      nextHeight < fieldHeight ||
+      viewport.height < height ||
+      (visible && !jumpVisible) ||
+      (compact && !short);
+    fieldHeight = nextHeight;
+    fieldWidth = nextWidth;
+    height = viewport.height;
+    jumpVisible = visible;
+    if (!opening && (!changed || !readerStayed?.())) return;
+    if (document.activeElement !== control) return;
+    const top =
+      viewport.top + (!short && day ? day.getBoundingClientRect().height : 0);
+    const bottom =
+      button && button.bottom > viewport.top && button.top < viewport.bottom
+        ? Math.max(top, button.top)
+        : viewport.bottom;
+    const available = bottom - top;
+    if (available <= 0) return;
+    // WebKit can leave the first line showing after selection moves to the end.
+    const caret = field ? caretOffset(field) : undefined;
+    if (field && caret === field.value.length)
+      field.scrollTop = field.scrollHeight;
+    const form = editor.getBoundingClientRect();
+    let target: Pick<DOMRect, "top" | "bottom" | "height"> =
+      form.height <= available ? form : control.getBoundingClientRect();
+    if (
+      field &&
+      (target.height > available || field.scrollHeight > field.clientHeight) &&
+      caret !== undefined &&
+      caret !== field.value.length
+    ) {
+      const line = editCaretBounds(field, caret, available, side);
+      if (target.height > available) target = line;
+    }
+    fieldScroll = field?.scrollTop ?? 0;
+    fieldCaret = caret;
+    const shift =
+      target.height > available || target.bottom > bottom
+        ? target.bottom - bottom
+        : Math.min(0, target.top - top);
+    if (shift)
+      setTimelineScrollTop(
+        pane,
+        pane.scrollTop + shift / (pane.currentCSSZoom ?? 1),
+      );
+  };
+  // Keep the compact layout while editing. Only the opening correction
+  // follows the keyboard, and only until the reader types or scrolls.
+  const stop = () => {
+    readerStayed = undefined;
+  };
+  const focus = (event?: FocusEvent) => {
+    stop();
+    const target = document.activeElement;
+    const keyboard =
+      !event ||
+      document.documentElement.hasAttribute("data-keyboard-navigation");
+    if (
+      target instanceof HTMLTextAreaElement ||
+      (keyboard && target instanceof HTMLButtonElement)
+    ) {
+      control = target;
+      // A tap must finish placing the caret before the keyboard shrinks the pane.
+      layout(keyboard);
+      readerStayed = trackTimelineReader(pane);
+    } else layout();
+  };
+  const blur = () => {
+    stop();
+    frame.removeAttribute("data-short-edit");
+  };
+  const resize = new ResizeObserver(() => layout());
+  editor.addEventListener("keydown", rememberNavigation);
+  editor.addEventListener("pointerdown", rememberNavigation);
+  editor.addEventListener("focusin", focus);
+  editor.addEventListener("focusout", blur);
+  editor.addEventListener("input", stop);
+  resize.observe(pane);
+  const field = editor.querySelector("textarea");
+  // A scrollbar drag may emit only scroll. Ignore our own reveal, reflow
+  // and scrolling caused by moving the caret with the keyboard.
+  const fieldScrolled = () => {
+    if (
+      field &&
+      field === control &&
+      field.clientWidth === fieldWidth &&
+      field.clientHeight === fieldHeight &&
+      field.scrollTop !== fieldScroll &&
+      caretOffset(field) === fieldCaret
+    )
+      stop();
+  };
+  field?.addEventListener("scroll", fieldScrolled);
+  field?.addEventListener("wheel", stop, { passive: true });
+  field?.addEventListener("touchmove", stop, { passive: true });
+  if (field) resize.observe(field);
+  if (jump) resize.observe(jump);
+  if (editor.contains(document.activeElement)) focus();
+  return () => {
+    resize.disconnect();
+    editor.removeEventListener("keydown", rememberNavigation);
+    editor.removeEventListener("pointerdown", rememberNavigation);
+    editor.removeEventListener("focusin", focus);
+    editor.removeEventListener("focusout", blur);
+    editor.removeEventListener("input", stop);
+    field?.removeEventListener("scroll", fieldScrolled);
+    field?.removeEventListener("wheel", stop);
+    field?.removeEventListener("touchmove", stop);
+    blur();
+  };
+}
+
 export function OwnPostInlineEditor({
   form,
   language,
@@ -254,6 +492,13 @@ export function OwnPostInlineEditor({
     if (control instanceof HTMLTextAreaElement)
       control.setSelectionRange(control.value.length, control.value.length);
   }, [focus, hidden, takeEditFocus]);
+  // The timeline restores its reading anchor after child layout effects.
+  useEffect(() => {
+    if (hidden) return;
+    const control = { field, confirm: save, cancel, check }[focus.target]
+      .current;
+    if (control) return watchEditControl(control);
+  }, [focus, hidden]);
   useEffect(() => {
     const known = new Set(
       attachmentPost.attachments?.files?.map(({ id }) => id),

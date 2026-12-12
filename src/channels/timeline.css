@@ -9,6 +9,7 @@
   color: var(--text);
 }
 .timeline-frame {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: clip;
@@ -570,10 +571,6 @@
   }
 }
 
-.timeline-frame:has(.timeline-unread-jump) {
-  position: relative;
-}
-
 .timeline-frame > .timeline-unread-jump {
   position: absolute;
   z-index: 2;
@@ -606,6 +603,15 @@
 }
 
 .timeline-frame > .timeline-unread-jump[hidden] {
+  display: none;
+}
+
+/* Keep a focused editor usable when the date and jump together would
+   leave less than a control's height. The normal jump state is preserved. */
+.timeline-frame[data-short-edit] .timeline-day {
+  position: relative;
+}
+.timeline-frame[data-short-edit] > .timeline-unread-jump {
   display: none;
 }
 

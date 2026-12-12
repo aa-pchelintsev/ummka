@@ -522,6 +522,16 @@ class TimelineScroller extends Component<ScrollProps> {
     return this.measureReading(pane, historical);
   }
 
+  private handleReaderMovement(pane: HTMLElement, movement: number) {
+    if (!movement || this.focusFrame !== undefined) return;
+    this.props.onScrollIntent?.();
+    this.requestNearEdge(
+      pane,
+      movement < 0 ? "older" : "newer",
+      pane.clientHeight / 2,
+    );
+  }
+
   private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
     if (!width || !height) return;
     const inline = `${width}px`;
@@ -532,6 +542,10 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.viewportChanged()
     )
       return;
+    // Sample before an anchor write can mask the drag, then check for
+    // nearby pages at the fitted height. The later scroll event sees no delta.
+    const movement = observeTimelineOffset(pane);
+    const dragged = movement && !isTimelineRangeClamp(pane, this.readingPlace);
     const reading = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
@@ -543,6 +557,7 @@ class TimelineScroller extends Component<ScrollProps> {
       height: window.innerHeight,
     };
     this.restore(pane, reading.place, reading.fragment);
+    if (dragged) this.handleReaderMovement(pane, movement);
   }
 
   componentWillUnmount() {
@@ -909,14 +924,7 @@ class TimelineScroller extends Component<ScrollProps> {
               );
               return;
             }
-            if (movement && this.focusFrame === undefined) {
-              this.props.onScrollIntent?.();
-              this.requestNearEdge(
-                pane,
-                movement < 0 ? "older" : "newer",
-                pane.clientHeight / 2,
-              );
-            }
+            this.handleReaderMovement(pane, movement);
             if (previous !== top) this.rememberReading(pane);
             this.observeUnread();
           }}
