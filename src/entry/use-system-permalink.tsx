@@ -96,7 +96,12 @@ export type SignedLinkOpening = {
   dismiss: () => void;
 };
 type State =
-  | { kind: "switching"; serverUrl: string; initialCheck?: true }
+  | {
+      kind: "switching";
+      serverUrl: string;
+      initialCheck?: true;
+      waitToken?: symbol;
+    }
   | {
       kind: "external" | Exclude<Stop, "unsupported">;
       serverUrl?: string;
@@ -108,7 +113,8 @@ type State =
       kind: "target";
       request: SystemPostRequest;
       installations: string[];
-      actions?: "delayed" | "decline" | "retry";
+      waitToken?: symbol;
+      actions?: "decline" | "retry";
     }
   | { kind: "inbox"; id?: string };
 type PublishedSource =
@@ -486,10 +492,17 @@ export function useSystemPermalink(
           return true;
         };
         if (sourceCancelled()) return;
+        // A single deadline covers the installation read and the destination.
+        // Retry keeps the delivery ID but starts a new attempt.
+        const waitToken =
+          !gate.source && isPostTarget(target) && gate.route?.status === "ready"
+            ? Symbol()
+            : undefined;
         setState({
           kind: "switching",
           serverUrl: target.serverUrl,
-          ...(first && { initialCheck: true }),
+          ...((first || waitToken) && { initialCheck: true }),
+          waitToken,
         });
         const { installations, selected } = await readInstallationSelection();
         signal.throwIfAborted();
@@ -578,7 +591,7 @@ export function useSystemPermalink(
             setState((current) =>
               current?.kind === "target" &&
               current.request === request &&
-              current.actions !== "delayed" &&
+              !current.waitToken &&
               current.actions !== "retry"
                 ? { ...current, actions: "retry" }
                 : current,
@@ -648,20 +661,13 @@ export function useSystemPermalink(
               });
           },
         };
-        const delayActions =
-          !gate.source &&
-          isPostTarget(target) &&
-          gate.route?.status === "ready" &&
-          selected === target.serverUrl;
+        const switched = selected !== target.serverUrl;
         setState({
           kind: "target",
           request,
           installations,
-          actions: delayActions
-            ? "delayed"
-            : !first || selected !== target.serverUrl
-              ? "decline"
-              : undefined,
+          waitToken: switched ? undefined : waitToken,
+          actions: switched || (!first && !waitToken) ? "decline" : undefined,
         });
       } catch {
         if (!signal.aborted) {
@@ -783,21 +789,17 @@ export function useSystemPermalink(
     };
   }, [run]);
   const request = state?.kind === "target" ? state.request : undefined;
-  const waitingPost =
-    state?.kind === "target" && state.actions === "delayed"
-      ? state.request
+  const waitToken =
+    state?.kind === "target" || state?.kind === "switching"
+      ? state.waitToken
       : undefined;
+  const [elapsed, setElapsed] = useState<symbol>();
   useEffect(() => {
-    if (!waitingPost) return;
-    const timer = window.setTimeout(() => {
-      setState((current) =>
-        current?.kind === "target" && current.request === waitingPost
-          ? { ...current, actions: "retry" }
-          : current,
-      );
-    }, 3000);
+    if (!waitToken) return;
+    const timer = window.setTimeout(() => setElapsed(waitToken), 3000);
     return () => window.clearTimeout(timer);
-  }, [waitingPost]);
+  }, [waitToken]);
+  const slowPost = waitToken !== undefined && elapsed === waitToken;
   const installations =
     state?.kind === "target" ? state.installations : undefined;
   const entryResult: EntryLinkResult | undefined =
@@ -866,12 +868,14 @@ export function useSystemPermalink(
     );
     if (
       (state.kind === "target" &&
-        (state.actions === undefined || state.actions === "delayed") &&
+        !state.actions &&
+        !slowPost &&
         !needsSignIn &&
         !blockingStartup &&
         !otherServer) ||
       (state.kind === "switching" &&
         state.initialCheck &&
+        !slowPost &&
         !blockingStartup &&
         (!visibleServer || state.serverUrl === visibleServer))
     )
@@ -887,6 +891,7 @@ export function useSystemPermalink(
         : undefined;
     const text = { ...copy[language], ...place };
     const canRetry =
+      slowPost ||
       state.kind === "failed" ||
       state.kind === "external" ||
       state.kind === "paused" ||
@@ -901,7 +906,7 @@ export function useSystemPermalink(
           : undefined;
     const source = state.kind === "inbox" ? undefined : current.current?.source;
     const message =
-      state.kind === "target"
+      state.kind === "target" || slowPost
         ? needsSignIn
           ? text.wait
           : text.paused

@@ -3336,6 +3336,79 @@ test.each(["composer", "body"] as const)(
   },
 );
 
+test("a desktop banner in another account offers retry after losing the visible row before activation", async () => {
+  const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  queue.push({
+    id: "other",
+    href: href(root.id, nested),
+    recipient: { serverUrl: nested, userId: otherUser },
+  });
+  boot();
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      root.id,
+    ),
+  );
+  expect(selected).toBe(nested);
+  visible = false;
+  nativeFocus.mockReturnValue(true);
+  fireEvent.focus(window);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(acks).toEqual([]);
+  visible = true;
+  fireEvent.click(retry);
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["other"]));
+});
+
+test.each(["held", "released"] as const)(
+  "a desktop banner counts the installation check toward its deadline (%s)",
+  async (check) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const native = vi.mocked(invoke);
+    const original = native.getMockImplementation();
+    if (!original) throw Error("Missing installation fixture");
+    const held = deferred();
+    const started = deferred();
+    native.mockImplementation(async (command, args, options) => {
+      if (command === "read_installation_selection") {
+        started.resolve();
+        await held.promise;
+      }
+      return original(command, args, options);
+    });
+    visible = false;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "registry",
+          href: href(root.id),
+          recipient: { serverUrl: base, userId: user },
+        });
+        wake?.();
+        await started.promise;
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(2500));
+      if (check === "released") await act(async () => held.resolve());
+      await act(async () => vi.advanceTimersByTimeAsync(499));
+      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(acks).toEqual([]);
+      closeLink();
+      await act(async () => held.resolve());
+      expect(acks.map(({ id }) => id)).toEqual(["registry"]);
+      expect(account.readPostDestination).toHaveBeenCalledTimes(
+        check === "held" ? 0 : 1,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("a system post waits three seconds off screen and clears its actions on visibility", async () => {
   visible = false;
   const { account } = boot();
@@ -3449,10 +3522,8 @@ test.each(["installation read", "destination lookup"] as const)(
       ...(stage === "destination lookup" ? [reply.id] : []),
     ]);
     expect(acks).toEqual([]);
-    if (stage === "destination lookup") {
-      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
-      await waitForPostActions();
-    }
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    await waitForPostActions();
     closeLink();
     await waitFor(() =>
       expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),

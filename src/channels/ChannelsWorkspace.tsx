@@ -5113,18 +5113,15 @@ export function ChannelsWorkspace({
         cancel();
         return;
       }
-      // System posts have their own delay. Measure them once in the visible frame.
-      if (request.published || channelRequest) {
-        // The WebView can position the destination before its window has focus.
-        const location = destinationPosition();
-        if (location === "visible") destination.position = location;
-        else if (destination.position === "absent") {
-          // A modal can have intercepted the ready row's only focus attempt.
-          destination.position =
-            timeline.focus && document.querySelector("dialog[open]")
-              ? "positioned"
-              : location;
-        }
+      // The WebView can position the destination before its window has focus.
+      const location = destinationPosition();
+      if (location === "visible") destination.position = location;
+      else if (destination.position === "absent") {
+        // A modal can have intercepted the ready row's only focus attempt.
+        destination.position =
+          timeline.focus && document.querySelector("dialog[open]")
+            ? "positioned"
+            : location;
       }
       if (document.visibilityState !== "visible" || !document.hasFocus()) {
         cancel();
