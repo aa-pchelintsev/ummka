@@ -1,3 +1,4 @@
+import { PatchUserRequestTimezoneFromJSON, PatchUserRequestTimezoneToJSON, } from './PatchUserRequestTimezone.js';
 export const PatchUserRequestLocaleEnum = {
     Ru: 'ru',
     En: 'en',
@@ -18,6 +19,7 @@ export function PatchUserRequestFromJSONTyped(json, ignoreDiscriminator) {
         'nickname': json['nickname'] == null ? undefined : json['nickname'],
         'position': json['position'] == null ? undefined : json['position'],
         'locale': json['locale'] == null ? undefined : json['locale'],
+        'timezone': json['timezone'] == null ? undefined : PatchUserRequestTimezoneFromJSON(json['timezone']),
         'notifyProps': json['notify_props'] == null ? undefined : json['notify_props'],
     };
 }
@@ -34,6 +36,7 @@ export function PatchUserRequestToJSONTyped(value, ignoreDiscriminator = false) 
         'nickname': value['nickname'],
         'position': value['position'],
         'locale': value['locale'],
+        'timezone': PatchUserRequestTimezoneToJSON(value['timezone']),
         'notify_props': value['notifyProps'],
     };
 }

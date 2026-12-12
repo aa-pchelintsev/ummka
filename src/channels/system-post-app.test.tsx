@@ -5095,6 +5095,75 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   await screen.findByRole("button", { name: "Close thread" });
 });
 
+test("the timezone picker keeps the old message clock until a signed read confirms the change", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Time zone example");
+  let timeZone = "Asia/Kathmandu";
+  const readback = deferred();
+  const refresh = vi.fn(async () => {
+    if (timeZone === "Asia/Vladivostok") await readback.promise;
+    return { selection: timeZone, manualZone: timeZone, timeZone };
+  });
+  const write = vi
+    .fn(async (value: string) => {
+      timeZone = value;
+    })
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  Object.assign(account, {
+    refreshAccountDisplayTimezone: refresh,
+    updateAccountDisplayTimezone: write,
+  });
+  await openSyntheticDesign();
+  const message = await screen.findByText("Time zone example");
+  const clock = () =>
+    message.closest("article")?.querySelector("time")?.textContent;
+  const draft = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Design…",
+  });
+  fireEvent.input(draft, { target: { value: "Keep my draft" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const zone = await dialog.findByRole("button", {
+    name: "Time zone Kathmandu · UTC+5:45",
+  });
+  const before = clock();
+  expect(before).toBeTruthy();
+  async function choose() {
+    fireEvent.click(zone);
+    const list = within(
+      await screen.findByRole("listbox", { name: "Time zone" }),
+    );
+    fireEvent.click(list.getByRole("option", { name: "Vladivostok" }));
+  }
+  await choose();
+  await dialog.findByText("Couldn’t save “Time zone”.");
+  expect(clock()).toBe(before);
+  await choose();
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(clock()).toBe(before);
+  expect(zone.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => readback.resolve());
+  await dialog.findByText("Saved “Time zone”.");
+  expect(dialog.getByRole("button", { name: "Time zone Vladivostok" })).toBe(
+    zone,
+  );
+  expect(document.activeElement).toBe(zone);
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  expect(await screen.findByText("Time zone example")).toBe(message);
+  expect(clock()).not.toBe(before);
+  expect(draft.value).toBe("Keep my draft");
+});
+
 test("the unsupported account display language uses English until the user explicitly saves a language", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
@@ -5380,7 +5449,9 @@ test("the language save result waits while another settings picker is open", asy
   );
   fireEvent.click(language.getByRole("option", { name: "Русский" }));
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
-  fireEvent.click(dialog.getByRole("button", { name: /^Time /u }));
+  fireEvent.click(
+    dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u }),
+  );
   const time = within(await screen.findByRole("listbox", { name: "Time" }));
   await act(async () => refuseWrite());
   await act(async () => {
@@ -5719,7 +5790,7 @@ test.each([
       expect(previews.hasAttribute("aria-disabled")).toBe(false);
       return;
     }
-    const clock = dialog.getByRole("button", { name: /^Time / });
+    const clock = dialog.getByRole("button", { name: /^Time (?:24|12)-hour/u });
     fireEvent.click(clock);
     const useMilitaryTime = !clock.textContent?.includes("24-hour");
     const next = useMilitaryTime ? /24-hour/ : /12-hour/;

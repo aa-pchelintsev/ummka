@@ -16,6 +16,7 @@ import type { TimelineMessage } from "./conversation-rows.ts";
 import {
   DisplayPreferences,
   useAccountHourCycle,
+  useAccountTimeZone,
 } from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import {
@@ -83,12 +84,11 @@ const copy = {
     last: "Последний ответ",
   },
 } as const;
-export function useTimelinePostFormat(
-  locale: EntryLanguage,
-  timeZone?: string,
-) {
+export function useTimelinePostFormat(locale: EntryLanguage, zone?: string) {
   const touch = useTimelinePostTouchLayout();
   const hourCycle = useAccountHourCycle();
+  const accountZone = useAccountTimeZone();
+  const timeZone = zone ?? accountZone;
   const format = useMemo(
     () => ({
       clock: new Intl.DateTimeFormat(locale, {

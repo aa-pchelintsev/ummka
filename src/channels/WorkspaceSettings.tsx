@@ -347,6 +347,7 @@ export default function WorkspaceSettings({
                 page={active}
                 context={sidebar}
                 preferences={preferences}
+                displayTimezone={workspace.displayTimezone}
                 language={language}
                 lockNames={server?.lockNameFormat ?? true}
                 failed={(key, title) => feedback(key, title, false)}
@@ -577,6 +578,7 @@ function PreferenceFeedback({
     section === "display"
       ? [
           "clock",
+          "accountTimezone",
           "nameFormat",
           "quickReactions",
           "linkPreviews",

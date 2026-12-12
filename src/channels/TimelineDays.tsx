@@ -9,6 +9,7 @@ import { isAndroid } from "../build-platform.ts";
 import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { useAccountTimeZone } from "./display-preferences.ts";
 import {
   type PrivateNotice,
   PrivateSystemMessage,
@@ -139,7 +140,7 @@ export function TimelineDays({
   notices = [],
   surface = "channel",
   locale,
-  timeZone,
+  timeZone: zone,
   author,
   boundary,
   separateEvents,
@@ -149,6 +150,8 @@ export function TimelineDays({
   children,
 }: Props) {
   const own = useContext(OwnPublishedPost);
+  const accountZone = useAccountTimeZone();
+  const timeZone = zone ?? accountZone;
   const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
   function remember(ids: readonly string[]) {
     setRevealedIds((previous) => new Set([...previous, ...ids]));

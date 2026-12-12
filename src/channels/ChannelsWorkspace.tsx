@@ -1252,13 +1252,6 @@ export function ChannelsWorkspace({
   );
   const display = userPreferences?.display;
   const emojiPickerEnabled = policy.server.value?.emojiPickerEnabled === true;
-  const displayPreferences = useMemo(
-    () =>
-      display?.oneClickReactionsEnabled && !emojiPickerEnabled
-        ? { ...display, oneClickReactionsEnabled: false }
-        : display,
-    [display, emojiPickerEnabled],
-  );
   const settings = useMemo(
     () =>
       userPreferences && policy.server.value
@@ -2504,6 +2497,17 @@ export function ChannelsWorkspace({
   const reopenStatus = chosen ? reopen.status(chosen) : undefined;
   const reopenText = reopenConversationCopy[language];
   const own = profiles.byId.get(userId);
+  const timeZone = workspace.displayTimezone?.value?.timeZone ?? own?.timeZone;
+  const displayPreferences = useMemo(
+    () =>
+      display && {
+        ...display,
+        oneClickReactionsEnabled:
+          emojiPickerEnabled && display.oneClickReactionsEnabled,
+        timeZone,
+      },
+    [display, emojiPickerEnabled, timeZone],
+  );
   const statusProfiles = policy.server.value?.customUserStatusesEnabled
     ? authorsFor(connection)
     : undefined;
@@ -4532,9 +4536,9 @@ export function ChannelsWorkspace({
       online,
       nameFormat: settings?.nameFormat ?? ("username" as const),
       team: team.name,
-      timeZone: own?.timeZone,
+      timeZone,
     }),
-    [connection, online, settings?.nameFormat, team.name, own?.timeZone],
+    [connection, online, settings?.nameFormat, team.name, timeZone],
   );
   const mediaPreferences = useMemo(
     () => ({
@@ -7379,7 +7383,7 @@ export function ChannelsWorkspace({
   const view = (
     <ProfileAvatars account={connection} online={online}>
       <ProfileCardSettings
-        value={{ workspace, readerZone: own?.timeZone, statusProfiles }}
+        value={{ workspace, readerZone: timeZone, statusProfiles }}
       >
         <PublishedMentionProfiles value={mentionProfiles}>
           <PublishedLinkNavigation.Provider value={linkNavigation}>

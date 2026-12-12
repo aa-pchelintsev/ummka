@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import {
+  automaticTimezone,
+  patchAccountDisplayTimezone,
+} from "../../../src/mattermost/account-display-timezone.ts";
+import { deviceTimezone } from "../../../src/mattermost/profile-timezone.ts";
+import {
   readSearchTimezone,
   searchTimezoneOffsetSeconds,
 } from "../../../src/mattermost/search-timezone.ts";
@@ -57,13 +62,13 @@ export async function checkUserTimezone(
       const automatic = useAutomaticTimezone === "true";
       assert.equal(
         selected,
-        automatic ? timezone.automaticTimezone : timezone.manualTimezone,
+        automatic ? deviceTimezone() : timezone.manualTimezone,
       );
       const timeZoneOffset = searchTimezoneOffsetSeconds(
         selected,
         new Date("2026-01-13T12:00:00Z"),
       );
-      assert.equal(timeZoneOffset, automatic ? 20700 : -12600);
+      if (!automatic) assert.equal(timeZoneOffset, -12600);
       const found = await posts.searchPosts({
         teamId,
         searchPostsRequest: {
@@ -75,8 +80,40 @@ export async function checkUserTimezone(
           timeZoneOffset,
         },
       });
-      assert.deepEqual(found.order, [automatic ? eastern : western]);
+      const day = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: selected,
+        dateStyle: "short",
+      });
+      assert.deepEqual(
+        found.order,
+        [
+          [western, "2026-01-14T02:00:00Z"],
+          [eastern, "2026-01-12T21:00:00Z"],
+        ]
+          .filter(
+            ([, instant]) => day.format(Date.parse(instant)) === "2026-01-13",
+          )
+          .map(([id]) => id),
+      );
     }
+    const signal = new AbortController().signal;
+    await patchAccountDisplayTimezone(config, userId, "Asia/Kathmandu", signal);
+    assert.deepEqual(await read(), {
+      useAutomaticTimezone: "false",
+      automaticTimezone: "",
+      manualTimezone: "Asia/Kathmandu",
+    });
+    await patchAccountDisplayTimezone(
+      config,
+      userId,
+      automaticTimezone,
+      signal,
+    );
+    assert.deepEqual(await read(), {
+      useAutomaticTimezone: "true",
+      automaticTimezone: deviceTimezone(),
+      manualTimezone: "Asia/Kathmandu",
+    });
   } finally {
     await write(original);
   }

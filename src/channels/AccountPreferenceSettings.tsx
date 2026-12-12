@@ -8,18 +8,34 @@ import {
   type EntryLanguage,
   isEntryLanguage,
 } from "../entry/language";
+import type { AccountDisplayTimezone } from "../entry/use-account-display-timezone.ts";
 import {
   type AccountDisplaySetting,
   matchesAccountDisplaySetting,
   previewAccountDisplaySetting,
 } from "../mattermost/account-display-setting";
+import { automaticTimezone } from "../mattermost/account-display-timezone.ts";
+import { deviceTimezone } from "../mattermost/profile-timezone.ts";
+import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
 import type { SidebarCommandContext } from "./SidebarCommands";
-import { verifyPreference } from "./use-sidebar-actions";
+import { verifyPreference, writeMismatch } from "./use-sidebar-actions";
+
+const timezoneCities = [
+  ["Europe/Kaliningrad", "Калининград", "Kaliningrad"],
+  ["Europe/Moscow", "Москва", "Moscow"],
+  ["Europe/Samara", "Самара", "Samara"],
+  ["Asia/Yekaterinburg", "Екатеринбург", "Yekaterinburg"],
+  ["Asia/Novosibirsk", "Новосибирск", "Novosibirsk"],
+  ["Asia/Vladivostok", "Владивосток", "Vladivostok"],
+  ["Europe/Berlin", "Берлин", "Berlin"],
+  ["UTC", "UTC", "UTC"],
+] as const;
 
 export const accountPreferenceNames = {
   ru: {
     clock: "Время",
+    accountTimezone: "Часовой пояс",
     nameFormat: "Имена людей",
     postPresence: "Статус на аватарах",
     send: "Отправка",
@@ -32,6 +48,7 @@ export const accountPreferenceNames = {
   },
   en: {
     clock: "Time",
+    accountTimezone: "Time zone",
     nameFormat: "Teammate names",
     postPresence: "Show online availability on profile images",
     send: "Send messages",
@@ -47,6 +64,7 @@ export const accountPreferenceNames = {
 export function AccountPreferenceSettings({
   page,
   preferences,
+  displayTimezone,
   context,
   language,
   lockNames,
@@ -58,6 +76,7 @@ export function AccountPreferenceSettings({
 }: {
   page: "display" | "messages";
   preferences: WorkspacePreferences | null;
+  displayTimezone?: AccountDisplayTimezone;
   context: SidebarCommandContext | null;
   language: EntryLanguage;
   lockNames: boolean;
@@ -309,6 +328,16 @@ export function AccountPreferenceSettings({
         ],
         (value) => ({ kind: "clock", value: value === "24" }),
       )}
+      {displayTimezone && (
+        <AccountTimezoneSelect
+          preference={displayTimezone}
+          context={context}
+          language={language}
+          offlineId={reason && offlineId}
+          saved={saved}
+          failed={failed}
+        />
+      )}
       {accountLanguage && (
         <AccountLanguageSelect
           preference={accountLanguage}
@@ -317,6 +346,102 @@ export function AccountPreferenceSettings({
         />
       )}
     </div>
+  );
+}
+
+function AccountTimezoneSelect({
+  preference,
+  context,
+  language,
+  offlineId,
+  saved,
+  failed,
+}: {
+  preference: AccountDisplayTimezone;
+  context: SidebarCommandContext;
+  language: EntryLanguage;
+  offlineId?: string;
+  saved: (key: string, title: string) => void;
+  failed: (key: string, title: string) => void;
+}) {
+  const key = "accountTimezone";
+  const title = accountPreferenceNames[language][key];
+  const ru = language === "ru";
+  const { actions, connection, online } = context;
+  const { value, refresh } = preference;
+  const cities = timezoneCities.map(([value, russian, english]) => ({
+    value,
+    label: ru ? russian : english,
+  }));
+  const zoneLabel = (zone: string) =>
+    cities.find(({ value }) => value === zone)?.label ??
+    (zone.split("/").at(-1) ?? zone).replaceAll("_", " ");
+  const device = deviceTimezone();
+  const manual = value?.manualZone;
+  const selection = value?.selection ?? "";
+  function namedOffset(zone: string) {
+    const offset = Math.trunc(searchTimezoneOffsetSeconds(zone) / 60);
+    const hours = Math.floor(Math.abs(offset) / 60);
+    const minutes = Math.abs(offset) % 60;
+    return offset
+      ? `UTC${offset < 0 ? "-" : "+"}${hours}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""}`
+      : "UTC";
+  }
+  const options = [
+    {
+      value: automaticTimezone,
+      label: `${ru ? "Автоматически" : "Automatic"} · ${zoneLabel(device)}`,
+    },
+    ...(manual && !cities.some(({ value }) => value === manual)
+      ? [
+          {
+            value: manual,
+            label: `${zoneLabel(manual)} · ${namedOffset(manual)}`,
+          },
+        ]
+      : []),
+    ...cities,
+    ...(!selection
+      ? [
+          {
+            value: "",
+            label: value ? (ru ? "Выберите пояс" : "Select a time zone") : "—",
+            disabledReason: ru
+              ? "Текущий пояс недоступен"
+              : "Current time zone is unavailable",
+          },
+        ]
+      : []),
+  ];
+  return (
+    <WindowSelect
+      label={title}
+      value={selection}
+      options={options}
+      disabled={!value || !online || !!actions.blocked([key])}
+      disabledReason={
+        !value && online
+          ? ru
+            ? "Пояс аккаунта ещё не загружен"
+            : "The account time zone hasn’t loaded"
+          : undefined
+      }
+      describedBy={offlineId}
+      onChange={(selection) => {
+        if (!value || !online || !selection) return;
+        actions.run({
+          target: "preferences",
+          keys: [key],
+          verifyBeforeFeedback: true,
+          write: (signal) =>
+            connection.updateAccountDisplayTimezone(selection, signal),
+          verify: async (signal) =>
+            (await refresh(signal)).selection === selection || writeMismatch,
+          onVerified: () => saved(key, title),
+          onWriteFailure: () => failed(key, title),
+        });
+      }}
+    />
   );
 }
 

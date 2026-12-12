@@ -23,7 +23,10 @@ import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
-import { useAccountHourCycle } from "./display-preferences.ts";
+import {
+  useAccountHourCycle,
+  useAccountTimeZone,
+} from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelState } from "./PanelState.tsx";
@@ -241,19 +244,22 @@ export function PostCollectionPane({
     else void model.revalidate(reading?.anchor());
   }
   const hourCycle = useAccountHourCycle();
+  const timeZone = useAccountTimeZone();
   const dates = useMemo(
     () => ({
       short: new Intl.DateTimeFormat(language, {
         month: "long",
         day: "numeric",
+        timeZone,
       }),
       full: new Intl.DateTimeFormat(language, {
         dateStyle: "full",
         timeStyle: "short",
         hourCycle,
+        timeZone,
       }),
     }),
-    [hourCycle, language],
+    [hourCycle, language, timeZone],
   );
   useLayoutEffect(() => {
     if (!removeFocus.current) return;

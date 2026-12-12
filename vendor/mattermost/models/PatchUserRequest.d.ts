@@ -1,9 +1,11 @@
+import type { PatchUserRequestTimezone } from './PatchUserRequestTimezone.js';
 export interface PatchUserRequest {
     firstName?: string;
     lastName?: string;
     nickname?: string;
     position?: string;
     locale?: PatchUserRequestLocaleEnum;
+    timezone?: PatchUserRequestTimezone;
     notifyProps?: {
         [key: string]: string;
     };

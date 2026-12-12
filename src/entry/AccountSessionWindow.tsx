@@ -155,6 +155,7 @@ export function AccountSessionWindow({
         workspace={workspace}
         language={language}
         timeZone={
+          workspace.displayTimezone?.value?.timeZone ??
           ownProfile?.timeZone ??
           Intl.DateTimeFormat().resolvedOptions().timeZone
         }

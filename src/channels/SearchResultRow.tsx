@@ -90,6 +90,7 @@ function Highlight({
 }
 
 type ResultContext = {
+  dateFormat?: Intl.DateTimeFormat;
   profile?: ProfileAvatarIdentity;
   author?: string;
   channel?: string;
@@ -103,6 +104,7 @@ export function SearchPostResult({
   profile,
   channel,
   language,
+  dateFormat = shortDate[language],
   pattern,
   matches,
   online,
@@ -169,7 +171,7 @@ export function SearchPostResult({
             </strong>
             {date && (
               <time data-post-timestamp="" dateTime={date.toISOString()}>
-                {shortDate[language].format(date)}
+                {dateFormat.format(date)}
               </time>
             )}
             {where && (
@@ -196,6 +198,7 @@ export function SearchFileResult({
   author,
   channel,
   language,
+  dateFormat = shortDate[language],
   pattern,
   online,
   restored,
@@ -265,7 +268,7 @@ export function SearchFileResult({
         </span>
         {date && (
           <time id={`${id}-date`} dateTime={date.toISOString()}>
-            {shortDate[language].format(date)}
+            {dateFormat.format(date)}
           </time>
         )}
       </button>

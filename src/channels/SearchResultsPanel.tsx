@@ -16,6 +16,7 @@ import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { JoinedTeam } from "../mattermost/joined-teams.ts";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
+import { useAccountTimeZone } from "./display-preferences.ts";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
@@ -168,6 +169,16 @@ export function SearchResultsPanel({
   const tab = state?.[selected];
   const screen = useContext(SearchDrawerScreen);
   const text = searchCopy[language];
+  const timeZone = useAccountTimeZone();
+  const dateFormat = useMemo(
+    () =>
+      new Intl.DateTimeFormat(language, {
+        day: "numeric",
+        month: "short",
+        timeZone,
+      }),
+    [language, timeZone],
+  );
   const id = useId();
   const controls = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -584,6 +595,7 @@ export function SearchResultsPanel({
                     }
                     channel={channelName(row.channelId)}
                     language={language}
+                    dateFormat={dateFormat}
                     pattern={patterns.post}
                     matches={state.posts.matches?.[row.id]}
                     online={online}
@@ -607,6 +619,7 @@ export function SearchResultsPanel({
                     author={row.userId ? authorName(row.userId) : undefined}
                     channel={channelName(row.channelId)}
                     language={language}
+                    dateFormat={dateFormat}
                     pattern={patterns.file}
                     online={online}
                     restored={

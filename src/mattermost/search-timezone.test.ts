@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
+import { deviceTimezone } from "./profile-timezone.ts";
 import {
   profileSearchTimezone,
   readSearchTimezone,
@@ -23,7 +24,7 @@ test.each([
       manualTimezone: "America/St_Johns",
       automaticTimezone: "Asia/Kathmandu",
     },
-    "Asia/Kathmandu",
+    deviceTimezone(),
   ],
   [
     {
@@ -31,9 +32,9 @@ test.each([
       automaticTimezone: "",
       manualTimezone: "Europe/Berlin",
     },
-    "UTC",
+    deviceTimezone(),
   ],
-  [undefined, "UTC"],
+  [undefined, deviceTimezone()],
 ])(
   "uses the selected zone of the signed profile",
   async (timezone, expected) => {
