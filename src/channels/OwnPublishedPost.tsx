@@ -167,7 +167,7 @@ function editCaretBounds(
   field: HTMLTextAreaElement,
   offset: number,
   available: number,
-  atLineEnd: boolean,
+  side: "start" | "end" | number,
 ) {
   const style = getComputedStyle(field);
   const mirror = document.createElement("div");
@@ -201,13 +201,15 @@ function editCaretBounds(
   const wrapped =
     previous && previous.top < next.top && field.value[offset - 1] !== "\n";
   const both = wrapped && next.bottom - previous.top <= available;
-  const line = wrapped && atLineEnd ? previous : next;
+  // A pointer gives the visual row in text coordinates, before the resize.
+  const scale = field.currentCSSZoom ?? 1;
+  const atEnd =
+    side === "end" || (typeof side === "number" && side * scale < next.top - y);
+  const line = wrapped && atEnd ? previous : next;
   const start = both ? previous.top : line.top;
   const height = both ? next.bottom - start : line.height;
   const top =
-    field.getBoundingClientRect().top +
-    (start - y) -
-    field.scrollTop * (field.currentCSSZoom ?? 1);
+    field.getBoundingClientRect().top + (start - y) - field.scrollTop * scale;
   return { top, bottom: top + height, height };
 }
 
@@ -224,12 +226,20 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   let readerStayed: (() => boolean) | undefined;
   let height = 0;
   let jumpVisible = false;
-  let atLineEnd = false;
+  let side: "start" | "end" | number = "start";
   const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
-    if (event instanceof PointerEvent) atLineEnd = false;
-    else if (/^(Arrow|Home$|End$|Page)/.test(event.key))
-      atLineEnd =
-        event.key === "End" || (event.metaKey && event.key === "ArrowRight");
+    if (event instanceof PointerEvent) {
+      const field = event.target;
+      if (field instanceof HTMLTextAreaElement)
+        side =
+          (event.clientY - field.getBoundingClientRect().top) /
+            (field.currentCSSZoom ?? 1) +
+          field.scrollTop;
+    } else if (/^(Arrow|Home$|End$|Page)/.test(event.key))
+      side =
+        event.key === "End" || (event.metaKey && event.key === "ArrowRight")
+          ? "end"
+          : "start";
   };
   const layout = (opening = false) => {
     const viewport = pane.getBoundingClientRect();
@@ -254,7 +264,10 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
     const field = control instanceof HTMLTextAreaElement ? control : null;
     const top =
       viewport.top + (!short && day ? day.getBoundingClientRect().height : 0);
-    const bottom = button?.top ?? viewport.bottom;
+    const bottom =
+      button && button.bottom > viewport.top && button.top < viewport.bottom
+        ? Math.max(top, button.top)
+        : viewport.bottom;
     const available = bottom - top;
     if (available <= 0) return;
     // WebKit can leave the first line showing after selection moves to the end.
@@ -273,7 +286,7 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
       caret !== undefined &&
       caret !== field.value.length
     )
-      target = editCaretBounds(field, caret, available, atLineEnd);
+      target = editCaretBounds(field, caret, available, side);
     const shift =
       target.height > available || target.bottom > bottom
         ? target.bottom - bottom
@@ -291,10 +304,10 @@ function watchEditControl(initial: HTMLTextAreaElement | HTMLButtonElement) {
   };
   const focus = (event?: FocusEvent) => {
     stop();
-    atLineEnd = false;
     const target = document.activeElement;
     if (
-      (target === initial || target instanceof HTMLButtonElement) &&
+      (target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLButtonElement) &&
       (!event ||
         document.documentElement.hasAttribute("data-keyboard-navigation"))
     ) {

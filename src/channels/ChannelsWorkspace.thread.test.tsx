@@ -17511,30 +17511,35 @@ test.each([
   },
 );
 
+function watchEditSizes() {
+  type Resize = (
+    entries?: Pick<ResizeObserverEntry, "target" | "contentRect">[],
+  ) => void;
+  const fits = new Map<Element, Resize>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: Resize) {}
+      observe(node: Element) {
+        fits.set(node, this.callback);
+      }
+      unobserve(node: Element) {
+        fits.delete(node);
+      }
+      disconnect() {
+        for (const [node, callback] of fits) {
+          if (callback === this.callback) fits.delete(node);
+        }
+      }
+    },
+  );
+  return fits;
+}
+
 test.each(["channel resize", "thread sample", "live post"])(
   "opening the keyboard reveals the edit caret until a %s detects scrolling",
   async (path) => {
-    type Resize = (
-      entries?: Pick<ResizeObserverEntry, "target" | "contentRect">[],
-    ) => void;
-    const fits = new Map<Element, Resize>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private callback: Resize) {}
-        observe(node: Element) {
-          fits.set(node, this.callback);
-        }
-        unobserve(node: Element) {
-          fits.delete(node);
-        }
-        disconnect() {
-          for (const [node, callback] of fits) {
-            if (callback === this.callback) fits.delete(node);
-          }
-        }
-      },
-    );
+    const fits = watchEditSizes();
     const slot: { current: OpenEventTarget | null } = { current: null };
     const rootStyle = document.documentElement.style;
     const original = rootStyle.fontSize;
@@ -17620,6 +17625,12 @@ test.each(["channel resize", "thread sample", "live post"])(
     );
     setTimelineScrollTop(feed, 110);
     height = 105;
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().top + 10).toBe(130);
+
+    fireEvent.pointerDown(field, { clientY: 140 });
+    setTimelineScrollTop(feed, 110);
+    height = 104;
     fits.get(feed)?.();
     expect(field.getBoundingClientRect().top + 10).toBe(130);
 
@@ -17781,6 +17792,55 @@ test("own post mutation relays a newer external revision and ignores a late resp
   expect(screen.queryByText("Late confirmation")).toBeNull();
   expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
+
+test.each(["channel", "thread"])(
+  "own post mutation returns from Check to the %s field as the pane shrinks",
+  async (place) => {
+    const fits = watchEditSizes();
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    account.editPublishedPostMessage.mockRejectedValue(
+      new TypeError("response lost"),
+    );
+    if (place === "thread") {
+      const row = (await screen.findByText(root.message)).closest("article");
+      if (!row) throw Error("Missing root");
+      fireEvent.click(within(row).getByRole("button", { name: /Open thread/ }));
+      const pane = within(
+        await screen.findByRole("complementary", { name: "Thread" }),
+      );
+      await invokeOwnAction(reply.message, "Edit", pane);
+    } else await invokeOwnAction(root.message, "Edit");
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Edit message",
+    });
+    const pane = field.closest<HTMLElement>(".timeline-scroll");
+    if (!pane || !field.form) throw Error("Missing edit pane");
+    fireEvent.change(field, { target: { value: "Edited copy" } });
+    fireEvent.submit(field.form);
+    const check = await screen.findByRole("button", { name: "Check" });
+    expect(document.activeElement).toBe(check);
+    let height = 300;
+    vi.spyOn(pane, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 100, 400, height),
+    );
+    vi.spyOn(field.form, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 400, 480),
+    );
+    vi.spyOn(field, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 260 - pane.scrollTop, 330, 60),
+    );
+    document.documentElement.setAttribute("data-keyboard-navigation", "");
+    try {
+      act(() => field.focus());
+      expect(document.activeElement).toBe(field);
+      height = 140;
+      fits.get(pane)?.();
+      expect(field.getBoundingClientRect().bottom).toBe(240);
+    } finally {
+      document.documentElement.removeAttribute("data-keyboard-navigation");
+    }
+  },
+);
 
 test("own post mutation checks a lost response once and hides published material after 403", async () => {
   const file = "f".repeat(26);

@@ -9,6 +9,7 @@
   color: var(--text);
 }
 .timeline-frame {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: clip;
@@ -568,10 +569,6 @@
     min-height: 44px;
     min-width: 44px;
   }
-}
-
-.timeline-frame:has(.timeline-unread-jump) {
-  position: relative;
 }
 
 .timeline-frame > .timeline-unread-jump {

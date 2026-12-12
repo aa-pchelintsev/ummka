@@ -530,6 +530,16 @@ class TimelineScroller extends Component<ScrollProps> {
     return this.measureReading(pane, historical);
   }
 
+  private handleReaderMovement(pane: HTMLElement, movement: number) {
+    if (!movement || this.focusFrame !== undefined) return;
+    this.props.onScrollIntent?.();
+    this.requestNearEdge(
+      pane,
+      movement < 0 ? "older" : "newer",
+      pane.clientHeight / 2,
+    );
+  }
+
   private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
     if (!width || !height) return;
     const inline = `${width}px`;
@@ -540,9 +550,11 @@ class TimelineScroller extends Component<ScrollProps> {
       !this.viewportChanged()
     )
       return;
-    // A native scroll can precede its event. Sample it before following the
-    // live end changes the offset and obscures the reader's movement.
-    observeTimelineOffset(pane);
+    // A native scrollbar drag can precede its event. Honor it once, before
+    // restoring the anchor can write a new offset.
+    const movement = observeTimelineOffset(pane);
+    if (movement && !isTimelineRangeClamp(pane, this.readingPlace))
+      this.handleReaderMovement(pane, movement);
     const reading = this.beforeLayout(
       pane,
       this.props.historical || edgeLoading(this.props.edgeReads),
@@ -920,14 +932,7 @@ class TimelineScroller extends Component<ScrollProps> {
               );
               return;
             }
-            if (movement && this.focusFrame === undefined) {
-              this.props.onScrollIntent?.();
-              this.requestNearEdge(
-                pane,
-                movement < 0 ? "older" : "newer",
-                pane.clientHeight / 2,
-              );
-            }
+            this.handleReaderMovement(pane, movement);
             if (previous !== top) this.rememberReading(pane);
             this.observeUnread();
           }}
