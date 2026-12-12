@@ -233,14 +233,14 @@ test("the group notification rule agrees with a rendered shortcode and its liter
   expect(adjacent.messageSource).toBe("x :spark:y");
 });
 
-test("keeps an emoji-only profile status visible when the custom emoji was deleted", async () => {
+test.each(["", "On duty"])("names a deleted status emoji %j", async (text) => {
   const signed = account();
   signed.readPublishedCustomEmojiId.mockResolvedValue(undefined);
   const person = {
     id: "v".repeat(26),
     customStatus: {
       updateAt: 5,
-      status: { emoji: "deleted_custom_emoji", text: "", expiresAt: null },
+      status: { emoji: "deleted_custom_emoji", text, expiresAt: null },
     },
   };
   render(
@@ -263,7 +263,7 @@ test("keeps an emoji-only profile status visible when the custom emoji was delet
   );
   expect(signed.readImage).not.toHaveBeenCalled();
   expect(icon.textContent).toBe("💬");
-  expect(icon.parentElement?.textContent).toBe("💬");
+  expect(icon.parentElement?.textContent).toBe(`💬${text}`);
 });
 
 test("restores the literal and revokes the URL for an undecodable image or a retired account", async () => {
