@@ -2,8 +2,8 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { accountSearch } from "../mattermost/account-search.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import {
+  hasSubmittedSearchDate,
   mattermostSearchTerms,
-  searchConditions,
 } from "./search-conditions.ts";
 
 type Account = ReturnType<typeof accountSearch>;
@@ -124,9 +124,7 @@ export function openSearchResults(account: Account, request: Query) {
       new Date(Date.now()),
     ),
   };
-  const dateFiltered = searchConditions(query.terms).some(
-    ({ key }) => key === "on" || key === "before" || key === "after",
-  );
+  const dateFiltered = hasSubmittedSearchDate(query.terms);
   const listeners = new Set<() => void>();
   let selected: Kind = "posts",
     closed = false;

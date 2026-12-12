@@ -5096,49 +5096,56 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   await screen.findByRole("button", { name: "Close thread" });
 });
 
-test("the first offline history window uses the prepared own-profile time zone", async () => {
-  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue("UTC");
-  const { account } = boot();
-  const pending = deferred();
-  const profile = channelProfile({
-    id: user,
-    username: "reader",
-    timezone: {
-      useAutomaticTimezone: "false",
-      automaticTimezone: "UTC",
-      manualTimezone: "Asia/Vladivostok",
-    },
-  });
-  account.readSavedProfiles.mockImplementation(async ({ ids }) => {
-    if (!ids.includes(user)) return { profiles: {}, usernames: {} };
-    await pending.promise;
-    return { profiles: { [user]: profile }, usernames: { reader: user } };
-  });
-  const midnight = {
-    ...root,
-    channelId: home,
-    createAt: Date.UTC(2026, 6, 1, 23, 45),
-    message: "First offline midnight post",
-  };
-  account.readChannelWindow.mockResolvedValue({
-    posts: [midnight],
-    newer: { kind: "end" },
-    older: { kind: "end" },
-    firstInaccessiblePostTime: 0,
-  });
-  await waitFor(() =>
-    expect(account.readSavedProfiles).toHaveBeenCalledWith({
-      ids: [user],
-      usernames: [],
-    }),
-  );
-  expect(screen.queryByText(midnight.message)).toBeNull();
-  await act(async () => pending.resolve());
-  const row = (await screen.findByText(midnight.message)).closest("article");
-  expect(row?.querySelector("time")?.textContent).toBe("9:45 AM");
-  expect(screen.getByText("Thursday, July 2")).toBeTruthy();
-});
+test.each(["restored", "chosen"] as const)(
+  "the first offline history window in a %s team uses the prepared own-profile time zone",
+  async (entry) => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.spyOn(profileTimezone, "deviceTimezone").mockReturnValue("UTC");
+    const { account } = boot({
+      initialTeam: entry === "chosen" ? null : winter,
+    });
+    const pending = deferred();
+    const profile = channelProfile({
+      id: user,
+      username: "reader",
+      timezone: {
+        useAutomaticTimezone: "false",
+        automaticTimezone: "UTC",
+        manualTimezone: "Asia/Vladivostok",
+      },
+    });
+    account.readSavedProfiles.mockImplementation(async ({ ids }) => {
+      if (!ids.includes(user)) return { profiles: {}, usernames: {} };
+      await pending.promise;
+      return { profiles: { [user]: profile }, usernames: { reader: user } };
+    });
+    const midnight = {
+      ...root,
+      channelId: home,
+      createAt: Date.UTC(2026, 6, 1, 23, 45),
+      message: "First offline midnight post",
+    };
+    account.readChannelWindow.mockResolvedValue({
+      posts: [midnight],
+      newer: { kind: "end" },
+      older: { kind: "end" },
+      firstInaccessiblePostTime: 0,
+    });
+    if (entry === "chosen")
+      fireEvent.click(await screen.findByRole("button", { name: "Winter" }));
+    await waitFor(() =>
+      expect(account.readSavedProfiles).toHaveBeenCalledWith({
+        ids: [user],
+        usernames: [],
+      }),
+    );
+    expect(screen.queryByText(midnight.message)).toBeNull();
+    await act(async () => pending.resolve());
+    const row = (await screen.findByText(midnight.message)).closest("article");
+    expect(row?.querySelector("time")?.textContent).toBe("9:45 AM");
+    expect(screen.getByText("Thursday, July 2")).toBeTruthy();
+  },
+);
 
 test.each(["missing display block", "failed settings read"] as const)(
   "Display can save a signed time zone with %s",

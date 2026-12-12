@@ -370,39 +370,48 @@ test("the compact destination keeps a visible way back when its channel disappea
     online.mockRestore();
   }
 });
-test("date-filtered search results use the submitted offset across daylight saving seasons", async () => {
-  const now = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 12, 12));
-  try {
-    const { account } = fixture();
-    account.readSearchTimezone.mockResolvedValue("Europe/Berlin");
-    account.readPostSearchPage.mockResolvedValue({
-      items: [
-        {
-          id: root.id,
-          channelId: design,
-          userId: user,
-          message: "Summer midnight result",
-          createAt: Date.UTC(2026, 6, 1, 22, 30),
-          cards: [],
-        },
-      ],
-      isEnd: true,
-      firstInaccessiblePostTime: 0,
-      matches: null,
-    });
-    const results = await search(false, "on:2026-07-01 summer");
-    const row = await results.findByRole("button", {
-      name: "Summer midnight result",
-    });
-    expect(row.closest("li")?.querySelector("time")?.textContent).toBe("Jul 1");
-    expect(account.readPostSearchPage).toHaveBeenCalledWith(
-      expect.objectContaining({ timeZoneOffsetSeconds: 3600 }),
-      expect.any(AbortSignal),
-    );
-  } finally {
-    now.mockRestore();
-  }
-});
+test.each([
+  ["on:2026-07-01 summer", "Jul 1"],
+  ['"summer on:2026-07-01', "Jul 1"],
+  ['"summer on:2026-07-01"', "Jul 2"],
+])(
+  "search results use the date flags in the submitted query %s",
+  async (terms, date) => {
+    const now = vi
+      .spyOn(Date, "now")
+      .mockReturnValue(Date.UTC(2026, 11, 12, 12));
+    try {
+      const { account } = fixture();
+      account.readSearchTimezone.mockResolvedValue("Europe/Berlin");
+      account.readPostSearchPage.mockResolvedValue({
+        items: [
+          {
+            id: root.id,
+            channelId: design,
+            userId: user,
+            message: "Summer midnight result",
+            createAt: Date.UTC(2026, 6, 1, 22, 30),
+            cards: [],
+          },
+        ],
+        isEnd: true,
+        firstInaccessiblePostTime: 0,
+        matches: null,
+      });
+      const results = await search(false, terms);
+      const row = await results.findByRole("button", {
+        name: "Summer midnight result",
+      });
+      expect(row.closest("li")?.querySelector("time")?.textContent).toBe(date);
+      expect(account.readPostSearchPage).toHaveBeenCalledWith(
+        expect.objectContaining({ terms, timeZoneOffsetSeconds: 3600 }),
+        expect.any(AbortSignal),
+      );
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
 
 test.skipIf(!isAndroid)(
   "a search for a login highlights the confirmed name in the Android table preview",

@@ -685,8 +685,13 @@ function AccountWindow({
             !(await current.selectSidebarChannel(team.id, message.channelId))
           )
             return false;
-          if (connection.current !== current || signal?.aborted) return false;
         }
+        await prepareSavedAuthors(
+          current,
+          () => [userId],
+          signal ?? current.lifetime,
+        );
+        if (connection.current !== current || signal?.aborted) return false;
         const accepted =
           selected?.selectedTeam === team.id ||
           (await (first
