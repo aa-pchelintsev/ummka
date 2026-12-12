@@ -12,11 +12,14 @@ export type ReactionPublication = PostReactionAddress & ReactionSnapshot;
 export function applyReactionPublication(
   post: LocalPost,
   reaction: ReactionPublication,
+  retainedObservation = 0n,
 ): LocalPost {
+  if (post.id !== reaction.postId || post.channelId !== reaction.channelId)
+    return post;
+  const order = BigInt(reaction.observation);
   if (
-    post.id !== reaction.postId ||
-    post.channelId !== reaction.channelId ||
-    BigInt(reaction.observation) <= BigInt(post.reactionObservation ?? "0")
+    order <= retainedObservation ||
+    order <= BigInt(post.reactionObservation ?? "0")
   )
     return post;
   return {

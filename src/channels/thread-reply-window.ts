@@ -21,7 +21,10 @@ import type {
   CardRevision,
   IntegrationCard,
 } from "../mattermost/integration-cards.ts";
-import type { ReactionPublication } from "../mattermost/live-post-reactions.ts";
+import {
+  applyReactionPublication,
+  type ReactionPublication,
+} from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
@@ -1364,22 +1367,21 @@ export function openThreadReplyWindow(
     },
     signal: lifetime.signal,
     refreshEvents,
-    applyReactionSnapshot({
-      channelId: channel,
-      postId,
-      reactions,
-      observation,
-    }: ReactionPublication) {
-      if (lifetime.signal.aborted || channel !== channelId) return;
+    applyReactionSnapshot(publication: ReactionPublication) {
+      if (lifetime.signal.aborted) return;
+      const { postId } = publication;
       const row =
         state.root?.id === postId
           ? state.root
           : state.replies.find(({ id }) => id === postId);
       if (!row || !canShow(row)) return;
-      const order = BigInt(observation);
-      if (order <= (storedReactions.get(postId) ?? 0n)) return;
-      storedReactions.set(postId, order);
-      const updated = { ...row, reactions, reactionObservation: observation };
+      const updated = applyReactionPublication(
+        row,
+        publication,
+        storedReactions.get(postId),
+      );
+      if (updated === row) return;
+      storedReactions.set(postId, BigInt(publication.observation));
       publish(
         row === state.root
           ? { ...state, root: updated }
