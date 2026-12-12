@@ -221,6 +221,16 @@ export function createTimelineReader(
       (rootId !== null && removedWhileHidden.has(rootId))
     );
   }
+  function permittedPage(page: LocalChannelWindow) {
+    return restrictedPage(
+      page,
+      confirmedCutoff,
+      unavailable.size || removedWhileHidden.size ? hides : undefined,
+    );
+  }
+  function preparePage(page: LocalChannelWindow, signal: AbortSignal) {
+    return prepareChannelWindow(account, permittedPage(page), signal);
+  }
   let state = empty(
     eligible ? "loading" : "unavailable",
     !target && !!channelId,
@@ -228,11 +238,7 @@ export function createTimelineReader(
   );
   if (needsProof) state = { ...state, notice: "forbidden" };
   if (retained) {
-    const page = restrictedPage(
-      retained.page,
-      confirmedCutoff,
-      unavailable.size ? hides : undefined,
-    );
+    const page = permittedPage(retained.page);
     state = {
       ...state,
       page,
@@ -611,7 +617,19 @@ export function createTimelineReader(
       }
       const page =
         result.page &&
-        (await prepareChannelWindow(account, result.page, operation.signal));
+        (await prepareChannelWindow(
+          account,
+          // A committed read replaces the hidden snapshot, including its
+          // temporary removal list. Confirmed restrictions still apply.
+          restrictedPage(
+            result.page,
+            confirmedCutoff,
+            unavailable.size
+              ? (row) => isPostHidden(unavailable, row.id, row.rootId)
+              : undefined,
+          ),
+          operation.signal,
+        ));
       if (operation.signal.aborted || changed) return;
       if (moved()) {
         changed = true;
@@ -729,11 +747,7 @@ export function createTimelineReader(
         next = { ...next, focus: null };
     }
     if (next.page && (confirmedCutoff || exclusions)) {
-      const page = restrictedPage(
-        next.page,
-        confirmedCutoff,
-        exclusions ? hides : undefined,
-      );
+      const page = permittedPage(next.page);
       if (!page.posts.length && confirmedCutoff) {
         clearPage("inaccessible", confirmedCutoff);
         return;
@@ -855,7 +869,7 @@ export function createTimelineReader(
           !needsProof &&
           (!edge || canShowEdge(saved, before));
         if (!eligible()) return;
-        const page = await prepareChannelWindow(account, saved, signal);
+        const page = await preparePage(saved, signal);
         if (!eligible()) return;
         const edges = { ...state.edges };
         if (edge) delete edges[edgeKey(edge)];
@@ -911,7 +925,7 @@ export function createTimelineReader(
           if (resumesPrefetch) prefetchFailed = false;
           if (reprojectVisiblePage()) return;
           const selected = canShowEdge(result.page, before)
-            ? await prepareChannelWindow(account, result.page, signal)
+            ? await preparePage(result.page, signal)
             : null;
           if (signal.aborted || reprojectVisiblePage()) return;
           const edges = { ...state.edges };
@@ -961,6 +975,8 @@ export function createTimelineReader(
             collapsedThreads,
             signal,
             online,
+            undefined,
+            permittedPage,
           ));
         prepared = undefined;
         if (signal.aborted) return;
@@ -1038,7 +1054,7 @@ export function createTimelineReader(
         }
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
-          const page = await prepareChannelWindow(account, result.page, signal);
+          const page = await preparePage(result.page, signal);
           if (signal.aborted || reprojectVisiblePage()) return;
           if (moved()) {
             changed = true;
@@ -1068,7 +1084,7 @@ export function createTimelineReader(
         if (signal.aborted || reprojectVisiblePage()) return;
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
-          const page = await prepareChannelWindow(account, result.page, signal);
+          const page = await preparePage(result.page, signal);
           if (signal.aborted || reprojectVisiblePage()) return;
           paged = true;
           publish({
@@ -1098,8 +1114,7 @@ export function createTimelineReader(
             signal.throwIfAborted();
             const previous = state.page ?? undefined;
             if (unread)
-              return prepareChannelWindow(
-                account,
+              return preparePage(
                 await readVisitedSpan(account, scope, unread, previous, signal),
                 signal,
               );
@@ -1110,9 +1125,7 @@ export function createTimelineReader(
               signal,
               previous,
             );
-            return (
-              latest.page && prepareChannelWindow(account, latest.page, signal)
-            );
+            return latest.page && preparePage(latest.page, signal);
           },
           refresh: (signal) =>
             account.refreshChannelHistory(
@@ -1401,7 +1414,7 @@ export function createTimelineReader(
           (verifyOnline && stored.newer.kind !== "end")
         )
           return null;
-        const page = await prepareChannelWindow(account, stored, signal);
+        const page = await preparePage(stored, signal);
         signal.throwIfAborted();
         // The route may still have a Back destination. Release only this
         // reader's focused window so late refreshes cannot land on it again.
@@ -1481,7 +1494,7 @@ export function createTimelineReader(
           { signal: operation.signal },
         );
         if (operation.signal.aborted || !result) return false;
-        const selected = restrictedPage(result, confirmedCutoff, hides);
+        const selected = permittedPage(result);
         const visibleCandidates = new Set(candidates);
         if (!selected.posts.some((row) => visibleCandidates.has(row.id)))
           return false;

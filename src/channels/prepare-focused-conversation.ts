@@ -1,5 +1,8 @@
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LocalChannelWindow,
+  LocalPost,
+} from "../mattermost/local-history.ts";
 import { prepareChannelWindow } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
@@ -18,6 +21,7 @@ export async function prepareFocusedConversation(
   signal: AbortSignal,
   online = true,
   reading?: { root?: LocalPost },
+  select: (page: LocalChannelWindow) => LocalChannelWindow = (page) => page,
 ) {
   signal.throwIfAborted();
   const focusedReply = (
@@ -64,6 +68,7 @@ export async function prepareFocusedConversation(
     page = await account.readChannelWindow(around, { signal });
     signal.throwIfAborted();
   }
+  if (page) page = select(page);
   if (
     !page?.posts.some(
       (row) => row.id === anchorId && row.channelId === scope.channelId,

@@ -114,10 +114,20 @@ export async function readSavedThread(
       if (
         window.kind !== "ready" ||
         snapshotSuperseded?.(window) ||
-        (position.kind === "around" && removedDuringOpen?.has(position.postId))
+        (target &&
+          position.kind === "around" &&
+          removedDuringOpen?.has(target.id))
       )
         return window;
-      return prepareThreadWindow(account, window, signal);
+      const selected = removedDuringOpen?.size
+        ? {
+            ...window,
+            replies: window.replies.filter(
+              (row) => !removedDuringOpen.has(row.id),
+            ),
+          }
+        : window;
+      return prepareThreadWindow(account, selected, signal);
     }
     const result = await readWindow();
     signal.throwIfAborted();

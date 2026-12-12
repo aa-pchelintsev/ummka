@@ -116,6 +116,64 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
   expect(page).toMatchObject({ kind: "page", stored: { root, replies: [] } });
 });
 
+test("deleting a saved reading anchor still prepares surviving quotes", async () => {
+  const removed = new Set<string>();
+  const address = { ...scope, teamId: "t".repeat(26) };
+  const cards = [
+    {
+      fields: [],
+      linkPreview: {
+        kind: "permalink" as const,
+        team: "",
+        channelName: "",
+        channelType: "D",
+        channelId: root.channelId,
+        postId: "x".repeat(26),
+      },
+    },
+  ];
+  const projected = [...cards];
+  const account = {
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async () => {
+        removed.add(reply.id);
+        return {
+          kind: "ready",
+          root: { ...root, cards },
+          replies: [{ ...reply, cards }],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      },
+    ),
+    prepareOpeningPosts: vi.fn<WorkspaceConnection["prepareOpeningPosts"]>(
+      async (rows) => rows.map((row) => ({ ...row, cards: projected })),
+    ),
+    readThreadPage: vi.fn(),
+    readPostAnchor: vi.fn(),
+    readPostDestination: vi.fn(),
+  };
+  const signal = new AbortController().signal;
+  const { snapshot } = await readSavedThread(
+    account,
+    address,
+    { id: reply.id, top: 123, offset: 8, atEnd: false },
+    undefined,
+    undefined,
+    signal,
+    "open",
+    true,
+    removed,
+  );
+  expect(account.prepareOpeningPosts).toHaveBeenCalledExactlyOnceWith(
+    [{ ...root, cards }],
+    signal,
+  );
+  if (snapshot.kind !== "ready") throw Error("missing retained window");
+  expect(snapshot.root.cards).toBe(projected);
+  expect(snapshot.replies).toEqual([]);
+});
+
 test("uses a saved neighbor before trying to revalidate a deleted reading anchor", async () => {
   const account = {
     prepareOpeningPosts: vi.fn(),

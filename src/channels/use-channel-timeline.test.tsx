@@ -540,6 +540,74 @@ test("a newer signed body survives an older unscoped refusal", async () => {
   expect(view.result.current.page?.posts).toEqual([root, recovered]);
 });
 
+test.each([true, false])(
+  "pending channel paging prepares only permitted links (visible link %s)",
+  async (visibleLink) => {
+    const native = account();
+    const initial = page(root);
+    const cards = [
+      {
+        fields: [],
+        linkPreview: {
+          kind: "permalink" as const,
+          team: "",
+          channelName: "",
+          channelType: "D",
+          channelId,
+          postId: newer.id,
+        },
+      },
+    ];
+    const hidden = { ...post("h"), cards };
+    const visible = visibleLink ? { ...old, cards } : old;
+    const expanded = page(root, hidden, visible);
+    const pending = deferred<void>();
+    native.readChannelWindow
+      .mockResolvedValueOnce(initial)
+      .mockImplementation(async () => {
+        await pending.promise;
+        return expanded;
+      });
+    const projected = [...cards];
+    native.prepareOpeningPosts.mockImplementation(async (posts: LocalPost[]) =>
+      posts.map((row) =>
+        row.id === old.id ? { ...row, cards: projected } : row,
+      ),
+    );
+    const view = open(native, { request: focus(), online: false });
+    await waitFor(() => expect(view.result.current.page).toBe(initial));
+    view.result.current.viewport.current = viewport([root.id]);
+    let load: Promise<void> | undefined;
+    act(() => {
+      load = view.result.current.loadEdge("older", old.id);
+    });
+    await waitFor(() =>
+      expect(native.readChannelWindow.mock.calls.length).toBeGreaterThan(1),
+    );
+    act(() =>
+      view.result.current.restrictHistory({
+        kind: "unavailable",
+        postId: hidden.id,
+      }),
+    );
+    await act(async () => {
+      pending.resolve();
+      await load;
+    });
+    await waitFor(() =>
+      expect(view.result.current.page?.posts.map((row) => row.id)).toEqual([
+        root.id,
+        old.id,
+      ]),
+    );
+    if (visibleLink) {
+      expect(native.prepareOpeningPosts).toHaveBeenCalled();
+      for (const [rows] of native.prepareOpeningPosts.mock.calls)
+        expect(rows).toEqual([root, visible]);
+      expect(view.result.current.page?.posts.at(-1)?.cards).toBe(projected);
+    } else expect(native.prepareOpeningPosts).not.toHaveBeenCalled();
+  },
+);
 test("a mounted count refresh prepares saved and anchored links, skipping its discarded page", async () => {
   const native = account();
   const event = (message: string): LocalPost => ({
