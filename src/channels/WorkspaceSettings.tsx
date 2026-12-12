@@ -417,22 +417,36 @@ export default function WorkspaceSettings({
               ) : (
                 <p className="settings-note">{text.unavailable}</p>
               ))}
-            {active === "display" && displayTimezone?.readFailed && (
-              <p className="settings-result" role="status">
-                {ru
-                  ? "Не удалось загрузить часовой пояс."
-                  : "Couldn’t load the time zone."}{" "}
-                <button
-                  type="button"
-                  className="form-action"
-                  disabled={!workspace.online}
-                  onClick={() => {
-                    focusSection();
-                    displayTimezone.retryRead();
-                  }}
-                >
-                  {ru ? "Повторить" : "Retry"}
-                </button>
+            {active === "display" && (
+              <p
+                className={
+                  displayTimezone?.readFailed
+                    ? "settings-result"
+                    : "workspace-announcement"
+                }
+              >
+                <span role="status" aria-live="polite">
+                  {displayTimezone?.readFailed &&
+                    (ru
+                      ? "Не удалось загрузить часовой пояс."
+                      : "Couldn’t load the time zone.")}
+                </span>
+                {displayTimezone?.readFailed && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="form-action"
+                      disabled={!workspace.online}
+                      onClick={() => {
+                        focusSection();
+                        displayTimezone.retryRead();
+                      }}
+                    >
+                      {ru ? "Повторить" : "Retry"}
+                    </button>
+                  </>
+                )}
               </p>
             )}
             {sidebar &&

@@ -25546,14 +25546,22 @@ test.each(["channel", "thread"])(
 );
 
 test.each([
-  ["true", "11:45 PM", "Wednesday, July 1"],
-  ["false", "9:45 AM", "Thursday, July 2"],
+  ["automatic", "true", undefined, "11:45 PM", "Wednesday, July 1"],
+  ["manual", "false", undefined, "9:45 AM", "Thursday, July 2"],
+  [
+    "manual without display preferences",
+    "false",
+    null,
+    "9:45 AM",
+    "Thursday, July 2",
+  ],
 ] as const)(
-  "cold offline startup reads cached automatic mode %s at midnight",
-  async (useAutomaticTimezone, expectedClock, expectedDay) => {
+  "cold offline startup applies the time zone at midnight (%s)",
+  async (_, useAutomaticTimezone, quickReactions, expectedClock, expectedDay) => {
     const at = Date.UTC(2026, 6, 1, 23, 45);
     const text = "Cached midnight timestamp";
     mount(true, false, {
+      quickReactions,
       displayTimezone: {
         value: null,
         deviceZone: "UTC",

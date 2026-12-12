@@ -2504,13 +2504,12 @@ export function ChannelsWorkspace({
     cachedTimeZone ??
     workspace.displayTimezone?.deviceZone;
   const displayPreferences = useMemo(
-    () =>
-      display && {
-        ...display,
-        oneClickReactionsEnabled:
-          emojiPickerEnabled && display.oneClickReactionsEnabled,
-        timeZone,
-      },
+    () => ({
+      ...display,
+      oneClickReactionsEnabled:
+        emojiPickerEnabled && display?.oneClickReactionsEnabled,
+      timeZone,
+    }),
     [display, emojiPickerEnabled, timeZone],
   );
   const statusProfiles = policy.server.value?.customUserStatusesEnabled

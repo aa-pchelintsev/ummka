@@ -2,7 +2,9 @@ import { createContext, useContext } from "react";
 import type { SidebarPreferences } from "../mattermost/workspace-preferences.ts";
 
 export const DisplayPreferences = createContext<
-  | (NonNullable<SidebarPreferences["display"]> & { timeZone?: string })
+  | (Partial<NonNullable<SidebarPreferences["display"]>> & {
+      timeZone?: string;
+    })
   | undefined
 >(undefined);
 

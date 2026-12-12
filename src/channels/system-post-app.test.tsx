@@ -5126,9 +5126,16 @@ test("Display offers a retry when the pending time zone read fails", async () =>
       .getByRole("button", { name: "Time zone —" })
       .getAttribute("aria-disabled"),
   ).toBe("true");
+  const pendingAnnouncements = dialog.getAllByRole("status");
+  expect(dialog.queryByRole("button", { name: "Retry" })).toBeNull();
   await act(async () => refuseRead());
-  await dialog.findByText("Couldn’t load the time zone.");
-  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+  const failure = await dialog.findByText("Couldn’t load the time zone.");
+  expect(pendingAnnouncements).toContain(failure);
+  expect(failure.getAttribute("aria-live")).toBe("polite");
+  const retry = dialog.getByRole("button", { name: "Retry" });
+  retry.focus();
+  expect(document.activeElement).toBe(retry);
+  await userEvent.setup().keyboard("{Enter}");
   const picker = await dialog.findByRole("button", {
     name: "Time zone Vladivostok",
   });
