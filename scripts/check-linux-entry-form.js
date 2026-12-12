@@ -1104,7 +1104,7 @@ switch (ARGV[1]) {
     control(Atspi.Role.COMBO_BOX, "Playback speed");
     Gdk.init([]);
     // The six-second H.264 fixture shows red, green and blue for two seconds each.
-    function frame(channel) {
+    function frame(channel, ready = () => true) {
       return waitFor((node) => {
         if (
           node.get_role() !== Atspi.Role.VIDEO ||
@@ -1124,12 +1124,13 @@ switch (ARGV[1]) {
           rgb &&
           rgb[channel] > 170 &&
           rgb[(channel + 1) % 3] < 80 &&
-          rgb[(channel + 2) % 3] < 80
+          rgb[(channel + 2) % 3] < 80 &&
+          ready()
         );
       }, [
         "red video frame",
         "green frame during playback",
-        "blue frame after seeking",
+        "blue frame and the requested paused position after seeking",
       ][channel]);
     }
     const rect = frame(0).get_extents(Atspi.CoordType.SCREEN);
@@ -1170,7 +1171,6 @@ switch (ARGV[1]) {
       ],
       Gio.SubprocessFlags.NONE,
     ).wait_check(null);
-    frame(2);
     const pausedAtTarget = () => {
       const current = slider.get_current_value();
       const fraction =
@@ -1183,14 +1183,15 @@ switch (ARGV[1]) {
           n.get_name() === "Play" &&
           n.get_state_set().contains(Atspi.StateType.SHOWING),
       );
-      if (!play || !(fraction > 0.75 && fraction < 0.92))
-        throw new Error(
-          "Seeking must keep the movie paused at the selected blue frame: " +
-            fraction,
-        );
-      return current;
+      if (!play) throw new Error("Seeking resumed playback");
+      return fraction > 0.75 && fraction < 0.92 ? current : null;
     };
-    const position = pausedAtTarget();
+    // The new video frame can reach the screen before AT-SPI reports the seek.
+    let position;
+    frame(2, () => {
+      position = pausedAtTarget();
+      return position !== null;
+    });
     GLib.usleep(750_000);
     if (pausedAtTarget() !== position)
       throw new Error("Playback advanced after a paused seek");
