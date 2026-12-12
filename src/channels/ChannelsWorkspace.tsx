@@ -440,7 +440,7 @@ function intersectsVisibleWindow(bounds: DOMRect[]) {
   );
 }
 
-function postPositionVisible(row: HTMLElement, control: HTMLElement) {
+function postPositionVisible(row: HTMLElement, control = row) {
   const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
   const workspace = row.closest(".channels-panes")?.getBoundingClientRect();
   if (!pane || !workspace) return false;
@@ -5038,8 +5038,34 @@ export function ChannelsWorkspace({
           ? "visible"
           : "absent";
       }
+      if (
+        !timeline.focus ||
+        timeline.focus.requestId !== position.request.requestId
+      )
+        return "absent";
+      // Focus can move to the composer before the thread check finishes.
+      if (!request.published) {
+        if (
+          chosen !== targetChannel ||
+          (inThread && timeline.focus.focusedReply !== panePost)
+        )
+          return "absent";
+        const pane = inThread
+          ? ".channels-thread .thread-feed"
+          : ".channels-conversation .timeline-scroll";
+        const row = scene.querySelector<HTMLElement>(
+          `${pane} [data-post-id="${CSS.escape(destinationId)}"]`,
+        );
+        if (
+          !row ||
+          row.closest("[inert], [hidden]") ||
+          getComputedStyle(row).visibility !== "visible"
+        )
+          return "absent";
+        return postPositionVisible(row) ? "visible" : "positioned";
+      }
       const focused = document.activeElement;
-      if (!timeline.focus || !(focused instanceof HTMLElement)) return "absent";
+      if (!(focused instanceof HTMLElement)) return "absent";
       const row = targetPostRow(request, scene, focused, inThread);
       if (!row) return "absent";
       return postPositionVisible(row, focused) ? "visible" : "positioned";
@@ -5087,15 +5113,18 @@ export function ChannelsWorkspace({
         cancel();
         return;
       }
-      // The WebView can position the destination before its window has focus.
-      const location = destinationPosition();
-      if (location === "visible") destination.position = location;
-      else if (destination.position === "absent") {
-        // A modal can have intercepted the ready row's only focus attempt.
-        destination.position =
-          timeline.focus && document.querySelector("dialog[open]")
-            ? "positioned"
-            : location;
+      // System posts have their own delay. Measure them once in the visible frame.
+      if (request.published || channelRequest) {
+        // The WebView can position the destination before its window has focus.
+        const location = destinationPosition();
+        if (location === "visible") destination.position = location;
+        else if (destination.position === "absent") {
+          // A modal can have intercepted the ready row's only focus attempt.
+          destination.position =
+            timeline.focus && document.querySelector("dialog[open]")
+              ? "positioned"
+              : location;
+        }
       }
       if (document.visibilityState !== "visible" || !document.hasFocus()) {
         cancel();
@@ -5135,6 +5164,7 @@ export function ChannelsWorkspace({
     position,
     workspace.systemPost,
     timeline.focus,
+    panePost,
     timeline.status,
     confirmedThread,
     channelRequest,

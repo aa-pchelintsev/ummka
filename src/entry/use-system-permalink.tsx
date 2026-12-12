@@ -108,8 +108,7 @@ type State =
       kind: "target";
       request: SystemPostRequest;
       installations: string[];
-      pendingDecline?: true;
-      showActions?: true;
+      actions?: "delayed" | "decline" | "retry";
     }
   | { kind: "inbox"; id?: string };
 type PublishedSource =
@@ -579,8 +578,9 @@ export function useSystemPermalink(
             setState((current) =>
               current?.kind === "target" &&
               current.request === request &&
-              !current.showActions
-                ? { ...current, showActions: true }
+              current.actions !== "delayed" &&
+              current.actions !== "retry"
+                ? { ...current, actions: "retry" }
                 : current,
             );
           },
@@ -648,13 +648,20 @@ export function useSystemPermalink(
               });
           },
         };
+        const delayActions =
+          !gate.source &&
+          isPostTarget(target) &&
+          gate.route?.status === "ready" &&
+          selected === target.serverUrl;
         setState({
           kind: "target",
           request,
           installations,
-          ...((!first || selected !== target.serverUrl) && {
-            pendingDecline: true,
-          }),
+          actions: delayActions
+            ? "delayed"
+            : !first || selected !== target.serverUrl
+              ? "decline"
+              : undefined,
         });
       } catch {
         if (!signal.aborted) {
@@ -776,6 +783,21 @@ export function useSystemPermalink(
     };
   }, [run]);
   const request = state?.kind === "target" ? state.request : undefined;
+  const waitingPost =
+    state?.kind === "target" && state.actions === "delayed"
+      ? state.request
+      : undefined;
+  useEffect(() => {
+    if (!waitingPost) return;
+    const timer = window.setTimeout(() => {
+      setState((current) =>
+        current?.kind === "target" && current.request === waitingPost
+          ? { ...current, actions: "retry" }
+          : current,
+      );
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [waitingPost]);
   const installations =
     state?.kind === "target" ? state.installations : undefined;
   const entryResult: EntryLinkResult | undefined =
@@ -844,8 +866,7 @@ export function useSystemPermalink(
     );
     if (
       (state.kind === "target" &&
-        !state.showActions &&
-        !state.pendingDecline &&
+        (state.actions === undefined || state.actions === "delayed") &&
         !needsSignIn &&
         !blockingStartup &&
         !otherServer) ||
@@ -870,7 +891,7 @@ export function useSystemPermalink(
       state.kind === "external" ||
       state.kind === "paused" ||
       state.kind === "inbox" ||
-      (state.kind === "target" && state.showActions) ||
+      (state.kind === "target" && state.actions === "retry") ||
       otherServer;
     const address =
       state.kind === "target"

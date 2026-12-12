@@ -157,6 +157,13 @@ function holdSystemInbox() {
   });
   return inbox;
 }
+async function waitForPostActions() {
+  await screen.findByText(
+    /The linked message is waiting/,
+    {},
+    { timeout: 4000 },
+  );
+}
 function closeLink() {
   fireEvent.click(screen.getByRole("button", { name: "Don’t open this link" }));
 }
@@ -1572,40 +1579,51 @@ test("a seeded reply is not acknowledged before the thread history check complet
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
-test("blurring a focused reply during its history check lets the next link proceed", async () => {
+test("a desktop banner releases the queue when its visible reply loses focus during history verification", async () => {
   const { account } = publishedConversation("Source message");
   const readThreadPage = account.readThreadPage.getMockImplementation();
   if (!readThreadPage) throw Error("Missing thread history fixture");
-  let releaseHistory: (() => void) | undefined;
+  const held = deferred();
   account.readThreadPage.mockImplementation(async (query) => {
-    await new Promise<void>((resolve) => {
-      releaseHistory = resolve;
-    });
+    await held.promise;
     return readThreadPage(query);
   });
   const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  act(() => enqueue("first", href(reply.id)));
+  act(() => {
+    queue.push({
+      id: "first",
+      href: href(reply.id),
+      recipient: { serverUrl: base, userId: user },
+    });
+    wake?.();
+  });
   await waitFor(() => {
-    expect(releaseHistory).toBeTypeOf("function");
+    expect(account.readThreadPage).toHaveBeenCalled();
     expect((document.activeElement as HTMLElement).dataset.postId).toBe(
       reply.id,
     );
   });
-  act(() => (document.activeElement as HTMLElement).blur());
-  act(() => enqueue("next", href(root.id)));
-  await act(async () => releaseHistory?.());
+  const editor = await screen.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  act(() => editor.focus());
   nativeFocus.mockReturnValue(true);
   fireEvent.focus(window);
-  await screen.findByText(/The linked message is waiting/);
-  expect(acks).toEqual([]);
-  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
-    reply.id,
-  ]);
-  closeLink();
-  await waitFor(() =>
-    expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
+  await act(
+    async () =>
+      new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
   );
-  expect(acks[1]?.row).toBe(root.id);
+  expect(acks).toEqual([]);
+  expect(document.activeElement).toBe(editor);
+  act(() => enqueue("next", href(root.id)));
+  await act(async () => held.resolve());
+  await waitFor(() =>
+    expect(acks).toEqual([
+      { id: "first", row: undefined, thread: false },
+      { id: "next", row: root.id, thread: false },
+    ]),
+  );
+  expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
 });
 
 test("opening another timeline thread during a reply history check lets the next link proceed", async () => {
@@ -1647,7 +1665,7 @@ test("opening another timeline thread during a reply history check lets the next
   act(() => enqueue("next", href(root.id)));
   nativeFocus.mockReturnValue(true);
   fireEvent.focus(window);
-  await screen.findByText(/The linked message is waiting/);
+  await waitForPostActions();
   expect(acks).toEqual([]);
   expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
     reply.id,
@@ -3195,7 +3213,7 @@ test("hidden scrolls and a stale visible notification never acknowledge a row be
   );
 });
 
-test("a modal intercepting the initial post focus leaves the link dismissible after close", async () => {
+test("a modal prevents confirmation only until the target is uncovered", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
   );
@@ -3237,11 +3255,6 @@ test("a modal intercepting the initial post focus leaves the link dismissible af
   expect(acks).toEqual([]);
   act(() => enqueue("next", href(reply.id)));
   fireEvent(appearance, new Event("cancel", { cancelable: true }));
-  await screen.findByText(/The linked message is waiting/);
-  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
-    root.id,
-  ]);
-  closeLink();
   await waitFor(() =>
     expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
   );
@@ -3299,63 +3312,61 @@ test("a visible window waits for native input focus even with its destination al
   );
 });
 
-test.each(["composer", "body", "scrolled row"] as const)(
-  "leaving the focused system destination for %s before confirmation lets the next link proceed",
+test.each(["composer", "body"] as const)(
+  "a visible system destination for %s does not reclaim focus on activation",
   async (nextFocus) => {
     const nativeFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    queue.push(
-      { id: "first", href: href(root.id) },
-      { id: "next", href: href(reply.id) },
-    );
-    const { account } = boot();
+    queue.push({ id: "first", href: href(root.id) });
+    boot();
     await waitFor(() =>
       expect((document.activeElement as HTMLElement).dataset.postId).toBe(
         root.id,
       ),
     );
-    expect(
-      screen.queryByRole("complementary", { name: "Message link" }),
-    ).toBeNull();
-    const composer = await screen.findByRole("textbox", {
-      name: "Message #Design…",
-    });
-    if (nextFocus === "composer") {
-      act(() => composer.focus());
-      nativeFocus.mockReturnValue(true);
-      fireEvent(window, new Event("focus"));
-    } else if (nextFocus === "scrolled row") {
-      visible = false;
-      nativeFocus.mockReturnValue(true);
-      fireEvent(window, new Event("focus"));
-      fireEvent.scroll(document.activeElement as Element);
-    } else {
-      // A non-focusable pointer target sends focusout with no replacement focusin.
-      nativeFocus.mockReturnValue(true);
-      act(() => (document.activeElement as HTMLElement).blur());
-    }
-    await screen.findByText(/The linked message is waiting/);
+    const composer = screen.getByRole("textbox", { name: "Message #Design…" });
+    if (nextFocus === "composer") act(() => composer.focus());
+    else act(() => (document.activeElement as HTMLElement).blur());
+    nativeFocus.mockReturnValue(true);
+    fireEvent(window, new Event("focus"));
+    await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["first"]));
     expect(document.activeElement).toBe(
-      nextFocus === "composer"
-        ? composer
-        : nextFocus === "body"
-          ? document.body
-          : document.querySelector(`[data-post-id="${root.id}"]`),
+      nextFocus === "composer" ? composer : document.body,
     );
-    expect(acks).toEqual([]);
-    expect(account.readPostDestination).toHaveBeenCalledOnce();
-    if (nextFocus === "scrolled row") {
-      visible = true;
-      act(() => composer.focus());
-    }
-    closeLink();
-    await waitFor(() =>
-      expect(acks).toEqual([
-        { id: "first", row: undefined, thread: false },
-        { id: "next", row: reply.id, thread: true },
-      ]),
-    );
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
   },
 );
+
+test("a system post waits three seconds off screen and clears its actions on visibility", async () => {
+  visible = false;
+  const { account } = boot();
+  await screen.findByRole("textbox", { name: "Message #Home…" });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    act(() => enqueue("slow", href(root.id)));
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    const row = document.querySelector<HTMLElement>(
+      `[data-post-id="${root.id}"]`,
+    );
+    if (!row) throw Error("Missing destination row");
+    act(() => row.blur());
+    await act(async () => vi.advanceTimersByTimeAsync(2999));
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
+    expect(acks).toEqual([]);
+    visible = true;
+    fireEvent.scroll(row);
+    await act(
+      async () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect(acks.map(({ id }) => id)).toEqual(["slow"]);
+    expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+    expect(account.readPostDestination).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test.each(["cold", "warm"] as const)(
   "a $0 link to another server can be declined during the installation read",
@@ -3439,12 +3450,8 @@ test.each(["installation read", "destination lookup"] as const)(
     ]);
     expect(acks).toEqual([]);
     if (stage === "destination lookup") {
-      const notice = screen.getByRole("complementary", {
-        name: "Message link",
-      });
-      expect(
-        within(notice).getByText("The linked message is waiting."),
-      ).toBeTruthy();
+      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      await waitForPostActions();
     }
     closeLink();
     await waitFor(() =>
@@ -4668,6 +4675,7 @@ test("a focused published link in the incoming destination allows its visible OS
     configurable: true,
     value: () => new DOMRect(0, 550, 50, 20),
   });
+  visible = false;
   nativeFocus.mockReturnValue(true);
   fireEvent(window, new Event("focus"));
   await act(async () => {
@@ -4676,7 +4684,8 @@ test("a focused published link in the incoming destination allows its visible OS
     );
   });
   expect(acks).toEqual([]);
-  Reflect.deleteProperty(link, "getBoundingClientRect");
+  // The message has entered the viewport. Its nested link is still below it.
+  visible = true;
   fireEvent.scroll(link);
   await waitFor(() => {
     expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]);
@@ -4874,7 +4883,7 @@ test.each(["already focused", "still loading"] as const)(
     act(() => enqueue("next", href(reply.id)));
     nativeFocus.mockReturnValue(true);
     fireEvent.focus(window);
-    await screen.findByText(/The linked message is waiting/);
+    await waitForPostActions();
     expect(acks).toEqual([]);
     expect(
       account.readPostDestination.mock.calls.map(([id]) => id),
@@ -7796,7 +7805,7 @@ test("wide Channel info covering a pending reply lets the next link proceed afte
   act(() => enqueue("next", href(root.id)));
   nativeFocus.mockReturnValue(true);
   fireEvent.focus(window);
-  await screen.findByText(/The linked message is waiting/);
+  await waitForPostActions();
   expect(acks).toEqual([]);
   expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
     reply.id,
