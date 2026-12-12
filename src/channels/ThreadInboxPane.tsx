@@ -282,9 +282,14 @@ export function ThreadInboxPane({
         hourCycle,
         timeZone,
       }),
+      dayKey: new Intl.DateTimeFormat("sv-SE", {
+        timeZone,
+        dateStyle: "short",
+      }),
     }),
     [hourCycle, locale, timeZone],
   );
+  const today = dates.dayKey.format(Date.now());
   const rows = useMemo(
     () => (page.rows ?? []).filter((row) => row.post || row.removedRoot),
     [page.rows],
@@ -812,8 +817,7 @@ export function ThreadInboxPane({
                                 className="panel-text--secondary"
                                 dateTime={time.toISOString()}
                               >
-                                {(time.toDateString() ===
-                                new Date().toDateString()
+                                {(dates.dayKey.format(time) === today
                                   ? dates.time
                                   : dates.day
                                 ).format(time)}

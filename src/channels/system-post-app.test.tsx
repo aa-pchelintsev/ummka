@@ -5095,6 +5095,39 @@ test("the saved click-to-reply preference applies to the desktop message gesture
   await screen.findByRole("button", { name: "Close thread" });
 });
 
+test("entering Display retries a failed time zone read", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Time zone example");
+  const refresh = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    )
+    .mockResolvedValue({
+      selection: "Asia/Vladivostok",
+      manualZone: "Asia/Vladivostok",
+      timeZone: "Asia/Vladivostok",
+    });
+  Object.assign(account, { refreshAccountDisplayTimezone: refresh });
+  await openSyntheticDesign();
+  expect(refresh).toHaveBeenCalledOnce();
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const picker = await dialog.findByRole("button", {
+    name: "Time zone Vladivostok",
+  });
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(picker.hasAttribute("aria-disabled")).toBe(false);
+});
+
 test("the timezone picker keeps the old message clock until a signed read confirms the change", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),

@@ -24,6 +24,8 @@ pub struct ChannelProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone_automatic: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot_description: Option<String>,
 }
 
@@ -120,7 +122,7 @@ pub(crate) struct ProfileLoad {
 }
 
 const BY_ID: &str = "SELECT id, username, first_name, last_name, nickname, position, update_at,
-    delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description
+    delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description, time_zone_automatic
     FROM channel_profile WHERE id = ?1";
 const BY_NAME: &str =
     "SELECT id FROM channel_profile WHERE username = ?1 AND alias_allowed = 1 LIMIT 2";
@@ -157,13 +159,14 @@ const DENY: &str = "INSERT INTO channel_profile_visibility(id, denied_observatio
     ON CONFLICT(id) DO UPDATE SET denied_observation = max(denied_observation, excluded.denied_observation)
     RETURNING granted_observation, denied_observation";
 const UPSERT: &str = "INSERT INTO channel_profile(id, username, first_name, last_name, nickname, position,
-    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description, alias_allowed)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+    update_at, delete_at, last_picture_update, is_bot, is_guest, remote_username, name_observation, time_zone, bot_description, alias_allowed, time_zone_automatic)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
     ON CONFLICT(id) DO UPDATE SET username=excluded.username, first_name=excluded.first_name,
     last_name=excluded.last_name, nickname=excluded.nickname, position=excluded.position,
     update_at=excluded.update_at, delete_at=excluded.delete_at, last_picture_update=excluded.last_picture_update,
     is_bot=excluded.is_bot, is_guest=excluded.is_guest, remote_username=excluded.remote_username,
     name_observation=excluded.name_observation, time_zone=excluded.time_zone,
+    time_zone_automatic=excluded.time_zone_automatic,
     bot_description=excluded.bot_description, alias_allowed=excluded.alias_allowed
     WHERE excluded.name_observation IS NOT NULL";
 
@@ -203,6 +206,7 @@ impl ChannelProfile {
                 .map(|order| order.to_string()),
             time_zone: row.get(13)?,
             bot_description: row.get(14)?,
+            time_zone_automatic: row.get(15)?,
         })
     }
 }
@@ -352,6 +356,7 @@ impl AccountHistory {
                         profile.time_zone,
                         profile.bot_description,
                         alias_allowed,
+                        profile.time_zone_automatic,
                     ])? != 0;
                 if written && let Some(order) = order {
                     grant.execute(params![profile.id, order])?;

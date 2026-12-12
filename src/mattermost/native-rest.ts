@@ -55,7 +55,7 @@ import {
 import {
   type AccountTimezone,
   accountDisplayTimezone,
-  patchAccountDisplayTimezone,
+  accountTimezoneWrites,
 } from "./account-display-timezone.ts";
 import {
   clearWorkingServerDraft,
@@ -2108,6 +2108,11 @@ export async function openAccountRestConnection(
     async (signal) =>
       (await readWhileOpen(readWorkspaceSettings, signal)).server,
   );
+  const timezoneWrites = accountTimezoneWrites(
+    config,
+    userId,
+    accountLifetime.signal,
+  );
   const scheduleAttempts = accountScheduleAttempts(
     rid,
     userId,
@@ -4159,11 +4164,13 @@ export async function openAccountRestConnection(
         return observed.locale;
       }, signal);
     },
-    refreshAccountDisplayTimezone(signal?: AbortSignal) {
+    refreshAccountDisplayTimezone(signal?: AbortSignal, synchronize = false) {
       return runAccountRequest(async (active) => {
         let timezone: AccountTimezone | undefined;
         await refreshAccountProfiles({ ids: [userId] }, active, async () => {
-          const user = await readSearchProfile(config, userId, active);
+          const user = await (synchronize
+            ? timezoneWrites.synchronize(active)
+            : readSearchProfile(config, userId, active));
           timezone = accountDisplayTimezone(user);
           return [channelProfile(user)];
         });
@@ -4173,11 +4180,9 @@ export async function openAccountRestConnection(
       }, signal);
     },
     updateAccountDisplayTimezone(selection: string, signal?: AbortSignal) {
-      return runAccountRequest(
-        (active) =>
-          patchAccountDisplayTimezone(config, userId, selection, active),
-        signal,
-      );
+      return runAccountRequest(async (active) => {
+        await timezoneWrites.select(selection, active);
+      }, signal);
     },
     subscribeToWorkspacePreferences(listener: () => void) {
       if (retired) return () => {};

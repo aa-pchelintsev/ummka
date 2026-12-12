@@ -27,6 +27,14 @@ export function accountDisplayTimezone(user: User) {
 
 export type AccountTimezone = ReturnType<typeof accountDisplayTimezone>;
 
+function automaticPatch(current: User) {
+  return {
+    useAutomaticTimezone: "true",
+    automaticTimezone: deviceTimezone(),
+    manualTimezone: validTimezone(current.timezone?.manualTimezone) ?? "",
+  } as const;
+}
+
 export async function patchAccountDisplayTimezone(
   config: Configuration,
   userId: string,
@@ -35,19 +43,24 @@ export async function patchAccountDisplayTimezone(
 ) {
   if (selection !== automaticTimezone && !validTimezone(selection))
     throw new TypeError("Invalid account timezone selection.");
-  const current = await readSearchProfile(config, userId, signal);
   const timezone: NonNullable<PatchUserRequest["timezone"]> =
     selection === automaticTimezone
-      ? {
-          useAutomaticTimezone: "true",
-          automaticTimezone: deviceTimezone(),
-          manualTimezone: validTimezone(current.timezone?.manualTimezone) ?? "",
-        }
+      ? automaticPatch(await readSearchProfile(config, userId, signal))
       : {
           useAutomaticTimezone: "false",
           automaticTimezone: "",
           manualTimezone: selection,
         };
+  return patchTimezone(config, userId, timezone, signal);
+}
+
+async function patchTimezone(
+  config: Configuration,
+  userId: string,
+  timezone: NonNullable<PatchUserRequest["timezone"]>,
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
   try {
     const user = await new UsersApi(config).patchUser(
       { userId: "me", patchUserRequest: { timezone } },
@@ -62,8 +75,44 @@ export async function patchAccountDisplayTimezone(
       user.timezone.manualTimezone !== timezone.manualTimezone
     )
       throw new TypeError("Mattermost did not confirm the requested timezone.");
+    return user;
   } catch (error) {
     if (error instanceof ResponseError) await releaseErrorBody(error);
     throw error;
   }
+}
+
+export function accountTimezoneWrites(
+  config: Configuration,
+  userId: string,
+  lifetime: AbortSignal,
+) {
+  let tail = Promise.resolve();
+  function inOrder<T>(work: () => Promise<T>) {
+    const operation = tail.then(work);
+    tail = operation.then(
+      () => {},
+      () => {},
+    );
+    return operation;
+  }
+  return {
+    select(selection: string, signal: AbortSignal) {
+      return inOrder(() =>
+        patchAccountDisplayTimezone(config, userId, selection, signal),
+      );
+    },
+    synchronize(signal: AbortSignal) {
+      return inOrder(async () => {
+        const current = await readSearchProfile(config, userId, signal);
+        if (!automaticProfileTimezone(current)) return current;
+        const timezone = automaticPatch(current);
+        if (current.timezone?.automaticTimezone === timezone.automaticTimezone)
+          return current;
+        // Keep ownership of a dispatched automatic patch until its response.
+        // A foreground read may be replaced while a manual selection is waiting.
+        return patchTimezone(config, userId, timezone, lifetime);
+      });
+    },
+  };
 }

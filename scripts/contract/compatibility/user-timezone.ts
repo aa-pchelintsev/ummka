@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  accountTimezoneWrites,
   automaticTimezone,
   patchAccountDisplayTimezone,
 } from "../../../src/mattermost/account-display-timezone.ts";
@@ -97,6 +98,23 @@ export async function checkUserTimezone(
       );
     }
     const signal = new AbortController().signal;
+    await write({
+      useAutomaticTimezone: "true",
+      automaticTimezone:
+        deviceTimezone() === "Asia/Tokyo" ? "Europe/Berlin" : "Asia/Tokyo",
+      manualTimezone: "America/St_Johns",
+    });
+    const synchronized = await accountTimezoneWrites(
+      config,
+      userId,
+      signal,
+    ).synchronize(signal);
+    assert.deepEqual(synchronized.timezone, {
+      useAutomaticTimezone: "true",
+      automaticTimezone: deviceTimezone(),
+      manualTimezone: "America/St_Johns",
+    });
+    assert.deepEqual(await read(), synchronized.timezone);
     await patchAccountDisplayTimezone(config, userId, "Asia/Kathmandu", signal);
     assert.deepEqual(await read(), {
       useAutomaticTimezone: "false",

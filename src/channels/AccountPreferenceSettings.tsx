@@ -15,7 +15,6 @@ import {
   previewAccountDisplaySetting,
 } from "../mattermost/account-display-setting";
 import { automaticTimezone } from "../mattermost/account-display-timezone.ts";
-import { deviceTimezone } from "../mattermost/profile-timezone.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
 import type { SidebarCommandContext } from "./SidebarCommands";
@@ -368,7 +367,7 @@ function AccountTimezoneSelect({
   const title = accountPreferenceNames[language][key];
   const ru = language === "ru";
   const { actions, connection, online } = context;
-  const { value, refresh } = preference;
+  const { value, refresh, deviceZone } = preference;
   const cities = timezoneCities.map(([value, russian, english]) => ({
     value,
     label: ru ? russian : english,
@@ -376,7 +375,6 @@ function AccountTimezoneSelect({
   const zoneLabel = (zone: string) =>
     cities.find(({ value }) => value === zone)?.label ??
     (zone.split("/").at(-1) ?? zone).replaceAll("_", " ");
-  const device = deviceTimezone();
   const manual = value?.manualZone;
   const selection = value?.selection ?? "";
   function namedOffset(zone: string) {
@@ -390,7 +388,7 @@ function AccountTimezoneSelect({
   const options = [
     {
       value: automaticTimezone,
-      label: `${ru ? "Автоматически" : "Automatic"} · ${zoneLabel(device)}`,
+      label: `${ru ? "Автоматически" : "Automatic"} · ${zoneLabel(deviceZone)}`,
     },
     ...(manual && !cities.some(({ value }) => value === manual)
       ? [

@@ -46,6 +46,7 @@ export function AccountSessionWindow({
   compact,
   currentPresence,
   ownProfile,
+  timeZone,
   onAccountAnnouncement,
   onDismiss,
 }: {
@@ -57,6 +58,7 @@ export function AccountSessionWindow({
   compact: boolean;
   currentPresence?: OwnPresence;
   ownProfile?: ChannelProfile;
+  timeZone?: string;
   onAccountAnnouncement: (value: string, tone?: "success" | "error") => void;
   onDismiss: () => void;
 }) {
@@ -155,7 +157,7 @@ export function AccountSessionWindow({
         workspace={workspace}
         language={language}
         timeZone={
-          workspace.displayTimezone?.value?.timeZone ??
+          timeZone ??
           ownProfile?.timeZone ??
           Intl.DateTimeFormat().resolvedOptions().timeZone
         }

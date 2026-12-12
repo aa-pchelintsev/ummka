@@ -2497,7 +2497,12 @@ export function ChannelsWorkspace({
   const reopenStatus = chosen ? reopen.status(chosen) : undefined;
   const reopenText = reopenConversationCopy[language];
   const own = profiles.byId.get(userId);
-  const timeZone = workspace.displayTimezone?.value?.timeZone ?? own?.timeZone;
+  const cachedTimeZone =
+    own?.timeZoneAutomatic === false ? own.timeZone : undefined;
+  const timeZone =
+    workspace.displayTimezone?.value?.timeZone ??
+    cachedTimeZone ??
+    workspace.displayTimezone?.deviceZone;
   const displayPreferences = useMemo(
     () =>
       display && {
@@ -6326,6 +6331,7 @@ export function ChannelsWorkspace({
                     language={language}
                     accountName={accountName}
                     ownProfile={own}
+                    timeZone={timeZone}
                     address={serverAddress}
                     anchor={() => accountButton.current}
                     compact={compact}

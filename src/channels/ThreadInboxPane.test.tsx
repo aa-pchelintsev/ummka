@@ -13,6 +13,7 @@ import {
   type FollowedPageRead,
   publishFollowedThreads,
 } from "../mattermost/account-followed-threads.ts";
+import { DisplayPreferences } from "./display-preferences.ts";
 import { ThreadInboxPane } from "./ThreadInboxPane.tsx";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { openThreadInbox } from "./thread-inbox.ts";
@@ -101,7 +102,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-function setup(place?: ThreadInboxPlace, restoring = false) {
+function setup(place?: ThreadInboxPlace, restoring = false, timeZone?: string) {
   const read = vi.fn<FollowedPageRead>();
   const model = openThreadInbox(
     {
@@ -119,6 +120,21 @@ function setup(place?: ThreadInboxPlace, restoring = false) {
   );
   const view = render(
     <Harness model={model} place={place} restoring={restoring} />,
+    {
+      wrapper: timeZone
+        ? ({ children }) => (
+            <DisplayPreferences
+              value={{
+                useMilitaryTime: true,
+                oneClickReactionsEnabled: false,
+                timeZone,
+              }}
+            >
+              {children}
+            </DisplayPreferences>
+          )
+        : undefined,
+    },
   );
   return {
     model,
@@ -127,6 +143,27 @@ function setup(place?: ThreadInboxPlace, restoring = false) {
       view.rerender(<Harness model={model} place={place} />),
   };
 }
+
+test("a reply on today's account date shows its clock across device midnight", async () => {
+  const now = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.UTC(2026, 6, 2, 0, 30));
+  try {
+    const { model, read } = setup(undefined, false, "Europe/Moscow");
+    const row = {
+      ...item("a", "Yesterday on the device"),
+      lastReplyAt: Date.UTC(2026, 6, 1, 22, 30),
+    };
+    read.mockResolvedValue({ items: [row], nextBefore: null });
+    await act(() => model.show("followed"));
+    const discussion = await screen.findByRole("button", {
+      name: /Yesterday on the device/,
+    });
+    expect(discussion.querySelector("time")?.textContent).toBe("01:30");
+  } finally {
+    now.mockRestore();
+  }
+});
 
 test("the first list read shows one loading message while totals also wait", () => {
   const model = openThreadInbox(

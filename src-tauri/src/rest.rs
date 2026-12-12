@@ -134,8 +134,8 @@ fn valid_own_profile_patch(bytes: &[u8]) -> bool {
     if let Some(locale) = fields.get("locale") {
         return fields.len() == 1 && matches!(locale.as_str(), Some("en" | "ru"));
     }
-    if fields.contains_key("timezone") {
-        return valid_own_timezone_patch(bytes);
+    if let Some(timezone) = fields.get("timezone") {
+        return timezone.is_object() && valid_own_timezone_patch(bytes);
     }
     !fields.is_empty()
         && fields.iter().all(|(name, value)| {
@@ -956,6 +956,7 @@ mod tests {
             Some(r#"{"locale":"en-AU"}"#),
             Some(r#"{"locale":null}"#),
             Some(r#"{"locale":"en","nickname":"Something"}"#),
+            Some(r#"{"timezone":["true","UTC",""]}"#),
             Some(
                 r#"{"timezone":{"useAutomaticTimezone":true,"automaticTimezone":"UTC","manualTimezone":""}}"#,
             ),

@@ -158,6 +158,10 @@ export default function WorkspaceSettings({
   const focusSection = () => panel.current?.focus({ preventScroll: true });
   const [selected, select] = useState<Section | null>(null);
   const active = selected ?? (compact ? null : "notifications");
+  const retryTimezoneRead = workspace.displayTimezone?.retryOnDisplay;
+  useEffect(() => {
+    if (active === "display") retryTimezoneRead?.();
+  }, [active, retryTimezoneRead]);
   const appearance = useSyncExternalStore(
     windowAppearance.subscribe,
     windowAppearance.getSnapshot,
