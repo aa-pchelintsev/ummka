@@ -251,12 +251,29 @@ export function AccountSessionWindow({
         {customAllowed && (
           <SidebarMenuItem
             icon={
-              custom ? <CustomStatusMark status={custom} /> : <StatusFace />
+              custom ? (
+                <CustomStatusMark status={custom} inControl />
+              ) : (
+                <StatusFace />
+              )
             }
             option="custom"
-            label={custom?.label ?? statusText.set}
-            detail={custom?.until}
-            actionDescription={custom ? statusText.edit : undefined}
+            label={
+              custom
+                ? custom.text || custom.until || statusText.edit
+                : statusText.set
+            }
+            detail={custom?.text ? custom.until : undefined}
+            actionDescription={
+              custom
+                ? [
+                    !custom.text && custom.emojiName,
+                    custom.hint && statusText.edit,
+                  ]
+                    .filter(Boolean)
+                    .join(". ")
+                : undefined
+            }
             onClick={() => setChild("custom")}
           />
         )}

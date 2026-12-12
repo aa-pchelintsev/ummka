@@ -126,3 +126,43 @@ test("the built-in Mattermost emoji appears beside the name and in the profile",
   expect(markImage?.getAttribute("src")).toBeTruthy();
   expect(detailImage?.getAttribute("src")).toBe(markImage?.getAttribute("src"));
 });
+
+test("an emoji-only status keeps its accessible name but shows only an optional expiry", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-06T09:00:00Z"));
+  const profiles = createWarmAuthorProfiles();
+  const { container } = render(
+    <ProfileCardSettings
+      value={{ statusProfiles: profiles, readerZone: "Europe/Moscow" }}
+    >
+      <button type="button" aria-describedby="hint">
+        <CustomStatusName person={profile} language="ru" descriptionId="hint">
+          Вера
+        </CustomStatusName>
+      </button>
+      <CustomStatusDetail person={profile} language="ru" />
+    </ProfileCardSettings>,
+  );
+  const status = { emoji: "palm_tree", text: "", expiresAt: null };
+  act(() => profiles.observeStatus(id, 6, status));
+  const mark = container.querySelector(".custom-user-status-mark");
+  const detail = container.querySelector(".custom-user-status-detail");
+  expect(mark?.getAttribute("data-tooltip")).toBe("");
+  expect(detail?.querySelector("div")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Вера", description: "palm tree" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("img", { name: "palm tree" })).toBeTruthy();
+  act(() =>
+    profiles.observeStatus(id, 7, {
+      ...status,
+      expiresAt: Date.now() + 3600000,
+    }),
+  );
+  expect(mark?.getAttribute("data-tooltip")).toBe("До 13:00");
+  expect(detail?.querySelector("bdi")).toBeNull();
+  expect(detail?.querySelector("time")?.textContent).toBe("До 13:00");
+  act(() => profiles.observeStatus(id, 8, { ...status, text: ":palm_tree:" }));
+  expect(mark?.getAttribute("data-tooltip")).toBe(":palm_tree:");
+  expect(detail?.querySelector("bdi")?.textContent).toBe(":palm_tree:");
+});

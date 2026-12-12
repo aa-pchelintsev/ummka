@@ -764,7 +764,9 @@ test("a lost status write is verified without sending it again, including an emo
   f.connection.writeOwnCustomStatus = write;
   click("Account");
   click("Set a custom status");
-  fireEvent.click(await screen.findByRole("button", { name: /:headphones:/u }));
+  const recent = await screen.findByRole("button", { name: /Emoji only/u });
+  expect(recent.getAttribute("aria-description")).toBe("headphones");
+  fireEvent.click(recent);
   click("Save");
   await screen.findByRole("button", { name: "Check" });
   expect(write).toHaveBeenCalledTimes(1);
@@ -1232,10 +1234,42 @@ test("the avatar menu names an emoji-only custom status", () => {
   click("Account");
   expect(
     screen.getByRole("button", {
-      name: ":headphones:",
-      description: "Edit custom status",
+      name: "Edit custom status",
+      description: "headphones",
     }),
   ).toBeTruthy();
+  expect(screen.queryByText(":headphones:")).toBeNull();
+  expect(
+    document.querySelector(
+      '[data-sidebar-menu-option="custom"] [data-tooltip]',
+    ),
+  ).toBeNull();
+  click("Edit custom status");
+  expect(screen.getByRole("dialog", { name: "Custom status" })).toBeTruthy();
+});
+
+test("the avatar menu uses the deadline alone for a timed emoji", () => {
+  const expiresAt = Date.now() + 3600000;
+  fixture({
+    customStatuses: true,
+    cached: {
+      ...identity,
+      customStatus: {
+        updateAt: 5,
+        status: { emoji: "palm_tree", text: "", expiresAt },
+      },
+    },
+  });
+  click("Account");
+  expect(
+    screen.getByRole("button", {
+      name: /^Until /u,
+      description: "palm tree. Edit custom status",
+    }),
+  ).toBeTruthy();
+  expect(
+    document.querySelector('[data-sidebar-menu-option="custom"] small'),
+  ).toBeNull();
 });
 
 test("a reopened status editor keeps text typed before the previous write resolves", async () => {

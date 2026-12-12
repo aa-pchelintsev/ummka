@@ -141,13 +141,3 @@
 .team-switch-row[aria-disabled="true"] {
   cursor: default;
 }
-
-.channels-account[data-profile="ready"] span {
-  color: #061839;
-  border-color: transparent;
-  background: #faf2eb;
-}
-
-.channels-account[data-profile="pending"] span {
-  border-color: color-mix(in srgb, #faf2eb 75%, transparent);
-}

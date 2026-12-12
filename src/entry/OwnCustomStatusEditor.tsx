@@ -347,6 +347,9 @@ export function OwnCustomStatusEditor({
               type="button"
               className="own-status-choice"
               key={row.text + row.emoji}
+              aria-description={
+                row.text ? undefined : row.emoji.replaceAll("_", " ")
+              }
               disabled={!editable}
               onClick={(event) =>
                 choose(
@@ -361,7 +364,7 @@ export function OwnCustomStatusEditor({
               <span aria-hidden="true">
                 <StatusEmoji name={row.emoji} />
               </span>
-              <span>{row.text || `:${row.emoji}:`}</span>
+              <span>{row.text || c.emojiOnly}</span>
               <small>{c.brief[row.duration]}</small>
             </button>
           ))}

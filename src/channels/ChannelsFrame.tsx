@@ -266,6 +266,7 @@ export function ChannelsFrame({
   const team = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const customStatus = useCustomUserStatus(accountProfile, language);
+  const hasStatusDescription = Boolean(statusLabel || customStatus);
   const threadHeading = useRef<HTMLHeadingElement>(null);
   const lastConversationControl = useRef<HTMLElement>(null);
   const threadOpener = useRef<HTMLElement>(null);
@@ -716,14 +717,22 @@ export function ChannelsFrame({
             type="button"
             onClick={onAccount}
             aria-label={labels.account}
-            aria-description={customStatus?.description ?? accountDescription}
-            aria-describedby={statusLabel ? statusDescription : undefined}
-            data-tooltip={
-              statusLabel
-                ? `${profileDescription} · ${statusLabel}`
-                : profileDescription
+            aria-description={
+              hasStatusDescription ? undefined : accountDescription
             }
+            aria-describedby={
+              hasStatusDescription ? statusDescription : undefined
+            }
+            data-tooltip={[
+              profileDescription,
+              statusLabel,
+              customStatus?.text,
+              customStatus?.until,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           >
+            <CustomStatusMark status={customStatus} inControl />
             <AvatarPortrait
               className="channels-account-glyph"
               presence={status}
@@ -733,8 +742,7 @@ export function ChannelsFrame({
                 {Array.from(accountReady)[0]?.toLocaleUpperCase()}
               </ProfileAvatar>
             </AvatarPortrait>
-            <CustomStatusMark status={customStatus} />
-            {statusLabel && (
+            {hasStatusDescription && (
               <span id={statusDescription} hidden>
                 {[accountDescription, statusLabel, customStatus?.description]
                   .filter(Boolean)

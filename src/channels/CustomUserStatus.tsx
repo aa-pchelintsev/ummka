@@ -156,9 +156,12 @@ export function useCustomUserStatus(
       expiry !== null && today !== null
         ? statusExpiry(expiry, today, calendar, language, readerZone, hourCycle)
         : undefined;
-    const label = status.text || `:${status.emoji}:`;
-    const description = until ? `${label}\n${until}` : label;
-    return { ...status, until, label, description };
+    const emojiName = status.emoji.replaceAll("_", " ");
+    const hint = [status.text, until].filter(Boolean).join("\n");
+    const description = [status.text || emojiName, until]
+      .filter(Boolean)
+      .join("\n");
+    return { ...status, until, emojiName, hint, description };
   }, [status, expiry, today, calendar, language, readerZone, hourCycle]);
 }
 
@@ -177,13 +180,20 @@ export function StatusEmoji({ name }: { name: string }) {
   return <PublishedInlineEmoji name={name} literal="" />;
 }
 
-export function CustomStatusMark({ status }: { status: VisibleStatus }) {
+export function CustomStatusMark({
+  status,
+  inControl = false,
+}: {
+  status: VisibleStatus;
+  inControl?: boolean;
+}) {
   if (!status) return null;
   return (
     <span
       className="custom-user-status-mark"
       aria-hidden="true"
-      data-tooltip={status.description}
+      data-tooltip={inControl ? undefined : status.hint}
+      data-in-control={inControl || undefined}
     >
       <StatusEmoji name={status.emoji} />
     </span>
@@ -229,17 +239,24 @@ export function CustomStatusDetail({
   if (!status) return null;
   return (
     <div className="custom-user-status-detail">
-      <span className="custom-user-status-emoji" aria-hidden="true">
+      <span
+        className="custom-user-status-emoji"
+        aria-hidden={status.text ? true : undefined}
+        role="img"
+        aria-label={status.emojiName}
+      >
         <StatusEmoji name={status.emoji} />
       </span>
-      <div>
-        <bdi>{status.label}</bdi>
-        {status.expiresAt !== null && (
-          <time dateTime={new Date(status.expiresAt).toISOString()}>
-            {status.until}
-          </time>
-        )}
-      </div>
+      {status.hint && (
+        <div>
+          {status.text && <bdi>{status.text}</bdi>}
+          {status.expiresAt !== null && (
+            <time dateTime={new Date(status.expiresAt).toISOString()}>
+              {status.until}
+            </time>
+          )}
+        </div>
+      )}
     </div>
   );
 }

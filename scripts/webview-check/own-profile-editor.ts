@@ -359,6 +359,19 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
   await ui.findByText("Status saved", {
     selector: '.workspace-feedback[data-shown="true"] span',
   });
+  await waitFor(() => {
+    const emoji = avatar.querySelector(".custom-user-status-mark");
+    const portrait = avatar.querySelector(".channels-account-glyph");
+    if (
+      !emoji ||
+      !portrait ||
+      getComputedStyle(emoji).backgroundColor !== "rgba(0, 0, 0, 0)" ||
+      portrait.getBoundingClientRect().left -
+        emoji.getBoundingClientRect().right <
+        5
+    )
+      throw Error("Status emoji should sit on the toolbar before the avatar");
+  });
   click(avatar);
   await ui.findByRole("button", { name: /On duty/u });
   click(ui.getByRole("button", { name: "My profile" }));
