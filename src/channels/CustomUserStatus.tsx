@@ -114,6 +114,11 @@ export function statusExpiryLabel(
   );
 }
 
+export function statusEmojiName(name: string) {
+  // Mattermost also accepts names made entirely of underscores.
+  return /^_+$/u.test(name) ? name : name.replace(/_+/gu, " ").trim();
+}
+
 export function useCustomUserStatus(
   person: StatusPerson | undefined,
   language: EntryLanguage,
@@ -156,7 +161,7 @@ export function useCustomUserStatus(
       expiry !== null && today !== null
         ? statusExpiry(expiry, today, calendar, language, readerZone, hourCycle)
         : undefined;
-    const emojiName = status.emoji.replaceAll("_", " ");
+    const emojiName = statusEmojiName(status.emoji);
     const hint = [status.text, until].filter(Boolean).join("\n");
     const description = [status.text || emojiName, until]
       .filter(Boolean)

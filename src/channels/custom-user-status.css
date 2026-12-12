@@ -92,11 +92,12 @@
 .channels-account[data-custom-status] {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   width: auto;
 }
 
 .channels-account[data-custom-status] .channels-account-glyph {
   flex: none;
+  /* Safari 14 does not support gap in a flex container. */
+  margin-left: 6px;
   width: 26px;
 }

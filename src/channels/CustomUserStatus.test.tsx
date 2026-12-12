@@ -165,4 +165,10 @@ test("an emoji-only status keeps its accessible name but shows only an optional 
   act(() => profiles.observeStatus(id, 8, { ...status, text: ":palm_tree:" }));
   expect(mark?.getAttribute("data-tooltip")).toBe(":palm_tree:");
   expect(detail?.querySelector("bdi")?.textContent).toBe(":palm_tree:");
+  act(() => profiles.observeStatus(id, 9, { ...status, emoji: "___" }));
+  expect(mark?.getAttribute("data-tooltip")).toBe("");
+  expect(screen.getByRole("img", { name: "___" })).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Вера", description: "___" }),
+  ).toBeTruthy();
 });

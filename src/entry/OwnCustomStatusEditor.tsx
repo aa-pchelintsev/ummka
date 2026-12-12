@@ -3,6 +3,7 @@ import { isMobile } from "../build-platform.ts";
 import { ComposerEmojiPicker } from "../channels/ComposerEmojiPicker.tsx";
 import {
   StatusEmoji,
+  statusEmojiName,
   statusExpiryLabel,
 } from "../channels/CustomUserStatus.tsx";
 import {
@@ -348,7 +349,7 @@ export function OwnCustomStatusEditor({
               className="own-status-choice"
               key={row.text + row.emoji}
               aria-description={
-                row.text ? undefined : row.emoji.replaceAll("_", " ")
+                row.text ? undefined : statusEmojiName(row.emoji)
               }
               disabled={!editable}
               onClick={(event) =>
@@ -426,7 +427,7 @@ export function OwnCustomStatusEditor({
               }
               aria-label={
                 draft.emoji
-                  ? c.selectedEmoji(draft.emoji.replaceAll("_", " "))
+                  ? c.selectedEmoji(statusEmojiName(draft.emoji))
                   : text
                     ? c.defaultEmoji
                     : c.emoji
