@@ -59,8 +59,8 @@ import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { formatReplyCount } from "./reply-count.ts";
 import {
-  isRecordedTimelineOffset,
   setTimelineScrollTop,
+  trackTimelineReader,
 } from "./timeline-viewport.ts";
 import { useComposerSuggestions } from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
@@ -161,6 +161,40 @@ export function OwnPostDeleteUpdates({
     ));
 }
 
+// A textarea has no DOM range for its caret. Only measure wrapped text when
+// the reader has moved off the end and even the field no longer fits.
+function editCaretBounds(field: HTMLTextAreaElement, offset: number) {
+  const style = getComputedStyle(field);
+  const mirror = document.createElement("div");
+  Object.assign(mirror.style, {
+    position: "fixed",
+    visibility: "hidden",
+    pointerEvents: "none",
+    boxSizing: "border-box",
+    width: `${field.clientWidth}px`,
+    font: style.font,
+    lineHeight: style.lineHeight,
+    padding: style.padding,
+    whiteSpace: style.whiteSpace,
+    overflowWrap: style.overflowWrap,
+    letterSpacing: style.letterSpacing,
+    tabSize: style.tabSize,
+  });
+  const caret = document.createElement("span");
+  // Keep the suffix inline so the marker cannot introduce a word break.
+  caret.textContent = field.value.slice(offset);
+  mirror.append(field.value.slice(0, offset), caret);
+  field.after(mirror);
+  const line = caret.getClientRects()[0];
+  const y = mirror.getBoundingClientRect().top;
+  mirror.remove();
+  const top =
+    field.getBoundingClientRect().top +
+    (line.top - y) -
+    field.scrollTop * (field.currentCSSZoom ?? 1);
+  return { top, bottom: top + line.height, height: line.height };
+}
+
 function revealEditControl(control: HTMLElement) {
   const pane = control.closest<HTMLElement>(".timeline-scroll");
   if (!pane) return;
@@ -183,13 +217,24 @@ function revealEditControl(control: HTMLElement) {
     const available = bottom - top;
     if (available <= 0) return;
     // WebKit can leave the first line showing after selection moves to the end.
-    if (field && field.selectionStart === field.value.length)
+    const caret =
+      field?.selectionDirection === "backward"
+        ? field.selectionStart
+        : field?.selectionEnd;
+    if (field && caret === field.value.length)
       field.scrollTop = field.scrollHeight;
     const editor = control.closest(".own-post-editor")?.getBoundingClientRect();
-    const target =
+    let target: Pick<DOMRect, "top" | "bottom" | "height"> =
       editor && editor.height <= available
         ? editor
         : control.getBoundingClientRect();
+    if (
+      field &&
+      target.height > available &&
+      caret !== undefined &&
+      caret !== field.value.length
+    )
+      target = editCaretBounds(field, caret);
     const shift =
       target.height > available || target.bottom > bottom
         ? target.bottom - bottom
@@ -203,7 +248,9 @@ function revealEditControl(control: HTMLElement) {
   reveal();
   // A docked keyboard can shrink the pane in steps. Scrolling up can also
   // make the jump button appear after the timeline restores its anchor.
+  const readerStayed = trackTimelineReader(pane);
   const resize = new ResizeObserver(() => {
+    if (!readerStayed()) return stop();
     if (control.ownerDocument.activeElement !== control) return;
     const next = pane.getBoundingClientRect().height;
     const visible = Boolean(jump?.getClientRects().length);
@@ -213,14 +260,9 @@ function revealEditControl(control: HTMLElement) {
   });
   const stop = () => {
     resize.disconnect();
-    pane.removeEventListener("scroll", onScroll, true);
     control.removeEventListener("blur", stop);
     control.removeEventListener("input", stop);
   };
-  const onScroll = (event: Event) => {
-    if (event.target === pane && !isRecordedTimelineOffset(pane)) stop();
-  };
-  pane.addEventListener("scroll", onScroll, true);
   control.addEventListener("blur", stop);
   control.addEventListener("input", stop);
   resize.observe(pane);

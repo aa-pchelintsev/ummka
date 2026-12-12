@@ -7,7 +7,24 @@ type Anchor = { id: string; offset: number; published: boolean };
 
 // A browser scroll event does not distinguish an app-requested jump from a
 // native scroll. Record the applied (possibly clamped) offset at each write.
-const scrollOffsets = new WeakMap<HTMLElement, number>();
+// App writes and range clamps keep the same record. Replace it on reader
+// movement, even when a layout pass samples it before the scroll event.
+const scrollOffsets = new WeakMap<HTMLElement, { top: number }>();
+
+function scrollRecord(pane: HTMLElement) {
+  let record = scrollOffsets.get(pane);
+  if (!record) {
+    record = { top: pane.scrollTop };
+    scrollOffsets.set(pane, record);
+  }
+  return record;
+}
+
+export function trackTimelineReader(pane: HTMLElement) {
+  const opening = scrollRecord(pane);
+  return () =>
+    scrollOffsets.get(pane) === opening && opening.top === pane.scrollTop;
+}
 
 function timelineExtent(pane: HTMLElement) {
   // The zero-height flex items move together on scroll. Their separation
@@ -99,23 +116,22 @@ export function observeTimelineContent(
 
 export function observeTimelineOffset(pane: HTMLElement) {
   const top = pane.scrollTop;
-  const previous = scrollOffsets.get(pane) ?? top;
-  scrollOffsets.set(pane, top);
+  const record = scrollRecord(pane);
+  const previous = record.top;
   if (top === previous) return 0;
   // Layout can shorten the scroll range before either observer sees it.
   // Only movement within the range that still exists belongs to the reader.
   const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
-  return Math.min(end, Math.max(0, top)) - Math.min(end, Math.max(0, previous));
-}
-
-// A capture listener runs before the timeline consumes a native scroll event.
-export function isRecordedTimelineOffset(pane: HTMLElement) {
-  return scrollOffsets.get(pane) === pane.scrollTop;
+  const movement =
+    Math.min(end, Math.max(0, top)) - Math.min(end, Math.max(0, previous));
+  if (movement) scrollOffsets.set(pane, { top });
+  else record.top = top;
+  return movement;
 }
 
 export function setTimelineScrollTop(pane: HTMLElement, top: number) {
   pane.scrollTop = top;
-  scrollOffsets.set(pane, pane.scrollTop);
+  scrollRecord(pane).top = pane.scrollTop;
 }
 
 export function isReadingVisible(pane: HTMLElement) {

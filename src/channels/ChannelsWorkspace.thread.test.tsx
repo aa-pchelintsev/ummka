@@ -93,7 +93,10 @@ import * as threadInbox from "./thread-inbox.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
-import { setTimelineScrollTop } from "./timeline-viewport.ts";
+import {
+  observeTimelineOffset,
+  setTimelineScrollTop,
+} from "./timeline-viewport.ts";
 import {
   ChannelEventTargetContext,
   type NotificationReadingAddress,
@@ -17579,11 +17582,26 @@ test("opening the keyboard reveals the edit caret above the jump button until th
   fireEvent.scroll(feed);
   fits.get(feed)?.();
   expect(field.getBoundingClientRect().bottom).toBe(210);
-  feed.scrollTop = 42;
-  fireEvent.scroll(feed);
-  expect(fits.has(feed)).toBe(false);
-  height = 140;
+  // The reader moved to the first line before the keyboard finished opening.
+  field.setSelectionRange(0, 0);
+  field.scrollTop = 0;
+  vi.spyOn(HTMLSpanElement.prototype, "getClientRects").mockReturnValue([
+    new DOMRect(12, 10, 90, 21),
+  ] as unknown as DOMRectList);
+  height = 130;
   fits.get(feed)?.();
+  expect(field.getBoundingClientRect().top + 10).toBe(130);
+  // A thread layout pass can sample the movement before the scroll event.
+  Object.defineProperty(feed, "scrollHeight", {
+    configurable: true,
+    value: 1000,
+  });
+  feed.scrollTop = 42;
+  expect(observeTimelineOffset(feed)).not.toBe(0);
+  fireEvent.scroll(feed);
+  height = 120;
+  fits.get(feed)?.();
+  expect(fits.has(feed)).toBe(false);
   expect(feed.scrollTop).toBe(42);
 });
 
