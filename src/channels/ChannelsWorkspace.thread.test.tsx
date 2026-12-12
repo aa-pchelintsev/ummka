@@ -17544,8 +17544,9 @@ test.each(["channel resize", "thread sample"])(
     vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, 100, 400, height),
     );
-    const day = feed.querySelector(".timeline-day");
+    const day = feed.querySelector<HTMLElement>(".timeline-day");
     if (!day) throw Error("Missing sticky date");
+    day.style.position = "sticky";
     vi.spyOn(day, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 100, 400, 30),
     );
@@ -17599,6 +17600,8 @@ test.each(["channel resize", "thread sample"])(
     // End leaves the caret before a soft wrap at the same offset as the next line.
     fireEvent.keyDown(field, { key: "End" });
     field.setSelectionRange(3, 3);
+    fireEvent.keyDown(field, { key: "Shift" });
+    fireEvent.keyUp(field, { key: "Shift" });
     vi.mocked(HTMLSpanElement.prototype.getClientRects).mockImplementation(
       function (this: HTMLSpanElement) {
         return [
@@ -17611,17 +17614,25 @@ test.each(["channel resize", "thread sample"])(
     fits.get(feed)?.();
     expect(field.getBoundingClientRect().top + 10).toBe(130);
 
+    // In a short timeline the date scrolls away and the jump is hidden.
+    height = 80;
+    day.style.position = "relative";
+    jumpVisible = false;
+    field.setSelectionRange(field.value.length, field.value.length);
+    fits.get(feed)?.();
+    expect(field.getBoundingClientRect().bottom).toBe(180);
+
     Object.defineProperty(feed, "scrollHeight", {
       configurable: true,
       value: 1000,
     });
     if (path === "channel resize") {
       // The channel follows the end before the browser delivers the scroll event.
-      let top = 895;
+      let top = 920;
       Object.defineProperties(feed, {
         clientHeight: {
           configurable: true,
-          get: () => Number.parseFloat(feed.style.height) || 105,
+          get: () => Number.parseFloat(feed.style.height) || 80,
         },
         scrollTop: {
           configurable: true,
@@ -17633,18 +17644,18 @@ test.each(["channel resize", "thread sample"])(
       });
       const frame = feed.parentElement;
       fits.get(frame)?.([
-        { target: frame, contentRect: new DOMRect(0, 0, 400, 103) },
+        { target: frame, contentRect: new DOMRect(0, 0, 400, 78) },
       ]);
-      expect(feed.scrollTop).toBe(897);
+      expect(feed.scrollTop).toBe(922);
     } else {
       feed.scrollTop = 42;
       expect(observeTimelineOffset(feed)).not.toBe(0);
     }
     fireEvent.scroll(feed);
-    height = 103;
+    height = 78;
     fits.get(feed)?.();
     expect(fits.has(feed)).toBe(false);
-    expect(feed.scrollTop).toBe(path === "channel resize" ? 897 : 42);
+    expect(feed.scrollTop).toBe(path === "channel resize" ? 922 : 42);
   },
 );
 

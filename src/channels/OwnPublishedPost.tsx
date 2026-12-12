@@ -225,16 +225,19 @@ function revealEditControl(control: HTMLElement) {
   let jumpVisible = false;
   let atLineEnd = false;
   const rememberNavigation = (event: KeyboardEvent | PointerEvent) => {
-    atLineEnd =
-      event instanceof KeyboardEvent &&
-      (event.key === "End" || (event.metaKey && event.key === "ArrowRight"));
+    if (event instanceof PointerEvent) atLineEnd = false;
+    else if (/^(Arrow|Home$|End$|Page)/.test(event.key))
+      atLineEnd =
+        event.key === "End" || (event.metaKey && event.key === "ArrowRight");
   };
   const reveal = () => {
     const viewport = pane.getBoundingClientRect();
     const button = jump?.getClientRects()[0];
     height = viewport.height;
     jumpVisible = Boolean(button);
-    const top = viewport.top + (day?.getBoundingClientRect().height ?? 0);
+    const sticky = day && getComputedStyle(day).position === "sticky";
+    const top =
+      viewport.top + (sticky ? day.getBoundingClientRect().height : 0);
     const bottom = button?.top ?? viewport.bottom;
     const available = bottom - top;
     if (available <= 0) return;
