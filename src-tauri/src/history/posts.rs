@@ -518,15 +518,19 @@ pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cac
        (SELECT 1 FROM history_post p WHERE p.id=s.post_id)
      ORDER BY 1";
 
-// A thread cutoff can also cover a point-only root with no cached body.
-pub(super) const WITHHELD_THREAD: &str = "WITH affected(id) AS (
-        SELECT id FROM history_post WHERE id=?3 AND channel_id=?1
-        UNION SELECT id FROM history_post INDEXED BY history_post_replies WHERE root_id=?3 AND channel_id=?1
-        UNION SELECT post_id FROM signed_post_access WHERE channel_id=?1 AND post_id=?3
-          AND NOT EXISTS (SELECT 1 FROM history_post WHERE id=?3)
-     ) SELECT a.id FROM affected a CROSS JOIN history_body_access b ON b.post_id=a.id
-       WHERE b.denied_at=?2 AND NOT EXISTS (SELECT 1 FROM history_visible_post v WHERE v.id=a.id)
-       ORDER BY a.id";
+// A signed neighbor can move to another root during write_page. Capture the
+// original scope (including a point-only root), then check final visibility.
+pub(super) const THREAD_CANDIDATES: &str = "SELECT json_group_array(id) FROM (
+    SELECT ?2 AS id WHERE EXISTS(SELECT 1 FROM history_post WHERE id=?2 AND channel_id=?1)
+      OR EXISTS(SELECT 1 FROM signed_post_access WHERE channel_id=?1 AND post_id=?2)
+    UNION ALL SELECT id FROM history_post INDEXED BY history_post_replies
+    WHERE root_id=?2 AND channel_id=?1 AND id<>?2)";
+
+pub(super) const WITHHELD_THREAD: &str = "SELECT b.post_id FROM json_each(?1) candidate
+     CROSS JOIN history_body_access b ON b.post_id=candidate.value
+     WHERE b.denied_at=?2
+       AND NOT EXISTS (SELECT 1 FROM history_visible_post v WHERE v.id=b.post_id)
+     ORDER BY b.post_id";
 
 pub(super) const THREAD_PREVIEW_LIMIT: &str =
     "SELECT EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)
@@ -1822,14 +1826,21 @@ impl AccountHistory {
                     return Ok(receipt);
                 }
 
+                let scope = page.and_then(ChannelHistoryPage::restricted_scope);
+                let candidates = if let Some((channel, Some(root))) = scope {
+                    Some(
+                        tx.prepare_cached(THREAD_CANDIDATES)?
+                            .query_row(params![channel, root], |r| r.get::<_, String>(0))?,
+                    )
+                } else {
+                    None
+                };
                 receipt.window = write_page(tx, &load, changes, page, &mut receipt)?;
                 receipt.thread_summary_snapshots =
                     confirmed_thread_summary_snapshots(tx, changes, &receipt.confirmed)?;
                 receipt.channel_mention_snapshots =
                     confirmed_channel_mentions(tx, changes, &receipt.confirmed)?;
-                if let Some((channel_id, thread_id)) =
-                    page.and_then(ChannelHistoryPage::restricted_scope)
-                {
+                if let Some((channel_id, thread_id)) = scope {
                     let bodies = checked_previews(
                         tx,
                         previews.iter().filter(|p| {
@@ -1843,11 +1854,9 @@ impl AccountHistory {
                     });
                     // A cutoff may survive even when its cursor does not. Publish the exact
                     // bodies it still hides after all confirmations in this transaction.
-                    receipt.withheld = if let Some(root) = thread_id {
+                    receipt.withheld = if let Some(ids) = candidates {
                         tx.prepare_cached(WITHHELD_THREAD)?
-                            .query_map(params![channel_id, load.observation_order, root], |r| {
-                                r.get(0)
-                            })?
+                            .query_map(params![ids, load.observation_order], |r| r.get(0))?
                             .collect::<Result<_, _>>()?
                     } else {
                         tx.prepare_cached(WITHHELD_BODIES)?

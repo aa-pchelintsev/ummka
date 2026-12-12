@@ -165,6 +165,21 @@ fn hide_bodies(
     Ok(())
 }
 
+macro_rules! earliest_confirmed {
+    ($scope:literal) => {
+        concat!(
+            "SELECT min(s.created) FROM signed_post_access s
+             JOIN history_body_access b ON b.post_id=s.post_id
+             JOIN history_post p ON p.id=s.post_id
+             WHERE s.channel_id=?1 AND s.observation>?2 AND s.created<=?3
+               AND b.confirmed_at>?2 AND b.body_version=b.known_version AND b.body_version=p.update_at
+               AND (b.denied_at IS NULL OR b.confirmed_at>b.denied_at)",
+            $scope
+        )
+    };
+}
+pub(super) const EARLIEST_THREAD: &str = earliest_confirmed!(" AND s.post_id=?4");
+
 // A later response may confirm one body below a pending cutoff. The signed
 // window is then stale, but the denial still applies to every unconfirmed body.
 fn record_denial(
@@ -208,14 +223,13 @@ fn record_denial(
             .query_row(params![channel,observation,cutoff,thread], |r| r.get(0))?
     };
     let effective = if newer {
-        let earliest: Option<i64> = tx.prepare_cached(
-            "SELECT min(s.created) FROM signed_post_access s
-             JOIN history_body_access b ON b.post_id=s.post_id
-             JOIN history_post p ON p.id=s.post_id
-             WHERE s.channel_id=?1 AND s.observation>?2 AND s.created<=?3 AND (?4='' OR s.post_id=?4)
-               AND b.confirmed_at>?2 AND b.body_version=b.known_version AND b.body_version=p.update_at
-               AND (b.denied_at IS NULL OR b.confirmed_at>b.denied_at)",
-        )?.query_row(params![channel,observation,cutoff,thread], |r| r.get(0))?;
+        let earliest: Option<i64> = if thread.is_empty() {
+            tx.prepare_cached(earliest_confirmed!(""))?
+                .query_row(params![channel, observation, cutoff], |r| r.get(0))?
+        } else {
+            tx.prepare_cached(EARLIEST_THREAD)?
+                .query_row(params![channel, observation, cutoff, thread], |r| r.get(0))?
+        };
         earliest.map_or(cutoff, |created| created - 1)
     } else {
         cutoff

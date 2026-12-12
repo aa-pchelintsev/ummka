@@ -3645,10 +3645,48 @@ mod thread_evidence {
     }
 
     #[test]
+    fn delayed_thread_cutoff_keeps_a_withheld_reply_that_changed_parent() -> Result<(), HistoryError>
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        apply(&mut db, &signed_page(&[(B, 10)]))?;
+        let denial = db.begin_channel_load(CHANNEL)?;
+        apply(&mut db, &page(WindowSource::Latest, &[(A, 5)]))?;
+        let mut focused = page(
+            WindowSource::Focused {
+                post_id: D.into(),
+                thread_root_id: Some(A.into()),
+                thread_cutoff: 5,
+            },
+            &[(D, 20), (B, 10), (C, 6)],
+        );
+        if let PostChange::Save(target) = &mut focused.changes[0] {
+            target.root_id = Some(A.into());
+        }
+        if let PostChange::Save(moved) = &mut focused.changes[1] {
+            moved.root_id = Some(C.into());
+            moved.update_at = 30;
+        }
+        let receipt = db.commit_channel_window(denial, &focused)?;
+        assert_eq!(receipt.window, PageWrite::Superseded);
+        assert!(db.read_post(A)?.is_some());
+        assert!(db.read_post(B)?.is_none());
+        let parent = db.read(|tx| {
+            tx.query_row("SELECT root_id FROM history_post WHERE id=?1", [B], |r| {
+                r.get::<_, String>(0)
+            })
+        })?;
+        assert_eq!(parent, C);
+        assert_eq!(receipt.withheld, [B]);
+        Ok(())
+    }
+
+    #[test]
     fn thread_cutoff_work_depends_on_the_thread_not_the_channel() -> Result<(), HistoryError> {
         use crate::history::{
-            posts::WITHHELD_THREAD,
-            read_access::{HIDE_THREAD, HIDE_THREAD_POINT},
+            posts::{THREAD_CANDIDATES, WITHHELD_THREAD},
+            read_access::{EARLIEST_THREAD, HIDE_THREAD, HIDE_THREAD_POINT},
         };
         let dir = tempfile::tempdir().unwrap();
         let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
@@ -3656,11 +3694,24 @@ mod thread_evidence {
         apply(&mut db, &signed_page(&[(B, 10)]))?;
         db.write(|tx| {
             populate_channel(tx)?;
+            tx.execute(
+                "INSERT INTO signed_post_access(channel_id,post_id,created,observation)
+                 SELECT channel_id,id,create_at,1 FROM history_post WHERE id<?1",
+                [A],
+            )?;
             for analyze in [false, true] {
                 if analyze {
                     tx.execute_batch("ANALYZE")?;
                 }
-                for sql in [HIDE_THREAD, HIDE_THREAD_POINT, WITHHELD_THREAD] {
+                tx.execute_batch("SAVEPOINT cutoff")?;
+                let mut candidates = String::new();
+                for sql in [
+                    EARLIEST_THREAD,
+                    THREAD_CANDIDATES,
+                    HIDE_THREAD,
+                    HIDE_THREAD_POINT,
+                    WITHHELD_THREAD,
+                ] {
                     let mut stmt = tx.prepare(sql)?;
                     let mut plan = tx.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
                     let mut details = plan.raw_query();
@@ -3668,18 +3719,24 @@ mod thread_evidence {
                     while let Some(row) = details.next()? {
                         steps.push(row.get::<_, String>(3)?);
                     }
-                    if sql == WITHHELD_THREAD {
+                    if sql == EARLIEST_THREAD {
+                        let time: Option<i64> =
+                            stmt.query_row(params![CHANNEL, 0, 5, A], |r| r.get(0))?;
+                        assert_eq!(time, Some(5));
+                    } else if sql == THREAD_CANDIDATES {
+                        candidates = stmt.query_row(params![CHANNEL, A], |r| r.get(0))?;
+                    } else if sql == WITHHELD_THREAD {
                         let ids = stmt
-                            .query_map(params![CHANNEL, 500, A], |r| r.get::<_, String>(0))?
+                            .query_map(params![candidates, 500], |r| r.get::<_, String>(0))?
                             .collect::<Result<Vec<_>, _>>()?;
                         assert_eq!(ids, [A, B]);
                     } else {
                         stmt.execute(params![CHANNEL, A, 5, 500])?;
                     }
                     let count = stmt.get_status(rusqlite::StatementStatus::VmStep);
-
                     assert!(count < 2000, "{count} instructions: {steps:?}");
                 }
+                tx.execute_batch("ROLLBACK TO cutoff; RELEASE cutoff")?;
             }
             Ok(())
         })
