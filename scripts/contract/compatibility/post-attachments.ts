@@ -6,6 +6,7 @@ import type { LocalPost } from "../../../src/mattermost/local-history.ts";
 import { readPostAnchor } from "../../../src/mattermost/message-anchors.ts";
 import { readThreadPage } from "../../../src/mattermost/thread-page.ts";
 import type { PostsApi } from "../../../vendor/mattermost/index.js";
+import { emptyThreadStorage } from "./empty-thread-storage.ts";
 
 interface PostedFiles {
   id: string;
@@ -96,8 +97,7 @@ export async function checkPostAttachments(
   let threadSource: PostedFiles | undefined;
   const window = openThreadReplyWindow(
     {
-      lifetime: new AbortController().signal,
-      readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+      ...emptyThreadStorage(),
       readThreadPage: (query, signal) =>
         readThreadPage(
           {

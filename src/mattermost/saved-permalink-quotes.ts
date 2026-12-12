@@ -22,6 +22,7 @@ export async function preparePermalinkQuotes(
     ids: string[],
   ) => Promise<(id: string) => ChannelProfile | undefined>,
   observe: (channel: string) => QuoteSourceRead,
+  isCurrent: () => boolean = () => true,
 ): Promise<LocalPost[]> {
   const sources = new Map<string, Target>();
   const references = new Map<Permalink, string>();
@@ -43,7 +44,7 @@ export async function preparePermalinkQuotes(
         });
     }
   }
-  if (!sources.size) return rows;
+  if (!sources.size || !isCurrent()) return rows;
   // An unavailable quote or profile does not invalidate the timeline read.
   // Rebuild every reference below to discard any projection from a prior visit.
   const targets = [...sources.values()];
@@ -74,9 +75,10 @@ export async function preparePermalinkQuotes(
   const ids = [
     ...new Set(Array.from(saved.values(), ({ post }) => post.userId)),
   ];
-  const profile = ids.length
-    ? await authors(ids).catch(() => undefined)
-    : undefined;
+  const profile =
+    ids.length && isCurrent()
+      ? await authors(ids).catch(() => undefined)
+      : undefined;
   const picked = new Map<string, Projected[typeof openingQuote]>();
   if (profile) {
     for (const [key, { post, current }] of saved) {
@@ -104,4 +106,10 @@ export async function preparePermalinkQuotes(
       }),
     };
   });
+}
+
+export function hasOpeningQuotes(posts: readonly LocalPost[]) {
+  return posts.some((post) =>
+    post.cards?.some((card) => card.linkPreview?.kind === "permalink"),
+  );
 }

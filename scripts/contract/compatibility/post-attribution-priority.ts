@@ -10,6 +10,7 @@ import { readPostAnchor } from "../../../src/mattermost/message-anchors.ts";
 import { editPublishedPostMessage } from "../../../src/mattermost/published-post-mutation.ts";
 import { readThreadPage } from "../../../src/mattermost/thread-page.ts";
 import type { PostsApi } from "../../../vendor/mattermost/index.js";
+import { emptyThreadStorage } from "./empty-thread-storage.ts";
 
 export async function checkPostAttributionPriority(
   base: string,
@@ -127,8 +128,7 @@ export async function checkPostAttributionPriority(
 
     const replies = openThreadReplyWindow(
       {
-        lifetime: new AbortController().signal,
-        readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+        ...emptyThreadStorage(),
         readThreadPage: (request, signal) =>
           readThreadPage(posts, request, signal),
       },

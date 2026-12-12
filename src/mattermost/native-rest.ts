@@ -587,6 +587,7 @@ export async function openAccountRestConnection(
     signal?: AbortSignal,
   ) {
     if (retired) throw retired;
+    signal?.throwIfAborted();
     const result = await read();
     if (retired) throw "cancelled";
     signal?.throwIfAborted();
@@ -2425,7 +2426,11 @@ export async function openAccountRestConnection(
       });
     }, signal);
   }
-  function prepareOpeningPosts(rows: LocalPost[], signal?: AbortSignal) {
+  function prepareOpeningPosts(
+    rows: LocalPost[],
+    signal?: AbortSignal,
+    isCurrent?: () => boolean,
+  ) {
     return withAccountLifetime(
       (active) =>
         preparePermalinkQuotes(
@@ -2448,13 +2453,18 @@ export async function openAccountRestConnection(
             return (id) => (store.isDenied(id) ? undefined : profiles[id]);
           },
           historyChanges.observeQuoteSource,
+          isCurrent,
         ),
       signal,
     );
   }
-  function readStoredThreadWindow(query: ThreadWindowQuery) {
-    return readWhileOpen(() =>
-      invoke<LocalThreadWindow>("read_thread_window", { rid, query }),
+  function readStoredThreadWindow(
+    query: ThreadWindowQuery,
+    signal?: AbortSignal,
+  ) {
+    return readWhileOpen(
+      () => invoke<LocalThreadWindow>("read_thread_window", { rid, query }),
+      signal,
     );
   }
   const sharedThreadPage = shareThreadPage(
@@ -4715,24 +4725,25 @@ export async function openAccountRestConnection(
       );
     },
     prepareOpeningPosts,
-    async readThreadWindow(query: ThreadWindowQuery) {
-      const window = await readStoredThreadWindow(query);
-      if (window.kind !== "ready") return window;
-      const [root, ...replies] = await prepareOpeningPosts([
-        window.root,
-        ...window.replies,
-      ]);
-      return { ...window, root, replies };
+    // A window can be a probe or one slice of a larger visited span.
+    // The reader prepares quotes once, after selecting its display rows.
+    readThreadWindow(
+      query: ThreadWindowQuery,
+      { signal }: { signal?: AbortSignal } = {},
+    ) {
+      return readStoredThreadWindow(query, signal);
     },
-    async readChannelWindow(query: ChannelWindowQuery) {
-      const window = await readWhileOpen(() =>
-        invoke<LocalChannelWindow | null>("read_channel_window", {
-          rid,
-          query,
-        }),
-      );
-      return (
-        window && { ...window, posts: await prepareOpeningPosts(window.posts) }
+    readChannelWindow(
+      query: ChannelWindowQuery,
+      { signal }: { signal?: AbortSignal } = {},
+    ) {
+      return readWhileOpen(
+        () =>
+          invoke<LocalChannelWindow | null>("read_channel_window", {
+            rid,
+            query,
+          }),
+        signal,
       );
     },
     async signOut() {

@@ -272,6 +272,7 @@ test.each(["up", "down"] as const)(
     const window = openThreadReplyWindow(
       {
         lifetime: new AbortController().signal,
+        prepareOpeningPosts: vi.fn(),
         readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
         readThreadPage: (query) =>
           query.direction === "up" ? up.promise : down.promise,

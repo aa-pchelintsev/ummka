@@ -10097,14 +10097,17 @@ async function unreadWorkspace({
     await screen.findByText(past.message);
     pane.scrollTop = 42;
     fireEvent.scroll(pane);
-    expect(account.readChannelWindow).toHaveBeenCalledWith({
-      kind: "around",
-      channelId: general,
-      collapsedThreads: true,
-      postId: root.id,
-      newer: expect.any(Number),
-      older: 60,
-    });
+    expect(account.readChannelWindow).toHaveBeenCalledWith(
+      {
+        kind: "around",
+        channelId: general,
+        collapsedThreads: true,
+        postId: root.id,
+        newer: expect.any(Number),
+        older: 60,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
   };
   return { ...live, pane, own, peer, later, past, finishAndPageBack };
 }
@@ -10844,12 +10847,15 @@ test("the first signed post enters an empty latest channel while minimized", asy
   visibility.mockReturnValue("hidden");
   fireEvent(document, new Event("visibilitychange"));
   await deliver({ ...liveRoot, postId: peer.id });
-  expect(account.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
-    kind: "latest",
-    channelId: general,
-    collapsedThreads: true,
-    limit: 60,
-  });
+  expect(account.readChannelWindow).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: "latest",
+      channelId: general,
+      collapsedThreads: true,
+      limit: 60,
+    },
+    { signal: expect.any(AbortSignal) },
+  );
   const first = await screen.findByText(peer.message);
   expect(pane.contains(first)).toBe(true);
   visibility.mockReturnValue("visible");
@@ -11397,6 +11403,7 @@ test("a jump from older history lands on the first peer in the revised signed sa
       kind: "aroundFirst",
       candidates: expect.arrayContaining([first.id, second.id]),
     }),
+    { signal: expect.any(AbortSignal) },
   );
   await waitFor(() => expect(document.activeElement).toBe(row));
 });
@@ -13533,28 +13540,134 @@ test("a signed reaction list reconciles the receipt while its channel row is unm
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
 });
 
+function retainedMessageWithLink() {
+  return {
+    message: root.message,
+    cards: [
+      {
+        fields: [],
+        linkPreview: {
+          kind: "permalink" as const,
+          postId: reply.id,
+          channelId: general,
+          channelName: "General",
+          channelType: "O",
+          team: team.id,
+        },
+      },
+    ],
+  };
+}
+
+test.runIf(isAndroid)(
+  "a new Android inline edit cancels the deferred channel quote lookup",
+  async () => {
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    const account = mount(true, true, { directoryPermissions: ownPostRights });
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing local reader");
+    account.readChannelWindow.mockImplementation(async (q) =>
+      q.channelId === design
+        ? {
+            posts: [
+              {
+                ...root,
+                ...retainedMessageWithLink(),
+                channelId: design,
+                rootId: null,
+                messageSource: null,
+                message: "Saved Design row",
+              },
+            ],
+            older: { kind: "end" },
+            newer: { kind: "end" },
+            firstInaccessiblePostTime: 0,
+          }
+        : read(q),
+    );
+    const select = async (label: string) => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open channels" }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: label }));
+    };
+    await screen.findByText(root.message);
+    await select("Design");
+    await screen.findByText("Saved Design row");
+    await select("General");
+    await screen.findByText(root.message);
+    const held = deferred<void>();
+    const authors = vi.fn();
+    account.prepareOpeningPosts
+      .mockClear()
+      .mockImplementationOnce(async (posts, signal) => {
+        await held.promise;
+        signal?.throwIfAborted();
+        authors();
+        return posts;
+      });
+    account.selectSidebarChannel.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Find a channel" }),
+    );
+    fireEvent.change(dialog.getByRole("combobox"), {
+      target: { value: "Design" },
+    });
+    fireEvent.click(await dialog.findByRole("option", { name: "Design" }));
+    await waitFor(() =>
+      expect(account.prepareOpeningPosts).toHaveBeenCalledOnce(),
+    );
+    const field = screen.getByRole("textbox", { name: /Message.*General/i });
+    field.focus();
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+    const editor = await screen.findByRole("textbox", { name: "Edit message" });
+    await act(async () => held.resolve());
+    expect(editor.isConnected).toBe(true);
+    expect(authors).not.toHaveBeenCalled();
+    expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+  },
+);
+
+test("switching again during a retained quote read cancels the author lookup", async () => {
+  const account = mount(true, true, {
+    contents: retainedMessageWithLink(),
+  });
+  const row = await screen.findByText(root.message);
+  const viewport = row.closest(".timeline-scroll");
+  if (!viewport) throw Error("Missing channel timeline");
+  Object.defineProperty(viewport, "clientHeight", { value: 480 });
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("main", { name: "Design" });
+  await waitFor(() => expect(row.isConnected).toBe(false));
+  const held = deferred<void>();
+  const authors = vi.fn();
+  account.prepareOpeningPosts
+    .mockClear()
+    .mockImplementationOnce(async (posts, signal) => {
+      await held.promise;
+      signal?.throwIfAborted();
+      authors();
+      return posts;
+    });
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() =>
+    expect(account.prepareOpeningPosts).toHaveBeenCalledOnce(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await act(async () => held.resolve());
+  expect(account.prepareOpeningPosts.mock.calls[0][1]?.aborted).toBe(true);
+  expect(authors).not.toHaveBeenCalled();
+  expect(screen.getByRole("main", { name: "Design" })).toBeTruthy();
+});
+
 test("the retained channel uses the signed reaction list before its background read returns", async () => {
   const mine = fixtureReaction(root.id, "+1");
   const peer = fixtureReaction(root.id, "wave", foreign);
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
     reactions: [mine],
-    contents: {
-      message: root.message,
-      cards: [
-        {
-          fields: [],
-          linkPreview: {
-            kind: "permalink",
-            postId: reply.id,
-            channelId: general,
-            channelName: "General",
-            channelType: "O",
-            team: team.id,
-          },
-        },
-      ],
-    },
+    contents: retainedMessageWithLink(),
   });
   account.readRecentEmoji.mockResolvedValue([{ kind: "standard", name: "+1" }]);
   account.readPostReactions.mockResolvedValue([mine]);
@@ -13577,7 +13690,7 @@ test("the retained channel uses the signed reaction list before its background r
   await screen.findByRole("main", { name: "Design" });
   await waitFor(() => expect(row.isConnected).toBe(false));
   const prepare = deferred<void>();
-  account.prepareOpeningPosts.mockImplementation(async (posts) => {
+  account.prepareOpeningPosts.mockClear().mockImplementation(async (posts) => {
     await prepare.promise;
     return posts;
   });
@@ -27610,6 +27723,7 @@ test.each([
           rootId: destination.id,
           position: { kind: "unread", lastViewedAt: 190 },
         }),
+        { signal: expect.any(AbortSignal) },
       ),
     );
     const edited = {
@@ -27641,6 +27755,7 @@ test.each([
         expect.objectContaining({
           position: { kind: "unread", lastViewedAt: 195 },
         }),
+        { signal: expect.any(AbortSignal) },
       );
     }
     await waitFor(() =>
@@ -27738,6 +27853,7 @@ test("switching away from an addressed reply keeps it visible until the saved de
   await waitFor(() =>
     expect(account.readThreadWindow).toHaveBeenCalledWith(
       expect.objectContaining({ rootId: secondRoot.id }),
+      { signal: expect.any(AbortSignal) },
     ),
   );
   expect(pane().getByText(reply.message)).toBeTruthy();

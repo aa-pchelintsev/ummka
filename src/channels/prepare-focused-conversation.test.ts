@@ -35,6 +35,7 @@ function stored(...posts: LocalPost[]): LocalChannelWindow {
 type Account = Parameters<typeof prepareFocusedConversation>[0];
 function account() {
   return {
+    prepareOpeningPosts: vi.fn(),
     readChannelWindow: vi.fn<Account["readChannelWindow"]>(),
     refreshChannelHistory: vi.fn<Account["refreshChannelHistory"]>(),
   };
@@ -57,14 +58,17 @@ test.each([
       collapsedThreads,
       new AbortController().signal,
     );
-    expect(native.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
-      channelId,
-      postId: anchor.id,
-      collapsedThreads,
-      kind: "around",
-      newer: 30,
-      older: 30,
-    });
+    expect(native.readChannelWindow).toHaveBeenCalledExactlyOnceWith(
+      {
+        channelId,
+        postId: anchor.id,
+        collapsedThreads,
+        kind: "around",
+        newer: 30,
+        older: 30,
+      },
+      { signal: expect.any(AbortSignal) },
+    );
     expect(native.refreshChannelHistory).not.toHaveBeenCalled();
     expect(result).toEqual({
       status: "ready",

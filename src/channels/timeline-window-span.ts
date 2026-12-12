@@ -3,6 +3,7 @@ import {
   type LocalPost,
   localHistoryWindowLimit,
 } from "../mattermost/local-history.ts";
+import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import type { TimelineAccount } from "./timeline-reader.ts";
 
 export function visitedBlockScope(
@@ -12,6 +13,23 @@ export function visitedBlockScope(
   return previous && (disconnected || previous.gapsBefore?.length)
     ? { visitedPosts: previous.posts.map((post) => post.id) }
     : {};
+}
+
+export async function prepareChannelWindow(
+  account: Pick<TimelineAccount, "prepareOpeningPosts">,
+  page: LocalChannelWindow,
+  signal: AbortSignal,
+  isCurrent?: () => boolean,
+) {
+  signal.throwIfAborted();
+  if (!hasOpeningQuotes(page.posts)) return page;
+  const posts = await account.prepareOpeningPosts(
+    page.posts,
+    signal,
+    isCurrent,
+  );
+  signal.throwIfAborted();
+  return { ...page, posts };
 }
 
 // Each SQLite read stays bounded. A visible span grows only across neighbors
@@ -40,14 +58,17 @@ export async function readVisitedSpan(
     const older = direction === "older";
     if (!disjoint && result[direction].kind !== "more") continue;
     signal.throwIfAborted();
-    const extent = await account.readChannelWindow({
-      ...scope,
-      kind: "aroundFirst",
-      candidates,
-      newestFirst: !older,
-      newer: 0,
-      older: 0,
-    });
+    const extent = await account.readChannelWindow(
+      {
+        ...scope,
+        kind: "aroundFirst",
+        candidates,
+        newestFirst: !older,
+        newer: 0,
+        older: 0,
+      },
+      { signal },
+    );
     signal.throwIfAborted();
     if (!extent) continue;
     if (extent.firstInaccessiblePostTime > page.firstInaccessiblePostTime)
@@ -68,14 +89,17 @@ export async function readVisitedSpan(
       if (!disjoint && (edge.kind !== "more" || mounted.has(edge.postId)))
         break;
       const size = localHistoryWindowLimit - 1;
-      const slice = await account.readChannelWindow({
-        ...scope,
-        kind: "around",
-        ...blocks,
-        postId: boundary.id,
-        newer: older ? 0 : size,
-        older: older ? size : 0,
-      });
+      const slice = await account.readChannelWindow(
+        {
+          ...scope,
+          kind: "around",
+          ...blocks,
+          postId: boundary.id,
+          newer: older ? 0 : size,
+          older: older ? size : 0,
+        },
+        { signal },
+      );
       signal.throwIfAborted();
       if (!slice) break;
       // The old rows came from a read made before this new cutoff.

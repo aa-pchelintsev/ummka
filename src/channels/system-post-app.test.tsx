@@ -1085,6 +1085,7 @@ test("a named destination takes priority over the channel's warm latest window",
   await waitFor(() =>
     expect(account.readChannelWindow).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "latest", channelId: design }),
+      { signal: expect.any(AbortSignal) },
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: /^(# )?Home$/ }));
@@ -5266,30 +5267,35 @@ test.each([
         createAt: midnight.createAt,
       };
       const author = channelProfile({ id: user, username: "reader" });
-      [midnight] = await preparePermalinkQuotes(
-        [
+      midnight = {
+        ...midnight,
+        cards: [
           {
-            ...midnight,
-            cards: [
-              {
-                fields: [],
-                linkPreview: {
-                  kind: "permalink",
-                  postId: source.id,
-                  channelId: design,
-                  team: "winter",
-                  channelName: "design",
-                  channelType: "O",
-                },
-              },
-            ],
+            fields: [],
+            linkPreview: {
+              kind: "permalink",
+              postId: source.id,
+              channelId: design,
+              team: "winter",
+              channelName: "design",
+              channelType: "O",
+            },
           },
         ],
-        async () => [source],
-        async () => () => author,
-        () => ({ guard: () => () => true, finish: () => {} }),
-      );
+      };
       Object.assign(account, {
+        prepareOpeningPosts: (
+          rows: LocalPost[],
+          _signal: AbortSignal,
+          isCurrent?: () => boolean,
+        ) =>
+          preparePermalinkQuotes(
+            rows,
+            async () => [source],
+            async () => () => author,
+            () => ({ guard: () => () => true, finish: () => {} }),
+            isCurrent,
+          ),
         readPermalinkPost: vi.fn().mockResolvedValue(source),
       });
       account.readSavedProfiles.mockResolvedValue({

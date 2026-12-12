@@ -5,6 +5,7 @@ import {
   type ThreadPageRequest,
 } from "../../../src/mattermost/thread-page.ts";
 import type { PostsApi } from "../../../vendor/mattermost/index.js";
+import { emptyThreadStorage } from "./empty-thread-storage.ts";
 
 export async function checkUnreadThreadWindow(
   reader: PostsApi,
@@ -36,8 +37,7 @@ export async function checkUnreadThreadWindow(
   });
   assert.ok(own.id && own.createAt && own.createAt > time);
   const account = {
-    lifetime: new AbortController().signal,
-    readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+    ...emptyThreadStorage(),
     readThreadPage: (q: ThreadPageRequest, signal?: AbortSignal) =>
       readThreadPage(reader, { ...q, perPage: 1 }, signal),
   };

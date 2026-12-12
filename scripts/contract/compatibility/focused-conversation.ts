@@ -76,6 +76,9 @@ export async function checkFocusedConversation(
     let committed: LocalChannelWindow | null = null;
     return prepareFocusedConversation(
       {
+        async prepareOpeningPosts(posts) {
+          return posts;
+        },
         async readChannelWindow(query) {
           assert.deepEqual(query, {
             kind: "around",

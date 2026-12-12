@@ -4,6 +4,7 @@ import { channelHistoryPage } from "../../../src/mattermost/channel-history-page
 import { readPostAnchor } from "../../../src/mattermost/message-anchors.ts";
 import { readThreadPage } from "../../../src/mattermost/thread-page.ts";
 import type { PostsApi } from "../../../vendor/mattermost/index.js";
+import { emptyThreadStorage } from "./empty-thread-storage.ts";
 
 export async function checkPostWebhookOrigin(
   base: string,
@@ -98,8 +99,7 @@ export async function checkPostWebhookOrigin(
   });
   const thread = openThreadReplyWindow(
     {
-      lifetime: new AbortController().signal,
-      readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+      ...emptyThreadStorage(),
       readThreadPage: (query, signal) => readThreadPage(posts, query, signal),
     },
     { channelId, rootId: webhookId, collapsedThreads: true },

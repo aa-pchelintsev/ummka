@@ -57,6 +57,7 @@ import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
+import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
   channelUnreadCounts,
@@ -780,7 +781,16 @@ export function ChannelsWorkspace({
   const [mobilePage, renderPage] = useState<PageSelection>("conversation");
   // A later navigation can claim the page before React commits the pending selection.
   const latestPage = useRef<PageSelection>(mobilePage);
+  const choicePreparation = useRef<AbortController | null>(null);
   const setPage = useCallback((page: PageSelection) => {
+    const current = latestPage.current;
+    if (
+      current !== page &&
+      typeof current !== "string" &&
+      "from" in current &&
+      current.choice
+    )
+      choicePreparation.current?.abort();
     latestPage.current = page;
     renderPage(page);
   }, []);
@@ -890,6 +900,11 @@ export function ChannelsWorkspace({
   const suppressLatest = useRef(Boolean(workspace.systemPost));
   if (!workspace.systemPost || position?.system) suppressLatest.current = false;
   const choice = useRef(0);
+  const invalidateChoice = useCallback(() => {
+    choicePreparation.current?.abort();
+    choicePreparation.current = null;
+    return ++choice.current;
+  }, []);
   const active = useRef<{ connection: typeof connection; teamId: string }>(
     null,
   );
@@ -897,9 +912,9 @@ export function ChannelsWorkspace({
     active.current = { connection, teamId: team.id };
     return () => {
       active.current = null;
-      choice.current++;
+      invalidateChoice();
     };
-  }, [connection, team.id]);
+  }, [connection, team.id, invalidateChoice]);
   useLayoutEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -2030,18 +2045,15 @@ export function ChannelsWorkspace({
       : undefined;
     chooseChannel(id, restoreRetained, {
       prepareRetained: retained
-        ? async () => {
+        ? async (signal) => {
             const window = retainedChannels.get(id);
-            if (
-              !window?.page.posts.some((post) =>
-                post.cards?.some(
-                  (card) => card.linkPreview?.kind === "permalink",
-                ),
-              )
-            )
-              return;
+            if (!window || !hasOpeningQuotes(window.page.posts)) return;
             const page = window.page;
-            const prepared = await connection.prepareOpeningPosts(page.posts);
+            const prepared = await connection.prepareOpeningPosts(
+              page.posts,
+              signal,
+            );
+            signal.throwIfAborted();
             if (retainedChannels.get(id) !== window) return;
             if (window.page === page) {
               window.page = { ...page, posts: prepared };
@@ -2101,10 +2113,10 @@ export function ChannelsWorkspace({
       focusOnCommit?: () => boolean;
       afterSaved?: () => void;
       leaveSource?: () => void;
-      prepareRetained?: () => Promise<void>;
+      prepareRetained?: (signal: AbortSignal) => Promise<void>;
     } = {},
   ) {
-    const version = ++choice.current;
+    const version = invalidateChoice();
     const owner = active.current;
     const deferredSwitch =
       isAndroid && compact && outcome && chosen !== id
@@ -2144,9 +2156,14 @@ export function ChannelsWorkspace({
         return false;
       let receipt: Awaited<ReturnType<typeof connection.selectSidebarChannel>> =
         null;
+      const controller = prepareRetained ? new AbortController() : null;
       try {
-        await prepareRetained?.();
+        if (controller && prepareRetained) {
+          choicePreparation.current = controller;
+          await prepareRetained(controller.signal);
+        }
         if (
+          controller?.signal.aborted ||
           active.current !== owner ||
           version !== choice.current ||
           lostSource()
@@ -2154,7 +2171,11 @@ export function ChannelsWorkspace({
           return false;
         receipt = await connection.selectSidebarChannel(team.id, id);
       } catch {
+        if (controller?.signal.aborted) return false;
         /* The local choice is acknowledged only by SQLite. */
+      } finally {
+        if (choicePreparation.current === controller)
+          choicePreparation.current = null;
       }
       const accepted = receipt !== null;
       if (lostSource()) {
@@ -2376,7 +2397,7 @@ export function ChannelsWorkspace({
             setExplicitList(target ? null : directoryScope);
             return true;
           }
-          choice.current++;
+          invalidateChoice();
           rememberChannelReading();
           closeThread();
           workspace.messages.clear();

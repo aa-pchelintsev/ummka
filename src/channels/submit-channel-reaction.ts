@@ -101,12 +101,15 @@ export async function submitChannelReaction(
         return { kind: "changed" } as const;
       postId = threadTarget(state, channelId, rootId);
     } else {
-      const page = await account.readChannelWindow({
-        kind: "latest",
-        channelId,
-        collapsedThreads,
-        limit: channelPageSize,
-      });
+      const page = await account.readChannelWindow(
+        {
+          kind: "latest",
+          channelId,
+          collapsedThreads,
+          limit: channelPageSize,
+        },
+        { signal },
+      );
       postId = page ? latestReactionTarget(channelId, page.posts) : undefined;
     }
     signal.throwIfAborted();

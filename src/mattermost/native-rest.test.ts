@@ -21,10 +21,18 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
 import {
+  readSavedThread,
+  savedThreadSeed,
+} from "../channels/read-saved-thread.ts";
+import {
   createAccountRosterCheck,
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
 import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
+import { createTimelineReader } from "../channels/timeline-reader.ts";
+import { readCommittedTimeline } from "../channels/timeline-reprojection.ts";
+import { prepareChannelWindow } from "../channels/timeline-window-span.ts";
+import { readTimelineEdge } from "../channels/workspace-data.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
@@ -47,6 +55,7 @@ import * as membership from "./own-membership.ts";
 import { pictureFormats, standardPictureFormats } from "./picture-formats.ts";
 import * as recipient from "./recipient-conversation.ts";
 import { ComposerPreferenceBusyError } from "./saved-composer-preferences.ts";
+import { quoteForOpening } from "./saved-permalink-quotes.ts";
 import * as searchClock from "./search-timezone.ts";
 import { refreshNavigationSidebar } from "./sidebar-read-queue.ts";
 import { channelUnreadCounts } from "./sidebar-rows.ts";
@@ -851,6 +860,7 @@ test.each(["restored", "added", "cleared"] as const)(
     const reader = openThreadReplyWindow(
       {
         lifetime: account.lifetime,
+        prepareOpeningPosts: vi.fn(),
         readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
         readThreadPage: async () => ({
           kind: "page",
@@ -1059,6 +1069,505 @@ test.each([false, true])(
     }
   },
 );
+
+test.each(["close", "restrict", "quote", "restore"])(
+  "local paging prepares only new replies and cancels discarded quote and author reads on %s",
+  async (action) => {
+    ipc.mockResolvedValueOnce(27);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "a".repeat(26),
+    );
+    const { channelId, collapsedThreads } = localQuery;
+    const address = {
+      channelId,
+      collapsedThreads,
+      rootId: "r".repeat(26),
+      teamId: "t".repeat(26),
+    };
+    const root = {
+      id: address.rootId,
+      channelId,
+      rootId: null,
+      userId: "u".repeat(26),
+      createAt: 1,
+      updateAt: 1,
+      editAt: 0,
+      type: "",
+      message: "Root",
+      messageSource: null,
+      hashtags: "",
+      isPinned: false,
+    };
+    const reply = {
+      ...root,
+      id: "p".repeat(26),
+      rootId: root.id,
+      createAt: 10,
+      updateAt: 10,
+    };
+    const snapshot = {
+      kind: "ready" as const,
+      root,
+      replies: [reply],
+      up: { kind: "local" as const, cursor: { id: reply.id, createAt: 10 } },
+      down: { kind: "end" as const },
+    };
+    const reader = openThreadReplyWindow(
+      {
+        lifetime: account.lifetime,
+        prepareOpeningPosts: account.prepareOpeningPosts,
+        readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
+        readThreadPage: vi.fn(),
+      },
+      address,
+      undefined,
+      root,
+      savedThreadSeed(account, address, snapshot),
+    );
+    try {
+      const cards = [
+        {
+          linkPreview: {
+            kind: "permalink",
+            channelId,
+            postId: reply.id,
+            channelType: "D",
+          },
+        },
+      ];
+      const earlier = { ...reply, id: "e".repeat(26), createAt: 8 };
+      const part = {
+        ...snapshot,
+        root: { ...root, cards },
+        replies: [earlier],
+        up: { kind: "local", cursor: { id: earlier.id, createAt: 8 } },
+      };
+      const mounted = reader.getSnapshot().root;
+      ipc.mockClear().mockResolvedValueOnce(part);
+      await reader.more("up");
+      expect(reader.getSnapshot().root).toBe(mounted);
+      expect(reader.getSnapshot().replies[0].id).toBe(earlier.id);
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+        "read_thread_window",
+      ]);
+      const previous = {
+        ...reply,
+        id: "d".repeat(26),
+        createAt: 6,
+        cards: [
+          { linkPreview: { ...cards[0].linkPreview, postId: earlier.id } },
+        ],
+      };
+      ipc
+        .mockClear()
+        .mockResolvedValueOnce({
+          ...part,
+          replies: [previous],
+          up: { kind: "local", cursor: { id: previous.id, createAt: 6 } },
+        })
+        .mockResolvedValueOnce([earlier])
+        .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+      await reader.more("up");
+      expect(ipc.mock.calls[1]).toEqual([
+        "read_saved_quotes",
+        { rid: 27, references: [{ channelId, postId: earlier.id }] },
+      ]);
+      const preview = reader.getSnapshot().replies[0].cards?.[0].linkPreview;
+      if (preview?.kind !== "permalink") throw Error("missing reply quote");
+      expect(quoteForOpening(preview)?.post).toEqual(earlier);
+      expect(reader.getSnapshot().root).toBe(mounted);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const closest = { ...earlier, id: "c".repeat(26), createAt: 4, cards };
+      const middle = { ...earlier, id: "b".repeat(26), createAt: 3 };
+      const oldest = {
+        ...earlier,
+        id: "a".repeat(26),
+        createAt: 2,
+        cards: previous.cards,
+      };
+      const incoming = {
+        ...part,
+        up: { kind: "end" },
+        replies: action === "restore" ? [oldest, middle, closest] : [closest],
+      };
+      ipc.mockClear();
+      if (action === "quote" || action === "restore") {
+        ipc
+          .mockImplementationOnce(async () => {
+            if (action === "restore")
+              reader.restrictHistory({
+                kind: "unavailable",
+                postId: middle.id,
+              });
+            return incoming;
+          })
+          .mockImplementationOnce(async () => {
+            await held;
+            return [reply];
+          });
+        if (action === "restore")
+          ipc
+            .mockResolvedValueOnce({ profiles: {}, usernames: {} })
+            .mockResolvedValueOnce([earlier])
+            .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+      } else
+        ipc.mockImplementationOnce(async () => {
+          await held;
+          return incoming;
+        });
+      const pending = reader.more("up");
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledTimes(
+          action === "quote" || action === "restore" ? 2 : 1,
+        ),
+      );
+      if (action === "close") reader.close();
+      else if (action === "restore")
+        reader.confirmBodies([{ ...middle, kind: "save" }]);
+      else reader.restrictHistory({ kind: "unavailable", postId: previous.id });
+      release();
+      await pending;
+      if (action === "restore") {
+        expect(reader.getSnapshot().up.status).toBe("end");
+        expect(
+          reader
+            .getSnapshot()
+            .replies.slice(0, 3)
+            .map((row) => row.id),
+        ).toEqual([oldest.id, middle.id, closest.id]);
+        const refs = ipc.mock.calls
+          .filter(([cmd]) => cmd === "read_saved_quotes")
+          .map(([, args]) => args);
+        expect(refs).toEqual(
+          [reply, earlier].map((post) => ({
+            rid: 27,
+            references: [{ channelId, postId: post.id }],
+          })),
+        );
+        const link = reader.getSnapshot().replies[0].cards?.[0].linkPreview;
+        if (link?.kind !== "permalink") throw Error("missing restored quote");
+        expect(quoteForOpening(link)?.post).toEqual(earlier);
+      } else {
+        if (action !== "close")
+          expect(reader.getSnapshot().up.status).toBe("restricted");
+        expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+          "read_thread_window",
+          ...(action === "quote" ? ["read_saved_quotes"] : []),
+        ]);
+      }
+    } finally {
+      reader.close();
+      await account.close();
+    }
+  },
+);
+
+test.each(["unread", "latest", "surviving"])(
+  "the %s jump only requests quote authors for a live destination",
+  async (kind) => {
+    ipc.mockResolvedValueOnce(27);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "a".repeat(26),
+    );
+    const { channelId } = localQuery;
+    const reader = createTimelineReader(
+      account,
+      "t".repeat(26),
+      channelId,
+      true,
+    );
+    try {
+      const original = {
+        id: "r".repeat(26),
+        channelId,
+        rootId: null,
+        userId: "u".repeat(26),
+        createAt: 1,
+        updateAt: 1,
+        type: "",
+        message: "original",
+      };
+      const page = {
+        posts: [original],
+        older: { kind: "end" },
+        newer: { kind: "end" },
+        firstInaccessiblePostTime: 0,
+      };
+      ipc.mockResolvedValueOnce(page);
+      reader.setOnline(false);
+      await vi.waitFor(() =>
+        expect(reader.getSnapshot().page?.posts[0].id).toBe(original.id),
+      );
+      const candidate = {
+        ...original,
+        id: "p".repeat(26),
+        createAt: 3,
+        cards: [
+          {
+            fields: [],
+            linkPreview: {
+              kind: "permalink",
+              postId: original.id,
+              channelId,
+              channelType: "D",
+            },
+          },
+        ],
+      };
+      const other = { ...candidate, id: "q".repeat(26), createAt: 2 };
+      ipc
+        .mockClear()
+        .mockResolvedValueOnce({
+          ...page,
+          posts: kind === "latest" ? [candidate] : [candidate, other],
+        })
+        .mockImplementationOnce(async () => {
+          reader.restrictHistory({ kind: "unavailable", postId: candidate.id });
+          return [original];
+        });
+      if (kind === "surviving")
+        ipc.mockResolvedValueOnce({ profiles: {}, usernames: {} });
+      const result =
+        kind === "latest"
+          ? await reader.loadLatest(new AbortController().signal)
+          : await reader.loadUnread(
+              kind === "surviving" ? [candidate.id, other.id] : [candidate.id],
+            );
+      expect(result).toBe(kind === "latest" ? null : kind === "surviving");
+      expect(reader.getSnapshot().page?.posts[0].id).toBe(
+        kind === "surviving" ? other.id : original.id,
+      );
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+        "read_channel_window",
+        "read_saved_quotes",
+        ...(kind === "surviving" ? ["read_saved_profiles"] : []),
+      ]);
+    } finally {
+      reader.stop();
+      await account.close();
+    }
+  },
+);
+
+test("edge checks skip permalink projection and visible windows prepare the saved quote", async () => {
+  ipc.mockResolvedValueOnce(27);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "a".repeat(26),
+  );
+  const source = {
+    type: "",
+    id: "p".repeat(26),
+    channelId: localQuery.channelId,
+    userId: "u".repeat(26),
+  };
+  const root = {
+    id: "r".repeat(26),
+    channelId: source.channelId,
+    type: "",
+    cards: [
+      {
+        linkPreview: {
+          kind: "permalink",
+          postId: source.id,
+          channelId: source.channelId,
+          channelType: "D",
+        },
+      },
+    ],
+  };
+  const query = {
+    channelId: source.channelId,
+    teamId: "t".repeat(26),
+    rootId: "r".repeat(26),
+    collapsedThreads: true,
+    position: { kind: "latest" },
+    limit: 1,
+  } as const;
+  const thread = { kind: "ready", root, replies: [] };
+  const channel = {
+    posts: [root],
+    older: { kind: "more", postId: source.id },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  };
+  try {
+    ipc
+      .mockClear()
+      .mockResolvedValueOnce(channel)
+      .mockResolvedValueOnce(thread);
+    await account.readChannelWindow(localQuery);
+    await account.readThreadWindow(query);
+    expect(ipc.mock.calls).toEqual([
+      ["read_channel_window", { rid: 27, query: localQuery }],
+      ["read_thread_window", { rid: 27, query }],
+    ]);
+    ipc
+      .mockResolvedValueOnce(thread)
+      .mockResolvedValueOnce([source])
+      .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+    const { snapshot: result } = await readSavedThread(
+      account,
+      query,
+      undefined,
+      undefined,
+      undefined,
+      new AbortController().signal,
+    );
+    const ref =
+      result.kind === "ready" ? result.root.cards?.[0].linkPreview : undefined;
+    if (ref?.kind !== "permalink") throw Error("missing quote");
+    expect(quoteForOpening(ref)?.post).toEqual(source);
+    for (const stage of ["window", "quote"]) {
+      const removed = new Set<string>();
+      const target = { id: "x".repeat(26), createAt: 40 };
+      ipc.mockClear().mockImplementationOnce(async () => {
+        if (stage === "window") removed.add(target.id);
+        return {
+          ...thread,
+          replies: [{ ...root, ...target, rootId: root.id }],
+        };
+      });
+      if (stage === "quote")
+        ipc.mockImplementationOnce(async () => {
+          removed.add(target.id);
+          return [source];
+        });
+      ipc
+        .mockResolvedValueOnce(thread)
+        .mockResolvedValueOnce([source])
+        .mockResolvedValueOnce({ profiles: {}, usernames: {} });
+      const { snapshot: replacement } = await readSavedThread(
+        account,
+        query,
+        undefined,
+        target,
+        undefined,
+        new AbortController().signal,
+        "open",
+        true,
+        removed,
+      );
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+        "read_thread_window",
+        ...(stage === "quote" ? ["read_saved_quotes"] : []),
+        "read_thread_window",
+        "read_saved_quotes",
+        "read_saved_profiles",
+      ]);
+      const selectedLink =
+        replacement.kind === "ready"
+          ? replacement.root.cards?.[0].linkPreview
+          : undefined;
+      if (selectedLink?.kind !== "permalink")
+        throw Error("missing replacement quote");
+      expect(quoteForOpening(selectedLink)?.post).toEqual(source);
+    }
+    ipc.mockResolvedValueOnce(channel);
+    const current = await account.readChannelWindow(localQuery);
+    if (!current) throw Error("missing timeline");
+    const signal = new AbortController().signal;
+    const edge = () =>
+      readTimelineEdge(
+        account,
+        source.channelId,
+        true,
+        current,
+        "older",
+        source.id,
+        false,
+        signal,
+      );
+    ipc.mockClear().mockResolvedValueOnce(channel);
+    await expect(edge()).resolves.toEqual({ status: "offline" });
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "read_channel_window",
+    ]);
+    const stored = { profiles: {}, usernames: {} };
+    ipc
+      .mockClear()
+      .mockResolvedValueOnce({ ...channel, posts: [root, source] })
+      .mockResolvedValueOnce([source])
+      .mockResolvedValueOnce(stored);
+    const advanced = await edge();
+    if (advanced.status !== "ready") throw Error("expected saved progress");
+    const link = (await prepareChannelWindow(account, advanced.page, signal))
+      .posts[0].cards?.[0].linkPreview;
+    if (link?.kind !== "permalink") throw Error("missing edge link");
+    expect(quoteForOpening(link)?.post).toEqual(source);
+    ipc
+      .mockClear()
+      .mockResolvedValueOnce(channel)
+      .mockResolvedValueOnce(channel)
+      .mockResolvedValueOnce([source])
+      .mockResolvedValueOnce(stored);
+    const span = await readCommittedTimeline(
+      account,
+      localQuery,
+      "latest",
+      signal,
+      { ...current, gapsBefore: [root.id] },
+    );
+    const selected =
+      span.page &&
+      (await prepareChannelWindow(account, span.page, signal)).posts[0]
+        ?.cards?.[0].linkPreview;
+    if (selected?.kind !== "permalink") throw Error("missing span link");
+    expect(quoteForOpening(selected)?.post).toEqual(source);
+    expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+      "read_channel_window",
+      "read_channel_window",
+      "read_saved_quotes",
+      "read_saved_profiles",
+    ]);
+    const display = async (signal: AbortSignal) => {
+      const { page } = await readCommittedTimeline(
+        account,
+        localQuery,
+        "latest",
+        signal,
+      );
+      return {
+        page: page && (await prepareChannelWindow(account, page, signal)),
+      };
+    };
+    ipc
+      .mockResolvedValueOnce(channel)
+      .mockRejectedValueOnce("history_storage_unavailable");
+    await expect(display(new AbortController().signal)).resolves.toMatchObject({
+      page: channel,
+    });
+    const stages = [
+      ["read_channel_window", channel],
+      ["read_saved_quotes", [source]],
+      ["read_saved_profiles", { profiles: {}, usernames: {} }],
+    ] as const;
+    for (const [cancelAt] of stages) {
+      const controller = new AbortController();
+      ipc.mockClear();
+      const expected = [];
+      for (const [command, response] of stages) {
+        expected.push(command);
+        ipc.mockImplementationOnce(async () => {
+          if (cancelAt === command) controller.abort();
+          return response;
+        });
+        if (cancelAt === command) break;
+      }
+      await expect(display(controller.signal)).rejects.toMatchObject({
+        name: "AbortError",
+      });
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual(expected);
+    }
+  } finally {
+    await account.close();
+  }
+});
 
 test("a local read uses only this account's native resource and keeps an unknown window distinct", async () => {
   ipc.mockResolvedValueOnce(27);

@@ -1,10 +1,14 @@
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LocalChannelWindow,
+  LocalPost,
+} from "../mattermost/local-history.ts";
+import { prepareChannelWindow } from "./timeline-window-span.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Account = Pick<
   WorkspaceConnection,
-  "readChannelWindow" | "refreshChannelHistory"
+  "prepareOpeningPosts" | "readChannelWindow" | "refreshChannelHistory"
 >;
 
 const neighbors = 30;
@@ -17,6 +21,7 @@ export async function prepareFocusedConversation(
   signal: AbortSignal,
   online = true,
   reading?: { root?: LocalPost },
+  select: (page: LocalChannelWindow) => LocalChannelWindow = (page) => page,
 ) {
   signal.throwIfAborted();
   const focusedReply = (
@@ -39,7 +44,7 @@ export async function prepareFocusedConversation(
     older: neighbors,
     newer: neighbors,
   };
-  let page = await account.readChannelWindow(around);
+  let page = await account.readChannelWindow(around, { signal });
   signal.throwIfAborted();
   if (!page) {
     if (!online) return { status: "offline" } as const;
@@ -60,32 +65,43 @@ export async function prepareFocusedConversation(
         status: "inaccessible",
         firstInaccessiblePostTime: result.firstInaccessiblePostTime,
       } as const;
-    page = await account.readChannelWindow(around);
+    page = await account.readChannelWindow(around, { signal });
     signal.throwIfAborted();
   }
-  if (
-    !page?.posts.some(
+  if (page) page = select(page);
+  const hasAnchor = (page: LocalChannelWindow) =>
+    page.posts.some(
       (row) => row.id === anchorId && row.channelId === scope.channelId,
-    )
-  )
-    return { status: "unavailable" } as const;
+    );
+  if (!page || !hasAnchor(page)) return { status: "unavailable" } as const;
+  const selected = page;
+  const prepared = select(
+    await prepareChannelWindow(
+      account,
+      reading
+        ? {
+            ...page,
+            posts: page.posts.map((row) =>
+              row.id === anchorId
+                ? // SQLite already ordered the point observation against overlapping history reads.
+                  mergePostObservation(
+                    row,
+                    { ...row, ...anchor, threadSummary: row.threadSummary },
+                    "refresh",
+                  )
+                : row,
+            ),
+          }
+        : page,
+      signal,
+      () => hasAnchor(select(selected)),
+    ),
+  );
+  signal.throwIfAborted();
+  if (!hasAnchor(prepared)) return { status: "unavailable" } as const;
   return {
     status: "ready" as const,
-    page: reading
-      ? {
-          ...page,
-          posts: page.posts.map((row) =>
-            row.id === anchorId
-              ? // SQLite already ordered the point observation against overlapping history reads.
-                mergePostObservation(
-                  row,
-                  { ...row, ...anchor, threadSummary: row.threadSummary },
-                  "refresh",
-                )
-              : row,
-          ),
-        }
-      : page,
+    page: prepared,
     anchorId,
     ...(focusedReply && { focusedReply }),
   };

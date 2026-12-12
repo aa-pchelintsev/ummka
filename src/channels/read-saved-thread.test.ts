@@ -7,6 +7,7 @@ import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 test("a new visit rechecks a saved refusal and only displays a newly readable SQLite window", async () => {
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(),
     readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(),
     readPostAnchor: vi.fn<WorkspaceConnection["readPostAnchor"]>(),
@@ -51,6 +52,7 @@ test("a new visit rechecks a saved refusal and only displays a newly readable SQ
 test("a fresh visit to a deleted root exposes no draft or saved bodies", async () => {
   const refusal = { kind: "unavailable", reason: "deleted" } as const;
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn().mockResolvedValue(refusal),
     readThreadPage: vi.fn(),
     readPostAnchor: vi.fn(),
@@ -83,6 +85,7 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
     readThreadPage: vi
       .fn()
       .mockResolvedValue({ kind: "page", root, replies: [], next: null }),
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
       async ({ position }) =>
         position.kind === "latest"
@@ -113,8 +116,68 @@ test("an empty forward refresh reads the signed tail even when its old reply cur
   expect(page).toMatchObject({ kind: "page", stored: { root, replies: [] } });
 });
 
+test("deleting a saved reading anchor still prepares surviving quotes", async () => {
+  const removed = new Set<string>();
+  const address = { ...scope, teamId: "t".repeat(26) };
+  const cards = [
+    {
+      fields: [],
+      linkPreview: {
+        kind: "permalink" as const,
+        team: "",
+        channelName: "",
+        channelType: "D",
+        channelId: root.channelId,
+        postId: "x".repeat(26),
+      },
+    },
+  ];
+  const projected = [...cards];
+  const account = {
+    readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+      async () => {
+        removed.add(reply.id);
+        return {
+          kind: "ready",
+          root: { ...root, cards },
+          replies: [{ ...reply, cards }],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      },
+    ),
+    prepareOpeningPosts: vi.fn<WorkspaceConnection["prepareOpeningPosts"]>(
+      async (rows) => rows.map((row) => ({ ...row, cards: projected })),
+    ),
+    readThreadPage: vi.fn(),
+    readPostAnchor: vi.fn(),
+    readPostDestination: vi.fn(),
+  };
+  const signal = new AbortController().signal;
+  const { snapshot } = await readSavedThread(
+    account,
+    address,
+    { id: reply.id, top: 123, offset: 8, atEnd: false },
+    undefined,
+    undefined,
+    signal,
+    "open",
+    true,
+    removed,
+  );
+  expect(account.prepareOpeningPosts).toHaveBeenCalledExactlyOnceWith(
+    [{ ...root, cards }],
+    signal,
+    expect.any(Function),
+  );
+  if (snapshot.kind !== "ready") throw Error("missing retained window");
+  expect(snapshot.root.cards).toBe(projected);
+  expect(snapshot.replies).toEqual([]);
+});
+
 test("uses a saved neighbor before trying to revalidate a deleted reading anchor", async () => {
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi
       .fn<WorkspaceConnection["readThreadWindow"]>()
       .mockResolvedValueOnce({ kind: "unavailable", reason: "reply" })
@@ -192,6 +255,7 @@ test.each([
           next: null,
         };
       }),
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position, limit }) => {
           if (
@@ -323,6 +387,7 @@ test("restores the pixel position within a root and selects its adjacent reply w
     down: { kind: "end" },
   } as const;
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn().mockResolvedValue(snapshot),
     readThreadPage: vi.fn(),
     readPostAnchor: vi.fn(),
@@ -344,11 +409,14 @@ test("restores the pixel position within a root and selects its adjacent reply w
     new AbortController().signal,
   );
   expect(result).toEqual({ snapshot, place });
-  expect(account.readThreadWindow).toHaveBeenCalledWith({
-    ...address,
-    limit: 120,
-    position: { kind: "around", postId: reply.id },
-  });
+  expect(account.readThreadWindow).toHaveBeenCalledWith(
+    {
+      ...address,
+      limit: 120,
+      position: { kind: "around", postId: reply.id },
+    },
+    { signal: expect.any(AbortSignal) },
+  );
   expect(
     await readSavedThread(
       account,
@@ -375,6 +443,159 @@ const scope = {
   collapsedThreads: true,
 };
 
+test.each(["detached", "connected", "joined during preparation"] as const)(
+  "a signed event prepares the new root and only connected replies (%s)",
+  async (mode) => {
+    const gap = mode === "detached";
+    const joined = mode === "joined during preparation";
+    const [prior, first, next] = numberedReplies(3);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cards = [
+      {
+        fields: [],
+        linkPreview: {
+          team: "",
+          channelName: "",
+          kind: "permalink" as const,
+          channelId: scope.channelId,
+          postId: "x".repeat(26),
+          channelType: "D" as const,
+        },
+      },
+    ];
+    const parent = {
+      ...root,
+      cards,
+      cardRevision: { updateAt: root.updateAt, dispatch: 2 },
+    };
+    const linked = {
+      ...next,
+      cards,
+      cardRevision: { updateAt: next.updateAt, dispatch: 2 },
+    };
+    const selected = joined
+      ? [prior, first, linked]
+      : gap
+        ? [linked]
+        : [first, linked];
+    const projectedCards = [...cards];
+    const prepareOpeningPosts = vi.fn<
+      WorkspaceConnection["prepareOpeningPosts"]
+    >(async (rows) =>
+      rows.map((row) => (row.cards ? { ...row, cards: projectedCards } : row)),
+    );
+    if (joined)
+      prepareOpeningPosts.mockImplementationOnce(async (rows) => {
+        await pending;
+        return rows.map((row) => ({ ...row, cards: projectedCards }));
+      });
+    const account = threadHistoryAccount(
+      {
+        lifetime: new AbortController().signal,
+        readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+        completeThreadHistory: vi.fn(async () => {}),
+        prepareOpeningPosts,
+        readThreadPage: vi
+          .fn()
+          .mockResolvedValueOnce({
+            kind: "page",
+            root,
+            replies: [first],
+            next: null,
+          })
+          .mockResolvedValueOnce({
+            kind: "page",
+            root: parent,
+            replies: joined ? [linked, prior] : [...selected].reverse(),
+            next: joined ? prior : gap ? next : null,
+          }),
+        readThreadWindow: vi
+          .fn()
+          .mockResolvedValueOnce({
+            kind: "ready",
+            root,
+            replies: [first],
+            up: joined
+              ? {
+                  kind: "local",
+                  cursor: { id: first.id, createAt: first.createAt },
+                }
+              : { kind: "end" },
+            down: { kind: "end" },
+          })
+          .mockResolvedValueOnce({
+            kind: "ready",
+            root: parent,
+            replies: selected,
+            up: { kind: "end" },
+            down: { kind: "end" },
+          })
+          .mockResolvedValueOnce({
+            kind: "ready",
+            root,
+            replies: [prior],
+            up: { kind: "end" },
+            down: { kind: "end" },
+          }),
+      },
+      "t".repeat(26),
+    );
+    const reader = openThreadReplyWindow(account, scope);
+    try {
+      await reader.open();
+      const refresh = reader.refreshEvents(
+        false,
+        [
+          {
+            kind: "created",
+            audience: { mentioned: false, following: false },
+            notification: { image: false, otherFile: false },
+            channelId: scope.channelId,
+            postId: next.id,
+            rootId: root.id,
+          },
+        ],
+        [],
+        new AbortController().signal,
+      );
+      if (joined) {
+        await vi.waitFor(() =>
+          expect(prepareOpeningPosts).toHaveBeenCalledOnce(),
+        );
+        await reader.more("up");
+        expect(reader.getSnapshot().replies[0].id).toBe(prior.id);
+        release();
+      }
+      await refresh;
+      expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+        joined
+          ? [prior.id, first.id, next.id]
+          : gap
+            ? [first.id]
+            : [first.id, next.id],
+      );
+      expect(reader.getSnapshot().down.status).toBe(gap ? "ready" : "end");
+      expect(reader.getSnapshot().root?.cards).toBe(projectedCards);
+      if (!gap)
+        expect(reader.getSnapshot().replies.at(-1)?.cards).toBe(projectedCards);
+      expect(
+        prepareOpeningPosts.mock.calls.map(([rows]) =>
+          rows.map((row) => row.id),
+        ),
+      ).toEqual(
+        joined
+          ? [[root.id], [prior.id, first.id, next.id]]
+          : [gap ? [root.id] : [root.id, first.id, next.id]],
+      );
+    } finally {
+      reader.close();
+    }
+  },
+);
+
 test.each(["sort cursor", "terminal reply"] as const)(
   "a saved tail check projects the remaining replies when the %s disappears",
   async (missing) => {
@@ -398,6 +619,7 @@ test.each(["sort cursor", "terminal reply"] as const)(
           next: null,
         }),
       ),
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
           if (position.kind === "around") {
@@ -491,6 +713,7 @@ test.each([false, true])(
             return { profiles: {}, usernames: {} };
           }),
           readThreadPage,
+          prepareOpeningPosts: vi.fn(),
           readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
             async ({ position }) => {
               if (position.kind !== "around") return { kind: "missing" };
@@ -560,6 +783,7 @@ test("a superseded tail check obtains a fresh page before confirming the remaini
         completeThreadHistory: vi.fn(async () => {}),
         readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
         readThreadPage,
+        prepareOpeningPosts: vi.fn(),
         readThreadWindow: vi
           .fn<WorkspaceConnection["readThreadWindow"]>()
           .mockResolvedValue({
@@ -621,6 +845,7 @@ test("reconciliation removes only genuine omissions when the reader scrolls outs
         next: null,
       };
     }),
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
       async ({ position }) => ({
         kind: "ready",
@@ -706,6 +931,7 @@ test.each(["up", "down"] as const)(
     const reader = openThreadReplyWindow(
       {
         lifetime: new AbortController().signal,
+        prepareOpeningPosts: vi.fn(),
         readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
         readThreadPage: vi.fn(() => {
           throw Error("unexpected network read");
@@ -758,6 +984,7 @@ test.each([false, true])(
           next: rows[121],
         }),
       ),
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
           if (
@@ -838,6 +1065,7 @@ test.each([false, true])(
         expect.objectContaining({
           position: { kind: "around", postId: midpoint },
         }),
+        { signal: expect.any(AbortSignal) },
       );
     await reader.more("down");
     if (reader.hasLocalEdge("down")) await reader.more("down");
@@ -868,6 +1096,7 @@ test("revoking a local cursor while author profiles load keeps only its accessib
     {
       lifetime: new AbortController().signal,
       readThreadPage: vi.fn(),
+      prepareOpeningPosts: vi.fn(),
       readSavedProfiles,
     },
     scope,
@@ -920,6 +1149,7 @@ test.each(["up", "down"] as const)(
         lifetime: new AbortController().signal,
         completeThreadHistory: vi.fn(async () => {}),
         readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+        prepareOpeningPosts: vi.fn(),
         readThreadWindow,
         readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
           async () => ({
@@ -947,6 +1177,7 @@ test.each(["up", "down"] as const)(
         position: { kind: "aroundCursor", cursor: at },
         limit: 1,
       }),
+      { signal: undefined },
     );
   },
 );
@@ -977,6 +1208,7 @@ test.each(["SQLite", "during author load", "interior reply"] as const)(
           next: null,
         }),
       ),
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position }) => {
           if (
@@ -1059,6 +1291,7 @@ test.each(["down", "up"] as const)(
       {
         lifetime: new AbortController().signal,
         readThreadPage: vi.fn(),
+        prepareOpeningPosts: vi.fn(),
         readSavedProfiles,
       },
       scope,
@@ -1115,6 +1348,7 @@ test.each([
   ],
 ] as const)("reopens a parked thread with %s", async (_label, mark, kind) => {
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi
       .fn()
       .mockResolvedValue({ kind: "ready", root, replies: [reply] }),
@@ -1174,6 +1408,7 @@ test.each(["ready", "missing", "unavailable"] as const)(
           ? { kind }
           : { kind, reason: "channel" };
     const account = {
+      prepareOpeningPosts: vi.fn(),
       readThreadWindow: vi
         .fn()
         .mockResolvedValueOnce(result)
@@ -1208,6 +1443,7 @@ test.each(["ready", "missing", "unavailable"] as const)(
 
 test("a missing confirmed unread boundary opens with the root even when the parked replies are cached", async () => {
   const account = {
+    prepareOpeningPosts: vi.fn(),
     readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
       async ({ position }) =>
         position.kind === "unread"

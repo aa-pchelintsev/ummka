@@ -995,7 +995,24 @@ test("a later channel thread choice owns the pane while an earlier local window 
 
 test("a reply removed during window preparation is absent when the channel thread opens", async () => {
   const history = createChannelHistoryChanges();
-  const reply = { ...root, id: "p".repeat(26), rootId: root.id };
+  const reply = {
+    ...root,
+    id: "p".repeat(26),
+    rootId: root.id,
+    cards: [
+      {
+        fields: [],
+        linkPreview: {
+          kind: "permalink" as const,
+          channelId: root.channelId,
+          postId: root.id,
+          team: "",
+          channelName: "",
+          channelType: "D",
+        },
+      },
+    ],
+  };
   const page = {
     kind: "ready",
     root,
@@ -1015,6 +1032,7 @@ test("a reply removed during window preparation is absent when the channel threa
     .mockResolvedValue({ ...page, replies: [] });
   const account = {
     readThreadWindow: reader,
+    prepareOpeningPosts: vi.fn(async (rows) => rows),
     subscribeToChannelHistory: history.subscribe,
   } as unknown as WorkspaceConnection;
   const { result } = renderHook(() =>
@@ -1028,6 +1046,7 @@ test("a reply removed during window preparation is absent when the channel threa
   release();
   await opening;
   expect(reader).toHaveBeenCalledTimes(2);
+  expect(account.prepareOpeningPosts).not.toHaveBeenCalled();
   expect(show).toHaveBeenCalledExactlyOnceWith({
     result: { snapshot: { ...page, replies: [] } },
   });

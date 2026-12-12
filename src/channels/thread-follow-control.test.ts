@@ -38,6 +38,7 @@ function page(
 function setup(initialRoot?: Parameters<typeof openThreadReplyWindow>[3]) {
   const account = {
     lifetime: new AbortController().signal,
+    prepareOpeningPosts: vi.fn(),
     readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
     readThreadPage: vi
       .fn<Account["readThreadPage"]>()

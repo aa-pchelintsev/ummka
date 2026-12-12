@@ -176,7 +176,7 @@ export type StartedHistoryRead = {
   confirmedCounts: ReadonlySet<string>;
 };
 export type RevisitedWindowObserver = {
-  showSaved: (page: LocalChannelWindow) => void;
+  showSaved: (page: LocalChannelWindow) => Promise<void>;
   restrict: (access: LiveHistoryAccess) => void;
 };
 
@@ -382,7 +382,7 @@ export async function readTimelineEdge(
       (direction === "older" ? index < page.posts.length - 1 : index > 0)
     );
   };
-  const cached = await connection.readChannelWindow(query);
+  const cached = await connection.readChannelWindow(query, { signal });
   signal.throwIfAborted();
   const saved =
     cached && advanced(cached)
@@ -399,7 +399,8 @@ export async function readTimelineEdge(
         : saved.posts.slice(0, index);
     events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
     if (!online || !events.length) return { status: "ready", page: saved };
-    observer?.showSaved(saved);
+    await observer?.showSaved(saved);
+    signal.throwIfAborted();
   }
   if (!online) return { status: "offline" };
   const request = {
@@ -426,7 +427,7 @@ export async function readTimelineEdge(
       status: "inaccessible",
       firstInaccessiblePostTime: write.firstInaccessiblePostTime,
     };
-  const published = await connection.readChannelWindow(query);
+  const published = await connection.readChannelWindow(query, { signal });
   signal.throwIfAborted();
   if (anchorIndex(published) === -1) return { status: "missing" };
   return published && advanced(published)

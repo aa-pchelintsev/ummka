@@ -9,7 +9,10 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import type {
+  LocalPost,
+  LocalThreadWindow,
+} from "../mattermost/local-history.ts";
 import { inspectPostTarget } from "./inspect-post-target.ts";
 import { readEventChannelHistory } from "./open-channel-events.ts";
 import {
@@ -536,14 +539,17 @@ export function useWorkspaceThreadInbox(
           hideRoot(id, "limited");
           return;
         }
-        const snapshot = await connection.readThreadWindow({
-          teamId,
-          channelId: address.channelId,
-          rootId: id,
-          collapsedThreads: true,
-          position: { kind: "latest" },
-          limit: 1,
-        });
+        const snapshot = await connection.readThreadWindow(
+          {
+            teamId,
+            channelId: address.channelId,
+            rootId: id,
+            collapsedThreads: true,
+            position: { kind: "latest" },
+            limit: 1,
+          },
+          { signal },
+        );
         if (!current()) return;
         if (snapshot.kind !== "unavailable" || snapshot.reason !== "deleted") {
           hideRoot(id, "forbidden");
@@ -650,6 +656,25 @@ export function useWorkspaceThreadInbox(
         touched.clear();
         opening = undefined;
         const membership = inbox?.currentMembership(rootId);
+        const superseded = (snapshot?: LocalThreadWindow) => {
+          if (
+            changed ||
+            touched.has(rootId) ||
+            (snapshot?.kind === "ready" &&
+              snapshot.replies.some((post) => touched.has(post.id)))
+          )
+            return true;
+          const current = inbox?.currentMembership(rootId);
+          if (current === membership) return false;
+          const position = (mark: typeof membership) =>
+            savedThreadPosition(parked?.place, mark ?? cached, !!mark);
+          const before = position(membership);
+          const after = position(current);
+          return (
+            before.place !== after.place ||
+            before.lastViewedAt !== after.lastViewedAt
+          );
+        };
         try {
           const result = await readSavedThread(
             connection,
@@ -660,21 +685,11 @@ export function useWorkspaceThreadInbox(
             signal,
             "prepare",
             !!membership,
+            undefined,
+            superseded,
           );
+          changed = superseded(result.snapshot);
           const current = inbox?.currentMembership(rootId);
-          if (current !== membership) {
-            const position = (mark: typeof membership) =>
-              savedThreadPosition(parked?.place, mark ?? cached, !!mark);
-            const before = position(membership);
-            const after = position(current);
-            changed ||=
-              before.place !== after.place ||
-              before.lastViewedAt !== after.lastViewedAt;
-          }
-          changed ||=
-            touched.has(rootId) ||
-            (result.snapshot.kind === "ready" &&
-              result.snapshot.replies.some((post) => touched.has(post.id)));
           if (
             result.snapshot.kind !== "unavailable" ||
             result.snapshot.reason === "deleted"

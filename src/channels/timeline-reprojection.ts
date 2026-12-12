@@ -24,11 +24,14 @@ export async function readCommittedTimeline(
       localHistoryWindowLimit,
       Math.max(channelPageSize, previous?.posts.length ?? 0),
     );
-    let page = await account.readChannelWindow({
-      ...scope,
-      kind: "latest",
-      limit,
-    });
+    let page = await account.readChannelWindow(
+      {
+        ...scope,
+        kind: "latest",
+        limit,
+      },
+      { signal },
+    );
     signal.throwIfAborted();
     if (previous?.posts.length) {
       const current = new Set(page?.posts.map((row) => row.id));
@@ -43,24 +46,30 @@ export async function readCommittedTimeline(
         const first =
           newest ??
           (
-            await account.readChannelWindow({
-              ...scope,
-              kind: "aroundFirst",
-              candidates: blocks.visitedPosts,
-              newer: 0,
-              older: 0,
-            })
+            await account.readChannelWindow(
+              {
+                ...scope,
+                kind: "aroundFirst",
+                candidates: blocks.visitedPosts,
+                newer: 0,
+                older: 0,
+              },
+              { signal },
+            )
           )?.posts[0];
         signal.throwIfAborted();
         if (first)
-          page = await account.readChannelWindow({
-            ...scope,
-            kind: "around",
-            postId: first.id,
-            ...blocks,
-            newer: newest ? 0 : limit - 1,
-            older: newest ? limit - 1 : 0,
-          });
+          page = await account.readChannelWindow(
+            {
+              ...scope,
+              kind: "around",
+              postId: first.id,
+              ...blocks,
+              newer: newest ? 0 : limit - 1,
+              older: newest ? limit - 1 : 0,
+            },
+            { signal },
+          );
       }
     }
     return {
@@ -85,14 +94,17 @@ export async function readCommittedTimeline(
     const olderToKeep = Math.min(mountedOlder, Math.max(0, capacity - visible));
     const forward = Math.max(visible, present) + incoming;
     const newer = Math.min(capacity - olderToKeep, Math.max(half, forward));
-    const page = await account.readChannelWindow({
-      ...scope,
-      kind: "around",
-      ...visitedBlockScope(previous),
-      postId,
-      newer,
-      older: Math.min(Math.max(half, mountedOlder), capacity - newer),
-    });
+    const page = await account.readChannelWindow(
+      {
+        ...scope,
+        kind: "around",
+        ...visitedBlockScope(previous),
+        postId,
+        newer,
+        older: Math.min(Math.max(half, mountedOlder), capacity - newer),
+      },
+      { signal },
+    );
     if (
       page?.posts.some(
         (row) => row.id === postId && row.channelId === scope.channelId,
@@ -122,7 +134,8 @@ export async function readRevisitedTimeline(
   const events = eventRootIds(page.posts);
   if (!events.length) return saved;
   signal.throwIfAborted();
-  observer.showSaved(page);
+  await observer.showSaved(page);
+  signal.throwIfAborted();
   // A known exterior neighbor includes the entire saved slice in one channel read.
   const cursor =
     page.newer.kind === "more"

@@ -288,14 +288,17 @@ test("uses the visible boundary, preserves equal timestamps and advances through
       new AbortController().signal,
     );
   expect(await query()).toEqual({ status: "ready", page: expanded });
-  expect(native.readChannelWindow).toHaveBeenCalledWith({
-    channelId: id(20),
-    collapsedThreads: true,
-    kind: "around",
-    postId: id(11),
-    newer: 20,
-    older: 60,
-  });
+  expect(native.readChannelWindow).toHaveBeenCalledWith(
+    {
+      channelId: id(20),
+      collapsedThreads: true,
+      kind: "around",
+      postId: id(11),
+      newer: 20,
+      older: 60,
+    },
+    { signal: expect.any(AbortSignal) },
+  );
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
   native.readChannelWindow.mockResolvedValue(current);
   expect(await query()).toEqual({ status: "offline" });
@@ -553,6 +556,7 @@ test("paging the outer block fetches its missing neighbor before showing unrelat
   expect(refreshed.page).toEqual(visited);
   expect(native.readChannelWindow).toHaveBeenCalledWith(
     expect.objectContaining({ visitedPosts: visited.posts.map((p) => p.id) }),
+    { signal: expect.any(AbortSignal) },
   );
   const result = await readTimelineEdge(
     native,

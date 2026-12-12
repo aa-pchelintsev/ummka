@@ -35,6 +35,7 @@ function openThreadReplyWindow(
   return openWithProfiles(
     {
       lifetime: new AbortController().signal,
+      prepareOpeningPosts: vi.fn(),
       readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
       ...account,
     },
@@ -601,6 +602,7 @@ test("publishes replies with only one local batch for the unknown visible author
       ]),
     ),
     lifetime: new AbortController().signal,
+    prepareOpeningPosts: vi.fn(),
     readSavedProfiles: vi.fn(() => stored.promise),
   };
   const authors = authorsFor(account);
@@ -663,6 +665,7 @@ test("a later profile receipt and a reply deletion stay effective during a held 
     readThreadPage: async () =>
       page([{ ...local("b", 130), userId: diskAuthor }, removed]),
     lifetime: new AbortController().signal,
+    prepareOpeningPosts: vi.fn(),
     readSavedProfiles: vi.fn(() => stored.promise),
   };
   const reader = openWithProfiles(account, scope);
@@ -699,6 +702,7 @@ test.each(["close", "forbidden"] as const)(
       readThreadPage: async () =>
         page([{ ...local("b", 130), userId: diskAuthor }]),
       lifetime: new AbortController().signal,
+      prepareOpeningPosts: vi.fn(),
       readSavedProfiles: vi.fn(() => stored.promise),
     };
     const reader = openWithProfiles(account, scope);
@@ -722,6 +726,7 @@ test("keeps accepted replies when local profiles are unavailable and stops on ac
     {
       readThreadPage,
       lifetime: new AbortController().signal,
+      prepareOpeningPosts: vi.fn(),
       readSavedProfiles: vi
         .fn()
         .mockRejectedValue("history_storage_unavailable"),
@@ -737,6 +742,7 @@ test("keeps accepted replies when local profiles are unavailable and stops on ac
     {
       readThreadPage,
       lifetime: new AbortController().signal,
+      prepareOpeningPosts: vi.fn(),
       readSavedProfiles: vi.fn().mockRejectedValue("session_unavailable"),
     },
     scope,

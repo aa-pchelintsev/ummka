@@ -48,12 +48,15 @@ test("a reaction reads the latest window, targets the eligible post, and clears 
     kind: "applied",
     action: "add",
   });
-  expect(account.readChannelWindow).toHaveBeenCalledExactlyOnceWith({
-    kind: "latest",
-    channelId,
-    collapsedThreads: true,
-    limit: 60,
-  });
+  expect(account.readChannelWindow).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: "latest",
+      channelId,
+      collapsedThreads: true,
+      limit: 60,
+    },
+    { signal: expect.any(AbortSignal) },
+  );
   expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
     postId,
     "eyes",

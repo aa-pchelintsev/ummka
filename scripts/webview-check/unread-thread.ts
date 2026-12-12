@@ -11,6 +11,7 @@ export async function checkUnreadThread(
   const window = openThreadReplyWindow(
     {
       lifetime: account.lifetime,
+      prepareOpeningPosts: account.prepareOpeningPosts,
       readSavedProfiles: account.readSavedProfiles,
       readThreadPage: (query: ThreadPageRequest, signal?: AbortSignal) =>
         account.readThreadPage({ ...query, perPage: 1 }, signal),
