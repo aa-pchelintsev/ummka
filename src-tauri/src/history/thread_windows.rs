@@ -157,6 +157,9 @@ pub(super) fn invalidate(
     Ok(())
 }
 
+pub(super) const REPLACE_INTERVAL: &str = "DELETE FROM thread_window_member WHERE window_id=?1
+     AND (created,post_id)>=(?2,?3) AND (created,post_id)<=(?4,?5) AND post_id IS NOT ?6";
+
 pub(super) fn record(
     tx: &Transaction<'_>,
     channel: &str,
@@ -340,13 +343,41 @@ pub(super) fn record(
             tx.execute("DELETE FROM thread_window WHERE id=?1", [id])?;
         }
     }
-    let window = insert(tx, channel, root, bounds.collapsed, &lower, &upper, newest)?;
-    if end_observation > 0 {
+    // Extending a connected interval should touch only the refreshed slice.
+    // Moving existing members is necessary only when a page bridges intervals.
+    let window = if let Some(window) = joined.pop() {
         tx.execute(
-            "UPDATE thread_window SET end_observation=?2 WHERE id=?1",
-            params![window, end_observation],
+            "UPDATE thread_window SET lower_time=?2,lower_id=?3,upper_time=?4,upper_id=?5,
+                observation=?6,end_observation=?7 WHERE id=?1",
+            params![
+                window,
+                lower.create_at,
+                lower.id,
+                upper.create_at,
+                upper.id,
+                newest,
+                end_observation
+            ],
         )?;
-    }
+        tx.prepare_cached(REPLACE_INTERVAL)?.execute(params![
+            window,
+            page_lo.create_at,
+            page_lo.id,
+            page_hi.create_at,
+            page_hi.id,
+            bounds.cursor.as_ref().map(|c| &c.id)
+        ])?;
+        window
+    } else {
+        let window = insert(tx, channel, root, bounds.collapsed, &lower, &upper, newest)?;
+        if end_observation > 0 {
+            tx.execute(
+                "UPDATE thread_window SET end_observation=?2 WHERE id=?1",
+                params![window, end_observation],
+            )?;
+        }
+        window
+    };
     for id in joined {
         // Replace the observed part. The request anchor itself was excluded
         // by the server, so retain that member when a page extends its edge.
