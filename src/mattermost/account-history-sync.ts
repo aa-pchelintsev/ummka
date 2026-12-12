@@ -188,30 +188,50 @@ export function accountHistorySync(
       threads: { ...previous.threads, [rootId]: mark },
     });
   }
-  async function verifySavedBodies(
+  // A body can outlive its membership in the signed window. Keep one page of
+  // IDs and advance only after a successful check so retries revisit that ID.
+  function savedBodyChecks(
     channelId: string,
     rootId: string | null,
     delta: HistoryPageReceipt,
     signal: AbortSignal,
     yieldToJournal?: () => Promise<void>,
   ) {
-    // Replacing a thread window can remove its membership while its body is
-    // still available to a cached permalink. Scan the readable bodies by ID.
     const confirmed = new Set(delta.changes.map((row) => row.id));
     let after = "";
-    for (;;) {
+    let remaining: string[] = [];
+    return async function checkNext() {
       signal.throwIfAborted();
-      const ids = await store.members(channelId, rootId, after);
-      if (!ids.length) return;
-      for (const id of ids) {
+      if (!remaining.length) {
+        const ids = await store.members(channelId, rootId, after);
         signal.throwIfAborted();
-        if (confirmed.has(id)) continue;
+        if (!ids.length) return true;
+        after = ids[ids.length - 1];
+        remaining = ids.filter((id) => !confirmed.has(id));
+      }
+      if (remaining.length) {
         if (yieldToJournal) await yieldToJournal();
         signal.throwIfAborted();
-        await owner.verifyPost(channelId, id, signal);
+        await owner.verifyPost(channelId, remaining[0], signal);
+        remaining.shift();
       }
-      after = ids[ids.length - 1];
-    }
+      return false;
+    };
+  }
+  async function verifyChannelBodies(
+    channelId: string,
+    delta: HistoryPageReceipt,
+    signal: AbortSignal,
+    yieldToJournal: () => Promise<void>,
+  ) {
+    const next = savedBodyChecks(
+      channelId,
+      null,
+      delta,
+      signal,
+      yieldToJournal,
+    );
+    while (!(await next())) signal.throwIfAborted();
   }
   // The oldest rows of the single window containing the signed channel head
   // are a durable continuation, even if a separate unread window exists.
@@ -336,13 +356,7 @@ export function accountHistorySync(
     // reconciliation evidence. A subsequent reconnect must check them again.
     if (!mark) {
       if (cutHead)
-        await verifySavedBodies(
-          channelId,
-          null,
-          cutHead,
-          signal,
-          yieldToJournal,
-        );
+        await verifyChannelBodies(channelId, cutHead, signal, yieldToJournal);
       return;
     }
     const tail = await owner.tail(channelId, collapsedThreads);
@@ -409,7 +423,7 @@ export function accountHistorySync(
       }
     }
     if (delta.limited) {
-      await verifySavedBodies(channelId, null, delta, signal, yieldToJournal);
+      await verifyChannelBodies(channelId, delta, signal, yieldToJournal);
       for (const address of state.threads.values())
         if (address.channelId === channelId) prepare(address, false, true);
       return;
@@ -898,8 +912,10 @@ export function accountHistorySync(
       );
       signal.throwIfAborted();
       if (delta.limited) {
-        await verifySavedBodies(channelId, rootId, delta, signal);
-        return { verify: true };
+        return {
+          verify: true,
+          checkNext: savedBodyChecks(channelId, rootId, delta, signal),
+        };
       }
       const updated = Math.max(since, delta.updated);
       return {
