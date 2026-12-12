@@ -161,9 +161,18 @@ pub(crate) struct Continuation {
     pub(super) window_id: String,
 }
 
-pub(super) const SAVED_BODIES: &str =
-    "SELECT id FROM history_visible_post WHERE channel_id=?1 AND id>?2
-       AND (?3 IS NULL OR root_id=?3 OR id=?3) ORDER BY id LIMIT 60";
+pub(super) const CHANNEL_BODIES: &str =
+    "SELECT id FROM history_visible_post WHERE channel_id=?1 AND id>?2 ORDER BY id LIMIT 60";
+
+// Walk the root's ID range directly. An optional root filter on CHANNEL_BODIES
+// makes SQLite visit every post in the channel for even a one-reply thread.
+pub(super) const THREAD_BODIES: &str =
+    "SELECT id FROM history_visible_post WHERE id=?3 AND channel_id=?1 AND id>?2
+     UNION ALL
+     SELECT r.id FROM history_post r INDEXED BY history_post_replies
+     CROSS JOIN history_visible_post v ON v.id=r.id
+     WHERE r.root_id=?3 AND r.channel_id=?1 AND r.id>?2 AND r.id<>?3
+     ORDER BY 1 LIMIT 60";
 
 impl Operation {
     pub(crate) fn apply(self, history: &mut AccountHistory) -> Result<State, HistoryError> {
@@ -299,10 +308,15 @@ impl Operation {
                     validate(&after)?;
                 }
                 history.read(|tx| {
-                    let mut query = tx.prepare_cached(SAVED_BODIES)?;
-                    let ids = query
-                        .query_map(params![channel_id, after, root_id], |r| r.get(0))?
-                        .collect::<rusqlite::Result<_>>()?;
+                    let ids = if let Some(root) = root_id {
+                        tx.prepare_cached(THREAD_BODIES)?
+                            .query_map(params![channel_id, after, root], |r| r.get(0))?
+                            .collect::<rusqlite::Result<_>>()?
+                    } else {
+                        tx.prepare_cached(CHANNEL_BODIES)?
+                            .query_map(params![channel_id, after], |r| r.get(0))?
+                            .collect::<rusqlite::Result<_>>()?
+                    };
                     Ok(State::Members(ids))
                 })
             }
