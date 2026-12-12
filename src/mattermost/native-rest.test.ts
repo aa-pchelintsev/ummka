@@ -29,6 +29,7 @@ import {
   createReadStateChecks,
 } from "../channels/read-state-checks.ts";
 import { openThreadReplyWindow } from "../channels/thread-reply-window.ts";
+import { createTimelineReader } from "../channels/timeline-reader.ts";
 import { readCommittedTimeline } from "../channels/timeline-reprojection.ts";
 import { prepareChannelWindow } from "../channels/timeline-window-span.ts";
 import { readTimelineEdge } from "../channels/workspace-data.ts";
@@ -1260,6 +1261,94 @@ test.each(["close", "restrict", "quote", "restore"])(
       }
     } finally {
       reader.close();
+      await account.close();
+    }
+  },
+);
+
+test.each(["unread", "latest", "surviving"])(
+  "the %s jump only requests quote authors for a live destination",
+  async (kind) => {
+    ipc.mockResolvedValueOnce(27);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "a".repeat(26),
+    );
+    const { channelId } = localQuery;
+    const reader = createTimelineReader(
+      account,
+      "t".repeat(26),
+      channelId,
+      true,
+    );
+    try {
+      const original = {
+        id: "r".repeat(26),
+        channelId,
+        rootId: null,
+        userId: "u".repeat(26),
+        createAt: 1,
+        updateAt: 1,
+        type: "",
+        message: "original",
+      };
+      const page = {
+        posts: [original],
+        older: { kind: "end" },
+        newer: { kind: "end" },
+        firstInaccessiblePostTime: 0,
+      };
+      ipc.mockResolvedValueOnce(page);
+      reader.setOnline(false);
+      await vi.waitFor(() =>
+        expect(reader.getSnapshot().page?.posts[0].id).toBe(original.id),
+      );
+      const candidate = {
+        ...original,
+        id: "p".repeat(26),
+        createAt: 3,
+        cards: [
+          {
+            fields: [],
+            linkPreview: {
+              kind: "permalink",
+              postId: original.id,
+              channelId,
+              channelType: "D",
+            },
+          },
+        ],
+      };
+      const other = { ...candidate, id: "q".repeat(26), createAt: 2 };
+      ipc
+        .mockClear()
+        .mockResolvedValueOnce({
+          ...page,
+          posts: kind === "latest" ? [candidate] : [candidate, other],
+        })
+        .mockImplementationOnce(async () => {
+          reader.restrictHistory({ kind: "unavailable", postId: candidate.id });
+          return [original];
+        });
+      if (kind === "surviving")
+        ipc.mockResolvedValueOnce({ profiles: {}, usernames: {} });
+      const result =
+        kind === "latest"
+          ? await reader.loadLatest(new AbortController().signal)
+          : await reader.loadUnread(
+              kind === "surviving" ? [candidate.id, other.id] : [candidate.id],
+            );
+      expect(result).toBe(kind === "latest" ? null : kind === "surviving");
+      expect(reader.getSnapshot().page?.posts[0].id).toBe(
+        kind === "surviving" ? other.id : original.id,
+      );
+      expect(ipc.mock.calls.map(([command]) => command)).toEqual([
+        "read_channel_window",
+        "read_saved_quotes",
+        ...(kind === "surviving" ? ["read_saved_profiles"] : []),
+      ]);
+    } finally {
+      reader.stop();
       await account.close();
     }
   },

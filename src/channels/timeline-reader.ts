@@ -228,8 +228,16 @@ export function createTimelineReader(
       unavailable.size || removedWhileHidden.size ? hides : undefined,
     );
   }
-  function preparePage(page: LocalChannelWindow, signal: AbortSignal) {
-    return prepareChannelWindow(account, permittedPage(page), signal);
+  function preparePage(
+    page: LocalChannelWindow,
+    signal: AbortSignal,
+    accepts: (selected: LocalChannelWindow) => boolean = (selected) =>
+      selected.posts.length > 0,
+  ) {
+    const selected = permittedPage(page);
+    return prepareChannelWindow(account, selected, signal, () =>
+      accepts(permittedPage(selected)),
+    );
   }
   let state = empty(
     eligible ? "loading" : "unavailable",
@@ -1501,7 +1509,7 @@ export function createTimelineReader(
           page.posts.some((row) => visibleCandidates.has(row.id));
         if (!hasTarget(selected)) return false;
         const page = permittedPage(
-          await prepareChannelWindow(account, selected, operation.signal),
+          await preparePage(selected, operation.signal, hasTarget),
         );
         operation.signal.throwIfAborted();
         if (!hasTarget(page)) return false;

@@ -74,6 +74,7 @@ export async function prepareFocusedConversation(
       (row) => row.id === anchorId && row.channelId === scope.channelId,
     );
   if (!page || !hasAnchor(page)) return { status: "unavailable" } as const;
+  const selected = page;
   const prepared = select(
     await prepareChannelWindow(
       account,
@@ -93,6 +94,7 @@ export async function prepareFocusedConversation(
           }
         : page,
       signal,
+      () => hasAnchor(select(selected)),
     ),
   );
   signal.throwIfAborted();

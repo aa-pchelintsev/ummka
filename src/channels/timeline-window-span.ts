@@ -19,10 +19,15 @@ export async function prepareChannelWindow(
   account: Pick<TimelineAccount, "prepareOpeningPosts">,
   page: LocalChannelWindow,
   signal: AbortSignal,
+  isCurrent?: () => boolean,
 ) {
   signal.throwIfAborted();
   if (!hasOpeningQuotes(page.posts)) return page;
-  const posts = await account.prepareOpeningPosts(page.posts, signal);
+  const posts = await account.prepareOpeningPosts(
+    page.posts,
+    signal,
+    isCurrent,
+  );
   signal.throwIfAborted();
   return { ...page, posts };
 }
