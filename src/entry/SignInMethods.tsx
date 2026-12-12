@@ -73,6 +73,7 @@ export function explainSignInError(
   }
   if (error.kind === "browser" && "cause" in error) {
     if (error.cause === "unsupported") return text.unsupported;
+    if (error.cause === "invalid_site_url") return text.invalidSiteUrl;
     if (error.cause === "insecure_connection") return text.insecureConnection;
     if (error.cause === "busy") return text.busy;
     if (error.cause === "cancelled") return "";
@@ -130,7 +131,7 @@ export function SignInMethods({
   const name = profile.siteName.trim() || address.host;
   const linuxGitLab =
     targetPlatform === "linux" &&
-    profile.version === "10.10.3" &&
+    (profile.version === "10.10.3" || profile.version === "12.1.0") &&
     profile.ssoProviders.includes("gitlab");
   const browserAvailable = targetPlatform !== "linux" || linuxGitLab;
   const browserOnlyUnavailable =

@@ -857,14 +857,38 @@ test("reads server sign-in settings and explains a failed reset on older macOS W
   );
 });
 
-linux.each([false, true])(
-  "Linux offers GitLab on 10.10.3, describes authenticator support and restores focus after cancellation (GitLab only: %s)",
-  async (only) => {
+linux("Linux shows only advertised providers on Mattermost 12.1.0", () => {
+  render(
+    <SignInMethods
+      profile={{
+        ...passwordProfile,
+        version: "12.1.0",
+        ssoProviders: ["google"],
+      }}
+      language="en"
+      onAccountChanged={changed}
+    />,
+  );
+  expect(screen.queryByText(/GitLab/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /Google/ })).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Email or username" }),
+  ).toBeDefined();
+});
+
+linux.each([
+  ["10.10.3", false],
+  ["10.10.3", true],
+  ["12.1.0", false],
+  ["12.1.0", true],
+] as const)(
+  "Linux offers GitLab on %s and restores focus after cancellation (GitLab only: %s)",
+  async (version, only) => {
     const providers = only ? ["gitlab" as const] : profile.ssoProviders;
     signIn.mockRejectedValue({ kind: "browser", cause: "cancelled" });
     render(
       <SignInMethods
-        profile={{ ...profile, version: "10.10.3", ssoProviders: providers }}
+        profile={{ ...profile, version, ssoProviders: providers }}
         language="en"
         onAccountChanged={changed}
       />,
@@ -911,6 +935,28 @@ linux.each([
       "ru",
     );
     expect((await screen.findByRole("alert")).textContent).toContain("HTTPS");
+  },
+);
+
+linux(
+  "Linux GitLab explains a missing Site URL and keeps the method available",
+  async () => {
+    signIn.mockRejectedValue({ kind: "browser", cause: "invalid_site_url" });
+    render(
+      <SignInMethods
+        profile={{ ...profile, version: "12.1.0" }}
+        language="ru"
+        onAccountChanged={changed}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "GitLab" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("администратора");
+    expect(alert.textContent).toContain("Site URL");
+    expect(
+      screen.getByRole("button", { name: "GitLab" }).hasAttribute("disabled"),
+    ).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
   },
 );
 

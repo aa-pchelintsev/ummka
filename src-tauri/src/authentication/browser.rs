@@ -39,28 +39,48 @@ impl BrowserSignIn {
         &self,
     ) -> Result<(), super::system_browser::SystemSignInError> {
         use super::system_browser::{PresentationError, SystemSignInError};
+        if self.provider != BrowserProvider::GitLab {
+            return Err(SystemSignInError::Browser(PresentationError::Unsupported));
+        }
+        let mut request = crate::rest::client_config_request(&self.client.base);
+        *request.timeout_mut() = Some(super::AUTH_REQUEST_TIMEOUT);
+        let response = self
+            .client
+            .send(request, |_| false)
+            .await
+            .map_err(|e| SystemSignInError::SignIn(SignInError::Authentication(e)))?;
+        Self::verify_linux_gitlab_config(&self.client.base, response).await
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn verify_linux_gitlab_config(
+        base: &str,
+        response: reqwest::Response,
+    ) -> Result<(), super::system_browser::SystemSignInError> {
+        use super::system_browser::{PresentationError, SystemSignInError};
         #[derive(serde::Deserialize)]
         struct Config {
             #[serde(rename = "Version")]
             version: String,
             #[serde(rename = "EnableSignUpWithGitLab", default)]
             enabled: String,
+            #[serde(rename = "SiteURL", default)]
+            site_url: String,
         }
-        let unsupported = SystemSignInError::Browser(PresentationError::Unsupported);
-        if self.provider != BrowserProvider::GitLab {
-            return Err(unsupported);
-        }
-        let mut request = crate::rest::client_config_request(&self.client.base);
-        *request.timeout_mut() = Some(super::AUTH_REQUEST_TIMEOUT);
-        let read = async {
-            let response = self.client.send(request, |_| false).await?;
-            super::body::<Config>(response).await
-        };
-        let config = read
+        let config = super::body::<Config>(response)
             .await
             .map_err(|e| SystemSignInError::SignIn(SignInError::Authentication(e)))?;
-        if config.version != "10.10.3" || config.enabled != "true" {
-            return Err(unsupported);
+        if !matches!(config.version.as_str(), "10.10.3" | "12.1.0") || config.enabled != "true" {
+            return Err(SystemSignInError::Browser(PresentationError::Unsupported));
+        }
+        // Unlike 10.10.3, Entry 12.1.0 echoes SiteURL as srv even when empty.
+        // Check before starting a flow whose issued session we could not accept.
+        if config.version == "12.1.0"
+            && !Url::parse(&config.site_url).is_ok_and(|url| matches_installation(base, &url))
+        {
+            return Err(SystemSignInError::Browser(
+                PresentationError::InvalidSiteUrl,
+            ));
         }
         Ok(())
     }
@@ -124,6 +144,13 @@ pub(super) fn matches_issued_session(base: &str, callback: &str, issued: &[u8]) 
     returned_session(base, callback).is_some_and(|session| session.token.secret() == issued)
 }
 
+fn matches_installation(base: &str, server: &Url) -> bool {
+    !has_credentials(server)
+        && server.query().is_none()
+        && server.fragment().is_none()
+        && server.as_str().trim_end_matches('/') == base
+}
+
 fn returned_session(base: &str, raw: &str) -> Option<ReturnedSession> {
     let (address, _) = raw.split_once('?')?;
     if raw.len() > MAX_CALLBACK_BYTES
@@ -150,11 +177,9 @@ fn returned_session(base: &str, raw: &str) -> Option<ReturnedSession> {
             _ => {}
         }
     }
-    if let Some(server) = server
-        && (has_credentials(&server)
-            || server.query().is_some()
-            || server.fragment().is_some()
-            || server.as_str().trim_end_matches('/') != base)
+    if server
+        .as_ref()
+        .is_some_and(|url| !matches_installation(base, url))
     {
         return None;
     }
@@ -170,6 +195,65 @@ mod tests {
 
     fn client() -> NativeAuthentication {
         NativeAuthentication::new("https://chat.example.test/Team").unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn linux_gitlab_requires_a_fresh_provider_flag_and_a_supported_version() {
+        use crate::authentication::system_browser::{PresentationError, SystemSignInError};
+        // Responses from /api/v4/config/client?format=old use string flags.
+        let base = "https://chat.example.test/team";
+        for (version, enabled, allowed) in [
+            ("10.10.3", Some("true"), true),
+            ("12.1.0", Some("true"), true),
+            ("12.1.0", None, false),
+            ("12.1.0", Some("false"), false),
+            ("12.1.1", Some("true"), false),
+        ] {
+            let mut body = serde_json::json!({"Version": version});
+            if version == "12.1.0" {
+                body["SiteURL"] = format!("{base}/").into();
+            }
+            if let Some(value) = enabled {
+                body["EnableSignUpWithGitLab"] = value.into();
+            }
+            let response = tauri::http::Response::new(body.to_string()).into();
+            let result = BrowserSignIn::verify_linux_gitlab_config(base, response).await;
+            if allowed {
+                result.unwrap();
+            } else {
+                assert_eq!(
+                    result,
+                    Err(SystemSignInError::Browser(PresentationError::Unsupported))
+                );
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn entry_requires_a_usable_site_url_before_opening_gitlab() {
+        use crate::authentication::system_browser::{PresentationError, SystemSignInError};
+        let base = "https://chat.example.test/team";
+        for site in [
+            None,
+            Some(""),
+            Some("not a URL"),
+            Some("https://chat.example.test/other"),
+            Some("https://other.example.test/team"),
+        ] {
+            let mut body = serde_json::json!({"Version":"12.1.0","EnableSignUpWithGitLab":"true"});
+            if let Some(value) = site {
+                body["SiteURL"] = value.into();
+            }
+            let response = tauri::http::Response::new(body.to_string()).into();
+            assert_eq!(
+                BrowserSignIn::verify_linux_gitlab_config(base, response).await,
+                Err(SystemSignInError::Browser(
+                    PresentationError::InvalidSiteUrl
+                ))
+            );
+        }
     }
 
     #[test]

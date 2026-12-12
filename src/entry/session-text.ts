@@ -27,6 +27,8 @@ export const sessionText = {
     cancel: "Cancel sign-in",
     cancelling: "Finishing sign-in…",
     unsupported: "This device has no browser that supports secure sign-in.",
+    invalidSiteUrl:
+      "GitLab sign-in is unavailable. Ask your administrator to check the Mattermost Site URL. It must match the server address in Ummka.",
     insecureConnection:
       "Ask your administrator to check that Mattermost and the sign-in provider both use HTTPS with a certificate trusted on this computer.",
     unavailable: "Couldn’t open the system browser. Try again.",
@@ -57,6 +59,8 @@ export const sessionText = {
     cancel: "Отменить вход",
     cancelling: "Завершаем вход…",
     unsupported: "На устройстве нет браузера с поддержкой защищённого входа.",
+    invalidSiteUrl:
+      "Вход через GitLab недоступен. Попросите администратора проверить Site URL в Mattermost. Он должен совпадать с адресом сервера в Ummka.",
     insecureConnection:
       "Попросите администратора проверить HTTPS на Mattermost и у провайдера входа. Для обоих сайтов нужны сертификаты, которым доверяет этот компьютер.",
     unavailable: "Не удалось открыть системный браузер. Попробуйте ещё раз.",
