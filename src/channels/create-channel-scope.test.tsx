@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { targetPlatform } from "../build-platform.ts";
 import { getDeviceLaunchContext } from "../mattermost/device-launch.ts";
 import { inspectInstallation } from "../mattermost/inspect-installation.ts";
 import {
@@ -24,6 +25,9 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
 }));
@@ -88,7 +92,7 @@ function signedIn(channelPermissions = ["create_public_channel"]) {
     ssoProviders: ["gitlab"],
     guestMagicLink: false,
   });
-  const { account } = fixture({
+  const { account, view } = fixture({
     launch: async () =>
       retired
         ? { status: "sign_in_required", ...identity }
@@ -134,6 +138,7 @@ function signedIn(channelPermissions = ["create_public_channel"]) {
   );
   return {
     account: primary,
+    view,
     write,
     expire() {
       retired = true;
@@ -375,7 +380,10 @@ test.each([
           secondUser,
         ),
       );
-      await waitFor(() => expect(f.account.close).toHaveBeenCalledOnce());
+      // Desktop notifications retain the previous account after a switch.
+      if (targetPlatform === "darwin" || targetPlatform === "linux")
+        expect(f.account.close).not.toHaveBeenCalled();
+      else await waitFor(() => expect(f.account.close).toHaveBeenCalledOnce());
       expect(openAccountRestConnection).toHaveBeenCalledTimes(2);
     }
     expect(previous.form.isConnected).toBe(false);
@@ -404,6 +412,8 @@ test.each([
     expect(replacement.title.value).toBe("");
     expect(replacement.title.readOnly).toBe(false);
     expect(replacement.form).not.toBe(previous.form);
+    f.view.unmount();
+    await waitFor(() => expect(f.account.close).toHaveBeenCalledOnce());
   },
 );
 
