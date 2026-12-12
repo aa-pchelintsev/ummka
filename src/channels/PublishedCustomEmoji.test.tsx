@@ -8,15 +8,18 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { hasExplicitGroupMessageMention } from "../mattermost/explicit-group-message-mentions.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { CustomStatusDetail } from "./CustomUserStatus.tsx";
 import {
   PublishedCustomEmoji,
   PublishedEmojiAccount,
 } from "./PublishedCustomEmoji.tsx";
 import { PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import {
   capturePublishedReadingOrigin,
   publishedOriginLink,
@@ -228,6 +231,39 @@ test("the group notification rule agrees with a rendered shortcode and its liter
   expect(signed.readPublishedCustomEmojiId).toHaveBeenCalledTimes(1);
   expect(signed.readPublishedCustomEmojiId.mock.calls[0][0]).toBe("spark");
   expect(adjacent.messageSource).toBe("x :spark:y");
+});
+
+test("keeps an emoji-only profile status visible when the custom emoji was deleted", async () => {
+  const signed = account();
+  signed.readPublishedCustomEmojiId.mockResolvedValue(undefined);
+  const person = {
+    id: "v".repeat(26),
+    customStatus: {
+      updateAt: 5,
+      status: { emoji: "deleted_custom_emoji", text: "", expiresAt: null },
+    },
+  };
+  render(
+    <PublishedEmojiAccount value={signed}>
+      <ProfileCardSettings
+        value={{ statusProfiles: createWarmAuthorProfiles() }}
+      >
+        <CustomStatusDetail person={person} language="en" />
+      </ProfileCardSettings>
+    </PublishedEmojiAccount>,
+  );
+  const icon = screen.getByRole("img", { name: "deleted custom emoji" });
+  await waitFor(() => expect(targets.size).toBe(1));
+  enterView(icon.textContent ?? "");
+  await waitFor(() =>
+    expect(signed.readPublishedCustomEmojiId).toHaveBeenCalledWith(
+      "deleted_custom_emoji",
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(signed.readImage).not.toHaveBeenCalled();
+  expect(icon.textContent).toBe("💬");
+  expect(icon.parentElement?.textContent).toBe("💬");
 });
 
 test("restores the literal and revokes the URL for an undecodable image or a retired account", async () => {

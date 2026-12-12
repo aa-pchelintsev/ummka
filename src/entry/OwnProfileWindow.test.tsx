@@ -755,17 +755,23 @@ test("a lost status write is verified without sending it again, including an emo
       status: { emoji: "headphones", text: "", expiresAt: null },
       duration: "",
     });
-  f.connection.readRecentCustomStatuses = vi
-    .fn()
-    .mockResolvedValue([{ emoji: "headphones", text: "", duration: "" }]);
+  f.connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([
+    { emoji: "headphones", text: "", duration: "" },
+    { emoji: "palm_tree", text: "", duration: "" },
+  ]);
   const write = vi
     .fn<Connection["writeOwnCustomStatus"]>()
     .mockRejectedValue(TypeError("Lost reply"));
   f.connection.writeOwnCustomStatus = write;
   click("Account");
   click("Set a custom status");
-  const recent = await screen.findByRole("button", { name: /Emoji only/u });
-  expect(recent.getAttribute("aria-description")).toBe("headphones");
+  const recent = await screen.findByRole("button", {
+    name: "Emoji only, headphones, No expiry",
+  });
+  expect(
+    screen.getByRole("button", { name: "Emoji only, palm tree, No expiry" }),
+  ).toBeTruthy();
+  expect(screen.getAllByText("Emoji only")).toHaveLength(2);
   fireEvent.click(recent);
   click("Save");
   await screen.findByRole("button", { name: "Check" });

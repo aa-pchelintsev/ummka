@@ -348,8 +348,14 @@ export function OwnCustomStatusEditor({
               type="button"
               className="own-status-choice"
               key={row.text + row.emoji}
-              aria-description={
-                row.text ? undefined : statusEmojiName(row.emoji)
+              aria-label={
+                row.text
+                  ? undefined
+                  : [
+                      c.emojiOnly,
+                      statusEmojiName(row.emoji),
+                      c.brief[row.duration],
+                    ].join(", ")
               }
               disabled={!editable}
               onClick={(event) =>

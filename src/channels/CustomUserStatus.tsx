@@ -182,7 +182,7 @@ export function StatusEmoji({ name }: { name: string }) {
         draggable={false}
       />
     );
-  return <PublishedInlineEmoji name={name} literal="" />;
+  return <PublishedInlineEmoji name={name} literal="💬" />;
 }
 
 export function CustomStatusMark({
