@@ -476,6 +476,10 @@ function DraftField({
     void sending.begin(amended, textRevision, stageFiles, publishRecalled);
   }
   const installing = useInstallingUpdate();
+  function startDraftIfEmpty() {
+    if (!visibleFiles.length && !editor.getSnapshot().message.trim())
+      editing.onStartDraft?.(editor.location);
+  }
   function changeMessage(message: string, expected?: string, recalled = false) {
     if (installing) return false;
     if (expected !== undefined) {
@@ -493,8 +497,7 @@ function DraftField({
     setPasteError("");
     setSendError("");
     sending.clearFeedback();
-    if (message.trim() && !editor.getSnapshot().message.trim())
-      editing.onStartDraft?.(editor.location);
+    if (message.trim()) startDraftIfEmpty();
     editor.edit(message, recalled);
     return true;
   }
@@ -595,7 +598,7 @@ function DraftField({
     setPasteError("");
     setFileAnnouncement(null);
     return attachments.choose(upload, source, () => {
-      editing.onStartDraft?.(editor.location);
+      startDraftIfEmpty();
       onSelected?.();
     });
   }

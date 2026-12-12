@@ -12,10 +12,11 @@ import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { loadingWorkingDrafts } from "./working-draft-list.ts";
-import type {
-  WorkingDraftFiles,
-  WorkingDraftRow,
-  WorkingDraftSelection,
+import {
+  hasDraftContent,
+  type WorkingDraftFiles,
+  type WorkingDraftRow,
+  type WorkingDraftSelection,
 } from "./working-draft-selection.ts";
 
 export function useObserveWorkingDrafts(
@@ -115,9 +116,11 @@ export function useSidebarDrafts(
     if (!channel && !thread) return rows.length;
     let visible = rows.length;
     for (const row of rows) {
-      if (row.origin !== "local" || row.serverAlternative) continue;
-      if (row.rootId ? row.rootId === thread : row.channelId === channel)
-        visible--;
+      if (row.origin !== "local") continue;
+      if (row.rootId ? row.rootId !== thread : row.channelId !== channel)
+        continue;
+      const other = row.serverAlternative;
+      if (!other || !hasDraftContent(other.message, other.fileCount)) visible--;
     }
     return visible;
   }, [rows, channel, thread]);

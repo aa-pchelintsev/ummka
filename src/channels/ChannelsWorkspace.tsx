@@ -1456,13 +1456,13 @@ export function ChannelsWorkspace({
     channel,
     settings?.collapsedThreads ?? null,
   );
-  const channelVisible =
-    !switchingChannel &&
+  const onChannelPage =
     !directoryOpen &&
     !inbox.visible &&
     !draftVisible &&
     !collections.view &&
     (!compact || page === "conversation");
+  const channelVisible = onChannelPage && !switchingChannel;
   const timeline = useChannelTimeline(
     connection,
     team.id,
@@ -3222,7 +3222,7 @@ export function ChannelsWorkspace({
   const threadPaneId = !draftVisible && settings ? paneId : undefined;
   const sidebarDrafts = useSidebarDrafts(
     workingDraftsView.state.value?.drafts,
-    channelVisible && !(compact && threadPaneId) ? chosen : null,
+    onChannelPage && !(compact && threadPaneId) ? chosen : null,
     compact && drawerOpener ? undefined : threadPaneId,
   );
   const navigationHeader = (

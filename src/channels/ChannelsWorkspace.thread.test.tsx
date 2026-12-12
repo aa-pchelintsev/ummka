@@ -19831,56 +19831,168 @@ test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
   },
 );
 
+type DraftList = Awaited<ReturnType<DraftFileOwner["readWorkingDrafts"]>>;
+const channelDraft: DraftList["drafts"][number] = {
+  channelId: general,
+  rootId: null,
+  origin: "local",
+  message: "Channel draft",
+  editedAt: 100,
+  fileCount: 0,
+  serverAlternative: null,
+};
+const draftList = (drafts: DraftList["drafts"]): DraftList => ({
+  kind: "list",
+  server: { kind: "available" },
+  drafts,
+});
+
+function mountSidebarDrafts(
+  initial = Promise.resolve(draftList([])),
+  options: Parameters<typeof mount>[2] = {},
+) {
+  const readWorkingDrafts = vi
+    .fn<DraftFileOwner["readWorkingDrafts"]>()
+    .mockReturnValue(initial);
+  const account = mount(true, true, {
+    ...options,
+    workingDrafts: {
+      readWorkingDrafts,
+      readWorkingDraft: vi.fn(),
+      adoptWorkingServerDraft: vi.fn(),
+    },
+  });
+  const entry = () => screen.queryByRole("button", { name: /^Drafts/ });
+  async function publish(drafts: DraftList["drafts"]) {
+    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
+    if (!notify) throw Error("Missing draft subscription");
+    readWorkingDrafts.mockResolvedValue(draftList(drafts));
+    await act(async () => {
+      notify();
+    });
+  }
+  return { account, entry, publish };
+}
+
+test.runIf(isAndroid)(
+  "a refused Quick Switch keeps the new draft out of the sidebar",
+  async () => {
+    mockIPC(async () => undefined);
+    onTestFinished(clearMocks);
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(600);
+    const { account, entry, publish } = mountSidebarDrafts();
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing channel timeline fixture");
+    account.readChannelWindow.mockImplementation(async (q) =>
+      q.channelId === design
+        ? {
+            posts: [
+              {
+                ...root,
+                channelId: design,
+                id: secondRoot.id,
+                rootId: null,
+                messageSource: null,
+                message: "Saved Design row",
+              },
+            ],
+            older: { kind: "end" },
+            newer: { kind: "end" },
+            firstInaccessiblePostTime: 0,
+          }
+        : read(q),
+    );
+    await screen.findByText(root.message);
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByText("Saved Design row");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    const main = await screen.findByRole("textbox", {
+      name: "Message #General…",
+    });
+    fireEvent.change(main, { target: { value: channelDraft.message } });
+    await publish([channelDraft]);
+    expect(entry()).toBeNull();
+    const save = deferred<null>();
+    account.selectSidebarChannel.mockClear().mockReturnValueOnce(save.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Find a channel" }));
+    const dialog = within(
+      await screen.findByRole("dialog", { name: "Find a channel" }),
+    );
+    fireEvent.change(dialog.getByRole("combobox"), {
+      target: { value: "Design" },
+    });
+    fireEvent.click(await dialog.findByRole("option", { name: "Design" }));
+    await waitFor(() =>
+      expect(account.selectSidebarChannel).toHaveBeenCalledOnce(),
+    );
+    expect(entry()).toBeNull();
+    await act(async () => save.resolve(null));
+    expect(
+      await screen.findByRole("textbox", { name: "Message #General…" }),
+    ).toBe(main);
+    expect(entry()).toBeNull();
+  },
+);
+
+test.runIf(buildPlatform.hasDocumentPicker && !isMobile)(
+  "attaching to a restored draft before the sidebar finishes loading keeps it visible",
+  async () => {
+    const list = deferred<DraftList>();
+    const file = {
+      id: "selected-id",
+      document: { name: "notes.txt", size: "16", mimeType: "text/plain" },
+      upload: {
+        kind: "ready",
+        id: "a".repeat(26),
+        name: "notes.txt",
+        size: "16",
+      },
+    } as const;
+    let attached = false;
+    const { account, entry } = mountSidebarDrafts(list.promise, {
+      directoryPermissions: [...ownPostRights, "upload_file"],
+      fileActions: {
+        choose: async () => {
+          attached = true;
+          return [{ kind: "added", file }];
+        },
+        startUpload: async () => file,
+        read: async () => ({
+          files: attached ? [file] : [],
+          channelDenial: null,
+        }),
+      },
+    });
+    account.readDraft.mockResolvedValue({
+      message: channelDraft.message,
+      revision: "saved",
+    });
+    await screen.findByDisplayValue(channelDraft.message);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Attach a file" }),
+    );
+    await screen.findByRole("button", { name: "Remove notes.txt" });
+    await act(async () =>
+      list.resolve(draftList([{ ...channelDraft, fileCount: 1 }])),
+    );
+    expect(entry()?.textContent).toBe("Drafts1");
+  },
+);
+
 test.skipIf(!buildPlatform.targetPlatform)(
   "new drafts join the sidebar independently when leaving each composer",
   async () => {
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
-    const channelDraft = {
-      channelId: general,
-      rootId: null,
-      origin: "local" as const,
-      message: "Channel draft",
-      editedAt: 100,
-      fileCount: 0,
-      serverAlternative: null,
-    };
     const replyDraft = {
       ...channelDraft,
       rootId: root.id,
       message: "Reply draft",
     };
-    const readWorkingDrafts = vi
-      .fn<DraftFileOwner["readWorkingDrafts"]>()
-      .mockResolvedValue({
-        kind: "list",
-        server: { kind: "available" },
-        drafts: [],
-      });
-    const account = mount(true, true, {
-      workingDrafts: {
-        readWorkingDrafts,
-        readWorkingDraft: vi.fn(),
-        adoptWorkingServerDraft: vi.fn(),
-      },
-    });
+    const { entry, publish } = mountSidebarDrafts();
     const main = await screen.findByRole("textbox", {
       name: "Message #General…",
     });
-    const entry = () => screen.queryByRole("button", { name: /^Drafts/ });
-    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
-    if (!notify) throw Error("Missing draft subscription");
-    const publish = async (
-      drafts: (typeof channelDraft | typeof replyDraft)[],
-    ) => {
-      readWorkingDrafts.mockResolvedValue({
-        kind: "list",
-        server: { kind: "available" },
-        drafts,
-      });
-      await act(async () => {
-        notify();
-      });
-    };
     const switcher = screen.getByRole("button", { name: "Find a channel" });
     const threads = await screen.findByRole("button", { name: /^Threads/ });
     for (const control of [switcher, threads]) {
@@ -19891,6 +20003,13 @@ test.skipIf(!buildPlatform.targetPlatform)(
     fireEvent.blur(main);
     await publish([channelDraft]);
     expect(entry()).toBeNull();
+    const alternative = { message: "  ", fileCount: 0, editedAt: 100 };
+    await publish([{ ...channelDraft, serverAlternative: alternative }]);
+    expect(entry()).toBeNull();
+    await publish([
+      { ...channelDraft, serverAlternative: { ...alternative, fileCount: 1 } },
+    ]);
+    expect(entry()?.textContent).toBe("Drafts1");
     await publish([{ ...channelDraft, channelId: design }, channelDraft]);
     expect(entry()?.textContent).toBe("Drafts1");
     await publish([channelDraft]);
@@ -19918,43 +20037,13 @@ test.skipIf(!buildPlatform.targetPlatform)(
 test.skipIf(!buildPlatform.targetPlatform)(
   "the first working draft shows the sidebar entry and removing the last hides it",
   async () => {
-    const draft = {
-      channelId: general,
-      rootId: null,
-      origin: "local" as const,
-      message: "Unsent",
-      editedAt: 100,
-      fileCount: 0,
-      serverAlternative: null,
-    };
-    let drafts: (typeof draft)[] = [];
-    const readWorkingDrafts = vi.fn<DraftFileOwner["readWorkingDrafts"]>(
-      async () => ({
-        kind: "list",
-        server: { kind: "available" },
-        drafts,
-      }),
-    );
-    const account = mount(true, true, {
-      workingDrafts: {
-        readWorkingDrafts,
-        readWorkingDraft: vi.fn(),
-        adoptWorkingServerDraft: vi.fn(),
-      },
-    });
-    await waitFor(() => expect(readWorkingDrafts).toHaveBeenCalled());
-    const entry = () => screen.queryByRole("button", { name: /^Drafts/ });
+    const { entry, publish } = mountSidebarDrafts();
+    await screen.findByRole("textbox", { name: "Message #General…" });
     expect(entry()).toBeNull();
-    const notify = account.subscribeToDraftChanges.mock.calls.at(-1)?.[0];
-    if (!notify) throw Error("Missing draft subscription");
-    drafts = [draft];
-    act(notify);
-    expect(
-      (await screen.findByRole("button", { name: /^Drafts/ })).textContent,
-    ).toBe("Drafts1");
-    drafts = [];
-    act(notify);
-    await waitFor(() => expect(entry()).toBeNull());
+    await publish([channelDraft]);
+    expect(entry()?.textContent).toBe("Drafts1");
+    await publish([]);
+    expect(entry()).toBeNull();
   },
 );
 
