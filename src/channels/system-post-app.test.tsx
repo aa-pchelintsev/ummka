@@ -3360,25 +3360,142 @@ test("a desktop banner in another account offers retry after losing the visible 
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["other"]));
 });
 
+function holdFirstRegistryRead() {
+  const native = vi.mocked(invoke);
+  const original = native.getMockImplementation();
+  if (!original) throw Error("Missing installation fixture");
+  const started = deferred();
+  const held = deferred();
+  let first = true;
+  native.mockImplementation(async (command, args, options) => {
+    if (first && command === "list_installations") {
+      first = false;
+      started.resolve();
+      await held.promise;
+    }
+    return original(command, args, options);
+  });
+  return { started, held };
+}
+
+test.each(["channel", "other server", "other user", "post"] as const)(
+  "an unresolved route only offers timed post actions for this account (%s)",
+  async (kind) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    const { started } = holdFirstRegistryRead();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "test",
+          href:
+            kind === "channel"
+              ? base + "/winter/channels/design"
+              : href(reply.id, kind === "other server" ? nested : base),
+          ...(kind === "other user" && {
+            recipient: { serverUrl: base, userId: otherUser },
+          }),
+        });
+        wake?.();
+        await started.promise;
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(3000));
+      expect(Boolean(screen.queryByText(/The linked message is waiting/))).toBe(
+        kind === "post",
+      );
+      expect(acks).toEqual([]);
+      expect(account.readPostDestination).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("an unresolved route lets a published link finish first", async () => {
+  const { account } = publishedConversation(`[Open reply](${href(reply.id)})`);
+  await openSyntheticDesign();
+  const link = await screen.findByRole("link", { name: "Open reply" });
+  const { started, held } = holdFirstRegistryRead();
+  await act(async () => {
+    enqueue("incoming", href(root.id));
+    await started.promise;
+  });
+  fireEvent.click(link);
+  await waitForPublishedReceipt(reply.id);
+  expect(acks).toEqual([]);
+  await act(async () => held.resolve());
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["incoming"]));
+  expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
+    reply.id,
+    root.id,
+  ]);
+});
+
+test("a reply waits for its clipping frame to grow after verification", async () => {
+  const observers = new Map<Element, Set<() => void>>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      trigger = () => this.callback([], this);
+      observe(element: Element) {
+        const callbacks = observers.get(element) ?? new Set();
+        callbacks.add(this.trigger);
+        observers.set(element, callbacks);
+      }
+      unobserve(element: Element) {
+        observers.get(element)?.delete(this.trigger);
+      }
+      disconnect() {
+        for (const callbacks of observers.values())
+          callbacks.delete(this.trigger);
+      }
+    },
+  );
+  const { account } = publishedConversation("Source message");
+  const held = deferred();
+  const read = account.readThreadPage.getMockImplementation();
+  if (!read) throw Error("Missing thread history fixture");
+  account.readThreadPage.mockImplementation(async (query) => {
+    await held.promise;
+    return read(query);
+  });
+  act(() => enqueue("clipped", href(reply.id)));
+  const editor = await screen.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  const frame = document
+    .querySelector(".thread-feed")
+    ?.closest(".timeline-frame");
+  if (!frame) throw Error("Missing clipping frame");
+  let height = 15;
+  Object.defineProperty(frame, "getBoundingClientRect", {
+    value: () => new DOMRect(0, 0, 400, height),
+  });
+  act(() => editor.focus());
+  await act(async () => held.resolve());
+  await act(
+    async () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(acks).toEqual([]);
+  height = 500;
+  act(() => {
+    for (const callback of observers.get(frame) ?? []) callback();
+  });
+  await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["clipped"]));
+  expect(document.activeElement).toBe(editor);
+});
+
 test.each(["decline", "retry"])(
   "a desktop banner offers %s before routing finishes and ignores late registry reads",
   async (decision) => {
     const { account } = boot();
     await screen.findByRole("textbox", { name: "Message #Home…" });
-    const native = vi.mocked(invoke);
-    const original = native.getMockImplementation();
-    if (!original) throw Error("Missing installation fixture");
-    const started = deferred();
-    const held = deferred();
-    let first = true;
-    native.mockImplementation(async (command, args, options) => {
-      if (first && command === "list_installations") {
-        first = false;
-        started.resolve();
-        await held.promise;
-      }
-      return original(command, args, options);
-    });
+    const { started, held } = holdFirstRegistryRead();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       await act(async () => {

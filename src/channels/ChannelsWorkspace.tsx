@@ -443,10 +443,11 @@ function intersectsVisibleWindow(bounds: DOMRect[]) {
 function postPositionVisible(row: HTMLElement, control = row) {
   const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
   const workspace = row.closest(".channels-panes")?.getBoundingClientRect();
-  if (!pane || !workspace) return false;
+  const frame = row.closest(".timeline-frame")?.getBoundingClientRect();
+  if (!pane || !workspace || !frame) return false;
   const box = row.getBoundingClientRect();
   const focus = control === row ? box : control.getBoundingClientRect();
-  return intersectsVisibleWindow([pane, workspace, box, focus]);
+  return intersectsVisibleWindow([pane, frame, workspace, box, focus]);
 }
 
 function confirmVisiblePost(
@@ -5142,6 +5143,8 @@ export function ChannelsWorkspace({
     scene.addEventListener("scroll", schedule, true);
     const observer = new ResizeObserver(schedule);
     observer.observe(scene);
+    for (const viewport of panes.querySelectorAll(".timeline-frame"))
+      observer.observe(viewport);
     const pageObserver = new MutationObserver(schedule);
     pageObserver.observe(panes, { attributeFilter: ["data-page"] });
     schedule();
