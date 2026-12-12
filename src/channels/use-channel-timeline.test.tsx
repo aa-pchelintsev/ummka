@@ -540,6 +540,112 @@ test("a newer signed body survives an older unscoped refusal", async () => {
   expect(view.result.current.page?.posts).toEqual([root, recovered]);
 });
 
+function linkedPost(row: LocalPost): LocalPost {
+  return {
+    ...row,
+    cards: [
+      {
+        fields: [],
+        linkPreview: {
+          kind: "permalink",
+          postId: root.id,
+          channelId,
+          channelName: "General",
+          channelType: "O",
+          team: teamId,
+        },
+      },
+    ],
+  };
+}
+
+test("an unread jump prepares a restored candidate when the first selection loses access", async () => {
+  const native = account();
+  const initial = page(root);
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, { request: focus(), online: false });
+  await waitFor(() => expect(view.result.current.page).toBe(initial));
+  const read = deferred<LocalChannelWindow>();
+  const quote = deferred<void>();
+  const first = linkedPost(newer),
+    second = linkedPost(old);
+  native.readChannelWindow.mockReturnValueOnce(read.promise);
+  const projected = [...(first.cards ?? [])];
+  native.prepareOpeningPosts.mockImplementation(async (rows: LocalPost[]) => {
+    await quote.promise;
+    return rows.map((row) => ({ ...row, cards: projected }));
+  });
+  const jump = view.result.current.loadUnread([first.id, second.id]);
+  act(() =>
+    view.result.current.restrictHistory({
+      kind: "unavailable",
+      postId: first.id,
+    }),
+  );
+  read.resolve(page(first, second));
+  await waitFor(() =>
+    expect(native.prepareOpeningPosts).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    native.notify(channelId, undefined, [{ ...first, kind: "save" }]);
+    view.result.current.restrictHistory({
+      kind: "unavailable",
+      postId: second.id,
+    });
+    quote.resolve();
+    await expect(jump).resolves.toBe(true);
+  });
+  expect(
+    native.prepareOpeningPosts.mock.calls.map(([rows]) =>
+      rows.map((row: LocalPost) => row.id),
+    ),
+  ).toEqual([[second.id], [first.id]]);
+  expect(view.result.current.page?.posts.map((row) => row.id)).toEqual([
+    first.id,
+  ]);
+  expect(view.result.current.page?.posts[0].cards).toBe(projected);
+});
+
+test("paging drops the author lookup after scrolling outside the prepared page", async () => {
+  const native = account();
+  const initial = page(newer, root);
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, { request: focus(), online: false });
+  await waitFor(() => expect(view.result.current.page).toBe(initial));
+  view.result.current.viewport.current = viewport([root.id]);
+  native.readChannelWindow.mockResolvedValueOnce(end(root, linkedPost(old)));
+  const held = deferred<void>();
+  const author = vi.fn();
+  native.prepareOpeningPosts.mockImplementation(
+    async (
+      rows: LocalPost[],
+      _signal: AbortSignal,
+      isCurrent: () => boolean,
+    ) => {
+      await held.promise;
+      if (isCurrent()) author();
+      return rows;
+    },
+  );
+  let load: Promise<void> | undefined;
+  act(() => {
+    load = view.result.current.loadEdge("older", old.id);
+  });
+  await waitFor(() =>
+    expect(native.prepareOpeningPosts).toHaveBeenCalledOnce(),
+  );
+  expect(
+    native.prepareOpeningPosts.mock.calls[0][0].map((row: LocalPost) => row.id),
+  ).toEqual([root.id, old.id]);
+  view.result.current.viewport.current = viewport([newer.id]);
+  await act(async () => {
+    held.resolve();
+    await load;
+  });
+  expect(author).not.toHaveBeenCalled();
+  expect(view.result.current.page?.posts).toEqual(initial.posts);
+});
+
 test.each([true, false])(
   "pending channel paging prepares only permitted links (visible link %s)",
   async (visibleLink) => {

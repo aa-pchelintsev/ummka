@@ -228,16 +228,47 @@ export function createTimelineReader(
       unavailable.size || removedWhileHidden.size ? hides : undefined,
     );
   }
-  function preparePage(
+  async function preparePage(
     page: LocalChannelWindow,
     signal: AbortSignal,
     accepts: (selected: LocalChannelWindow) => boolean = (selected) =>
       selected.posts.length > 0,
   ) {
     const selected = permittedPage(page);
-    return prepareChannelWindow(account, selected, signal, () =>
+    const prepared = await prepareChannelWindow(account, selected, signal, () =>
       accepts(permittedPage(selected)),
     );
+    if (selected === page) return prepared;
+    // Access can expand while SQLite looks up a quote. Always reselect from
+    // the original window and only project each newly permitted row once.
+    const byId = new Map(prepared.posts.map((row) => [row.id, row]));
+    for (;;) {
+      signal.throwIfAborted();
+      const current = permittedPage(page);
+      if (!accepts(current)) return current;
+      const posts = current.posts.filter((row) => !byId.has(row.id));
+      if (!posts.length)
+        return {
+          ...current,
+          posts: current.posts.map((row) => {
+            const ready = byId.get(row.id);
+            if (!ready) throw new TypeError("Missing selected channel post.");
+            return ready;
+          }),
+        };
+      const batch = await prepareChannelWindow(
+        account,
+        { ...current, posts },
+        signal,
+        () => accepts(permittedPage(current)),
+      );
+      for (const [index, row] of posts.entries()) {
+        const projected = batch.posts[index];
+        if (projected?.id !== row.id)
+          throw new TypeError("Quote projection changed the post order.");
+        byId.set(row.id, projected);
+      }
+    }
   }
   let state = empty(
     eligible ? "loading" : "unavailable",
@@ -872,13 +903,13 @@ export function createTimelineReader(
     const revisit = {
       restrict: restrictHistory,
       async showSaved(saved: LocalChannelWindow) {
-        const eligible = () =>
+        const eligible = (candidate: LocalChannelWindow) =>
           !signal.aborted &&
           !needsProof &&
-          (!edge || canShowEdge(saved, before));
-        if (!eligible()) return;
-        const page = await preparePage(saved, signal);
-        if (!eligible()) return;
+          (!edge || canShowEdge(candidate, before));
+        if (!eligible(saved)) return;
+        const page = await preparePage(saved, signal, eligible);
+        if (!eligible(page)) return;
         const edges = { ...state.edges };
         if (edge) delete edges[edgeKey(edge)];
         // Once the saved page is visible, the count request no longer owns navigation.
@@ -932,13 +963,15 @@ export function createTimelineReader(
         if (result.status === "ready") {
           if (resumesPrefetch) prefetchFailed = false;
           if (reprojectVisiblePage()) return;
-          const selected = canShowEdge(result.page, before)
-            ? await preparePage(result.page, signal)
+          const eligible = (page: LocalChannelWindow) =>
+            canShowEdge(page, before);
+          const selected = eligible(result.page)
+            ? await preparePage(result.page, signal, eligible)
             : null;
           if (signal.aborted || reprojectVisiblePage()) return;
           const edges = { ...state.edges };
           delete edges[edgeKey(edge)];
-          if (!selected || !canShowEdge(selected, before)) {
+          if (!selected || !eligible(selected)) {
             // SQLite already has the requested page. Reproject the current
             // reading position instead of installing a window that evicts it.
             if (
@@ -1509,7 +1542,7 @@ export function createTimelineReader(
           page.posts.some((row) => visibleCandidates.has(row.id));
         if (!hasTarget(selected)) return false;
         const page = permittedPage(
-          await preparePage(selected, operation.signal, hasTarget),
+          await preparePage(result, operation.signal, hasTarget),
         );
         operation.signal.throwIfAborted();
         if (!hasTarget(page)) return false;
