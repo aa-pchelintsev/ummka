@@ -856,7 +856,7 @@ export function openThreadReplyWindow(
     kind: ReadKind,
     query?: ThreadViewPageRequest,
     recheckTail = true,
-    localRoom?: () => number,
+    windowCapacity?: () => number,
   ): Promise<void> {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
@@ -938,27 +938,18 @@ export function openThreadReplyWindow(
           if (discardLocal()) return;
           // A fast reversal while SQLite or the author lookup was pending can
           // put the reader in the half that this swap would remove.
-          const count = localRoom?.() ?? selected.rows.length;
-          if (!count && selected.rows.length) {
+          const capacity = windowCapacity?.() ?? localThreadWindowLimit;
+          if (!capacity) {
             finish(direction, { ...state, [direction]: { status: "ready" } });
             return;
           }
-          const visibleRows = selected.rows.slice(0, count).map((row) => {
+          const visibleRows = selected.rows.map((row) => {
             const post = prepared.get(row.id);
             if (!post) throw new TypeError("Missing selected reply.");
             return post;
           });
-          // A tall viewport may fit more than half of the window. Resume at
-          // the last published reply so the rest of the SQLite page stays reachable.
           const next: ThreadWindowEdge =
-            visibleRows.length < selected.rows.length
-              ? {
-                  kind: "local",
-                  cursor: cursorFor(visibleRows[visibleRows.length - 1]),
-                }
-              : selected.blocked < 0
-                ? part[direction]
-                : { kind: "restricted" };
+            selected.blocked < 0 ? part[direction] : { kind: "restricted" };
           const edge = localEdge(next, savedEdge.local);
           setLocalEdge(direction, edge);
           cursors[direction] = edge.cursor;
@@ -971,11 +962,11 @@ export function openThreadReplyWindow(
             seen.add(row.id);
           }
           const ordered = [...rows.values()].sort(compareReplies);
-          const trimmed = ordered.length > localThreadWindowLimit;
+          const trimmed = ordered.length > capacity;
           const replies = trimmed
             ? direction === "up"
-              ? ordered.slice(0, localThreadWindowLimit)
-              : ordered.slice(-localThreadWindowLimit)
+              ? ordered.slice(0, capacity)
+              : ordered.slice(-capacity)
             : ordered;
           const opposite = direction === "up" ? "down" : "up";
           if (trimmed) {
@@ -1155,7 +1146,7 @@ export function openThreadReplyWindow(
     direction: Direction,
     status: Edge["status"],
     kind: ReadKind = "edge",
-    localRoom?: () => number,
+    windowCapacity?: () => number,
   ) {
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
@@ -1170,7 +1161,7 @@ export function openThreadReplyWindow(
         failed?.kind ?? kind,
         failed?.query,
         true,
-        localRoom,
+        windowCapacity,
       ),
     );
     requests[direction] = pending;
@@ -1924,10 +1915,10 @@ export function openThreadReplyWindow(
       return opened;
     },
     prepareLocal,
-    more: (direction: Direction, localRoom?: () => number) =>
-      load(direction, "ready", "edge", localRoom),
-    retry: (direction: Direction, localRoom?: () => number) =>
-      load(direction, "error", "edge", localRoom),
+    more: (direction: Direction, windowCapacity?: () => number) =>
+      load(direction, "ready", "edge", windowCapacity),
+    retry: (direction: Direction, windowCapacity?: () => number) =>
+      load(direction, "error", "edge", windowCapacity),
     close() {
       observeReplyPage = undefined;
       listeners.clear();

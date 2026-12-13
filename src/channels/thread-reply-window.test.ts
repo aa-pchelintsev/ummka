@@ -2312,52 +2312,61 @@ test("preparation never changes the window on reversal, failure, access change o
 });
 
 test.each(["up", "down"] as const)(
-  "a tall viewport can advance partway %s without skipping the rest of the page",
+  "a tall viewport grows by one saved page %s and shrinks on the next swap after resize",
   async (direction) => {
-    const parent = { ...local("r", 100), rootId: null };
-    const anchor = local("a", 130);
-    const sign = direction === "up" ? -1 : 1;
-    const near = local("b", 130 + sign);
-    const far = local("c", 130 + sign * 2);
+    const root = { ...local("r", 1), rootId: null };
+    const rows = Array.from({ length: 240 }, (_, i) => ({
+      ...local("a", i + 2),
+      id: String(i + 1).padStart(26, "0"),
+    }));
+    const up = direction === "up";
+    const opening = up ? rows.slice(120) : rows.slice(0, 120);
     const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
-      async (_side, cursor) => ({
-        kind: "ready",
-        root: parent,
-        replies:
-          cursor.id === near.id
-            ? [far]
-            : direction === "up"
-              ? [far, near]
-              : [near, far],
-        up: { kind: "end" },
-        down: { kind: "end" },
-      }),
+      async (_side, cursor) => {
+        const index = rows.findIndex((row) => row.id === cursor.id);
+        const page = up
+          ? rows.slice(index - 60, index)
+          : rows.slice(index + 1, index + 61);
+        return {
+          kind: "ready",
+          root,
+          replies: page,
+          up:
+            up && index > 60
+              ? { kind: "local", cursor: page[0] }
+              : { kind: "end" },
+          down:
+            !up && index < 179
+              ? { kind: "local", cursor: page[59] }
+              : { kind: "end" },
+        };
+      },
     );
     const reader = openThreadReplyWindow(
       { readThreadPage: vi.fn() },
       scope,
       undefined,
-      parent,
+      root,
       {
-        root: parent,
-        replies: [anchor],
+        root,
+        replies: opening,
         cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
-        [direction]: { status: "ready", cursor: anchor, local: read },
+        [direction]: {
+          status: "ready",
+          cursor: up ? opening[0] : opening[119],
+          local: read,
+        },
       },
     );
-    await reader.more(direction, () => 1);
-    expect(reader.hasLocalEdge(direction)).toBe(true);
+    await reader.more(direction, () => 180);
     expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
-      direction === "up" ? [near.id, anchor.id] : [anchor.id, near.id],
+      (up ? rows.slice(60) : rows.slice(0, 180)).map((row) => row.id),
     );
-    await reader.more(direction);
-    expect(read.mock.calls[1][1].id).toBe(near.id);
+    await reader.more(direction, () => 120);
     expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
-      direction === "up"
-        ? [far.id, near.id, anchor.id]
-        : [anchor.id, near.id, far.id],
+      (up ? rows.slice(0, 120) : rows.slice(120)).map((row) => row.id),
     );
     expect(reader.getSnapshot()[direction].status).toBe("end");
     reader.close();

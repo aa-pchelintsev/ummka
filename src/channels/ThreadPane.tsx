@@ -1696,7 +1696,7 @@ function threadEdgeDistance(pane: Element, direction: Direction) {
 
 // Keep one fully hidden reply beyond the viewport. Without that buffer a
 // tall pane can intersect the opposite edge immediately after restoration.
-function localPageRoom(
+function localWindowCapacity(
   pane: Element,
   reader: Reader,
   direction: Direction,
@@ -1704,13 +1704,25 @@ function localPageRoom(
 ) {
   // A reversal can leave the same replies trimmable when heights vary.
   const { range, distance } = threadEdgeDistance(pane, direction);
-  if (distance > range / 2) return 0;
-  const { replies } = reader.getSnapshot();
   const view = pane.getBoundingClientRect();
+  if (distance > range / 2) {
+    // A queued reply can extend past the lower continuation.
+    const edge = pane
+      .querySelector(`[data-thread-edge="${direction}"]`)
+      ?.getBoundingClientRect();
+    if (!atEdge || !edge || edge.bottom <= view.top || edge.top >= view.bottom)
+      return 0;
+  }
+  const { replies } = reader.getSnapshot();
   const overlap = localThreadWindowLimit - historyPageSize;
-  for (let keep = overlap; keep < localThreadWindowLimit; keep++) {
+  // Find the shortest prefix (or suffix) that covers the viewport and
+  // one hidden reply. Only grow beyond the normal overlap at the edge.
+  let low = overlap;
+  let high = Math.max(overlap, replies.length);
+  while (low < high) {
+    const keep = low === overlap ? overlap : Math.floor((low + high) / 2);
     const boundary = direction === "up" ? replies[keep - 1] : replies.at(-keep);
-    if (!boundary) return localThreadWindowLimit - keep;
+    if (!boundary) return 0;
     const row = pane
       .querySelector(
         `.thread-reply [data-post-id="${CSS.escape(boundary.id)}"]`,
@@ -1719,12 +1731,11 @@ function localPageRoom(
     if (!row) return 0;
     const box = row.getBoundingClientRect();
     if (direction === "up" ? box.top >= view.bottom : box.bottom <= view.top)
-      return localThreadWindowLimit - keep;
-    // Early paging waits for the full page to fit. At the physical edge
-    // a screenful of compact replies can exceed the normal overlap.
-    if (!atEdge) break;
+      high = keep;
+    else if (!atEdge) return 0;
+    else low = keep + 1;
   }
-  return 0;
+  return low + historyPageSize;
 }
 
 function approachThreadEdge(
@@ -1744,8 +1755,8 @@ function approachThreadEdge(
   if (distance > Math.min(range / 4, pane.clientHeight * 2)) return;
   // Only actual reader movement can advance early. Restoring an anchor may
   // put the opposite edge nearby, but it does not reverse reading direction.
-  const room = () => localPageRoom(pane, reader, direction, false);
-  if (room()) void reader.more(direction, room);
+  const capacity = () => localWindowCapacity(pane, reader, direction, false);
+  if (capacity()) void reader.more(direction, capacity);
 }
 
 function ThreadEdge({
@@ -1767,11 +1778,16 @@ function ThreadEdge({
 }) {
   const marker = useRef<HTMLDivElement>(null);
   const text = copy[locale];
-  const local = reader.hasLocalEdge(direction);
-  const contiguous = local && !gap;
-  const room = useCallback(() => {
+  // The queued-reply gap replaces the silent marker with a control.
+  // Observe the new element even if the local cursor is unchanged.
+  const local = reader.hasLocalEdge(direction)
+    ? gap
+      ? "gap"
+      : "contiguous"
+    : undefined;
+  const capacity = useCallback(() => {
     const pane = marker.current?.closest(".thread-feed");
-    return pane ? localPageRoom(pane, reader, direction, true) : 0;
+    return pane ? localWindowCapacity(pane, reader, direction, true) : 0;
   }, [reader, direction]);
   const pendingTail =
     direction === "down" ? reader.pendingTailCursor() : undefined;
@@ -1792,8 +1808,8 @@ function ThreadEdge({
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
-        if (!contiguous || room())
-          void reader.more(direction, contiguous ? room : undefined);
+        if (!local || capacity())
+          void reader.more(direction, local ? capacity : undefined);
       },
       { root },
     );
@@ -1802,8 +1818,7 @@ function ThreadEdge({
   }, [
     online,
     local,
-    contiguous,
-    room,
+    capacity,
     edge.status,
     direction,
     reader,
@@ -1819,7 +1834,11 @@ function ThreadEdge({
   const failed = edge.status === "error";
   // A manual retry keeps its focusable edge mounted until focus can move
   // to the adjacent reply or back to the retry button.
-  if (contiguous && !failed && !(edge.status === "loading" && edge.retrying))
+  if (
+    local === "contiguous" &&
+    !failed &&
+    !(edge.status === "loading" && edge.retrying)
+  )
     return (
       <div
         ref={marker}
@@ -1853,13 +1872,13 @@ function ThreadEdge({
       loading={edge.status === "loading"}
       failed={failed}
       action={
-        failed || (online && gap && edge.status === "ready")
+        failed || ((online || local) && gap && edge.status === "ready")
           ? {
               label: text.more,
               run: () => {
                 if (failed)
-                  void reader.retry(direction, contiguous ? room : undefined);
-                else void reader.more(direction);
+                  void reader.retry(direction, local ? capacity : undefined);
+                else void reader.more(direction, local ? capacity : undefined);
               },
             }
           : undefined

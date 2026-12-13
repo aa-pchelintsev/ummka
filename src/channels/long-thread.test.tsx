@@ -8,6 +8,7 @@ import {
 import { expect, test, vi } from "vitest";
 import "../empty-link-inbox.test-utils.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import {
   fixture,
   root as parent,
@@ -30,6 +31,11 @@ test.each([
   "scroll",
   "reversed local read",
   "local retry",
+  "queued retry",
+  "queued continuation",
+  "queued observer",
+  "one hidden reply",
+  "all replies visible",
   "failed older page",
   "jump",
   "typing",
@@ -147,7 +153,34 @@ test.each([
     const terminal = new Promise<void>((resolve) => {
       release = resolve;
     });
-    let savedFailures = path === "local retry" ? 2 : 0;
+    const queued = path.startsWith("queued");
+    if (queued) {
+      Object.assign(account, {
+        getOutgoingPostState: (post: Parameters<typeof outgoingRowState>[0]) =>
+          outgoingRowState(post, undefined, true),
+      });
+      account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+        rootId === parent.id
+          ? [
+              {
+                pendingId: "queued-reply",
+                channelId: parent.channelId,
+                rootId,
+                sequence: 1,
+                createdAt: last.createAt + 100,
+                previousLogin: false,
+                attempt: 1,
+                refusal: null,
+                confirmedPostId: null,
+                files: [],
+                message: "Pending after the saved page",
+              },
+            ]
+          : [],
+      );
+    }
+    const retrySaved = path === "local retry" || path === "queued retry";
+    let savedFailures = retrySaved ? 2 : 0;
     account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
       if (position.kind === "after" && path === "reversed local read")
         await terminal;
@@ -330,32 +363,67 @@ test.each([
         expect(sentAt).toHaveLength(0);
         return;
       }
-      if (path === "local retry") {
+      if (path === "one hidden reply" || path === "all replies visible") {
         const down = marker("down");
         if (!down) throw Error("Missing lower edge");
+        vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
+          new DOMRect(0, 0, 400, 2400),
+        );
+        for (const [index, node] of feed
+          .querySelectorAll(".thread-reply")
+          .entries()) {
+          vi.spyOn(node, "getBoundingClientRect").mockReturnValue(
+            new DOMRect(
+              0,
+              (index - (path === "one hidden reply" ? 1 : 0)) * 20,
+              400,
+              20,
+            ),
+          );
+        }
         await act(async () => down());
+        for (const i of [309, 310, 429, 488])
+          expect(pane.getByText(rows[i].message)).toBeTruthy();
+        expect(feed.querySelectorAll(".thread-reply")).toHaveLength(180);
+        expect(sentAt).toHaveLength(0);
+        return;
+      }
+      if (queued || retrySaved) {
+        if (queued) await pane.findByText("Pending after the saved page");
+        const down = marker("down");
+        if (!down) throw Error("Missing lower edge");
         const retry = () =>
           pane.getByRole("button", {
-            name: /Couldn’t load later replies.*Try again/,
+            name: /Couldn’t load .*replies.*Try again/,
           });
         const kept = pane.getByText(rows[369].message).closest(".thread-reply");
         if (!kept) throw Error("Missing retained reply");
         vi.spyOn(kept, "getBoundingClientRect").mockReturnValue(
           new DOMRect(0, 0, 400, 20),
         );
-        retry().focus();
-        await act(async () => {
-          fireEvent.click(retry());
-        });
-        expect(document.activeElement).toBe(retry());
-        await act(async () => {
-          fireEvent.click(retry());
-        });
+        if (path === "queued continuation") {
+          await act(async () => {
+            fireEvent.click(pane.getByRole("button", { name: /Show replies/ }));
+          });
+        } else {
+          await act(async () => down());
+        }
+        if (retrySaved) {
+          retry().focus();
+          await act(async () => {
+            fireEvent.click(retry());
+          });
+          expect(document.activeElement).toBe(retry());
+          await act(async () => {
+            fireEvent.click(retry());
+          });
+        }
         expect(pane.getByText(rows[368].message)).toBeTruthy();
         expect(pane.queryByText(rows[367].message)).toBeNull();
-        expect(document.activeElement).toBe(
-          pane.getByText(rows[429].message).closest("[data-post-id]"),
-        );
+        if (path !== "queued observer")
+          expect(document.activeElement).toBe(
+            pane.getByText(rows[429].message).closest("[data-post-id]"),
+          );
         expect(sentAt).toHaveLength(0);
         return;
       }
