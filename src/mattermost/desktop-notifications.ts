@@ -741,7 +741,8 @@ export function desktopNotifications(
   let focused: { server: string; user: string; reading: Reading } | undefined;
   let permission: Promise<boolean> | undefined;
   let badge: Promise<void> = Promise.resolve();
-  let label: string | undefined;
+  // undefined is a successful clear. null means the last write failed.
+  let label: string | undefined | null;
   let badgesAllowed = false;
   function checkPermission() {
     return platform
@@ -767,7 +768,7 @@ export function desktopNotifications(
         if (label === next) await platform.setBadgeLabel(next);
       })
       .catch(() => {
-        label = undefined;
+        if (label === next) label = null;
         console.warn("Could not update the desktop badge");
       });
   }

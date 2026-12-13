@@ -180,6 +180,14 @@ test("the background preference is independent of the icon on Mac and needs a us
   }
 });
 
+function quickSwitchShortcut() {
+  return fireEvent.keyDown(document, {
+    code: "KeyK",
+    ctrlKey: import.meta.env.UMMKA_PLATFORM === "linux",
+    metaKey: import.meta.env.UMMKA_PLATFORM === "darwin",
+  });
+}
+
 test("a server switch blocks new edits from the draft flush until selection completes", async () => {
   const { select, saveDrafts, unmount } = mount();
   await waitFor(() => expect(invoke).toHaveBeenCalled());
@@ -200,13 +208,16 @@ test("a server switch blocks new edits from the draft flush until selection comp
   await send("server:" + other);
   expect(saveDrafts).toHaveBeenCalledOnce();
   expect(document.body.inert).toBe(true);
+  expect(quickSwitchShortcut()).toBe(false);
   await act(async () => saved());
   expect(select).toHaveBeenCalledWith(other);
   expect(document.body.inert).toBe(true);
+  expect(quickSwitchShortcut()).toBe(false);
   await send("server:" + other);
   expect(select).toHaveBeenCalledOnce();
   await act(async () => selected());
   expect(document.body.inert).toBe(true);
+  expect(quickSwitchShortcut()).toBe(false);
   unmount();
   expect(document.body.inert).toBe(false);
 });
@@ -224,6 +235,7 @@ test("a failed server selection restores workspace input", async () => {
   await send("server:" + other);
   expect(select).toHaveBeenCalledOnce();
   expect(document.body.inert).toBe(false);
+  expect(quickSwitchShortcut()).toBe(true);
   expect(screen.getByText("Не удалось сменить сервер")).toBeTruthy();
 });
 

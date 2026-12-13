@@ -245,7 +245,14 @@ export function WorkspaceStatus({
     // A native menu doesn't block WebView input. The composer, its portals
     // and inline editors all belong to the outgoing document until reopen.
     document.body.inert = true;
+    // A document shortcut can open a modal outside the inert subtree.
+    const blockShortcut = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", blockShortcut, true);
     const release = () => {
+      window.removeEventListener("keydown", blockShortcut, true);
       document.body.inert = false;
     };
     signal.addEventListener("abort", release, { once: true });

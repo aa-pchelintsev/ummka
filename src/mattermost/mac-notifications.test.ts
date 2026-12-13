@@ -205,25 +205,24 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     filter: { server: south.login.serverUrl, user: "u" },
   });
   // A silent server-side view becomes visible at the next window activation.
-  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
-  badge.mockClear().mockRejectedValueOnce(new Error("Dock busy"));
-  north.state.unread = true;
-  north.state.mentions = 1;
-  a.windowFocused();
-  await vi.waitFor(() =>
-    expect(warning).toHaveBeenCalledWith("Could not update the desktop badge"),
-  );
-  warning.mockRestore();
-  const snapshots = snapshot.mock.calls.length;
-  a.listener.notice(north.login, { kind: "reconcile" }, north.owner.signal);
-  await vi.waitFor(() => expect(badge).toHaveBeenCalledTimes(2));
-  expect(snapshot).toHaveBeenCalledTimes(snapshots);
+  for (const next of ["1", undefined]) {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    badge.mockClear().mockRejectedValueOnce(new Error("Dock busy"));
+    north.state.unread = !!next;
+    north.state.mentions = next ? 1 : 0;
+    a.windowFocused();
+    await vi.waitFor(() =>
+      expect(warning).toHaveBeenCalledWith(
+        "Could not update the desktop badge",
+      ),
+    );
+    warning.mockRestore();
+    const snapshots = snapshot.mock.calls.length;
+    a.listener.notice(north.login, { kind: "reconcile" }, north.owner.signal);
+    await vi.waitFor(() => expect(badge.mock.calls).toEqual([[next], [next]]));
+    expect(snapshot).toHaveBeenCalledTimes(snapshots);
+  }
   unsubscribe();
-  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith("1"));
-  north.state.unread = false;
-  north.state.mentions = 0;
-  a.windowFocused();
-  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
   // A slow identity read for the next banner must leave existing North cards removable.
   let finishLookup!: (multiple: boolean) => void;
   lookup.mockImplementationOnce(
