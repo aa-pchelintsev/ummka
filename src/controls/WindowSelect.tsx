@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { guardButtonActivation } from "./button-activation";
 import { prefersActionSheet, WindowDialog } from "./WindowDialog.tsx";
 import "./window-select.css";
 
@@ -25,6 +26,7 @@ function placePanel(
   panel: HTMLDialogElement,
   trigger: HTMLButtonElement,
   list: HTMLDivElement,
+  sheet: boolean,
 ) {
   const viewport = window.visualViewport;
   const left = viewport?.offsetLeft ?? 0;
@@ -33,7 +35,6 @@ function placePanel(
   const height = viewport?.height ?? window.innerHeight;
   const bottom = top + height;
   const search = panel.classList.contains("window-select--search");
-  const sheet = prefersActionSheet();
   panel.toggleAttribute("data-sheet", sheet);
 
   if (sheet) {
@@ -90,6 +91,7 @@ export function WindowSelect<Value extends string>({
     empty: string;
     back: string;
     currentLabel: string;
+    onOpen?: () => void;
   };
   disabled?: boolean;
   commitUnchanged?: boolean;
@@ -105,6 +107,8 @@ export function WindowSelect<Value extends string>({
   const drag = useRef<{ id: number; y: number } | null>(null);
   const typed = useRef({ text: "", time: 0 });
   const [showing, setShowing] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  const back = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<Value>(value);
@@ -150,7 +154,11 @@ export function WindowSelect<Value extends string>({
     const results = list.current;
     if (!open || !modal || !control || !results) return;
     const viewport = window.visualViewport;
-    const place = () => placePanel(modal, control, results);
+    const place = () => {
+      const compact = prefersActionSheet();
+      setSheet(compact);
+      placePanel(modal, control, results, compact);
+    };
     drag.current = null;
     const focus =
       input.current && !prefersActionSheet() ? input.current : results;
@@ -184,6 +192,8 @@ export function WindowSelect<Value extends string>({
   function show() {
     if (blocked || open) return;
     typed.current = { text: "", time: 0 };
+    search?.onOpen?.();
+    setSheet(prefersActionSheet());
     setQuery("");
     setActive(value);
     setShowing(true);
@@ -212,6 +222,14 @@ export function WindowSelect<Value extends string>({
       !["Tab", "ArrowUp", "ArrowDown", "Enter"].includes(event.key)
     )
       return;
+    if (event.key === "Tab" && search && sheet) return;
+    if (event.key === "Enter" || event.target !== input.current) {
+      guardButtonActivation(event);
+      if (event.defaultPrevented) {
+        event.stopPropagation();
+        return;
+      }
+    }
     switch (event.key) {
       case "Tab":
         close();
@@ -275,6 +293,7 @@ export function WindowSelect<Value extends string>({
         aria-describedby={description || undefined}
         onClick={show}
         onKeyDown={(event) => {
+          guardButtonActivation(event);
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
           show();
@@ -294,7 +313,7 @@ export function WindowSelect<Value extends string>({
       )}
       {createPortal(
         <WindowDialog
-          presentation={search && prefersActionSheet() ? "screen" : "popover"}
+          presentation={search && sheet ? "screen" : "popover"}
           className={`window-select__panel modal-layout${search ? " window-select--search" : ""}`}
           aria-label={label}
           ref={panel}
@@ -304,6 +323,15 @@ export function WindowSelect<Value extends string>({
             close();
           }}
           onKeyDown={(event) => {
+            if (event.key === "Tab" && search && sheet) {
+              event.preventDefault();
+              event.stopPropagation();
+              const toBack =
+                event.target === input.current ||
+                (event.target === list.current && event.shiftKey);
+              (toBack ? back.current : input.current)?.focus();
+              return;
+            }
             if (
               event.key !== "Escape" ||
               event.nativeEvent.isComposing ||
@@ -318,7 +346,13 @@ export function WindowSelect<Value extends string>({
           {search ? (
             <>
               <h3 className="window-select__heading">
-                <button type="button" aria-label={search.back} onClick={close}>
+                <button
+                  ref={back}
+                  type="button"
+                  aria-label={search.back}
+                  onClick={close}
+                  onKeyDown={(event) => guardButtonActivation(event)}
+                >
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <path d="M14 8H2m5-5L2 8l5 5" />
                   </svg>

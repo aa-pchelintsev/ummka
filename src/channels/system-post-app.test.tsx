@@ -6067,36 +6067,54 @@ test("the time zone list retries separately, searches server choices and keeps a
     dialog.queryByRole("tab", { name: "Display" }) ??
       dialog.getByRole("button", { name: "Display" }),
   );
-  await dialog.findByText("Couldn’t load the list of time zones.");
+  const announcements = dialog.getAllByRole("status");
+  const error = await dialog.findByText(
+    "Couldn’t load the list of time zones.",
+  );
+  expect(announcements).toContain(error);
+  expect(error.getAttribute("aria-live")).toBe("polite");
   const picker = dialog.getByRole("button", { name: "Time zone Madrid" });
   expect(picker.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(picker.hasAttribute("aria-disabled")).toBe(false));
-  fireEvent.click(picker);
-  const search = screen.getByRole("combobox", {
-    name: "City, time zone or UTC",
-  });
-  const list = within(screen.getByRole("listbox", { name: "Time zone" }));
-  expect(list.getAllByRole("option")).toHaveLength(3);
-  expect(list.queryByRole("option", { name: "Madrid" })).toBeNull();
-  const filter = (value: string) =>
-    fireEvent.change(search, { target: { value } });
-  filter("UTC+5:45");
-  expect(list.getByRole("option", { name: "Kathmandu" }).textContent).toContain(
-    "Asia/Kathmandu",
-  );
-  filter("unknown");
-  screen.getByText("No results");
-  fireEvent.keyDown(search, { key: "Enter" });
-  expect(write).not.toHaveBeenCalled();
-  filter("AMERICA/NEW_YORK");
-  fireEvent.keyDown(search, { key: "Escape" });
-  expect(document.activeElement).toBe(picker);
-  expect(write).not.toHaveBeenCalled();
-  fireEvent.click(picker);
-  expect((search as HTMLInputElement).value).toBe("");
-  filter("new york");
-  fireEvent.keyDown(search, { key: "Enter" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-03-08T06:30:00Z"));
+    fireEvent.click(picker);
+    const search = screen.getByRole("combobox", {
+      name: "City, time zone or UTC",
+    });
+    const list = within(screen.getByRole("listbox", { name: "Time zone" }));
+    expect(list.getAllByRole("option")).toHaveLength(3);
+    expect(list.queryByRole("option", { name: "Madrid" })).toBeNull();
+    const filter = (value: string) =>
+      fireEvent.change(search, { target: { value } });
+    fireEvent.keyDown(search, { key: "Enter", repeat: true });
+    expect(write).not.toHaveBeenCalled();
+    filter("UTC-5");
+    list.getByRole("option", { name: "New York" });
+    filter("UTC+5:45");
+    expect(
+      list.getByRole("option", { name: "Kathmandu" }).textContent,
+    ).toContain("Asia/Kathmandu");
+    filter("unknown");
+    screen.getByText("No results");
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(write).not.toHaveBeenCalled();
+    filter("AMERICA/NEW_YORK");
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(document.activeElement).toBe(picker);
+    expect(write).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date("2026-03-08T07:30:00Z"));
+    fireEvent.click(picker);
+    expect((search as HTMLInputElement).value).toBe("");
+    filter("UTC-4");
+    list.getByRole("option", { name: "New York" });
+    filter("new york");
+    fireEvent.keyDown(search, { key: "Enter" });
+  } finally {
+    vi.useRealTimers();
+  }
   await dialog.findByRole("button", { name: "Time zone New York" });
   expect(write).toHaveBeenCalledWith(
     "America/New_York",

@@ -31,8 +31,8 @@ export type AccountPreferenceContext = Pick<
   "connection" | "online" | "actions"
 > & { sessionIssue: (issue: "session" | "unauthorized") => void };
 
-function namedOffset(zone: string) {
-  const offset = Math.trunc(searchTimezoneOffsetSeconds(zone) / 60);
+function namedOffset(zone: string, at: Date) {
+  const offset = Math.trunc(searchTimezoneOffsetSeconds(zone, at) / 60);
   const hours = Math.floor(Math.abs(offset) / 60);
   const minutes = Math.abs(offset) % 60;
   return offset
@@ -447,7 +447,7 @@ function AccountTimezoneSelect({
     catalog?.owner === connection && catalog.attempt === attempt
       ? catalog.zones
       : undefined;
-  const options = useMemo(() => {
+  const cities = useMemo(() => {
     if (!zones) return [];
     const manual = [];
     for (const zone of new Set(zones)) {
@@ -456,7 +456,6 @@ function AccountTimezoneSelect({
         value: zone,
         label: zoneLabel(zone, language),
         detail: zone,
-        suffix: namedOffset(zone),
       });
     }
     const collator = new Intl.Collator(language);
@@ -466,11 +465,22 @@ function AccountTimezoneSelect({
         value: automaticTimezone,
         label: automatic,
         detail: deviceZone,
-        suffix: namedOffset(deviceZone),
       },
       ...manual,
     ];
   }, [zones, automatic, deviceZone, language]);
+  const [openedAt, setOpenedAt] = useState<Date>();
+  const options = useMemo(
+    () =>
+      openedAt
+        ? cities.map((city) => ({
+            ...city,
+            suffix: namedOffset(city.detail, openedAt),
+          }))
+        : cities,
+    [cities, openedAt],
+  );
+  const listFailed = online && zones === null;
   return (
     <>
       <WindowSelect
@@ -479,6 +489,7 @@ function AccountTimezoneSelect({
         options={options}
         search={{
           currentLabel,
+          onOpen: () => setOpenedAt(new Date()),
           placeholder: ru
             ? "Город, часовой пояс или UTC"
             : "City, time zone or UTC",
@@ -509,11 +520,16 @@ function AccountTimezoneSelect({
           });
         }}
       />
-      {online && zones === null && (
-        <div className="settings-result" role="status">
-          {ru
-            ? "Не удалось загрузить список часовых поясов."
-            : "Couldn’t load the list of time zones."}{" "}
+      <div
+        className={listFailed ? "settings-result" : "workspace-announcement"}
+      >
+        <span role="status" aria-live="polite">
+          {listFailed &&
+            (ru
+              ? "Не удалось загрузить список часовых поясов."
+              : "Couldn’t load the list of time zones.")}
+        </span>
+        {listFailed && (
           <button
             type="button"
             className="form-action"
@@ -526,8 +542,8 @@ function AccountTimezoneSelect({
           >
             {ru ? "Повторить" : "Retry"}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </>
   );
 }
