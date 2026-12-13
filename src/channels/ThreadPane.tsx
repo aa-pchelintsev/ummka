@@ -1798,6 +1798,7 @@ function ThreadEdge({
   gap?: boolean;
 }) {
   const marker = useRef<HTMLDivElement>(null);
+  const [manual, setManual] = useState(false);
   const text = copy[locale];
   // The queued-reply gap replaces the silent marker with a control.
   // Observe the new element even if the local cursor is unchanged.
@@ -1833,16 +1834,31 @@ function ThreadEdge({
       return;
     if (warm) reader.prepareLocal(direction);
     const root = target.closest(".thread-feed");
+    let active = true;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
+        if (!active || marker.current !== target) return;
+        const last = entries.at(-1);
+        if (!last) return;
+        // A fresh observer reports the same visible edge after publication.
+        // Only a real exit and re-entry can start another signed page here.
+        // Explicit actions and scrolling toward the edge still work.
+        const held = reader.holdSignedEdge(
+          direction,
+          entries.every((entry) => entry.isIntersecting),
+        );
+        setManual(held && !local);
+        if (!last.isIntersecting || (held && !local)) return;
         if (!local || capacity())
           void reader.more(direction, local ? capacity : undefined);
       },
       { root },
     );
     observer.observe(target);
-    return () => observer.disconnect();
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
   }, [
     online,
     local,
@@ -1894,7 +1910,9 @@ function ThreadEdge({
       loading={loading}
       failed={failed}
       action={
-        failed || (gap && (local || (online && edge.status === "ready")))
+        failed ||
+        (gap && local) ||
+        ((gap || (manual && !local)) && online && edge.status === "ready")
           ? {
               label: text.more,
               busy: edge.status === "loading",

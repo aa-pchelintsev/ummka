@@ -12091,30 +12091,35 @@ test("an additional reply stays eligible across two signed reconciliations with 
   );
 });
 
+function observePageMarkers() {
+  const intersections = new Map<Element, (visible?: boolean) => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private target?: Element;
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        this.target = target;
+        intersections.set(target, (isIntersecting = true) =>
+          this.callback(
+            [{ target, isIntersecting } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {
+        if (this.target) intersections.delete(this.target);
+      }
+    },
+  );
+  return intersections;
+}
+
 test.each(["before", "after"] as const)(
   "an ordinary forward page verifies a reply whose address arrived %s the page",
   async (order) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const intersections = new Map<Element, () => void>();
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        private target?: Element;
-        constructor(private readonly callback: IntersectionObserverCallback) {}
-        observe(target: Element) {
-          this.target = target;
-          intersections.set(target, () =>
-            this.callback(
-              [{ target, isIntersecting: true } as IntersectionObserverEntry],
-              this as unknown as IntersectionObserver,
-            ),
-          );
-        }
-        disconnect() {
-          if (this.target) intersections.delete(this.target);
-        }
-      },
-    );
+    const intersections = observePageMarkers();
     const { account, openThread, deliver, target } = liveWorkspace();
     account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
     const read = {
@@ -12222,6 +12227,7 @@ test.each(["before", "after"] as const)(
     const edge = pane.querySelector('[data-thread-edge="down"]');
     const load = edge && intersections.get(edge);
     if (!load) throw Error("Missing final forward intersection");
+    await act(async () => load(false));
     await act(async () => load());
     await thread.findByText(last.message);
     await waitFor(() =>
@@ -19976,28 +19982,7 @@ test("a dated thread page ignores an older notification when a reaction is ackno
 });
 
 test("keeps an accepted reaction when a latest thread prepends an older signed page", async () => {
-  const hitOlder = deferred<() => void>();
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      constructor(private readonly callback: IntersectionObserverCallback) {}
-      observe(node: Element) {
-        if (node.getAttribute("data-thread-edge") === "up")
-          hitOlder.resolve(() =>
-            this.callback(
-              [
-                {
-                  target: node,
-                  isIntersecting: true,
-                } as IntersectionObserverEntry,
-              ],
-              this as unknown as IntersectionObserver,
-            ),
-          );
-      }
-      disconnect() {}
-    },
-  );
+  const intersections = observePageMarkers();
 
   const peer = fixtureReaction(root.id, "eyes", foreign);
   const own = fixtureReaction(root.id, "eyes");
@@ -20053,7 +20038,12 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
     },
     expect.any(AbortSignal),
   );
-  await act(async () => (await hitOlder.promise)());
+  const older = pane
+    .getByRole("region", { name: "Replies" })
+    .querySelector('[data-thread-edge="up"]');
+  const hitOlder = older && intersections.get(older);
+  if (!hitOlder) throw Error("Missing current upper edge");
+  await act(async () => hitOlder());
   await waitFor(() =>
     expect(account.readThreadPage).toHaveBeenLastCalledWith(
       {

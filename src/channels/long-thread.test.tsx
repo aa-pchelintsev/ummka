@@ -33,6 +33,7 @@ test.each([
   "left local margin",
   "reversed local miss",
   "earlier server page",
+  "stationary server page",
   "later server page",
   "queued server page",
   "local retry",
@@ -63,7 +64,7 @@ test.each([
   async (path) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const queuedGap = path === "queued server page";
-    const markers = new Map<Element, () => void>();
+    const markers = new Map<Element, (visible?: boolean) => void>();
     vi.stubGlobal(
       "IntersectionObserver",
       class {
@@ -83,9 +84,9 @@ test.each([
               return new DOMRect(0, y - pane.scrollTop, 400, 0);
             });
           }
-          markers.set(target, () =>
+          markers.set(target, (isIntersecting = true) =>
             this.callback(
-              [{ target, isIntersecting: true } as IntersectionObserverEntry],
+              [{ target, isIntersecting } as IntersectionObserverEntry],
               this as unknown as IntersectionObserver,
             ),
           );
@@ -174,7 +175,8 @@ test.each([
       path === "reversed local read" ||
       path === "left local margin" ||
       path === "reversed local miss";
-    const remoteUp = path === "earlier server page";
+    const stationary = path === "stationary server page";
+    const remoteUp = path === "earlier server page" || stationary;
     const remoteDown = path === "later server page" || queuedGap;
     let moved = false;
     let scrolling = false;
@@ -387,11 +389,11 @@ test.each([
         const key = remoteUp ? 309 : 428;
         const before = account.readThreadPage.mock.calls.length;
         Object.defineProperties(feed, {
-          scrollHeight: { get: () => 8000 },
-          clientHeight: { get: () => 500 },
+          scrollHeight: { get: () => (stationary ? 2700 : 8000) },
+          clientHeight: { get: () => (stationary ? 2700 : 500) },
         });
         expect(feed.querySelector(".thread-root, .thread-count")).toBeNull();
-        if (remoteUp) {
+        if (remoteUp && !stationary) {
           feed.scrollTop = 3000;
           fireEvent.scroll(feed);
         }
@@ -403,8 +405,11 @@ test.each([
           await act(async () => {});
           expect(account.readThreadPage).toHaveBeenCalledTimes(before);
         }
-        feed.scrollTop = remoteUp ? 950 : queuedGap ? 5000 : 6550;
-        fireEvent.scroll(feed);
+        if (stationary) await act(async () => marker("up")?.());
+        else {
+          feed.scrollTop = remoteUp ? 950 : queuedGap ? 5000 : 6550;
+          fireEvent.scroll(feed);
+        }
         await waitFor(() =>
           expect(account.readThreadPage).toHaveBeenCalledTimes(before + 1),
         );
@@ -415,12 +420,31 @@ test.each([
         expect(
           feed.querySelector(`[data-thread-edge="${direction}"][data-loading]`),
         ).toBeTruthy();
-        feed.scrollTop = remoteUp ? 0 : queuedGap ? 5200 : 7500;
-        fireEvent.scroll(feed);
+        if (!stationary) {
+          feed.scrollTop = remoteUp ? 0 : queuedGap ? 5200 : 7500;
+          fireEvent.scroll(feed);
+        }
         await act(async () => release());
         await pane.findByText(rows[remoteUp ? 249 : 488].message);
         expect(pane.getByText(rows[key].message)).toBeTruthy();
+        // Re-observing the replacement marker while it is still visible
+        // does not mean the reader has reached it a second time.
+        const current = marker(direction);
+        expect(current).toBeDefined();
+        await act(async () => current?.());
         expect(account.readThreadPage).toHaveBeenCalledTimes(before + 1);
+        const showMore = { name: /Show replies/ };
+        if (stationary) {
+          fireEvent.click(pane.getByRole("button", showMore));
+        } else {
+          await act(async () => current?.(false));
+          if (!queuedGap)
+            expect(pane.queryByRole("button", showMore)).toBeNull();
+          await act(async () => current?.());
+        }
+        await waitFor(() =>
+          expect(account.readThreadPage).toHaveBeenCalledTimes(before + 2),
+        );
         expect(sentAt).toHaveLength(0);
         return;
       }

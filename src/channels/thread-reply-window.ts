@@ -334,6 +334,9 @@ export function openThreadReplyWindow(
     ...(parked && { up: parked.up, down: parked.down }),
   };
   const requests: Partial<Record<Direction, Promise<void>>> = {};
+  // The marker can remount inside a different day on each page. Remember
+  // a served edge for this visit until the marker actually leaves the pane.
+  const servedEdges = new Set<Direction>();
   // Keep reaction publications with their read until the selected posts are
   // published. The IDs are unknown only while SQLite is reading the page.
   function startLocal(
@@ -1151,6 +1154,8 @@ export function openThreadReplyWindow(
           error: new Error("Thread tail is still unverified"),
         };
       }
+      if (kind === "edge" && !savedEdge?.pendingTail)
+        servedEdges.add(direction);
       finish(direction, next);
     } catch (error) {
       if (signal.aborted) return;
@@ -1455,6 +1460,7 @@ export function openThreadReplyWindow(
     });
   }
   function cancelPages() {
+    servedEdges.clear();
     cancelAhead();
     pageReads.abort();
     pageReads = new AbortController();
@@ -1812,6 +1818,10 @@ export function openThreadReplyWindow(
         ? (localEdges.down.cursor?.id ?? "")
         : undefined,
     hasStoredWindow: Boolean(parked),
+    holdSignedEdge(direction: Direction, stayedVisible: boolean) {
+      if (!stayedVisible) servedEdges.delete(direction);
+      return servedEdges.has(direction);
+    },
     hasLocalEdge: (direction: Direction) =>
       Boolean(localEdges[direction]?.local),
     getSnapshot: () => state,
