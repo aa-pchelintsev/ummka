@@ -482,7 +482,10 @@ function AccountTimezoneSelect({
         : cities,
     [cities, openedAt],
   );
+  const listStatusId = useId();
   const listFailed = online && zones === null;
+  const listLoading = online && zones === undefined && !!value;
+  const showListStatus = listFailed || listLoading;
   return (
     <>
       <WindowSelect
@@ -506,7 +509,7 @@ function AccountTimezoneSelect({
               : "The account time zone hasn’t loaded"
             : undefined
         }
-        describedBy={offlineId}
+        describedBy={showListStatus ? listStatusId : offlineId}
         onChange={(selection) => {
           if (!value || !online || !selection) return;
           actions.run({
@@ -523,9 +526,13 @@ function AccountTimezoneSelect({
         }}
       />
       <div
-        className={listFailed ? "settings-result" : "workspace-announcement"}
+        className={
+          showListStatus ? "settings-result" : "workspace-announcement"
+        }
       >
-        <span role="status" aria-live="polite">
+        <span id={listStatusId} role="status" aria-live="polite">
+          {listLoading &&
+            (ru ? "Загружаем список часовых поясов…" : "Loading time zones…")}
           {listFailed &&
             (ru
               ? "Не удалось загрузить список часовых поясов."

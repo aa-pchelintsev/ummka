@@ -6038,9 +6038,13 @@ test("the time zone list retries separately, searches server choices and keeps a
   const write = vi.fn(async (zone: string) => {
     timeZone = zone;
   });
+  const catalog = deferred();
   const read = vi
     .fn()
-    .mockRejectedValueOnce(new Error("network"))
+    .mockImplementationOnce(async () => {
+      await catalog.promise;
+      throw new Error("network");
+    })
     .mockResolvedValue([
       "Asia/Kathmandu",
       "America/New_York",
@@ -6068,15 +6072,25 @@ test("the time zone list retries separately, searches server choices and keeps a
       dialog.getByRole("button", { name: "Display" }),
   );
   const announcements = dialog.getAllByRole("status");
+  const picker = await dialog.findByRole("button", {
+    name: "Time zone Madrid",
+  });
+  const loading = await dialog.findByText("Loading time zones…");
+  expect(picker.getAttribute("aria-disabled")).toBe("true");
+  expect(picker.getAttribute("aria-describedby")).toBe(loading.id);
+  catalog.resolve();
   const error = await dialog.findByText(
     "Couldn’t load the list of time zones.",
   );
   expect(announcements).toContain(error);
+  expect(error).toBe(loading);
   expect(error.getAttribute("aria-live")).toBe("polite");
-  const picker = dialog.getByRole("button", { name: "Time zone Madrid" });
+  expect(picker.getAttribute("aria-describedby")).toBe(error.id);
   expect(picker.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(picker.hasAttribute("aria-disabled")).toBe(false));
+  expect(picker.hasAttribute("aria-describedby")).toBe(false);
+  expect(loading.textContent).toBe("");
   vi.useFakeTimers({ toFake: ["Date"] });
   try {
     vi.setSystemTime(new Date("2026-03-08T06:30:00Z"));
