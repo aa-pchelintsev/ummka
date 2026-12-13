@@ -51,6 +51,9 @@ jobs:
       - run: make check-mattermost-${{ matrix.version }}
 
   linux:
+    permissions:
+      contents: read
+      actions: read
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
     concurrency:
       group: native-host-linux-${{ github.ref }}
@@ -90,6 +93,29 @@ jobs:
           gtk_test=$(cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target "$(rustc --print host-tuple)" --no-run --message-format=json |
             jq -er 'select(.reason == "compiler-artifact" and .target.name == "ummka_lib" and .profile.test) | .executable')
           sh scripts/check-minimal-linux-preview.sh "$gtk_test" "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
+      - name: Get the previous Linux package for the upgrade check
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh release view --json tagName --jq .tagName)
+          if [ "$previous" = v0.1.39 ]; then
+            # The last release without a public deb. Pin the tested stable-profile build.
+            gh run download 49080832206 -n ummka-linux-candidate-amd64 -D previous
+            mv previous/ummka-linux-candidate-amd64.deb previous/ummka-linux-amd64.deb
+            echo '1db9338f875ab19542d43a77f43f62dceacca07d4b6d02d76ffaa933fe10fb6d  previous/ummka-linux-amd64.deb' | sha256sum --check
+          else
+            gh release download "$previous" -p ummka-linux-amd64.deb -D previous
+            gh attestation verify previous/ummka-linux-amd64.deb --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+              --source-ref "refs/tags/$previous" --deny-self-hosted-runners
+          fi
+          test "v$(dpkg-deb -f previous/ummka-linux-amd64.deb Version)" = "$previous"
+      - name: Upgrade a populated Linux profile before publication
+        if: github.ref_type == 'tag'
+        run: |
+          sh scripts/check-minimal-linux-preview.sh --upgrade-from \
+            previous/ummka-linux-amd64.deb artifacts/ummka-linux-candidate-amd64.deb
       - name: Record the draft gallery at both window widths
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

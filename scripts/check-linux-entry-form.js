@@ -1493,6 +1493,25 @@ switch (ARGV[1]) {
     );
     break;
   }
+  case "prepare-upgrade":
+  case "verify-upgrade": {
+    control(Atspi.Role.LANDMARK, "Link checks");
+    waitFor((node) => hasText(node, "Link arrival text"), "the cached post");
+    const editor = (node) =>
+      node.get_name().startsWith("Message #") &&
+      node.get_state_set().contains(Atspi.StateType.EDITABLE);
+    const draft = "Draft before upgrade";
+    if (ARGV[1] === "prepare-upgrade") {
+      if (!waitFor(editor, "the composer").grab_focus())
+        throw new Error("Cannot focus the composer");
+      Gio.Subprocess.new(
+        ["xdotool", "type", "--clearmodifiers", draft],
+        Gio.SubprocessFlags.NONE,
+      ).wait_check(null);
+    }
+    waitFor((node) => editor(node) && hasText(node, draft), "the unsent draft");
+    break;
+  }
   case "restore":
     control(Atspi.Role.LANDMARK, "Town Square");
     break;

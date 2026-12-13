@@ -1,7 +1,12 @@
 #!/bin/sh
 # Run on the Docker host. Mattermost is reachable only on the private fixture network.
 set -eu
-gtk_test=$(realpath "${1:?GTK test executable}")
+upgrade=
+if [ "$1" = --upgrade-from ]; then
+    upgrade=$(realpath "${3:?New Debian package}")
+else
+    gtk_test=$(realpath "${1:?GTK test executable}")
+fi
 package=$(realpath "${2:?Debian preview package}")
 fixture=$(mktemp -d)
 project="ummka-preview-$(openssl rand -hex 6)"
@@ -96,7 +101,7 @@ compose cp "$PWD/scripts/native-http/fixtures/video-seek.mp4" mattermost:/tmp/cl
 compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mattermost:/tmp/video-neighbor.jpg
 as_preview post create preview:dev-test-group --message "Video playback check" --file /tmp/clip.mp4 --file /tmp/video-neighbor.jpg
 video_post=$(as_preview post list preview:dev-test-group --number 5 --json | jq -er '.[] | select(.message == "Video playback check") | .id')
-docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tmp/ummka.deb:ro" \
+docker run -d --name "$desktop" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
     -v "$PWD/scripts/native-http/fixtures/attachment-images/camera-size.heic:/tmp/ummka-camera-size.heic:ro" \
@@ -105,6 +110,11 @@ docker run -d --name "$desktop" -v "$gtk_test:/tmp/gtk-test:ro" -v "$package:/tm
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
     -v "$PWD/scripts/check-linux-wayland-drop.sh:/tmp/check-wayland-drop.sh:ro" \
     -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
+if [ -n "$upgrade" ]; then
+    docker cp "$upgrade" "$desktop:/tmp/update.deb"
+else
+    docker cp "$gtk_test" "$desktop:/tmp/gtk-test"
+fi
 docker exec "$desktop" sh -ec '
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
@@ -126,6 +136,8 @@ run_stages() {
 dbus-update-activation-environment DISPLAY XAUTHORITY XDG_RUNTIME_DIR
 if [ "$PREVIEW_STAGES" = sign-in ]; then
     touch /gate/closed
+fi
+if [ "$PREVIEW_STAGES" = sign-in ] && [ ! -f /tmp/update.deb ]; then
     /tmp/gtk-test password_page::view::tests::maps_password_and_code_at_full_width_without_resizing --exact --ignored > /tmp/gtk.log || { cat /tmp/gtk.log; exit 1; }
     grep -F "1 passed; 0 failed" /tmp/gtk.log
 fi
@@ -158,6 +170,10 @@ for stage in $PREVIEW_STAGES; do
         openbox --sm-disable >/tmp/card-wm.log 2>&1 &
         wm=$!
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$card_target" &
+    elif [ "$stage" = prepare-upgrade ]; then
+        openbox --sm-disable >/tmp/upgrade-wm.log 2>&1 &
+        wm=$!
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_LINK_POST" &
     elif [ "$stage" = documents ]; then
         openbox --sm-disable >/tmp/documents-wm.log 2>&1 &
         wm=$!
@@ -189,6 +205,14 @@ for stage in $PREVIEW_STAGES; do
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' EXIT
     timeout 240 gjs /tmp/check-entry.js "$pid" "$stage"
+    if [ "$stage" = prepare-upgrade ]; then
+        # The editor updates before the asynchronous local write commits.
+        timeout 20 sh -ec '
+            set -- "$HOME"/.local/share/muxx.ummka/history/*.sqlite
+            test "$#" -eq 1 && test -f "$1" || exit 1
+            until sqlite3 -readonly "$1" "SELECT message FROM composer_draft" | grep -Fx "Draft before upgrade"; do sleep .1; done
+        '
+    fi
     if [ "$stage" = history-reset-close ] || [ "$stage" = history-handoff-close ]; then
         if [ "$stage" = history-handoff-close ]; then
             # Hold the profile writer only after the form has opened.
@@ -224,7 +248,7 @@ for stage in $PREVIEW_STAGES; do
         wait "$pid" || test "$?" -eq 143
     fi
     if [ "$stage" = pdf-card ]; then cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf; fi
-    if [ "$stage" = photo-gallery ] || [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ] || [ "$stage" = documents ] || [ -n "$card_target" ]; then
+    if [ "$stage" = prepare-upgrade ] || [ "$stage" = photo-gallery ] || [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ] || [ "$stage" = documents ] || [ -n "$card_target" ]; then
         kill "$wm"
         wait "$wm" || true
     fi
@@ -236,6 +260,27 @@ SESSION
 # The private network reaches Mattermost but supplies no default route.
 docker network disconnect bridge "$desktop"
 run_stages sign-in
+if [ -n "$upgrade" ]; then
+    docker network connect bridge "$desktop"
+    run_stages choose-team prepare-upgrade
+    docker network disconnect "${project}_default" "$desktop"
+    docker network disconnect bridge "$desktop"
+    run_stages verify-upgrade
+    docker network connect bridge "$desktop"
+    docker exec "$desktop" sh -ec '
+        old=$(dpkg-query -W -f="\${Version}" ummka)
+        new=$(dpkg-deb -f /tmp/update.deb Version)
+        dpkg --compare-versions "$old" lt "$new"
+        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/update.deb
+        test "$(dpkg-query -W -f="\${Version}" ummka)" = "$new"
+        dpkg --verify ummka > /tmp/verify
+        test ! -s /tmp/verify
+    '
+    docker network disconnect bridge "$desktop"
+    run_stages verify-upgrade
+    echo 'Linux upgrade retained the signed account, cached message and unsent draft offline.'
+    exit 0
+fi
 docker network disconnect "${project}_default" "$desktop"
 docker exec --user ubuntu "$desktop" sh -ec '
     pdf_profile=$(mktemp -d)
