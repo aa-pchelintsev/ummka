@@ -18,12 +18,17 @@ use tokio::sync::Mutex;
 #[cfg(target_os = "macos")]
 const MENU_ID: &str = "ummka_check_for_updates";
 
+#[cfg(target_os = "linux")]
+pub mod linux;
+
 #[derive(Default)]
 pub struct PendingUpdate(Mutex<Option<Candidate>>);
 
 struct Candidate {
     update: Update,
     archive: Option<Vec<u8>>,
+    #[cfg(target_os = "linux")]
+    installer: Option<tempfile::NamedTempFile>,
 }
 
 #[derive(serde::Serialize)]
@@ -100,7 +105,12 @@ pub async fn check_app_update<R: Runtime>(
                 old.update.signature == update.signature && old.update.version == update.version
             })
             .and_then(|old| old.archive);
-        Candidate { update, archive }
+        Candidate {
+            update,
+            archive,
+            #[cfg(target_os = "linux")]
+            installer: None,
+        }
     });
     let Some(candidate) = slot.as_ref() else {
         return Ok(None);

@@ -12,7 +12,17 @@ sudo apt install ./ummka-linux-amd64.deb
 
 Open **Ummka** from the applications menu as your normal user. Keep your desktop keyring unlocked to sign in and restore your account. On a minimal desktop without a Secret Service provider, install `gnome-keyring` and unlock the login keyring. See [GitLab sign-in and the server setting](server-setup.md#sign-in-with-gitlab) for supported login methods and security key limitations.
 
-To update, quit Ummka, download the new package and repeat the same command. Installing this file does not add an apt repository. Updates retain your account, local history and drafts. If you used the development preview, sign in once. Your preview data remains in its separate profile.
+## Get updates
+
+If you use 0.1.42 or earlier, quit Ummka and install the new deb once using the command above. This does not add an APT repository.
+
+Ummka checks GitHub at startup and once a day while visible. You can also choose **Settings → Application → Check now**. Select **Download** to fetch the deb and verify its signature and version. Select **Install** and confirm in your desktop’s deb installer. Keep Ummka open until installation finishes. If you cancel, you can select **Install** again without downloading the package again.
+
+Once Linux confirms the new version, select **Restart**. Finish editing any message and send or remove draft attachments if prompted. You can still update manually with the same terminal command.
+
+You can turn off update statistics in the same settings. This does not affect update checks.
+
+Updates retain your account, local history and drafts. If you used the development preview, sign in once. Your preview data remains in its separate profile.
 
 ## Verify the download
 

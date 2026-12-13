@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { isAndroid } from "../build-platform";
+import { isAndroid, targetPlatform } from "../build-platform";
 
 import { captureUpdateCheck, type UpdateCheckMode } from "./telemetry";
 
@@ -28,10 +28,18 @@ export function downloadUpdate(version: string) {
     { version },
   );
 }
+export function installedUpdate() {
+  return invoke<string | null>("installed_app_update");
+}
+export function restartUpdate(version: string) {
+  return invoke<void>("restart_app_update", { version });
+}
 export async function installUpdate(version: string) {
   if (!isAndroid) {
     await invoke("install_app_update", { version });
-    return "restarting" as const;
+    return targetPlatform === "linux"
+      ? ("installer" as const)
+      : ("restarting" as const);
   }
   const { status } = await invoke<{
     status: "permission" | "installer" | "missingDownload";

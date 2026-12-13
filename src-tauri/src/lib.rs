@@ -133,6 +133,12 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(target_os = "macos")]
             app_updates::install_app_update,
             #[cfg(target_os = "linux")]
+            app_updates::linux::installed_app_update,
+            #[cfg(target_os = "linux")]
+            app_updates::linux::install_app_update,
+            #[cfg(target_os = "linux")]
+            app_updates::linux::restart_app_update,
+            #[cfg(target_os = "linux")]
             rest_ipc::linux_notifications::linux_notifications_available,
             #[cfg(target_os = "linux")]
             rest_ipc::linux_notifications::linux_notification_audio_allowed,
@@ -589,7 +595,7 @@ pub fn run() {
     else {
         return;
     };
-    app.run(move |app, event| {
+    let on_event = move |app: &tauri::AppHandle, event: tauri::RunEvent| {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if matches!(event, tauri::RunEvent::Exit) {
             authentication::history_reset::finish_before_exit();
@@ -597,7 +603,10 @@ pub fn run() {
         #[cfg(target_os = "linux")]
         match event {
             tauri::RunEvent::Ready => profile_window.ready(app),
-            tauri::RunEvent::Exit => rest_ipc::linux_notifications::shutdown(app),
+            tauri::RunEvent::Exit => {
+                app_updates::linux::clear_installer(app);
+                rest_ipc::linux_notifications::shutdown(app);
+            }
             _ => {}
         }
         #[cfg(target_os = "macos")]
@@ -625,5 +634,9 @@ pub fn run() {
         if rejected_control {
             check_link_window::observe_rejected_control(app);
         }
-    });
+    };
+    #[cfg(not(target_os = "linux"))]
+    app.run(on_event);
+    #[cfg(target_os = "linux")]
+    app_updates::linux::finish(app.run_return(on_event));
 }

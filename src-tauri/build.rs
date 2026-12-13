@@ -93,6 +93,8 @@ fn main() {
         "update_statistics_identity",
         "download_app_update",
         "install_app_update",
+        "installed_app_update",
+        "restart_app_update",
         "open_external_post_link",
         "pending_channels_link",
         "acknowledge_channels_link",

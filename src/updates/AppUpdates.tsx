@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { version } from "../../package.json";
 import {
   isAndroid,
+  targetPlatform,
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
@@ -21,9 +22,11 @@ import type { EntryLanguage } from "../entry/language";
 import {
   checkUpdate,
   downloadUpdate,
+  installedUpdate,
   installUpdate,
   nativeUpdateMenu,
   openInstallSettings,
+  restartUpdate,
 } from "./client";
 import {
   setUpdateStatistics,
@@ -42,9 +45,11 @@ const words = {
     download: "Скачать",
     downloading: (v: string) => `Загружаем Ummka ${v}…`,
     ready: (v: string) => `Ummka ${v} загружена`,
+    installed: (v: string) => `Ummka ${v} установлена`,
     restart: "Перезапустить",
     install: "Установить",
     applying: "Устанавливаем обновление…",
+    restarting: "Перезапускаем Ummka…",
     moveApp:
       "Закройте Ummka, перенесите её в «Программы» через Finder и откройте снова",
     files: "Отправьте или удалите вложения из черновиков",
@@ -68,9 +73,11 @@ const words = {
     download: "Download",
     downloading: (v: string) => `Downloading Ummka ${v}…`,
     ready: (v: string) => `Ummka ${v} downloaded`,
+    installed: (v: string) => `Ummka ${v} installed`,
     restart: "Restart",
     install: "Install",
     applying: "Installing update…",
+    restarting: "Restarting Ummka…",
     moveApp: "Quit Ummka, move it to Applications in Finder, then reopen it",
     files: "Send or remove the attachments in your drafts",
     editing: "Finish editing the message",
@@ -92,6 +99,8 @@ type Phase =
   | "moveApp"
   | "downloading"
   | "ready"
+  | "installed"
+  | "opening"
   | "applying"
   | "files"
   | "editing"
@@ -146,7 +155,14 @@ export function UpdateSettings({
     <section className="settings-group settings-updates">
       <h3>{ru ? "Версия и обновления" : "Version and updates"}</h3>
       <p>
-        {ru ? "Установленная версия" : "Installed version"} · Ummka {version}
+        {targetPlatform === "linux"
+          ? ru
+            ? "Запущенная версия"
+            : "Running version"
+          : ru
+            ? "Установленная версия"
+            : "Installed version"}{" "}
+        · Ummka {version}
       </p>
       {update && (
         <>
@@ -310,7 +326,10 @@ export function UpdateNotice({
         : null;
     let content: HTMLElement | null = null;
     const measure = () => {
-      card.toggleAttribute("data-narrow", card.clientWidth <= 207);
+      card.toggleAttribute(
+        "data-narrow",
+        card.clientWidth <= (targetPlatform === "linux" ? 285 : 207),
+      );
       if (content) {
         card.style.setProperty(
           "--update-room",
@@ -498,7 +517,11 @@ export function AppUpdates({
   language: EntryLanguage;
   children: ReactNode;
 }) {
-  if (!updatesFromGitHub || !(usesMacOSOverlay || isAndroid)) return children;
+  if (
+    !updatesFromGitHub ||
+    !(usesMacOSOverlay || isAndroid || targetPlatform === "linux")
+  )
+    return children;
   return <UpdateProvider language={language}>{children}</UpdateProvider>;
 }
 const day = 24 * 60 * 60 * 1000;
@@ -509,6 +532,7 @@ function UpdateProvider({
   language: EntryLanguage;
   children: ReactNode;
 }) {
+  const linux = !isAndroid && !usesMacOSOverlay;
   const [statistics, setStatistics] = useState<StatisticsSetting>(() => ({
     enabled: sharesUpdateStatistics(),
     status: "idle",
@@ -546,57 +570,110 @@ function UpdateProvider({
     return () =>
       window.removeEventListener("keydown", keepWorkspacePosition, true);
   }, [installing]);
-  const check = useCallback(async (source: CheckSource) => {
-    const manual = source !== "automatic";
-    function showResult(origin: CheckSource | null) {
-      setCardSource(dismissed.current || origin === "settings" ? null : origin);
-    }
-    if (manual) {
-      if (pendingCheck.current) {
-        pendingCheck.current = source;
-        setPhase("checking");
-      }
-      dismissed.current = source === "settings";
-      showResult(source);
-    }
-    if (busy.current) return;
-    if (!manual) dismissed.current = false;
-    last.current = Date.now();
-    if (downloaded.current) {
-      showResult(source);
+  const [restartVersion, setRestartVersion] = useState("");
+  const refreshInstalled = useCallback(async () => {
+    if (!linux || busy.current || document.hidden) return;
+    const installed = await installedUpdate().catch(() => undefined);
+    if (
+      busy.current ||
+      installed === undefined ||
+      restartVersion === (installed ?? "")
+    )
+      return;
+    setRestartVersion(installed ?? "");
+    if (!installed) {
+      // The package was rolled back outside the app.
+      setPhase(downloaded.current ? "ready" : null);
+      last.current = 0;
       return;
     }
-    busy.current = true;
-    pendingCheck.current = source;
-    if (manual) setPhase("checking");
-    setRefreshing(true);
-    try {
-      const result = await checkUpdate(manual ? "manual" : "automatic");
-      downloaded.current = result?.downloaded ?? false;
-      setVersionOffered(result?.version ?? "");
-      if (result?.readOnlyVolume) setPhase("moveApp");
-      else
-        setPhase(result ? (result.downloaded ? "ready" : "offer") : "current");
-      showResult(
-        result || pendingCheck.current !== "automatic"
-          ? pendingCheck.current
-          : null,
-      );
-    } catch {
-      if (pendingCheck.current !== "automatic") {
-        setPhase("failedCheck");
-        showResult(pendingCheck.current);
-      } else {
-        setPhase((previous) =>
-          previous === "current" || previous === "checking" ? null : previous,
+    setPhase("installed");
+    if (!dismissed.current) setCardSource("automatic");
+  }, [linux, restartVersion]);
+  const check = useCallback(
+    async (source: CheckSource) => {
+      const manual = source !== "automatic";
+      function showResult(origin: CheckSource | null) {
+        setCardSource(
+          dismissed.current || origin === "settings" ? null : origin,
         );
       }
-    } finally {
-      pendingCheck.current = null;
-      busy.current = false;
-      setRefreshing(false);
-    }
-  }, []);
+      if (manual) {
+        if (pendingCheck.current) {
+          pendingCheck.current = source;
+          setPhase("checking");
+        }
+        dismissed.current = source === "settings";
+        showResult(source);
+      }
+      if (busy.current) return;
+      if (!manual) dismissed.current = false;
+      last.current = Date.now();
+      if (restartVersion) {
+        setPhase("installed");
+        showResult(source);
+        return;
+      }
+      if (downloaded.current) {
+        showResult(source);
+        return;
+      }
+      busy.current = true;
+      pendingCheck.current = source;
+      if (manual) setPhase("checking");
+      setRefreshing(true);
+      try {
+        if (linux) {
+          const installed = await installedUpdate();
+          if (installed) {
+            setRestartVersion(installed);
+            setPhase("installed");
+            showResult(pendingCheck.current);
+            return;
+          }
+        }
+        const result = await checkUpdate(manual ? "manual" : "automatic");
+        downloaded.current = result?.downloaded ?? false;
+        setVersionOffered(result?.version ?? "");
+        if (result?.readOnlyVolume) setPhase("moveApp");
+        else
+          setPhase(
+            result ? (result.downloaded ? "ready" : "offer") : "current",
+          );
+        showResult(
+          result || pendingCheck.current !== "automatic"
+            ? pendingCheck.current
+            : null,
+        );
+      } catch {
+        if (pendingCheck.current !== "automatic") {
+          setPhase("failedCheck");
+          showResult(pendingCheck.current);
+        } else {
+          setPhase((previous) =>
+            previous === "current" || previous === "checking" ? null : previous,
+          );
+        }
+      } finally {
+        pendingCheck.current = null;
+        busy.current = false;
+        setRefreshing(false);
+      }
+    },
+    [linux, restartVersion],
+  );
+  useEffect(() => {
+    if (!linux) return;
+    const refresh = () => void refreshInstalled();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = window.setInterval(refresh, phase === "ready" ? 5000 : 60000);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [linux, phase, refreshInstalled]);
   useEffect(() => {
     const tick = () => {
       if (!document.hidden && Date.now() - last.current >= day)
@@ -630,8 +707,21 @@ function UpdateProvider({
     }
   };
   const install = async (saveDrafts?: SaveUpdateDrafts) => {
-    if (!versionOffered || busy.current) return;
+    if ((!versionOffered && !restartVersion) || busy.current) return;
     busy.current = true;
+    if (linux && !restartVersion) {
+      setPhase("opening");
+      try {
+        await installUpdate(versionOffered);
+        setPhase("ready");
+      } catch {
+        setPhase("failedInstall");
+      } finally {
+        busy.current = false;
+        void refreshInstalled();
+      }
+      return;
+    }
     setPhase("applying");
     try {
       if (phase === "permission") {
@@ -646,6 +736,10 @@ function UpdateProvider({
           }
         } catch {
           setPhase("failedDraft");
+          return;
+        }
+        if (linux) {
+          await restartUpdate(restartVersion);
           return;
         }
         const status = await installUpdate(versionOffered);
@@ -673,17 +767,27 @@ function UpdateProvider({
       case "downloading":
         return { text: w.downloading(versionOffered), action: w.download };
       case "applying":
-        return { text: w.applying, action: isAndroid ? w.install : w.restart };
+        return {
+          text: linux ? w.restarting : w.applying,
+          action: isAndroid ? w.install : w.restart,
+        };
       case "editing":
       case "files":
         return { text: w[phase], action: w.retry, run: install };
       case "failedDraft":
         return { text: w.failedDraft, action: w.retry, run: install };
+      case "installed":
+        return {
+          text: w.installed(restartVersion),
+          action: w.restart,
+          run: install,
+        };
+      case "opening":
       case "ready":
         return {
           text: w.ready(versionOffered),
-          action: isAndroid ? w.install : w.restart,
-          run: install,
+          action: isAndroid || linux ? w.install : w.restart,
+          run: phase === "opening" ? undefined : install,
         };
       case "permission":
         return { text: w.permission, action: w.settings, run: install };
