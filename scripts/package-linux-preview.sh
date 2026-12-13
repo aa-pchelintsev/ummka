@@ -33,7 +33,10 @@ libs=$(cd "$check" && image=debian/ummka/usr/lib/Ummka/image && \
     dpkg-shlibdeps -O -xlibseccomp2 -xummka -l"$image" "$image"/ummka-*-reader "$image/libheif.so.1")
 config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" <<'JS'
 const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
-const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...process.argv[3].split(", ")] } } } };
+// Mint's installer needs the extra codec provider named explicitly. Keep the same ABI and version floor.
+const imageDeps = process.argv[3].split(", ").map(dep =>
+    dep.replace(/^libavcodec(\d+)( \(>= [^)]+\))?$/, "$& | libavcodec-extra$1$2"));
+const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...imageDeps] } } } };
 if (process.argv[2] === "true") config.plugins = { "deep-link": { desktop: { schemes: ["ummka"] } } };
 process.stdout.write(JSON.stringify(config));
 JS
