@@ -51,6 +51,8 @@ In Channels and Threads, scrolling toward the nearer local edge prepares one SQL
 
 Check paging with a full window of 120 replies. Place 60 compact grouped replies between two pages of taller messages. Scroll toward the upper edge with the first tall reply still visible. The stored page can be prepared, but the swap waits until the opposite page is offscreen. Keep scrolling and check that the visible reply ID and offset survive the swap. Stop there and verify that no alternating earlier and later reads occur. Repeat downward. Only actual scrolling triggers an early swap. The intersection observer watches the edge itself.
 
+Delay a saved read, then reverse into the other half while the original trim would still fit. The window must stay put. In a pane showing more than 60 replies, fail a local read twice and retry with Enter. Keep the visible reply in place. Focus returns to the retry button on failure and moves to the adjoining reply on success.
+
 The native thread query accepts 1–120 replies. It selects a window, pages its member index in `(create_at, post_id)` order, and hydrates the selected IDs in one SQLite snapshot. Both a saved opening and a signed refresh use [the same local edge reader](../src/channels/read-saved-thread.ts). Each paging request supplies its own cancellation signal and keeps the full time and ID cursor. A server cursor or timestamp marks where another REST request is needed. A response about one interval gives no evidence about messages across a gap. [Thread query](../src-tauri/src/history/thread_windows/read.rs) · [TypeScript contract](../src/mattermost/local-history.ts)
 
 ## Writing and invalidating history

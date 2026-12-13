@@ -28,6 +28,8 @@ const foreign = "f".repeat(26);
 
 test.each([
   "scroll",
+  "reversed local read",
+  "local retry",
   "failed older page",
   "jump",
   "typing",
@@ -145,7 +147,14 @@ test.each([
     const terminal = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let savedFailures = path === "local retry" ? 2 : 0;
     account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
+      if (position.kind === "after" && path === "reversed local read")
+        await terminal;
+      if (position.kind === "after" && savedFailures > 0) {
+        savedFailures--;
+        throw Error("Local page failed");
+      }
       if (!saved) return { kind: "missing" };
       if (restricted && !newest) {
         return {
@@ -297,6 +306,59 @@ test.each([
             feed.querySelector(`[data-thread-edge="${side}"]`)?.textContent,
           ).toBe("");
       }
+      if (path === "reversed local read") {
+        Object.defineProperties(feed, {
+          scrollHeight: { get: () => 8000 },
+          clientHeight: { get: () => 500 },
+        });
+        // The opposite half still fits after reversing. Only distance can
+        // reject this swap, as all row rectangles end above the viewport.
+        feed.scrollTop = 7000;
+        fireEvent.scroll(feed);
+        await waitFor(() =>
+          expect(
+            account.readThreadWindow.mock.calls.some(
+              ([query]) => query.position.kind === "after",
+            ),
+          ).toBe(true),
+        );
+        feed.scrollTop = 3000;
+        fireEvent.scroll(feed);
+        await act(async () => release());
+        expect(pane.queryByText(rows[429].message)).toBeNull();
+        expect(pane.getByText(rows[309].message)).toBeTruthy();
+        expect(sentAt).toHaveLength(0);
+        return;
+      }
+      if (path === "local retry") {
+        const down = marker("down");
+        if (!down) throw Error("Missing lower edge");
+        await act(async () => down());
+        const retry = () =>
+          pane.getByRole("button", {
+            name: /Couldn’t load later replies.*Try again/,
+          });
+        const kept = pane.getByText(rows[369].message).closest(".thread-reply");
+        if (!kept) throw Error("Missing retained reply");
+        vi.spyOn(kept, "getBoundingClientRect").mockReturnValue(
+          new DOMRect(0, 0, 400, 20),
+        );
+        retry().focus();
+        await act(async () => {
+          fireEvent.click(retry());
+        });
+        expect(document.activeElement).toBe(retry());
+        await act(async () => {
+          fireEvent.click(retry());
+        });
+        expect(pane.getByText(rows[368].message)).toBeTruthy();
+        expect(pane.queryByText(rows[367].message)).toBeNull();
+        expect(document.activeElement).toBe(
+          pane.getByText(rows[429].message).closest("[data-post-id]"),
+        );
+        expect(sentAt).toHaveLength(0);
+        return;
+      }
       if (offline) {
         const network = vi
           .spyOn(navigator, "onLine", "get")
@@ -326,6 +388,7 @@ test.each([
       if (!scroll) {
         if (mounted) {
           Object.defineProperty(feed, "scrollHeight", { get: () => 600 });
+          feed.scrollTop = 350;
           const down = marker("down");
           if (!down) throw Error("Missing lower edge");
           await act(async () => down());

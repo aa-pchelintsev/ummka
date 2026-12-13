@@ -98,7 +98,8 @@ type Direction = ThreadPageRequest["direction"];
 type ReadKind = "initial" | "retained" | "edge";
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Edge =
-  | { status: "ready" | "end" | "restricted" | "loading" }
+  | { status: "ready" | "end" | "restricted" }
+  | { status: "loading"; retrying?: true }
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
@@ -1174,7 +1175,10 @@ export function openThreadReplyWindow(
     );
     requests[direction] = pending;
     if (kind !== "retained")
-      publish({ ...state, [direction]: { status: "loading" } });
+      publish({
+        ...state,
+        [direction]: { status: "loading", ...(failed && { retrying: true }) },
+      });
     return pending;
   }
   function removeReply(id: string) {
@@ -1922,7 +1926,8 @@ export function openThreadReplyWindow(
     prepareLocal,
     more: (direction: Direction, localRoom?: () => number) =>
       load(direction, "ready", "edge", localRoom),
-    retry: (direction: Direction) => load(direction, "error"),
+    retry: (direction: Direction, localRoom?: () => number) =>
+      load(direction, "error", "edge", localRoom),
     close() {
       observeReplyPage = undefined;
       listeners.clear();
