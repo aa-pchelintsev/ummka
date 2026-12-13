@@ -1215,10 +1215,13 @@ switch (ARGV[1]) {
     break;
   }
   case "card-image":
-  case "card-image-thread": {
+  case "card-image-thread":
+  case "card-image-restored": {
     Gdk.init([]);
-    const thread = ARGV[1] === "card-image-thread";
-    const name = thread ? "Reply report" : "Build report";
+    const channel = ARGV[1] === "card-image";
+    const revoke = ARGV[1] === "card-image-thread";
+    const name = channel ? "Build report" : "Reply report";
+    const capture = channel ? "channel" : revoke ? "thread" : "restored";
     const tile = control(Atspi.Role.PUSH_BUTTON, `Open image: ${name}`);
     const root = Gdk.get_default_root_window();
     waitFor(
@@ -1235,12 +1238,12 @@ switch (ARGV[1]) {
     );
     const r = dialog.get_extents(Atspi.CoordType.SCREEN);
     Gdk.pixbuf_get_from_window(root, r.x, r.y, r.width, r.height).savev(
-      `/gate/card-view-${thread ? "thread" : "channel"}.png`,
+      `/gate/card-view-${capture}.png`,
       "png",
       [],
       [],
     );
-    if (thread)
+    if (revoke)
       saveOriginal(
         "image.jpg",
         "/tmp/saved-card-original.jpg",
@@ -1253,7 +1256,7 @@ switch (ARGV[1]) {
         node.get_state_set().contains(Atspi.StateType.FOCUSED),
       "focus on the card image",
     );
-    if (thread) {
+    if (revoke) {
       // Remove channel membership only after the installed viewer presents the image again.
       key("Return");
       control(Atspi.Role.IMAGE, name);
