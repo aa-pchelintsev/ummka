@@ -495,6 +495,7 @@ export async function respondToWorkspace(
     return json(
       {
         id: member,
+        username: "fixture-author",
         timezone: browserFixtureTimezone,
         locale: language.locale,
         update_at: language.updatedAt,
