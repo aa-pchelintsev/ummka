@@ -19,7 +19,7 @@ type Option<Value extends string> = {
 };
 
 function normalize(text: string) {
-  return text.replaceAll("_", " ").toLowerCase().trim();
+  return text.replace(/_/g, " ").toLowerCase().trim();
 }
 
 function placePanel(
@@ -36,6 +36,7 @@ function placePanel(
   const bottom = top + height;
   const search = panel.classList.contains("window-select--search");
   panel.toggleAttribute("data-sheet", sheet);
+  if (search) panel.style.height = sheet ? `${height}px` : "";
 
   if (sheet) {
     panel.style.width = `${width}px`;
@@ -156,6 +157,8 @@ export function WindowSelect<Value extends string>({
     const viewport = window.visualViewport;
     const place = () => {
       const compact = prefersActionSheet();
+      if (!compact && document.activeElement === back.current)
+        input.current?.focus({ preventScroll: true });
       setSheet(compact);
       placePanel(modal, control, results, compact);
     };
@@ -381,11 +384,13 @@ export function WindowSelect<Value extends string>({
                   }}
                 />
               </label>
-              {!visible.length && (
-                <p className="window-select__empty" role="status">
-                  {search.empty}
-                </p>
-              )}
+              <p
+                className="window-select__empty"
+                role="status"
+                aria-live="polite"
+              >
+                {open && !visible.length && search.empty}
+              </p>
             </>
           ) : (
             <h3

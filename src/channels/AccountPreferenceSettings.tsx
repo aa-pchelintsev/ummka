@@ -40,10 +40,12 @@ function namedOffset(zone: string, at: Date) {
     : "UTC";
 }
 
+const cityLabels = new Map(Object.entries(russianCities));
+
 function zoneLabel(zone: string, language: EntryLanguage) {
-  if (language === "ru" && Object.hasOwn(russianCities, zone))
-    return russianCities[zone as keyof typeof russianCities];
-  return (zone.split("/").at(-1) ?? zone).replaceAll("_", " ");
+  const name = language === "ru" && cityLabels.get(zone);
+  if (name) return name;
+  return zone.slice(zone.lastIndexOf("/") + 1).replace(/_/g, " ");
 }
 
 export const accountPreferenceNames = {
