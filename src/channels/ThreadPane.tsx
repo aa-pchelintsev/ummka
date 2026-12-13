@@ -1423,7 +1423,7 @@ function ThreadContent({
             lastViewedAt !== undefined && confirmView ? setReached : undefined
           }
           openingPreview={openingPreview}
-          lastReplyAt={knownThreadEnd(state, lastReplyAt)}
+          membershipAt={lastReplyAt}
           timeZone={time.timeZone}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
@@ -1770,7 +1770,7 @@ type FeedProps = {
   locale: EntryLanguage;
   onEnd?: (id: string) => void;
   openingPreview?: number;
-  lastReplyAt: number;
+  membershipAt?: number;
   messages: readonly TimelineMessage[];
   timeZone?: string;
   state: WindowState;
@@ -1812,11 +1812,14 @@ class ThreadFeed extends Component<
     this.rememberPlace();
     this.observeUnread();
   };
+  private get lastReplyAt() {
+    return knownThreadEnd(this.props.state, this.props.membershipAt);
+  }
   private jumpToLatest = async () => {
     if (this.jumping) return;
     this.markUserScroll();
-    const { state, reader, online, lastReplyAt } = this.props;
-    if (isLatestThreadWindow(state, lastReplyAt)) {
+    const { state, reader, online } = this.props;
+    if (isLatestThreadWindow(state, this.lastReplyAt)) {
       this.moveToEnd();
       return;
     }
@@ -1826,7 +1829,7 @@ class ThreadFeed extends Component<
     const loaded = await reader.jumpToLatest(
       current.signal,
       online,
-      () => this.props.lastReplyAt,
+      () => this.props.membershipAt,
     );
     if (this.jumping !== current) return;
     this.jumping = undefined;
@@ -1990,7 +1993,7 @@ class ThreadFeed extends Component<
         // At high zoom a few CSS pixels can exceed Android's physical
         // follow distance. A receipt must not pull the reader back down.
         this.lastViewport?.withinFollowDistance !== false &&
-        isLatestThreadWindow(state, this.props.lastReplyAt) &&
+        isLatestThreadWindow(state, this.lastReplyAt) &&
         this.isReadingAtEnd()
       )
         this.props.onEnd(last.id);
@@ -2385,11 +2388,14 @@ class ThreadFeed extends Component<
   render() {
     const { state, online, locale } = this.props;
     const pending = this.state.jump === "loading";
+    const lastReplyAt = this.lastReplyAt;
     const later =
-      !isLatestThreadWindow(state, this.props.lastReplyAt) &&
+      !isLatestThreadWindow(state, lastReplyAt) &&
       (state.down.status !== "restricted" ||
-        this.props.lastReplyAt > (state.replies.at(-1)?.createAt ?? 0)) &&
-      (online || state.replies.at(-1)?.id !== this.lastSavedReply);
+        lastReplyAt > (state.replies.at(-1)?.createAt ?? 0)) &&
+      (online ||
+        !this.lastSavedReply ||
+        state.replies.at(-1)?.id !== this.lastSavedReply);
     return (
       <div className="timeline-frame" ref={this.frame}>
         <section
@@ -2459,16 +2465,21 @@ class ThreadFeed extends Component<
             <span aria-hidden="true" className="timeline-range-marker" />
           </TimelineLayoutScrollOwner>
         </section>
-        {state.replies.length > 0 && !state.unavailable && (
-          <TimelineEndJump
-            language={locale}
-            mode={online ? "latestReply" : "savedReply"}
-            jump={this.jumpToLatest}
-            pending={pending}
-            onlyAway={!later && !pending}
-            buttonRef={this.jumpButton}
-          />
-        )}
+        {(state.replies.length > 0 ||
+          (later &&
+            lastReplyAt > 0 &&
+            state.root &&
+            state.down.status !== "loading")) &&
+          !state.unavailable && (
+            <TimelineEndJump
+              language={locale}
+              mode={online ? "latestReply" : "savedReply"}
+              jump={this.jumpToLatest}
+              pending={pending}
+              onlyAway={!later && !pending}
+              buttonRef={this.jumpButton}
+            />
+          )}
         {this.state.jump === "failed" && later && !state.unavailable && (
           <p className="timeline-jump-error" role="alert">
             {copy[locale].latestError}

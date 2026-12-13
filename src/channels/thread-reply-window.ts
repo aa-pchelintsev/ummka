@@ -1376,7 +1376,7 @@ export function openThreadReplyWindow(
   async function jumpToLatest(
     attempt: AbortSignal,
     online: boolean,
-    lastReplyAt?: () => number,
+    readMembershipAt?: () => number | undefined,
   ) {
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
@@ -1411,7 +1411,10 @@ export function openThreadReplyWindow(
         !online ||
         isLatestThreadWindow(
           candidate,
-          knownThreadEnd(candidate, lastReplyAt?.()),
+          Math.max(
+            knownThreadEnd(candidate),
+            knownThreadEnd(state, readMembershipAt?.()),
+          ),
         );
       const saved = local?.kind === "ready" ? local.seed : undefined;
       if (saved && currentEnd(saved)) {
@@ -1424,7 +1427,7 @@ export function openThreadReplyWindow(
         seed = saved;
       } else {
         if (!online) return false;
-        membershipAt = lastReplyAt?.();
+        membershipAt = readMembershipAt?.();
         const visible = await retryPostObservation(async () => {
           const at = accessRevision;
           const page = await account.readThreadPage(
@@ -1463,7 +1466,7 @@ export function openThreadReplyWindow(
       const supersededEnd =
         signed &&
         membershipAt !== undefined &&
-        membershipAt === lastReplyAt?.() &&
+        membershipAt === readMembershipAt?.() &&
         membershipAt > (end?.createAt ?? 0) &&
         view.down.status === "end" &&
         (empty || signed.replies.some((row) => row.id === end?.id))

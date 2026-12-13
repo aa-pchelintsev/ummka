@@ -33,6 +33,8 @@ test.each([
   "typing",
   "stale end",
   "deleted last reply",
+  "two deletions",
+  "restricted slice",
   "repeat after error",
   "newer root",
   "empty destination",
@@ -73,8 +75,16 @@ test.each([
       message: `Reply number ${i + 1}`,
       messageSource: null,
     }));
+    const withSummary = (replyCount: number, lastReplyAt: number) => ({
+      ...parent,
+      threadSummary: { replyCount, lastReplyAt, participantIds: [] },
+    });
     const previousEnd = rows[553];
-    const shortened = path === "deleted last reply";
+    const restricted = path === "restricted slice";
+    const two = path === "two deletions";
+    const shortened = two || path === "deleted last reply";
+    if (two) rows.pop();
+    const membershipEnd = rows[rows.length - 1];
     if (shortened) rows.pop();
     const last = rows[rows.length - 1];
     if (path === "own last reply") last.userId = user;
@@ -90,7 +100,7 @@ test.each([
       following: true,
       replyCount: 554,
       lastReplyAt:
-        path === "newer root" ? rows[449].createAt : previousEnd.createAt,
+        path === "newer root" ? rows[449].createAt : membershipEnd.createAt,
       lastViewedAt: rows[cold ? 552 : 368].createAt,
       unreadReplies: cold ? 1 : 185,
     };
@@ -129,6 +139,15 @@ test.each([
     });
     account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
       if (!saved) return { kind: "missing" };
+      if (restricted && !newest) {
+        return {
+          kind: "ready",
+          root: parent,
+          replies: [],
+          up: { kind: "restricted" },
+          down: { kind: "restricted" },
+        };
+      }
       if (position.kind === "latest" && path === "empty destination") {
         await destination;
         return {
@@ -144,16 +163,7 @@ test.each([
         return {
           kind: "ready",
           root:
-            path === "newer root"
-              ? {
-                  ...parent,
-                  threadSummary: {
-                    replyCount: 554,
-                    lastReplyAt: last.createAt,
-                    participantIds: [],
-                  },
-                }
-              : parent,
+            path === "newer root" ? withSummary(554, last.createAt) : parent,
           replies: rows.slice(450 - limit, 450),
           up: edge(rows[450 - limit]),
           down: { kind: "end" },
@@ -176,16 +186,11 @@ test.each([
       return {
         kind: "ready",
         root:
-          shortened && newest
-            ? {
-                ...parent,
-                threadSummary: {
-                  replyCount: 553,
-                  lastReplyAt: last.createAt,
-                  participantIds: [],
-                },
-              }
-            : parent,
+          two && !newest
+            ? withSummary(554, previousEnd.createAt)
+            : shortened && newest
+              ? withSummary(rows.length, last.createAt)
+              : parent,
         replies,
         up: edge(replies[0]),
         down:
@@ -226,7 +231,10 @@ test.each([
             messageSource: undefined,
             isFollowing: true,
             ...(shortened &&
-              newest && { replyCount: 553, lastReplyAt: last.createAt }),
+              newest && {
+                replyCount: rows.length,
+                lastReplyAt: last.createAt,
+              }),
           },
           replies: page.map((row) => ({ ...row, messageSource: undefined })),
           next:
@@ -253,11 +261,14 @@ test.each([
         pane.queryByRole("separator", { name: "Unread replies" }),
       ).toBeNull();
     } else {
-      await pane.findByRole("separator", { name: "Unread replies" });
+      if (!restricted)
+        await pane.findByRole("separator", { name: "Unread replies" });
       await waitFor(() =>
         expect(
           account.readThreadWindow.mock.calls.some(
-            ([q]) => q.position.kind === "aroundCursor",
+            ([q]) =>
+              q.position.kind === "aroundCursor" ||
+              (restricted && q.position.kind === "around"),
           ),
         ).toBe(true),
       );
@@ -294,15 +305,20 @@ test.each([
           expect(document.activeElement).toBe(feed);
           return;
         }
-        if (stale) {
+        if (stale || restricted) {
+          const openingPages = restricted ? 2 : 1;
           await waitFor(() =>
-            expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+            expect(account.readThreadPage).toHaveBeenCalledTimes(
+              openingPages + 1,
+            ),
           );
-          expect(account.readThreadPage.mock.calls[1][0]).toMatchObject({
+          expect(
+            account.readThreadPage.mock.calls[openingPages][0],
+          ).toMatchObject({
             direction: "up",
           });
           expect(
-            account.readThreadPage.mock.calls[1][0].cursor,
+            account.readThreadPage.mock.calls[openingPages][0].cursor,
           ).toBeUndefined();
           expect(sentAt).toHaveLength(0);
           await act(async () => release());
@@ -345,7 +361,7 @@ test.each([
     }
     await waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(
-        path === "repeat after error" ? 3 : 2,
+        path === "repeat after error" || restricted ? 3 : 2,
       ),
     );
     if (path === "failed older page") {
@@ -354,7 +370,7 @@ test.each([
       await act(async () => earlier());
       await pane.findByText(/Couldn’t load earlier replies/);
     }
-    if (!stale) expect(sentAt).toHaveLength(0);
+    if (!stale && !restricted) expect(sentAt).toHaveLength(0);
     await act(async () => release());
     await waitFor(() => expect(sentAt).toHaveLength(1));
     expect(sentAt[0]).toBeGreaterThanOrEqual(last.createAt);
