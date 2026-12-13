@@ -223,20 +223,32 @@ test("a server switch blocks new edits from the draft flush until selection comp
 });
 
 test("a failed server selection restores workspace input", async () => {
+  let returnTo: Element | null;
   HTMLDialogElement.prototype.showModal = function () {
+    returnTo = document.activeElement;
     this.open = true;
   };
   HTMLDialogElement.prototype.close = function () {
     this.open = false;
+    if (returnTo instanceof HTMLElement) returnTo.focus();
   };
   const { select } = mount();
-  select.mockRejectedValueOnce(new Error("not available"));
+  const draft = document.createElement("textarea");
+  document.body.append(draft);
+  draft.focus();
+  select.mockImplementationOnce(async () => {
+    draft.blur();
+    throw new Error("not available");
+  });
   await waitFor(() => expect(invoke).toHaveBeenCalled());
   await send("server:" + other);
   expect(select).toHaveBeenCalledOnce();
   expect(document.body.inert).toBe(false);
   expect(quickSwitchShortcut()).toBe(true);
   expect(screen.getByText("Не удалось сменить сервер")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Понятно" }));
+  expect(document.activeElement).toBe(draft);
+  draft.remove();
 });
 
 test.runIf(import.meta.env.UMMKA_PLATFORM === "linux")(

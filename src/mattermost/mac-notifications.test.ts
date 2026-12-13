@@ -222,6 +222,35 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     await vi.waitFor(() => expect(badge.mock.calls).toEqual([[next], [next]]));
     expect(snapshot).toHaveBeenCalledTimes(snapshots);
   }
+  // A rejected clear must not cancel a newer clear queued after a new mention.
+  async function reconcile(mentions: number) {
+    north.state.mentions = mentions;
+    north.state.unread = mentions > 0;
+    a.windowFocused();
+    await vi.waitFor(() =>
+      expect(
+        snapshot.mock.lastCall?.[0].get(north.login.serverUrl).mentions,
+      ).toBe(mentions),
+    );
+  }
+  await reconcile(1);
+  let rejectClear!: () => void;
+  badge.mockClear().mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectClear = () => reject(new Error("Dock busy"));
+      }),
+  );
+  await reconcile(0);
+  await reconcile(1);
+  await reconcile(0);
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  rejectClear();
+  await vi.waitFor(() => expect(warning).toHaveBeenCalled());
+  warning.mockRestore();
+  await vi.waitFor(() =>
+    expect(badge.mock.calls).toEqual([[undefined], [undefined]]),
+  );
   unsubscribe();
   // A slow identity read for the next banner must leave existing North cards removable.
   let finishLookup!: (multiple: boolean) => void;

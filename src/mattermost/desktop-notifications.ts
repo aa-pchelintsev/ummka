@@ -763,14 +763,15 @@ export function desktopNotifications(
     const next = badgesAllowed ? dockLabel(unread.values()) : undefined;
     if (label === next) return;
     label = next;
-    badge = badge
+    const write = badge
       .then(async () => {
-        if (label === next) await platform.setBadgeLabel(next);
+        if (badge === write) await platform.setBadgeLabel(next);
       })
       .catch(() => {
-        if (label === next) label = null;
+        if (badge === write) label = null;
         console.warn("Could not update the desktop badge");
       });
+    badge = write;
   }
   const listener: AccountEventListener = {
     opened(account) {

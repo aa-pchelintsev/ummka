@@ -244,6 +244,7 @@ export function WorkspaceStatus({
     if (url === current || !access.installations.includes(url)) return;
     // A native menu doesn't block WebView input. The composer, its portals
     // and inline editors all belong to the outgoing document until reopen.
+    const focused = document.activeElement;
     document.body.inert = true;
     // A document shortcut can open a modal outside the inert subtree.
     const blockShortcut = (event: KeyboardEvent) => {
@@ -272,6 +273,9 @@ export function WorkspaceStatus({
       if (!switching && !signal.aborted) {
         signal.removeEventListener("abort", release);
         release();
+        // Let the modal capture the draft field as its return target.
+        if (focused instanceof HTMLElement && focused.isConnected)
+          focused.focus({ preventScroll: true });
       }
     }
   });
