@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { stubPlayback } from "../channels/notification-playback.test-utils.ts";
 import { desktopNotificationAudio } from "./desktop-notification-audio.ts";
 
 afterEach(() => {
@@ -7,23 +8,11 @@ afterEach(() => {
 });
 
 test("plays one selected MP3 across accounts every three seconds", async () => {
-  const play = vi.fn(async () => {});
-  const urls: string[] = [];
-  vi.stubGlobal(
-    "Audio",
-    class {
-      play = play;
-      pause() {}
-      removeAttribute() {}
-      load() {}
-      constructor(src: string) {
-        urls.push(src);
-      }
-    },
-  );
+  const { play, urls } = stubPlayback();
   const now = vi.spyOn(performance, "now").mockReturnValue(0);
   const audio = desktopNotificationAudio();
   audio.play("bing");
+  await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
   now.mockReturnValue(2999);
   audio.play("hello");
   now.mockReturnValue(3000);
@@ -32,7 +21,7 @@ test("plays one selected MP3 across accounts every three seconds", async () => {
     "/sounds/notifications/bing.mp3",
     "/sounds/notifications/crackle.mp3",
   ]);
-  expect(play).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(play).toHaveBeenCalledTimes(2));
 });
 
 test("system sound shares the interval and a rejected submission releases it", async () => {
@@ -44,10 +33,9 @@ test("system sound shares the interval and a rejected submission releases it", a
   expect(await audio.submit("bing", post)).toBe(false);
   expect(await audio.submit("ripple", post)).toBe(true);
   await audio.submit("hello", post);
-  const player = vi.fn();
-  vi.stubGlobal("Audio", player);
+  const { urls } = stubPlayback();
   audio.play("hello");
-  expect(player).not.toHaveBeenCalled();
+  expect(urls).toEqual([]);
   expect(post.mock.calls.map(([sound]) => sound)).toEqual([
     undefined,
     undefined,

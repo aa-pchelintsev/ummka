@@ -7,6 +7,9 @@ import type { AccountEventSource } from "./account-event-connections.ts";
 import { desktopNotifications } from "./desktop-notifications.ts";
 import { macNotificationCenter } from "./mac-notifications.ts";
 
+// This suite exercises the HTML Audio backend. Web Audio has its own Linux tests.
+vi.mock("../build-platform.ts", () => ({ targetPlatform: "darwin" }));
+
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: vi.fn() }));
 afterEach(() => vi.resetAllMocks());

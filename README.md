@@ -13,7 +13,7 @@ Currently **in alpha**.
 
 ## Features
 
-- macOS and Android alpha releases. Linux is available as a Debian preview. iOS and Windows are planned.
+- macOS, Android and Linux alpha releases. iOS and Windows are planned.
 - Extremely fast
 - A clean, modern, native interface
 - Open Mattermost links directly in the app
@@ -27,7 +27,8 @@ Client-side Mattermost plugins are outside the project scope.
 
 - [Download for macOS (Apple Silicon, ZIP)](https://github.com/muxx/ummka/releases/latest/download/ummka-macos-arm64.zip)
 - [Download for Android (ARM64, APK)](https://github.com/muxx/ummka/releases/latest/download/ummka-android-arm64.apk)
+- [Download for Linux (x86-64, DEB)](https://github.com/muxx/ummka/releases/latest/download/ummka-linux-amd64.deb) · [Install and update on Ubuntu and Linux Mint](docs/linux.md)
 
 [Build from source](docs/build-from-source.md)
 
-For GitLab sign-in on macOS, Android and Linux, ask your Mattermost administrator to allow the return to Ummka once per server. The Linux preview supports GitLab on Mattermost 10.10.3 and 12.1.0 with a password and an authenticator code. [Sign-in and server setup](docs/server-setup.md#sign-in-with-gitlab)
+For GitLab sign-in on macOS, Android and Linux, ask your Mattermost administrator to allow the return to Ummka once per server. Linux supports GitLab on Mattermost 10.10.3 and 12.1.0 with a password and an authenticator code. [Sign-in and server setup](docs/server-setup.md#sign-in-with-gitlab)

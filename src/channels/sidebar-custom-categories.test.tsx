@@ -60,6 +60,7 @@ const category = (
   collapsed: false,
   muted: false,
 });
+// Desktop account leases copy the connection. Install method overrides before the first await.
 function start({
   width = 1180,
   manage = false,
@@ -1839,7 +1840,6 @@ test.each(["GET", "PUT"])(
   "a refused category %s retires only the scope denied by the server",
   async (deniedMethod) => {
     const { account } = start();
-    await draft();
     const methods: string[] = [];
     const categories = {
       order: [studio],
@@ -1876,6 +1876,7 @@ test.each(["GET", "PUT"])(
     Object.assign(account, {
       updateSidebarCategory: edits.updateSidebarCategory,
     });
+    await draft();
     fireEvent.click(
       (await menu("Studio")).getByRole("button", { name: /^Sort by/ }),
     );
@@ -1944,6 +1945,13 @@ test.each([
   "leave retires its editor through a failed refresh, newer navigation %s, from %s",
   async (navigate, source) => {
     const { account } = start();
+    Object.assign(account, {
+      readOwnChannelMembership: vi
+        .fn()
+        .mockResolvedValueOnce("absent")
+        .mockResolvedValue("member"),
+      reconcileChannelMembership: vi.fn().mockResolvedValue(true),
+    });
     await draft();
     fireEvent.click(await screen.findByRole("button", { name: "Design" }));
     const composer = await screen.findByRole("textbox", {
@@ -1954,13 +1962,6 @@ test.each([
     account.changeOwnMembership.mockImplementation(async () => {
       await held.promise;
       return { kind: "applied" as const };
-    });
-    Object.assign(account, {
-      readOwnChannelMembership: vi
-        .fn()
-        .mockResolvedValueOnce("absent")
-        .mockResolvedValue("member"),
-      reconcileChannelMembership: vi.fn().mockResolvedValue(true),
     });
     if (source === "heading") {
       fireEvent.click(
@@ -2828,6 +2829,10 @@ test("a channel privacy refresh completes in its original team after switching t
 
 test("switching teams checks a pending group read before allowing another write", async () => {
   const { account } = start({ group: true });
+  const mark = vi
+    .fn()
+    .mockResolvedValue({ order: "1", times: { [design]: 100 } });
+  Object.assign(account, { recordChannelsRead: mark });
   const base = account.readTeamSidebar.getMockImplementation();
   const original = await base?.(winter);
   const channel = original?.data.channels.find((room) => room.id === design);
@@ -2846,10 +2851,6 @@ test("switching teams checks a pending group read before allowing another write"
       },
     };
   });
-  const mark = vi
-    .fn()
-    .mockResolvedValue({ order: "1", times: { [design]: 100 } });
-  Object.assign(account, { recordChannelsRead: mark });
   await draft();
   const openRow = async () => {
     const trigger = await waitFor(() => {
@@ -2962,6 +2963,14 @@ test("denial reading team membership during leave retires its cached sidebar", a
 
 test("a catalog read started before membership denial cannot restore team controls", async () => {
   const { account } = start({ unreadHome: true });
+  Object.assign(account, {
+    readOwnChannelMembership: vi
+      .fn()
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      )
+      .mockRejectedValue(new Error("offline")),
+  });
   await draft();
   const reading = deferred(),
     held = deferred();
@@ -2971,14 +2980,6 @@ test("a catalog read started before membership denial cannot restore team contro
     return true;
   });
   account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
-  Object.assign(account, {
-    readOwnChannelMembership: vi
-      .fn()
-      .mockRejectedValueOnce(
-        new ResponseError(new Response(null, { status: 403 })),
-      )
-      .mockRejectedValue(new Error("offline")),
-  });
   fireEvent.click(
     (await menu("Home")).getByRole("button", { name: "Mark as read" }),
   );
@@ -3023,7 +3024,6 @@ test.each([false, true])(
   "returning to a denied team hides its cache, denial after switch %s",
   async (afterSwitch) => {
     const { account } = start();
-    await draft();
     const membershipRead = deferred(),
       deny = deferred();
     account.changeOwnMembership.mockResolvedValue({ kind: "applied" });
@@ -3037,6 +3037,7 @@ test.each([false, true])(
         })
         .mockRejectedValue(new Error("offline")),
     });
+    await draft();
     fireEvent.click(
       (await menu("Design")).getByRole("button", { name: "Leave channel" }),
     );
@@ -3122,8 +3123,18 @@ test.each([false, true])(
   "a proven rejoin repairs an applied native leave, rejoined during catalog refresh %s",
   async (duringRefresh) => {
     const { account } = start();
-    await draft();
     let departed = false;
+    const reconcile = vi.fn(async () => {
+      departed = false;
+      return true;
+    });
+    Object.assign(account, {
+      readOwnChannelMembership: vi
+        .fn()
+        .mockResolvedValue(duringRefresh ? "absent" : "member"),
+      reconcileChannelMembership: reconcile,
+    });
+    await draft();
     const snapshot = account.readTeamSidebar.getMockImplementation();
     account.readTeamSidebar.mockImplementation(async (team) => {
       const saved = await snapshot?.(team);
@@ -3148,16 +3159,6 @@ test.each([false, true])(
         return refresh?.(...args);
       });
     }
-    const reconcile = vi.fn(async () => {
-      departed = false;
-      return true;
-    });
-    Object.assign(account, {
-      readOwnChannelMembership: vi
-        .fn()
-        .mockResolvedValue(duringRefresh ? "absent" : "member"),
-      reconcileChannelMembership: reconcile,
-    });
     account.changeOwnMembership.mockImplementation(async () => {
       departed = true;
       return { kind: "applied" as const };

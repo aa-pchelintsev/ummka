@@ -48,4 +48,4 @@ A Mattermost page saying **Invalid custom url scheme has been provided** means t
 
 To link to a conversation or message from another app or an internal web page, replace `https://` in the Mattermost link with `ummka://`. For example, `https://chat.example.com/mm/team/channels/town-square` becomes `ummka://chat.example.com/mm/team/channels/town-square`. Preserve the installation path and any explicit port. Use links without query parameters or fragments.
 
-The scheme works on macOS, Android and the Linux package built with `make package-linux-preview-with-links`. It requires no `/.well-known` files or changes to Mattermost's sign-in settings. A custom **Open in Ummka** button can use these links directly.
+The scheme works on macOS, Android and the [Linux release package](linux.md). It requires no `/.well-known` files or changes to Mattermost's sign-in settings. A custom **Open in Ummka** button can use these links directly.
