@@ -28,6 +28,7 @@ const foreign = "f".repeat(26);
 
 test.each([
   "scroll",
+  "failed older page",
   "jump",
   "own last reply",
   "offline gap",
@@ -111,6 +112,10 @@ test.each([
     });
     account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
       if (!saved) return { kind: "missing" };
+      if (path === "failed older page" && position.kind === "before")
+        throw Error("Older page failed");
+      if (offline && position.kind === "latest" && !position.includeOpen)
+        return { kind: "missing" };
       const start =
         position.kind === "after"
           ? position.cursor.createAt - 199
@@ -126,7 +131,7 @@ test.each([
         replies,
         up: edge(replies[0]),
         down:
-          replies.at(-1) === last
+          replies.at(-1) === last && !offline
             ? { kind: "end" }
             : offline
               ? {
@@ -209,7 +214,7 @@ test.each([
         return;
       }
       const button = pane.getByRole("button", { name: "Jump to latest reply" });
-      if (path !== "scroll") {
+      if (path !== "scroll" && path !== "failed older page") {
         fireEvent.click(button);
         await pane.findByText(last.message);
         expect(
@@ -233,6 +238,12 @@ test.each([
     await waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(2),
     );
+    if (path === "failed older page") {
+      const earlier = marker("up");
+      if (!earlier) throw Error("Missing older edge");
+      await act(async () => earlier());
+      await pane.findByText(/Couldn’t load earlier replies/);
+    }
     expect(sentAt).toHaveLength(0);
     await act(async () => release());
     await waitFor(() => expect(sentAt).toHaveLength(1));

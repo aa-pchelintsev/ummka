@@ -3604,6 +3604,42 @@ mod thread_evidence {
     }
 
     #[test]
+    fn offline_jump_keeps_the_newest_saved_intervals_forward_cursor() -> Result<(), HistoryError> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = AccountHistory::open(dir.path(), &account(URL, ALICE))?;
+        setup(&mut db)?;
+        for (start, id, time) in [(700, C, 760), (100, B, 160)] {
+            let mut segment = signed_page(&[(id, time)]);
+            segment.source=serde_json::from_value(json!({"kind":"thread","rootId":A,"page":{
+               "collapsed":true,"direction":"down","fromCreateAt":start,"limit":1,"next":{"id":id,"createAt":time}}})).unwrap();
+            apply(&mut db, &segment)?;
+        }
+        assert!(matches!(
+            read(&mut db, json!({"kind":"latest"}), 60)?,
+            Slice::Missing
+        ));
+        let saved = json!({"kind":"latest","includeOpen":true});
+        let Slice::Ready { replies, down, .. } = read(&mut db, saved.clone(), 60)? else {
+            panic!("missing saved interval")
+        };
+        assert_eq!(
+            replies.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            [C]
+        );
+        assert!(matches!(down,Edge::Remote{cursor} if cursor.id==C && cursor.create_at==760));
+        let denial = db.begin_cached_post_observation(C.into())?;
+        db.archive_cached_post(denial)?;
+        let Slice::Ready { replies, .. } = read(&mut db, saved, 60)? else {
+            panic!("older readable interval lost")
+        };
+        assert_eq!(
+            replies.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            [B]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_reopened_unfollowed_thread_supplies_its_own_upgrade_baseline() -> Result<(), HistoryError>
     {
         use crate::history::sync::OLDEST_THREAD_MEMBER;

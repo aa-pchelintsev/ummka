@@ -1353,7 +1353,11 @@ export function openThreadReplyWindow(
     const stamp = ++observation;
     try {
       const revision = accessRevision;
-      const local = await account.readLatestThreadWindow?.(scope, signal);
+      const local = await account.readLatestThreadWindow?.(
+        scope,
+        signal,
+        !online,
+      );
       signal.throwIfAborted();
       if (revision !== accessRevision) return false;
       if (local?.kind === "unavailable") {

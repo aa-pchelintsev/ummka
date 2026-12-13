@@ -911,7 +911,9 @@ function ThreadContent({
       state.isFollowing !== false &&
       state.root &&
       !state.unavailable &&
-      (state.up.status === "ready" || state.up.status === "end") &&
+      (verifiedEnd ||
+        state.up.status === "ready" ||
+        state.up.status === "end") &&
       (state.down.status === "end" ||
         (!replyToRead && state.down.status === "ready")),
   );

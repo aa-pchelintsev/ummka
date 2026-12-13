@@ -303,12 +303,16 @@ export function threadHistoryAccount(
     async readLatestThreadWindow(
       address: Omit<ThreadAddress, "teamId">,
       signal: AbortSignal,
+      includeOpen: boolean,
     ) {
       const scope = { ...address, teamId };
       const snapshot = await connection.readThreadWindow(
         {
           ...scope,
-          position: { kind: "latest" },
+          position: {
+            kind: "latest",
+            ...(includeOpen && { includeOpen: true }),
+          },
           limit: localThreadWindowLimit,
         },
         { signal },
