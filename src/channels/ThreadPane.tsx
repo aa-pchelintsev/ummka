@@ -1695,10 +1695,33 @@ function ThreadContent({
   );
 }
 
-function threadEdgeDistance(pane: Element, direction: Direction) {
-  const range = pane.scrollHeight - pane.clientHeight;
-  const distance = direction === "up" ? pane.scrollTop : range - pane.scrollTop;
-  return { range, distance };
+// A queued outgoing post can extend well below the continuation. Measure
+// the actual marker in viewport pixels, including CSS zoom.
+function nearbyThreadEdge(
+  pane: Element,
+  direction: Direction,
+  heights: number,
+) {
+  const marker = pane
+    .querySelector(`[data-thread-edge="${direction}"]`)
+    ?.getBoundingClientRect();
+  if (!marker) return;
+  const view = pane.getBoundingClientRect();
+  const up = direction === "up";
+  const distance = up ? view.top - marker.bottom : marker.top - view.bottom;
+  if (distance <= 0.5) {
+    if (marker.bottom >= view.top - 0.5 && marker.top <= view.bottom + 0.5)
+      return { view, atEdge: true };
+    return;
+  }
+  const opposite = up
+    ? pane.scrollHeight - pane.clientHeight - pane.scrollTop
+    : pane.scrollTop;
+  if (
+    distance <=
+    Math.min(opposite * (pane.currentCSSZoom ?? 1), view.height * heights)
+  )
+    return { view, atEdge: false };
 }
 
 // Keep one fully hidden reply beyond the viewport. Without that buffer a
@@ -1710,17 +1733,9 @@ function localWindowCapacity(
 ) {
   // Measure again at publication. The user may have moved away while
   // SQLite was reading, including after an intersection at the boundary.
-  const { range, distance } = threadEdgeDistance(pane, direction);
-  const view = pane.getBoundingClientRect();
-  const marker = pane
-    .querySelector(`[data-thread-edge="${direction}"]`)
-    ?.getBoundingClientRect();
-  if (!marker) return 0;
-  // Outgoing replies may extend below a visible continuation.
-  const atEdge =
-    distance <= 0.5 || (marker.bottom > view.top && marker.top < view.bottom);
-  if (!atEdge && distance > Math.min(range / 2, pane.clientHeight * 4))
-    return 0;
+  const position = nearbyThreadEdge(pane, direction, 4);
+  if (!position) return 0;
+  const { view, atEdge } = position;
   const { replies } = reader.getSnapshot();
   const overlap = localThreadWindowLimit / 2;
   // Find the shortest prefix (or suffix) that covers the viewport and
@@ -1752,14 +1767,9 @@ function approachThreadEdge(
   direction: Direction,
   online: boolean,
 ) {
-  if (
-    reader.getSnapshot()[direction].status !== "ready" ||
-    !pane.querySelector(`[data-thread-edge="${direction}"]`)
-  )
-    return;
+  if (reader.getSnapshot()[direction].status !== "ready") return;
   if (!reader.hasLocalEdge(direction)) {
-    const { range, distance } = threadEdgeDistance(pane, direction);
-    if (online && distance <= Math.min(range / 2, pane.clientHeight * 2))
+    if (online && nearbyThreadEdge(pane, direction, 2))
       void reader.more(direction);
     return;
   }

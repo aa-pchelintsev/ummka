@@ -34,6 +34,7 @@ test.each([
   "reversed local miss",
   "earlier server page",
   "later server page",
+  "queued server page",
   "local retry",
   "queued retry",
   "queued continuation",
@@ -61,6 +62,7 @@ test.each([
   "a long thread confirms the last reply in the same visit after %s",
   async (path) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const queuedGap = path === "queued server page";
     const markers = new Map<Element, () => void>();
     vi.stubGlobal(
       "IntersectionObserver",
@@ -70,8 +72,17 @@ test.each([
           private options?: IntersectionObserverInit,
         ) {}
         observe(target: Element) {
-          if (target.hasAttribute("data-thread-edge"))
+          const side = target.getAttribute("data-thread-edge");
+          if (side) {
             expect(this.options?.rootMargin ?? "0px").toBe("0px");
+            vi.spyOn(target, "getBoundingClientRect").mockImplementation(() => {
+              const pane = target.closest(".thread-feed");
+              if (!pane) return new DOMRect();
+              const y =
+                side === "up" ? 0 : pane.scrollHeight - (queuedGap ? 2300 : 0);
+              return new DOMRect(0, y - pane.scrollTop, 400, 0);
+            });
+          }
           markers.set(target, () =>
             this.callback(
               [{ target, isIntersecting: true } as IntersectionObserverEntry],
@@ -164,7 +175,7 @@ test.each([
       path === "left local margin" ||
       path === "reversed local miss";
     const remoteUp = path === "earlier server page";
-    const remoteDown = path === "later server page";
+    const remoteDown = path === "later server page" || queuedGap;
     let moved = false;
     let scrolling = false;
     if (queued) {
@@ -337,6 +348,9 @@ test.each([
       await screen.findByRole("complementary", { name: "Thread" }),
     );
     const feed = pane.getByRole("region", { name: "Replies" });
+    vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, 400, feed.clientHeight),
+    );
     const marker = (side: string) =>
       markers.get(
         feed.querySelector(`[data-thread-edge="${side}"]`) as Element,
@@ -381,7 +395,15 @@ test.each([
           feed.scrollTop = 3000;
           fireEvent.scroll(feed);
         }
-        feed.scrollTop = remoteUp ? 950 : 6550;
+        if (queuedGap) {
+          await pane.findByText("Pending after the saved page");
+          // The marker is 200px away, while the feed extends another 2300px.
+          feed.scrollTop = 4100;
+          fireEvent.scroll(feed);
+          await act(async () => {});
+          expect(account.readThreadPage).toHaveBeenCalledTimes(before);
+        }
+        feed.scrollTop = remoteUp ? 950 : queuedGap ? 5000 : 6550;
         fireEvent.scroll(feed);
         await waitFor(() =>
           expect(account.readThreadPage).toHaveBeenCalledTimes(before + 1),
@@ -393,7 +415,7 @@ test.each([
         expect(
           feed.querySelector(`[data-thread-edge="${direction}"][data-loading]`),
         ).toBeTruthy();
-        feed.scrollTop = remoteUp ? 0 : 7500;
+        feed.scrollTop = remoteUp ? 0 : queuedGap ? 5200 : 7500;
         fireEvent.scroll(feed);
         await act(async () => release());
         await pane.findByText(rows[remoteUp ? 249 : 488].message);
@@ -440,9 +462,7 @@ test.each([
       if (path === "one hidden reply" || path === "all replies visible") {
         const down = marker("down");
         if (!down) throw Error("Missing lower edge");
-        vi.spyOn(feed, "getBoundingClientRect").mockReturnValue(
-          new DOMRect(0, 0, 400, 2400),
-        );
+        Object.defineProperty(feed, "clientHeight", { get: () => 2400 });
         for (const [index, node] of feed
           .querySelectorAll(".thread-reply")
           .entries()) {

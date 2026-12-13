@@ -28254,6 +28254,13 @@ test.each(["wheel", "keyboard", "overlay", "overlay before event", "none"])(
       .mockImplementation(function (this: Element) {
         if (this.matches(".thread-feed")) return new DOMRect(0, 0, 400, 300);
         const feed = this.closest<HTMLElement>(".thread-feed");
+        if (feed && this.matches("[data-thread-edge]")) {
+          const y =
+            this.getAttribute("data-thread-edge") === "up"
+              ? 0
+              : feed.scrollHeight;
+          return new DOMRect(0, y - feed.scrollTop, 400, 0);
+        }
         if (feed && this.matches(".thread-reply [data-post-id]")) {
           const index =
             Number(this.getAttribute("data-post-id")?.replace(/^p+/, "")) - 1;

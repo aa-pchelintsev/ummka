@@ -84,7 +84,7 @@ test("a page that was in flight before the write cannot replace the acknowledged
   expect(readThreadPage).toHaveBeenLastCalledWith(
     { ...scope, direction: "up", cursor },
     expect.any(AbortSignal),
-    false,
+    true,
   );
   await control.toggle();
   finish(page(false));
