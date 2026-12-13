@@ -418,6 +418,7 @@ export function useThreadPaneRead(
     ),
     openingMark: mark ?? undefined,
     readThrough: mark?.lastViewedAt,
+    lastReplyAt: membership?.lastReplyAt ?? mark?.lastReplyAt,
     canAutoRead:
       actionState === "ready" &&
       Boolean(mark) &&

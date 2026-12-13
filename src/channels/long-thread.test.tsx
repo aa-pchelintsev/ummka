@@ -30,6 +30,8 @@ test.each([
   "scroll",
   "failed older page",
   "jump",
+  "typing",
+  "stale end",
   "own last reply",
   "offline gap",
   "delayed opening",
@@ -106,12 +108,27 @@ test.each([
       cursor: { id, createAt },
     });
     let saved = !cold;
+    let resume!: () => void;
+    const destination = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let newest = false;
     let release!: () => void;
     const terminal = new Promise<void>((resolve) => {
       release = resolve;
     });
     account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
       if (!saved) return { kind: "missing" };
+      if (position.kind === "latest" && path === "typing") await destination;
+      if (position.kind === "latest" && path === "stale end") {
+        return {
+          kind: "ready",
+          root: parent,
+          replies: rows.slice(450 - limit, 450),
+          up: edge(rows[450 - limit]),
+          down: { kind: "end" },
+        };
+      }
       if (path === "failed older page" && position.kind === "before")
         throw Error("Older page failed");
       if (offline && position.kind === "latest" && !position.includeOpen)
@@ -120,6 +137,7 @@ test.each([
         position.kind === "after"
           ? position.cursor.createAt - 199
           : position.kind === "latest" ||
+              newest ||
               cold ||
               (position.kind === "around" && position.postId === last.id)
             ? rows.length - limit
@@ -145,11 +163,12 @@ test.each([
       async ({ direction, cursor, fromCreateAt }) => {
         const after = direction === "down";
         const from = cursor?.createAt ?? fromCreateAt ?? 0;
+        newest = !after && from === 0;
         const available = after
           ? rows.filter((r) => r.createAt > from)
-          : rows.filter((r) => r.createAt < from).reverse();
+          : rows.filter((r) => newest || r.createAt < from).reverse();
         const page = available.slice(0, 60);
-        if (after && page.includes(last)) await terminal;
+        if (page.includes(last)) await terminal;
         saved = true;
         return {
           kind: "page",
@@ -215,14 +234,37 @@ test.each([
       }
       const button = pane.getByRole("button", { name: "Jump to latest reply" });
       if (path !== "scroll" && path !== "failed older page") {
+        button.focus();
         fireEvent.click(button);
+        if (path === "stale end") {
+          await waitFor(() =>
+            expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+          );
+          expect(account.readThreadPage.mock.calls[1][0]).toMatchObject({
+            direction: "up",
+          });
+          expect(
+            account.readThreadPage.mock.calls[1][0].cursor,
+          ).toBeUndefined();
+          expect(sentAt).toHaveLength(0);
+          await act(async () => release());
+        }
+        const composer = pane.getByRole("textbox", {
+          name: "Reply in thread…",
+        });
+        if (path === "typing") {
+          composer.focus();
+          await act(async () => resume());
+        }
         await pane.findByText(last.message);
         expect(
           account.readThreadWindow.mock.calls.some(
             ([q]) => q.position.kind === "after",
           ),
         ).toBe(false);
-        expect(document.activeElement).toBe(feed);
+        expect(document.activeElement).toBe(
+          path === "typing" ? composer : feed,
+        );
       } else {
         fireEvent.wheel(feed, { deltaY: 400 });
         for (let i = 0; i < 3; i++) {
@@ -244,7 +286,7 @@ test.each([
       await act(async () => earlier());
       await pane.findByText(/Couldn’t load earlier replies/);
     }
-    expect(sentAt).toHaveLength(0);
+    if (path !== "stale end") expect(sentAt).toHaveLength(0);
     await act(async () => release());
     await waitFor(() => expect(sentAt).toHaveLength(1));
     expect(sentAt[0]).toBeGreaterThanOrEqual(last.createAt);

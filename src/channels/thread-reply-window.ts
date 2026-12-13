@@ -120,6 +120,18 @@ interface ReplyWindow {
   down: Edge;
 }
 
+// An end is relative to the observation which produced the window.
+// A newer membership can already announce replies beyond that observation.
+export function isLatestThreadWindow(
+  window: Pick<ReplyWindow, "down" | "replies">,
+  lastReplyAt = 0,
+) {
+  return (
+    window.down.status === "end" &&
+    (window.replies.at(-1)?.createAt ?? 0) >= lastReplyAt
+  );
+}
+
 type RetainedEdge = {
   pendingTail?: true;
   fromCreateAt?: number;
@@ -1347,7 +1359,11 @@ export function openThreadReplyWindow(
 
   // A jump replaces the displayed slice only once its destination is ready.
   // A row outside the current slice does not imply a gap in saved history.
-  async function jumpToLatest(attempt: AbortSignal, online: boolean) {
+  async function jumpToLatest(
+    attempt: AbortSignal,
+    online: boolean,
+    lastReplyAt?: number,
+  ) {
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
     const stamp = ++observation;
@@ -1378,7 +1394,11 @@ export function openThreadReplyWindow(
       }
       if (
         local?.kind === "ready" &&
-        (local.seed.down.status === "end" || !online)
+        (!online ||
+          isLatestThreadWindow(
+            local.seed,
+            lastReplyAt ?? local.seed.root.threadSummary?.lastReplyAt,
+          ))
       ) {
         seed = local.seed;
         await preparePageAuthors(seed.root, seed.replies, signal);

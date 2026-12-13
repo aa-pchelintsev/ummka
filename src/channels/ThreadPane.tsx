@@ -79,6 +79,7 @@ import {
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
   compareReplies,
+  isLatestThreadWindow,
   openThreadReplyWindow,
   type RemovedThreadRoot,
   type ReplyPageObserver,
@@ -719,6 +720,7 @@ export function ThreadPane(props: Props) {
         manual={read.manual}
         lastViewedAt={unreadBoundary}
         readThrough={read.readThrough}
+        lastReplyAt={read.lastReplyAt ?? navigationMark?.lastReplyAt}
         confirmView={
           props.reading?.visible && read.canAutoRead
             ? read.confirmView
@@ -765,6 +767,7 @@ function ThreadContent({
   retryObservation,
   lastViewedAt,
   readThrough,
+  lastReplyAt,
   manual,
   onUnavailable,
   inboxWindow,
@@ -784,6 +787,7 @@ function ThreadContent({
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
   readThrough?: number;
+  lastReplyAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
   confirmView?: ReturnType<typeof useThreadPaneRead>["confirmView"];
   readVisit?: ThreadReadVisit;
@@ -1416,6 +1420,7 @@ function ThreadContent({
             lastViewedAt !== undefined && confirmView ? setReached : undefined
           }
           openingPreview={openingPreview}
+          lastReplyAt={lastReplyAt ?? state.root?.threadSummary?.lastReplyAt}
           timeZone={time.timeZone}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
@@ -1762,6 +1767,7 @@ type FeedProps = {
   locale: EntryLanguage;
   onEnd?: (id: string) => void;
   openingPreview?: number;
+  lastReplyAt?: number;
   messages: readonly TimelineMessage[];
   timeZone?: string;
   state: WindowState;
@@ -1797,22 +1803,27 @@ class ThreadFeed extends Component<
     const pane = this.pane.current;
     if (!pane) return;
     setTimelineScrollTop(pane, pane.scrollHeight);
-    pane.focus({ preventScroll: true });
+    if (document.activeElement === this.jumpButton.current)
+      pane.focus({ preventScroll: true });
     this.rememberPlace();
     this.observeUnread();
   };
   private jumpToLatest = async () => {
     if (this.jumping) return;
     this.markUserScroll();
-    const { state, reader, online } = this.props;
-    if (state.down.status === "end") {
+    const { state, reader, online, lastReplyAt } = this.props;
+    if (isLatestThreadWindow(state, lastReplyAt)) {
       this.moveToEnd();
       return;
     }
     const current = new AbortController();
     this.jumping = current;
     this.setState({ jump: "loading" });
-    const loaded = await reader.jumpToLatest(current.signal, online);
+    const loaded = await reader.jumpToLatest(
+      current.signal,
+      online,
+      lastReplyAt,
+    );
     if (this.jumping !== current) return;
     this.jumping = undefined;
     const cancelled = current.signal.aborted || reader !== this.props.reader;
@@ -1975,7 +1986,7 @@ class ThreadFeed extends Component<
         // At high zoom a few CSS pixels can exceed Android's physical
         // follow distance. A receipt must not pull the reader back down.
         this.lastViewport?.withinFollowDistance !== false &&
-        state.down.status === "end" &&
+        isLatestThreadWindow(state, this.props.lastReplyAt) &&
         this.isReadingAtEnd()
       )
         this.props.onEnd(last.id);
@@ -2365,7 +2376,7 @@ class ThreadFeed extends Component<
     const { state, online, locale } = this.props;
     const pending = this.state.jump === "loading";
     const later =
-      state.down.status !== "end" &&
+      !isLatestThreadWindow(state, this.props.lastReplyAt) &&
       state.down.status !== "restricted" &&
       (online || state.replies.at(-1)?.id !== this.lastSavedReply);
     return (
