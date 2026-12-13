@@ -1366,8 +1366,7 @@ export function openThreadReplyWindow(
         return false;
       }
       let seed: StoredThreadSeed;
-      let signed: LocalPost[] = [];
-      let observedFollow: boolean | undefined;
+      let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
       if (!online) {
         // Latest compares saved windows across gaps. The current slice
         // can already contain the newest accessible reply.
@@ -1399,20 +1398,32 @@ export function openThreadReplyWindow(
         signal.throwIfAborted();
         if (!visible?.page.stored) return false;
         seed = visible.page.stored;
-        signed = visible.replies.filter(canShow);
-        observedFollow = visible.page.root.isFollowing;
+        signed = visible;
       }
-      if (!acceptRoot(seed.root) || !seed.replies.some(canShow)) return false;
+      const empty =
+        !seed.replies.length &&
+        seed.up.status === "end" &&
+        seed.down.status === "end";
+      if (!acceptRoot(seed.root) || (!empty && !seed.replies.some(canShow)))
+        return false;
       cancelPages();
-      if (signed.length) {
+      // Keep edits received while preparing the destination. Only the new
+      // window determines membership, including a confirmed empty thread.
+      const current = new Map(state.replies.map((row) => [row.id, row]));
+      let root = state.root ?? seed.root;
+      if (signed) {
         readReplies = true;
-        for (const row of signed) verified.add(row.id);
+        root = merge(state.root, signed.root, "refresh", stamp);
+        for (const row of signed.replies.filter(canShow)) {
+          verified.add(row.id);
+          current.set(row.id, merge(current.get(row.id), row, "keep", stamp));
+        }
       }
-      const view = storedView(seed, "up", seed.root, signed, true);
+      const view = storedView(seed, "up", root, [...current.values()], true);
       publish({
         ...state,
         ...view,
-        isFollowing: observedFollowing(observedFollow, stamp),
+        isFollowing: observedFollowing(signed?.page.root.isFollowing, stamp),
         savedAuthorsPrepared: true,
       });
       return true;

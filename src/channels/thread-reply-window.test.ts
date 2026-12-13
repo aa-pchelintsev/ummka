@@ -2800,8 +2800,14 @@ test("a latest window with an isolated reply keeps an intervening unfollow and v
   const jumped = reader.jumpToLatest(new AbortController().signal, true);
   await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalled());
   reader.rememberFollowing(false);
+  reader.confirmRoot({
+    ...parent,
+    message: "Updated during jump",
+    updateAt: 300,
+  });
   release();
   expect(await jumped).toBe(true);
+  expect(reader.getSnapshot().root?.message).toBe("Updated during jump");
   expect(reader.getSnapshot().isFollowing).toBe(false);
   await reader.verifyEnd();
   expect(readThreadPage.mock.calls.map(([request]) => request)).toEqual([
@@ -2814,3 +2820,43 @@ test("a latest window with an isolated reply keeps an intervening unfollow and v
   expect(reader.getSnapshot().isFollowing).toBe(false);
   reader.close();
 });
+
+test.each([true, false])(
+  "a latest window publishes an empty discussion only with both edges confirmed (%s)",
+  async (complete) => {
+    const parent = { ...root, rootId: null, messageSource: null };
+    const stored = threadHistorySeed(
+      {
+        kind: "ready",
+        root: parent,
+        replies: [],
+        up: complete ? { kind: "end" } : { kind: "restricted" },
+        down: { kind: "end" },
+      },
+      async () => ({ kind: "missing" }),
+    );
+    const reader = openThreadReplyWindow(
+      {
+        readThreadPage: async () => ({ ...page([]), stored }),
+        readLatestThreadWindow: async () => ({ kind: "missing" }),
+      },
+      scope,
+      focus,
+      parent,
+    );
+    expect(reader.getSnapshot().replies).toHaveLength(1);
+    expect(await reader.jumpToLatest(new AbortController().signal, true)).toBe(
+      complete,
+    );
+    const state = reader.getSnapshot();
+    if (complete) {
+      expect(state).toMatchObject({
+        replies: [],
+        up: { status: "end" },
+        down: { status: "end" },
+      });
+      expect(reader.hasReadPage()).toBe(true);
+    } else expect(state.replies).toHaveLength(1);
+    reader.close();
+  },
+);
