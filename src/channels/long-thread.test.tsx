@@ -52,8 +52,13 @@ test.each([
     vi.stubGlobal(
       "IntersectionObserver",
       class {
-        constructor(private callback: IntersectionObserverCallback) {}
+        constructor(
+          private callback: IntersectionObserverCallback,
+          private options?: IntersectionObserverInit,
+        ) {}
         observe(target: Element) {
+          if (target.hasAttribute("data-local-page"))
+            expect(this.options?.rootMargin ?? "0px").toBe("0px");
           markers.set(target, () =>
             this.callback(
               [{ target, isIntersecting: true } as IntersectionObserverEntry],
@@ -377,17 +382,35 @@ test.each([
           expect(forwardReads()).toHaveLength(1);
           expect(pane.queryByText(rows[429].message)).toBeNull();
           expect(pane.queryByText(/Loading replies/)).toBeNull();
+          // A run of short replies can expose the next edge while the
+          // opposite page still intersects the viewport.
+          const firstKept = pane
+            .getByText(rows[369].message)
+            .closest(".thread-reply");
+          if (!firstKept) throw Error("Missing first page");
+          const bounds = vi
+            .spyOn(firstKept, "getBoundingClientRect")
+            .mockImplementation(
+              () => new DOMRect(0, 6950 - feed.scrollTop, 400, 20),
+            );
+          feed.scrollTop = 6900;
+          await act(async () => {
+            fireEvent.scroll(feed);
+          });
+          expect(pane.queryByText(rows[429].message)).toBeNull();
           feed.scrollTop = 7000;
-          fireEvent.scroll(feed);
+          await act(async () => {
+            fireEvent.scroll(feed);
+          });
+          expect(bounds).toHaveBeenCalled();
+          expect(forwardReads()).toHaveLength(1);
+          expect(pane.getByText(rows[429].message)).toBeTruthy();
+          expect(pane.queryByText(rows[368].message)).toBeNull();
         }
-        for (let i = 0; i < 3; i++) {
+        for (let i = path === "scroll" ? 1 : 0; i < 3; i++) {
           const next = marker("down");
           if (!next) throw Error("Missing lower edge");
           await act(async () => next());
-          if (path === "scroll" && i === 0) {
-            expect(forwardReads()).toHaveLength(1);
-            expect(pane.getByText(rows[429].message)).toBeTruthy();
-          }
         }
         await pane.findByText(last.message);
         if (path === "scroll")

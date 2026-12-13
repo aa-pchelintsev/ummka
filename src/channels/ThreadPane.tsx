@@ -18,12 +18,16 @@ import { createPortal } from "react-dom";
 import { targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
+import { historyPageSize } from "../mattermost/channel-history-page.ts";
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
 import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  type LocalPost,
+  localThreadWindowLimit,
+} from "../mattermost/local-history.ts";
 import type {
   AccountThreadReads,
   ThreadReadVisit,
@@ -1684,10 +1688,56 @@ function ThreadContent({
   );
 }
 
-function nearLocalEdge(pane: Element, direction: Direction) {
+// Keep one fully hidden reply beyond the viewport. Without that buffer a
+// tall pane can intersect the opposite edge immediately after restoration.
+function localPageRoom(
+  pane: Element,
+  reader: Reader,
+  direction: Direction,
+  atEdge: boolean,
+) {
+  const { replies } = reader.getSnapshot();
+  const view = pane.getBoundingClientRect();
+  const overlap = localThreadWindowLimit - historyPageSize;
+  for (let keep = overlap; keep < localThreadWindowLimit; keep++) {
+    const boundary = direction === "up" ? replies[keep - 1] : replies.at(-keep);
+    if (!boundary) return localThreadWindowLimit - keep;
+    const row = pane
+      .querySelector(
+        `.thread-reply [data-post-id="${CSS.escape(boundary.id)}"]`,
+      )
+      ?.closest(".thread-reply");
+    if (!row) return 0;
+    const box = row.getBoundingClientRect();
+    if (direction === "up" ? box.top >= view.bottom : box.bottom <= view.top)
+      return localThreadWindowLimit - keep;
+    // Early paging waits for the full page to fit. At the physical edge
+    // a screenful of compact replies can exceed the normal overlap.
+    if (!atEdge) break;
+  }
+  return 0;
+}
+
+function approachThreadEdge(
+  pane: HTMLElement,
+  reader: Reader,
+  direction: Direction,
+) {
+  if (
+    !reader.hasLocalEdge(direction) ||
+    reader.getSnapshot()[direction].status !== "ready"
+  )
+    return;
   const range = pane.scrollHeight - pane.clientHeight;
   const distance = direction === "up" ? pane.scrollTop : range - pane.scrollTop;
-  return distance <= Math.min(range / 2, pane.clientHeight * 8);
+  if (distance > Math.min(range / 2, pane.clientHeight * 8)) return;
+  if (!pane.querySelector(`[data-local-page="${direction}"]`)) return;
+  reader.prepareLocal(direction);
+  if (distance > Math.min(range / 4, pane.clientHeight * 2)) return;
+  // Only actual reader movement can advance early. Restoring an anchor may
+  // put the opposite edge nearby, but it does not reverse reading direction.
+  const room = () => localPageRoom(pane, reader, direction, false);
+  if (room()) void reader.more(direction, room);
 }
 
 function ThreadEdge({
@@ -1727,26 +1777,16 @@ function ThreadEdge({
     )
       return;
     const root = target.closest(".thread-feed");
-    // Leave room for the visible rows when the opposite page is trimmed.
-    const margin =
-      contiguous && root
-        ? Math.min(
-            root.clientHeight * 2,
-            Math.max(0, (root.scrollHeight - root.clientHeight) / 4),
-          )
-        : 0;
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
-        const top = root?.scrollTop;
-        void reader.more(
-          direction,
+        const room =
           contiguous && root
-            ? () => root.scrollTop === top || nearLocalEdge(root, direction)
-            : undefined,
-        );
+            ? () => localPageRoom(root, reader, direction, true)
+            : undefined;
+        if (!room || room()) void reader.more(direction, room);
       },
-      { root, rootMargin: `${margin}px 0px` },
+      { root },
     );
     observer.observe(target);
     return () => observer.disconnect();
@@ -1768,7 +1808,14 @@ function ThreadEdge({
     return null;
   const failed = edge.status === "error";
   if (contiguous && !failed)
-    return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
+    return (
+      <div
+        ref={marker}
+        aria-hidden="true"
+        data-local-page={hold ? undefined : direction}
+        data-thread-edge={direction}
+      />
+    );
   const description =
     edge.status === "loading"
       ? text.loading
@@ -2498,9 +2545,11 @@ class ThreadFeed extends Component<
             }
             if (movement) {
               this.markUserScroll();
-              const direction = movement < 0 ? "up" : "down";
-              if (nearLocalEdge(pane, direction))
-                this.props.reader.prepareLocal(direction);
+              approachThreadEdge(
+                pane,
+                this.props.reader,
+                movement < 0 ? "up" : "down",
+              );
             }
             if (this.lastViewport?.top !== pane.scrollTop) {
               this.lastCorrection = undefined;

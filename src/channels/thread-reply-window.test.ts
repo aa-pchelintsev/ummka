@@ -2289,7 +2289,7 @@ test("preparation never changes the window on reversal, failure, access change o
   reader.prepareLocal("down");
   reader.prepareLocal("up");
   expect(read.mock.calls[0][2].aborted).toBe(true);
-  await reader.more("up", () => false);
+  await reader.more("up", () => 0);
   expect(reader.getSnapshot().replies).toEqual([anchor]);
   expect(reader.getSnapshot().up.status).toBe("ready");
   reader.prepareLocal("down");
@@ -2310,6 +2310,59 @@ test("preparation never changes the window on reversal, failure, access change o
   expect(read.mock.calls[5][2].aborted).toBe(true);
   expect(readThreadPage).not.toHaveBeenCalled();
 });
+
+test.each(["up", "down"] as const)(
+  "a tall viewport can advance partway %s without skipping the rest of the page",
+  async (direction) => {
+    const parent = { ...local("r", 100), rootId: null };
+    const anchor = local("a", 130);
+    const sign = direction === "up" ? -1 : 1;
+    const near = local("b", 130 + sign);
+    const far = local("c", 130 + sign * 2);
+    const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
+      async (_side, cursor) => ({
+        kind: "ready",
+        root: parent,
+        replies:
+          cursor.id === near.id
+            ? [far]
+            : direction === "up"
+              ? [far, near]
+              : [near, far],
+        up: { kind: "end" },
+        down: { kind: "end" },
+      }),
+    );
+    const reader = openThreadReplyWindow(
+      { readThreadPage: vi.fn() },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [anchor],
+        cardRevisions: new Map(),
+        up: { status: "end" },
+        down: { status: "end" },
+        [direction]: { status: "ready", cursor: anchor, local: read },
+      },
+    );
+    await reader.more(direction, () => 1);
+    expect(reader.hasLocalEdge(direction)).toBe(true);
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+      direction === "up" ? [near.id, anchor.id] : [anchor.id, near.id],
+    );
+    await reader.more(direction);
+    expect(read.mock.calls[1][1].id).toBe(near.id);
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+      direction === "up"
+        ? [far.id, near.id, anchor.id]
+        : [anchor.id, near.id, far.id],
+    );
+    expect(reader.getSnapshot()[direction].status).toBe("end");
+    reader.close();
+  },
+);
 
 test("paging backward and returning across stored replies keeps only a bounded visible slice", async () => {
   const rows = Array.from({ length: 180 }, (_, i) => ({
