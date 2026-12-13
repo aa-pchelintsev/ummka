@@ -1015,6 +1015,7 @@ export function openThreadReplyWindow(
         }
         // A missing saved interval changes the kind of edge. A fresh
         // intersection or user movement owns the signed request.
+        servedEdges.add(direction);
         setLocalEdge(direction, { status: "ready", cursor });
         finish(direction, { ...state, [direction]: { status: "ready" } });
         return;

@@ -290,6 +290,7 @@ export function threadHistoryAccount(
 ) {
   let filling = false;
   type ProjectionPlace = ThreadReadingPlace & {
+    visibleCount?: number;
     visibleThrough?: Pick<LocalPost, "id" | "createAt">;
   };
   let currentPlace: (() => ProjectionPlace | null | undefined) | undefined;
@@ -420,6 +421,7 @@ export function threadHistoryAccount(
         snapshot = await readWindow(position);
       }
       let checkedLatest = position.kind === "latest";
+      const invalidated = new Set<string>();
       function lookup(): ThreadWindowQuery["position"] | undefined {
         if (!keepPlace || snapshot.kind !== "ready") return;
         const place = currentPlace?.();
@@ -432,6 +434,15 @@ export function threadHistoryAccount(
             snapshot.down.kind !== "end"
           )
             return { kind: "latest" };
+          // Follow the new end. Retain the viewport depth without walking
+          // through all replies added since a stale visit.
+          if (
+            place.visibleCount !== undefined &&
+            snapshot.replies.length < place.visibleCount &&
+            snapshot.up.kind === "local" &&
+            !invalidated.has(snapshot.up.cursor.id)
+          )
+            return { kind: "before", cursor: snapshot.up.cursor };
           return;
         }
         const id = [place.id, place.nextId, place.previousId].find(
@@ -439,14 +450,17 @@ export function threadHistoryAccount(
             id && id !== query.rootId && isMattermostId(id) && !refused.has(id),
         );
         if (!id) return;
-        if (!snapshot.replies.some((row) => row.id === id))
-          return { kind: "around", postId: id };
+        const anchor = snapshot.replies.findIndex((row) => row.id === id);
+        if (anchor < 0) return { kind: "around", postId: id };
         // One projection can be shorter than the visible range. Follow only
         // confirmed local continuations, without replacing the anchor.
         if (
           place.visibleThrough &&
+          place.visibleCount !== undefined &&
+          snapshot.replies.length - anchor < place.visibleCount &&
           id === place.id &&
           snapshot.down.kind === "local" &&
+          !invalidated.has(snapshot.down.cursor.id) &&
           compareReplies(snapshot.down.cursor, place.visibleThrough) < 0
         )
           return { kind: "after", cursor: snapshot.down.cursor };
@@ -465,28 +479,42 @@ export function threadHistoryAccount(
         while (next) {
           signal?.throwIfAborted();
           let candidate = await readWindow(next);
-          if (next.kind === "after") {
-            // A changed or refused join invalidates the projection. Never
-            // concatenate across a gap or retry a non-advancing cursor.
+          if (next.kind === "after" || next.kind === "before") {
+            const older = next.kind === "before";
+            const edge =
+              candidate.kind === "ready"
+                ? older
+                  ? candidate.up
+                  : candidate.down
+                : undefined;
+            // A join can disappear between two local reads. Recheck the
+            // committed range, never the network request or the same join.
             if (
               candidate.kind === "missing" ||
-              (candidate.kind === "unavailable" && candidate.reason === "reply")
-            )
-              throw new PostObservationSuperseded();
-            if (candidate.kind === "ready" && snapshot.kind === "ready") {
-              if (
-                candidate.down.kind === "local" &&
-                compareReplies(candidate.down.cursor, next.cursor) <= 0
-              )
-                throw new PostObservationSuperseded();
-              candidate = {
-                ...candidate,
-                up: snapshot.up,
-                replies: [...snapshot.replies, ...candidate.replies],
-              };
+              (candidate.kind === "unavailable" &&
+                candidate.reason === "reply") ||
+              (edge?.kind === "local" &&
+                (older
+                  ? compareReplies(next.cursor, edge.cursor)
+                  : compareReplies(edge.cursor, next.cursor)) <= 0)
+            ) {
+              invalidated.add(next.cursor.id);
+              return recheckAccess();
             }
-          }
-          checkedLatest = next.kind === "latest";
+            if (candidate.kind === "ready" && snapshot.kind === "ready") {
+              candidate = older
+                ? {
+                    ...candidate,
+                    down: snapshot.down,
+                    replies: [...candidate.replies, ...snapshot.replies],
+                  }
+                : {
+                    ...candidate,
+                    up: snapshot.up,
+                    replies: [...snapshot.replies, ...candidate.replies],
+                  };
+            }
+          } else checkedLatest = next.kind === "latest";
           if (next.kind === "around") {
             const id = next.postId;
             if (

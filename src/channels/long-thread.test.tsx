@@ -33,6 +33,7 @@ test.each([
   "queued reversal",
   "left local margin",
   "reversed local miss",
+  "visible local miss",
   "earlier server page",
   "stationary server page",
   "later server page",
@@ -176,7 +177,9 @@ test.each([
       release = resolve;
     });
     const queued = path.startsWith("queued");
+    const visibleMiss = path === "visible local miss";
     const reversed =
+      visibleMiss ||
       queuedReversal ||
       path === "reversed local read" ||
       path === "left local margin" ||
@@ -219,7 +222,10 @@ test.each([
         (reversed || path === "queued preparation")
       )
         await terminal;
-      if (position.kind === "after" && path === "reversed local miss")
+      if (
+        position.kind === "after" &&
+        (visibleMiss || path === "reversed local miss")
+      )
         return { kind: "missing" };
       if (position.kind === "after" && savedFailures > 0) {
         savedFailures--;
@@ -462,7 +468,7 @@ test.each([
         });
         // The rows would still fit. Recheck the distance even if the
         // observer started the read at the physical boundary.
-        if (path === "left local margin") {
+        if (visibleMiss || path === "left local margin") {
           feed.scrollTop = 7500;
           await act(async () => marker("down")?.());
         } else {
@@ -480,6 +486,16 @@ test.each([
             ),
           ).toBe(true),
         );
+        if (visibleMiss) {
+          await act(async () => release());
+          await act(async () => marker("down")?.());
+          expect(account.readThreadPage).toHaveBeenCalledTimes(requests);
+          fireEvent.click(pane.getByRole("button", { name: /Show replies/ }));
+          await waitFor(() =>
+            expect(account.readThreadPage).toHaveBeenCalledTimes(requests + 1),
+          );
+          return;
+        }
         feed.scrollTop = path === "left local margin" ? 4500 : 3000;
         fireEvent.scroll(feed);
         await act(async () => release());

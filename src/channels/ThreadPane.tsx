@@ -2394,11 +2394,11 @@ class ThreadFeed extends Component<
   getProjectionPlace() {
     const place = this.getReadingPlace();
     const pane = this.pane.current;
-    if (!place?.id || place.atEnd || !pane || !isReadingVisible(pane))
-      return place;
+    if (!place?.id || !pane || !isReadingVisible(pane)) return place;
     const replies = this.props.state.replies;
     const start = replies.findIndex((row) => row.id === place.id);
     if (start < 0) return place;
+    if (place.atEnd) return { ...place, visibleCount: replies.length - start };
     const bottom = pane.getBoundingClientRect().bottom;
     let low = start;
     let high = replies.length;
@@ -2414,7 +2414,11 @@ class ThreadFeed extends Component<
         low = index;
       else high = index;
     }
-    return { ...place, visibleThrough: replies[low] };
+    return {
+      ...place,
+      visibleCount: high - start,
+      visibleThrough: replies[low],
+    };
   }
   getReadingPlace(): ThreadReadingPlace | null {
     const place = this.currentPlace();
