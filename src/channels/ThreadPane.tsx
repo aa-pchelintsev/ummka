@@ -1819,7 +1819,12 @@ class ThreadFeed extends Component<
     if (this.jumping) return;
     this.markUserScroll();
     const { state, reader, online } = this.props;
-    if (isLatestThreadWindow(state, this.lastReplyAt)) {
+    const last = state.replies.at(-1);
+    if (
+      last &&
+      isLatestThreadWindow(state, this.lastReplyAt) &&
+      (!online || reader.isReplyVerified(last.id))
+    ) {
       this.moveToEnd();
       return;
     }
@@ -1988,6 +1993,7 @@ class ThreadFeed extends Component<
       const last = state.replies.at(-1);
       if (
         this.props.onEnd &&
+        !this.jumping &&
         last &&
         this.userNavigated &&
         // At high zoom a few CSS pixels can exceed Android's physical

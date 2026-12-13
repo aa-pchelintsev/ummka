@@ -1382,23 +1382,19 @@ export function openThreadReplyWindow(
     if (signal.aborted) return false;
     const stamp = ++observation;
     try {
-      const revision = accessRevision;
-      const local = await account.readLatestThreadWindow?.(
-        scope,
-        signal,
-        !online,
-      );
-      signal.throwIfAborted();
-      if (revision !== accessRevision) return false;
-      if (local?.kind === "unavailable") {
-        if (local.reason === "reply") return false;
-        stop(local.reason === "deleted" ? "deleted" : "forbidden");
-        return false;
-      }
       let seed: StoredThreadSeed;
       let membershipAt: number | undefined;
       let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
       if (!online) {
+        const revision = accessRevision;
+        const local = await account.readLatestThreadWindow?.(scope, signal);
+        signal.throwIfAborted();
+        if (revision !== accessRevision) return false;
+        if (local?.kind === "unavailable") {
+          if (local.reason === "reply") return false;
+          stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          return false;
+        }
         // Latest compares saved windows across gaps. The current slice
         // can already contain the newest accessible reply.
         const current = state.replies.at(-1);
@@ -1406,27 +1402,14 @@ export function openThreadReplyWindow(
           local?.kind === "ready" ? local.seed.replies.at(-1) : undefined;
         if (current && (!latest || compareReplies(latest, current) <= 0))
           return true;
-      }
-      const currentEnd = (candidate: StoredThreadSeed) =>
-        !online ||
-        isLatestThreadWindow(
-          candidate,
-          Math.max(
-            knownThreadEnd(candidate),
-            knownThreadEnd(state, readMembershipAt?.()),
-          ),
-        );
-      const saved = local?.kind === "ready" ? local.seed : undefined;
-      if (saved && currentEnd(saved)) {
-        await preparePageAuthors(saved.root, saved.replies, signal);
+        if (local?.kind !== "ready") return false;
+        seed = local.seed;
+        await preparePageAuthors(seed.root, seed.replies, signal);
         signal.throwIfAborted();
         if (revision !== accessRevision) return false;
-      }
-      // A newer observation can arrive during the profile read.
-      if (saved && currentEnd(saved)) {
-        seed = saved;
       } else {
-        if (!online) return false;
+        // Inbox and saved history can both lag by several pages. Only a
+        // cursorless request reaches the newest page in one jump.
         membershipAt = readMembershipAt?.();
         const visible = await retryPostObservation(async () => {
           const at = accessRevision;

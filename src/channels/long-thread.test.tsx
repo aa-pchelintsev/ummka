@@ -32,6 +32,8 @@ test.each([
   "jump",
   "typing",
   "stale end",
+  "both stale",
+  "mounted stale end",
   "deleted last reply",
   "two deletions",
   "restricted slice",
@@ -90,7 +92,10 @@ test.each([
     if (path === "own last reply") last.userId = user;
     const offline = path === "offline gap";
     const cold = path === "delayed opening";
-    const stale = shortened || path === "stale end" || path === "newer root";
+    const mounted = path === "mounted stale end";
+    const both = mounted || path === "both stale";
+    const stale =
+      both || shortened || path === "stale end" || path === "newer root";
     const item = {
       id: parent.id,
       post: parent,
@@ -98,11 +103,13 @@ test.each([
       unreadMentions: 0,
       isUrgent: false,
       following: true,
-      replyCount: 554,
+      replyCount: both ? 450 : 554,
       lastReplyAt:
-        path === "newer root" ? rows[449].createAt : membershipEnd.createAt,
+        both || path === "newer root"
+          ? rows[449].createAt
+          : membershipEnd.createAt,
       lastViewedAt: rows[cold ? 552 : 368].createAt,
-      unreadReplies: cold ? 1 : 185,
+      unreadReplies: cold ? 1 : both ? 81 : 185,
     };
     account.readFollowedThreads.mockResolvedValue({
       items: [item],
@@ -128,10 +135,6 @@ test.each([
       cursor: { id, createAt },
     });
     let saved = !cold;
-    let resume!: () => void;
-    const destination = new Promise<void>((resolve) => {
-      resume = resolve;
-    });
     let newest = false;
     let release!: () => void;
     const terminal = new Promise<void>((resolve) => {
@@ -149,7 +152,6 @@ test.each([
         };
       }
       if (position.kind === "latest" && path === "empty destination") {
-        await destination;
         return {
           kind: "ready",
           root: parent,
@@ -158,13 +160,23 @@ test.each([
           down: { kind: "end" },
         };
       }
-      if (position.kind === "latest" && path === "typing") await destination;
-      if (position.kind === "latest" && stale) {
+      if (
+        (position.kind === "latest" && stale) ||
+        (mounted && position.kind === "after")
+      ) {
         return {
           kind: "ready",
-          root:
-            path === "newer root" ? withSummary(554, last.createAt) : parent,
-          replies: rows.slice(450 - limit, 450),
+          root: both
+            ? withSummary(450, rows[449].createAt)
+            : path === "newer root"
+              ? withSummary(554, last.createAt)
+              : parent,
+          replies: rows.slice(
+            position.kind === "after"
+              ? position.cursor.createAt - 199
+              : 450 - limit,
+            450,
+          ),
           up: edge(rows[450 - limit]),
           down: { kind: "end" },
         };
@@ -295,47 +307,50 @@ test.each([
         return;
       }
       const button = pane.getByRole("button", { name: "Jump to latest reply" });
-      if (path !== "scroll" && path !== "failed older page") {
+      const scroll =
+        path === "scroll" ||
+        path === "failed older page" ||
+        path === "repeat after error";
+      if (!scroll) {
+        if (mounted) {
+          Object.defineProperty(feed, "scrollHeight", { get: () => 600 });
+          const down = marker("down");
+          if (!down) throw Error("Missing lower edge");
+          await act(async () => down());
+          await pane.findByText(rows[449].message);
+          expect(account.readThreadPage).toHaveBeenCalledOnce();
+          expect(button.hidden).toBe(false);
+        }
         button.focus();
         fireEvent.click(button);
         if (path === "empty destination") {
-          await act(async () => resume());
           await pane.findByText("No replies yet.");
           expect(button.isConnected).toBe(false);
           expect(document.activeElement).toBe(feed);
           return;
         }
-        if (stale || restricted) {
-          const openingPages = restricted ? 2 : 1;
-          await waitFor(() =>
-            expect(account.readThreadPage).toHaveBeenCalledTimes(
-              openingPages + 1,
-            ),
-          );
-          expect(
-            account.readThreadPage.mock.calls[openingPages][0],
-          ).toMatchObject({
-            direction: "up",
-          });
-          expect(
-            account.readThreadPage.mock.calls[openingPages][0].cursor,
-          ).toBeUndefined();
-          expect(sentAt).toHaveLength(0);
-          await act(async () => release());
-        }
         const composer = pane.getByRole("textbox", {
           name: "Reply in thread…",
         });
-        if (path === "typing") {
-          composer.focus();
-          await act(async () => resume());
-        }
+        if (path === "typing") composer.focus();
+        const openingPages = restricted ? 2 : 1;
+        await waitFor(() =>
+          expect(account.readThreadPage).toHaveBeenCalledTimes(
+            openingPages + 1,
+          ),
+        );
+        const request = account.readThreadPage.mock.calls[openingPages][0];
+        expect(request.direction).toBe("up");
+        expect(request.cursor).toBeUndefined();
+        expect(request.fromCreateAt).toBeUndefined();
+        expect(sentAt).toHaveLength(0);
+        await act(async () => release());
         await pane.findByText(last.message);
         expect(
-          account.readThreadWindow.mock.calls.some(
+          account.readThreadWindow.mock.calls.filter(
             ([q]) => q.position.kind === "after",
           ),
-        ).toBe(false);
+        ).toHaveLength(mounted ? 1 : 0);
         expect(document.activeElement).toBe(
           path === "typing" ? composer : feed,
         );
@@ -356,6 +371,7 @@ test.each([
         await waitFor(() =>
           expect(account.readThreadPage).toHaveBeenCalledTimes(3),
         );
+        await act(async () => release());
       }
       expect(button.hidden).toBe(true);
     }
@@ -370,7 +386,8 @@ test.each([
       await act(async () => earlier());
       await pane.findByText(/Couldn’t load earlier replies/);
     }
-    if (!stale && !restricted) expect(sentAt).toHaveLength(0);
+    if (cold || path === "scroll" || path === "failed older page")
+      expect(sentAt).toHaveLength(0);
     await act(async () => release());
     await waitFor(() => expect(sentAt).toHaveLength(1));
     expect(sentAt[0]).toBeGreaterThanOrEqual(last.createAt);

@@ -2809,9 +2809,8 @@ test("a latest window with an isolated reply keeps an intervening unfollow and v
   expect(await jumped).toBe(true);
   expect(reader.getSnapshot().root?.message).toBe("Updated during jump");
   expect(reader.getSnapshot().isFollowing).toBe(false);
-  await reader.verifyEnd();
   expect(readThreadPage.mock.calls.map(([request]) => request)).toEqual([
-    { ...scope, direction: "up", verifyTail: true },
+    { ...scope, direction: "up" },
   ]);
   expect(reader.readReceiptWindow()).toMatchObject({
     atEnd: true,
