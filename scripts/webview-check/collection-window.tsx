@@ -11,7 +11,7 @@ import {
 } from "../../src/mattermost/installation-registry.ts";
 import { openNativeRestConnection } from "../../src/mattermost/native-rest.ts";
 
-import { androidFixtureStep } from "./fixture-step.ts";
+import { androidFixtureStep, fixtureStep } from "./fixture-step.ts";
 
 const isTownThreadReply = (_: string, element: Element | null) =>
   element?.tagName === "P" &&
@@ -218,6 +218,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       return (
         await connection.fetchApi(
           `${connection.basePath}/api/v4/system/ping?step=${step}`,
+          { signal: AbortSignal.timeout(10_000) },
         )
       ).status;
     } finally {
@@ -344,24 +345,40 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     click(await readySavedControl("Previous in list", "2 of 60+"));
     await (await findPane("Thread")).findByText(isTownThreadReply);
     await readySavedControl("Back to saved messages", "1 of 60+");
-    await back("saved-reply");
-    saved = await findPane("Saved messages");
-    const returned = await saved.findByRole("button", {
-      name: /Reply visible only inside Town/,
+    const returned = await fixtureStep("collection-saved-return", async () => {
+      await back("saved-reply");
+      saved = await findPane("Saved messages");
+      const row = await saved.findByRole("button", {
+        name: /Reply visible only inside Town/,
+      });
+      await waitFor(() => {
+        if (document.activeElement !== row)
+          throw Error("Lost collection row focus");
+      });
+      return row;
     });
-    await waitFor(() => {
-      if (document.activeElement !== returned)
-        throw Error("Lost collection row focus");
-    });
-    const unloaded = saved.getByText(
-      "Earlier saved messages haven’t loaded yet.",
-    );
-    unloaded.scrollIntoView({ block: "end" });
-    if ((await fixtureStatus("boundary")) !== 204)
-      throw Error("Saved continuation was not pending");
-    const boundary = await saved.findByText("Loading more messages…");
     const scroller = returned.closest<HTMLElement>(".collection-rows");
     if (!scroller) throw Error("Missing saved list viewport");
+    const boundary = await fixtureStep(
+      "collection-saved-continuation",
+      async () => {
+        await waitFor(() => {
+          if (scroller.querySelector(".panel-state--refresh"))
+            throw Error("Restored saved messages are still refreshing");
+          saved.getByText("Earlier saved messages haven’t loaded yet.");
+        });
+        // Move only the saved list after the return refresh releases its scroll.
+        scroller.scrollTop = scroller.scrollHeight;
+        const loading = await saved.findByText(
+          "Loading more messages…",
+          {},
+          { timeout: 10000 },
+        );
+        if ((await fixtureStatus("boundary")) !== 204)
+          throw Error("Saved continuation was not pending");
+        return loading;
+      },
+    );
     const top = scroller.getBoundingClientRect().top + scroller.clientTop;
     const bottom = top + scroller.clientHeight;
     const buttons = Array.from(
