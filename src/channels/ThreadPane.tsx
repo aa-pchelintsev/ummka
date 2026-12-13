@@ -1411,7 +1411,9 @@ function ThreadContent({
           reader={reader}
           online={online}
           locale={locale}
-          onEnd={setReached}
+          onEnd={
+            lastViewedAt !== undefined && confirmView ? setReached : undefined
+          }
           openingPreview={openingPreview}
           timeZone={time.timeZone}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
@@ -1757,7 +1759,7 @@ type FeedProps = {
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
-  onEnd: (id: string) => void;
+  onEnd?: (id: string) => void;
   openingPreview?: number;
   messages: readonly TimelineMessage[];
   timeZone?: string;
@@ -1966,8 +1968,12 @@ class ThreadFeed extends Component<
       updateEndJump(pane, this.jumpButton.current);
       const last = state.replies.at(-1);
       if (
+        this.props.onEnd &&
         last &&
         this.userNavigated &&
+        // At high zoom a few CSS pixels can exceed Android's physical
+        // follow distance. A receipt must not pull the reader back down.
+        this.lastViewport?.withinFollowDistance !== false &&
         state.down.status === "end" &&
         this.isReadingAtEnd()
       )
