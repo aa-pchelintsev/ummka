@@ -79,6 +79,8 @@ jobs:
           cache-bin: false
       - run: npm ci
       - run: make check-linux package-linux-candidate
+      - name: Check graphical installation with standard and extra codecs
+        run: sh scripts/check-linux-codecs.sh "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
       - name: Install and open the Debian package
         run: |
           sudo apt-get install -y "./artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
