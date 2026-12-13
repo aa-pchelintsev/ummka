@@ -5,6 +5,9 @@ import {
   notificationSoundUrl,
 } from "./notification-sounds.ts";
 
+// This suite exercises the HTML Audio backend. Web Audio has its own Linux tests.
+vi.mock("../build-platform.ts", () => ({ targetPlatform: "darwin" }));
+
 function setup() {
   class AudioStub {
     static created: AudioStub[] = [];

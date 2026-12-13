@@ -9,6 +9,7 @@ import {
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelNotificationsDialog } from "./ChannelNotificationsDialog.tsx";
+import { stubPlayback } from "./notification-playback.test-utils.ts";
 import "./workspace-dom.test-utils.ts";
 
 type Props = ComponentProps<typeof ChannelNotificationsDialog>;
@@ -324,23 +325,8 @@ test("group conversations hide reply flags that the server ignores", async () =>
     screen.queryByRole("checkbox", { name: /^Replies in threads I follow/u }),
   ).toBeNull();
 });
-function previewAudio() {
-  const play = vi.fn().mockResolvedValue(undefined),
-    pause = vi.fn(),
-    load = vi.fn();
-  class AudioFixture {
-    onended = null;
-    play = play;
-    pause = pause;
-    load = load;
-    removeAttribute = vi.fn();
-  }
-  vi.stubGlobal("Audio", AudioFixture);
-  return { play, pause };
-}
-
 test("sound plays only on a user choice, closes on unmount, and saving another setting does not play", async () => {
-  const { play, pause } = previewAudio();
+  const { play, pause } = stubPlayback();
   const { write, view } = setup();
   const sound = await screen.findByRole("button", {
     name: "Sound Bing (default)",
@@ -368,13 +354,13 @@ test("sound plays only on a user choice, closes on unmount, and saving another s
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(button("Sound Ripple")).toBe(sound);
   expect(document.activeElement).toBe(sound);
-  expect(play).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
   fireEvent.click(sound);
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
-  expect(play).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
   expect(write).not.toHaveBeenCalled();
   fireEvent.click(group("On mobile").getByRole("radio", { name: /Nothing/ }));
-  expect(play).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
   view.unmount();
   expect(pause).toHaveBeenCalledOnce();
   expect(write).not.toHaveBeenCalled();
@@ -471,7 +457,7 @@ test("a saved custom sound equal to the account's stays custom until reset", asy
 });
 
 test("empty sound fields inherit and only choosing a sound writes an override", async () => {
-  const { play } = previewAudio();
+  const { play } = stubPlayback();
   const read = vi
     .fn<Props["account"]["readChannelNotifications"]>()
     .mockResolvedValue({
@@ -494,7 +480,7 @@ test("empty sound fields inherit and only choosing a sound writes an override", 
   expect(play).not.toHaveBeenCalled();
   fireEvent.click(sound);
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
-  expect(play).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(play).toHaveBeenCalledOnce());
   expect(updateChannelNotifications).not.toHaveBeenCalled();
   fireEvent.click(button("Save"));
   await act(async () => {});
