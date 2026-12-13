@@ -1786,6 +1786,7 @@ type FeedProps = {
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
+  jumpFocused: boolean;
   place: FeedPlace;
   edge?: Direction;
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
@@ -2119,6 +2120,7 @@ class ThreadFeed extends Component<
           )
         : undefined;
     return {
+      jumpFocused: focused === this.jumpButton.current,
       place: append ? { ...place, atEnd: append === "end" } : place,
       edge: edge === "up" || edge === "down" ? edge : undefined,
       postFocus:
@@ -2342,7 +2344,12 @@ class ThreadFeed extends Component<
     }
     this.rememberPlace();
     this.observeUnread();
-    if (document.activeElement === document.body) postFocus?.(pane);
+    if (document.activeElement === document.body) {
+      // A confirmed empty discussion unmounts the focused jump button.
+      if (snapshot.jumpFocused && !this.jumpButton.current)
+        pane.focus({ preventScroll: true });
+      else postFocus?.(pane);
+    }
     if (
       !edge ||
       previous.state[edge].status !== "loading" ||
@@ -2377,7 +2384,9 @@ class ThreadFeed extends Component<
     const pending = this.state.jump === "loading";
     const later =
       !isLatestThreadWindow(state, this.props.lastReplyAt) &&
-      state.down.status !== "restricted" &&
+      (state.down.status !== "restricted" ||
+        (this.props.lastReplyAt ?? 0) >
+          (state.replies.at(-1)?.createAt ?? 0)) &&
       (online || state.replies.at(-1)?.id !== this.lastSavedReply);
     return (
       <div className="timeline-frame" ref={this.frame}>

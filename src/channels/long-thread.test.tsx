@@ -32,6 +32,8 @@ test.each([
   "jump",
   "typing",
   "stale end",
+  "empty destination",
+  "restricted edge",
   "own last reply",
   "offline gap",
   "delayed opening",
@@ -119,6 +121,16 @@ test.each([
     });
     account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
       if (!saved) return { kind: "missing" };
+      if (position.kind === "latest" && path === "empty destination") {
+        await destination;
+        return {
+          kind: "ready",
+          root: parent,
+          replies: [],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      }
       if (position.kind === "latest" && path === "typing") await destination;
       if (position.kind === "latest" && path === "stale end") {
         return {
@@ -151,12 +163,14 @@ test.each([
         down:
           replies.at(-1) === last && !offline
             ? { kind: "end" }
-            : offline
-              ? {
-                  kind: "remote",
-                  cursor: edge(replies[replies.length - 1]).cursor,
-                }
-              : edge(replies[replies.length - 1]),
+            : path === "restricted edge"
+              ? { kind: "restricted" }
+              : offline
+                ? {
+                    kind: "remote",
+                    cursor: edge(replies[replies.length - 1]).cursor,
+                  }
+                : edge(replies[replies.length - 1]),
       };
     });
     account.readThreadPage.mockImplementation(
@@ -167,7 +181,8 @@ test.each([
         const available = after
           ? rows.filter((r) => r.createAt > from)
           : rows.filter((r) => newest || r.createAt < from).reverse();
-        const page = available.slice(0, 60);
+        const page =
+          newest && path === "empty destination" ? [] : available.slice(0, 60);
         if (page.includes(last)) await terminal;
         saved = true;
         return {
@@ -179,7 +194,8 @@ test.each([
             isFollowing: true,
           },
           replies: page.map((row) => ({ ...row, messageSource: undefined })),
-          next: available.length > 60 ? edge(page[59]).cursor : null,
+          next:
+            page.length && available.length > 60 ? edge(page[59]).cursor : null,
         };
       },
     );
@@ -236,6 +252,13 @@ test.each([
       if (path !== "scroll" && path !== "failed older page") {
         button.focus();
         fireEvent.click(button);
+        if (path === "empty destination") {
+          await act(async () => resume());
+          await pane.findByText("No replies yet.");
+          expect(button.isConnected).toBe(false);
+          expect(document.activeElement).toBe(feed);
+          return;
+        }
         if (path === "stale end") {
           await waitFor(() =>
             expect(account.readThreadPage).toHaveBeenCalledTimes(2),
