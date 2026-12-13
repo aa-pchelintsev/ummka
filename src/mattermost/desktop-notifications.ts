@@ -741,7 +741,8 @@ export function desktopNotifications(
   let focused: { server: string; user: string; reading: Reading } | undefined;
   let permission: Promise<boolean> | undefined;
   let badge: Promise<void> = Promise.resolve();
-  let label: string | undefined;
+  // undefined is a successful clear. null means the last write failed.
+  let label: string | undefined | null;
   let badgesAllowed = false;
   function checkPermission() {
     return platform
@@ -762,14 +763,15 @@ export function desktopNotifications(
     const next = badgesAllowed ? dockLabel(unread.values()) : undefined;
     if (label === next) return;
     label = next;
-    badge = badge
+    const write = badge
       .then(async () => {
-        if (label === next) await platform.setBadgeLabel(next);
+        if (badge === write) await platform.setBadgeLabel(next);
       })
       .catch(() => {
-        label = undefined;
+        if (badge === write) label = null;
         console.warn("Could not update the desktop badge");
       });
+    badge = write;
   }
   const listener: AccountEventListener = {
     opened(account) {
@@ -781,12 +783,13 @@ export function desktopNotifications(
         (value) => {
           const previous = unread.get(account.serverUrl);
           if (
-            previous?.mentions === value.mentions &&
-            previous.unread === value.unread
-          )
-            return;
-          unread.set(account.serverUrl, value);
-          status?.(new Map(unread));
+            previous?.mentions !== value.mentions ||
+            previous.unread !== value.unread
+          ) {
+            unread.set(account.serverUrl, value);
+            status?.(new Map(unread));
+          }
+          // A previous Dock write may have failed even if the snapshot is identical.
           update();
         },
         (address) =>

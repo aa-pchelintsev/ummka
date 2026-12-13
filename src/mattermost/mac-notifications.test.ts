@@ -199,20 +199,59 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   );
   a.listener.closed(south.login.serverUrl, "u", true);
   expect(snapshot.mock.lastCall?.[0].has(south.login.serverUrl)).toBe(false);
-  unsubscribe();
+
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
   expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
     filter: { server: south.login.serverUrl, user: "u" },
   });
   // A silent server-side view becomes visible at the next window activation.
-  north.state.unread = true;
-  north.state.mentions = 1;
-  a.windowFocused();
-  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith("1"));
-  north.state.unread = false;
-  north.state.mentions = 0;
-  a.windowFocused();
-  await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
+  for (const next of ["1", undefined]) {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    badge.mockClear().mockRejectedValueOnce(new Error("Dock busy"));
+    north.state.unread = !!next;
+    north.state.mentions = next ? 1 : 0;
+    a.windowFocused();
+    await vi.waitFor(() =>
+      expect(warning).toHaveBeenCalledWith(
+        "Could not update the desktop badge",
+      ),
+    );
+    warning.mockRestore();
+    const snapshots = snapshot.mock.calls.length;
+    a.listener.notice(north.login, { kind: "reconcile" }, north.owner.signal);
+    await vi.waitFor(() => expect(badge.mock.calls).toEqual([[next], [next]]));
+    expect(snapshot).toHaveBeenCalledTimes(snapshots);
+  }
+  // A rejected clear must not cancel a newer clear queued after a new mention.
+  async function reconcile(mentions: number) {
+    north.state.mentions = mentions;
+    north.state.unread = mentions > 0;
+    a.windowFocused();
+    await vi.waitFor(() =>
+      expect(
+        snapshot.mock.lastCall?.[0].get(north.login.serverUrl).mentions,
+      ).toBe(mentions),
+    );
+  }
+  await reconcile(1);
+  let rejectClear!: () => void;
+  badge.mockClear().mockImplementationOnce(
+    () =>
+      new Promise<void>((_, reject) => {
+        rejectClear = () => reject(new Error("Dock busy"));
+      }),
+  );
+  await reconcile(0);
+  await reconcile(1);
+  await reconcile(0);
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+  rejectClear();
+  await vi.waitFor(() => expect(warning).toHaveBeenCalled());
+  warning.mockRestore();
+  await vi.waitFor(() =>
+    expect(badge.mock.calls).toEqual([[undefined], [undefined]]),
+  );
+  unsubscribe();
   // A slow identity read for the next banner must leave existing North cards removable.
   let finishLookup!: (multiple: boolean) => void;
   lookup.mockImplementationOnce(

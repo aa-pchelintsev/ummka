@@ -83,7 +83,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         app_updates::menu_event(app, event);
     });
     #[cfg(target_os = "linux")]
-    let builder = builder.manage(desktop_status::Panel::<R>::default());
+    let builder = builder.manage(desktop_status::Panel::default());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(
         tauri::plugin::Builder::<R>::new("app-updates")

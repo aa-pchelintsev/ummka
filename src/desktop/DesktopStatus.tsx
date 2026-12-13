@@ -72,15 +72,27 @@ function StatusHost({
   const [available, setAvailable] = useState(false);
   const [error, setError] = useState(preferences === null);
   const writes = useRef(Promise.resolve());
+  const panelChanges = useRef(0);
   useEffect(() => observe(setUnread), [observe]);
   useEffect(() => {
     if (targetPlatform !== "linux") return;
     const subscription = listen<boolean>(
       "ummka-status-available",
-      ({ payload }) => setAvailable(payload),
+      ({ payload }) => {
+        panelChanges.current++;
+        setAvailable(payload);
+      },
+    );
+    // Observe the first registration even when it finishes before invoke returns.
+    writes.current = subscription.then(
+      () => {},
+      () => setError(true),
     );
     return () => {
-      void subscription.then((stop) => stop());
+      void subscription.then(
+        (stop) => stop(),
+        () => {},
+      );
     };
   }, []);
   useEffect(() => {
@@ -88,11 +100,12 @@ function StatusHost({
     writes.current = writes.current.then(async () => {
       if (!current) return;
       try {
+        const before = panelChanges.current;
         const shown = await invoke<boolean>("sync_desktop_status", {
           background,
           status: icon ? desktopStatus(language, unread, servers) : null,
         });
-        if (current) setAvailable(shown);
+        if (current && before === panelChanges.current) setAvailable(shown);
       } catch {
         if (current) {
           setError(true);
@@ -217,12 +230,11 @@ export function WorkspaceStatus({
   const publish = useContext(Registration);
   const installations = access?.installations;
   const [problem, setProblem] = useState<Problem>();
-  const pending = useRef(false);
   const act = useEffectEvent(async (action: string, signal: AbortSignal) => {
     if (
       !access ||
       signal.aborted ||
-      pending.current ||
+      document.body.inert ||
       document.querySelector("dialog[open]")
     )
       return;
@@ -230,17 +242,41 @@ export function WorkspaceStatus({
     if (!action.startsWith("server:")) return;
     const url = action.slice("server:".length);
     if (url === current || !access.installations.includes(url)) return;
-    pending.current = true;
+    // A native menu doesn't block WebView input. The composer, its portals
+    // and inline editors all belong to the outgoing document until reopen.
+    const focused = document.activeElement;
+    document.body.inert = true;
+    // A document shortcut can open a modal outside the inert subtree.
+    const blockShortcut = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("keydown", blockShortcut, true);
+    const release = () => {
+      window.removeEventListener("keydown", blockShortcut, true);
+      document.body.inert = false;
+    };
+    signal.addEventListener("abort", release, { once: true });
+    let switching = false;
     try {
       const result = await saveDrafts();
       if (signal.aborted) return;
       if (result !== "ready") setProblem(result);
-      else if (!document.querySelector("dialog[open]"))
+      else if (!document.querySelector("dialog[open]")) {
         await access.select(url);
+        // selectSaved schedules a remount. Keep the guard until layout cleanup.
+        switching = true;
+      }
     } catch {
       if (!signal.aborted) setProblem("failed");
     } finally {
-      pending.current = false;
+      if (!switching && !signal.aborted) {
+        signal.removeEventListener("abort", release);
+        release();
+        // Let the modal capture the draft field as its return target.
+        if (focused instanceof HTMLElement && focused.isConnected)
+          focused.focus({ preventScroll: true });
+      }
     }
   });
   useLayoutEffect(() => {

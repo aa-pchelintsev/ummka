@@ -118,8 +118,6 @@ test("only offered destinations can be selected and only after drafts are safe",
   await send("server:https://retired.example.org");
   await send("server:" + current);
   expect(saveDrafts).not.toHaveBeenCalled();
-  await send("server:" + other);
-  expect(select).toHaveBeenCalledWith(other);
   let finish!: () => void;
   saveDrafts.mockImplementationOnce(
     () =>
@@ -131,7 +129,8 @@ test("only offered destinations can be selected and only after drafts are safe",
   unmount();
   finish();
   await act(async () => {});
-  expect(select).toHaveBeenCalledOnce();
+  expect(select).not.toHaveBeenCalled();
+  expect(document.body.inert).toBe(false);
 });
 
 test("turning off the icon is local to this profile and survives a restart", async () => {
@@ -180,3 +179,105 @@ test("the background preference is independent of the icon on Mac and needs a us
     expect(background.checked).toBe(true);
   }
 });
+
+function quickSwitchShortcut() {
+  return fireEvent.keyDown(document, {
+    code: "KeyK",
+    ctrlKey: import.meta.env.UMMKA_PLATFORM === "linux",
+    metaKey: import.meta.env.UMMKA_PLATFORM === "darwin",
+  });
+}
+
+test("a server switch blocks new edits from the draft flush until selection completes", async () => {
+  const { select, saveDrafts, unmount } = mount();
+  await waitFor(() => expect(invoke).toHaveBeenCalled());
+  let saved!: () => void;
+  let selected!: () => void;
+  saveDrafts.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        saved = () => resolve("ready");
+      }),
+  );
+  select.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        selected = resolve;
+      }),
+  );
+  await send("server:" + other);
+  expect(saveDrafts).toHaveBeenCalledOnce();
+  expect(document.body.inert).toBe(true);
+  expect(quickSwitchShortcut()).toBe(false);
+  await act(async () => saved());
+  expect(select).toHaveBeenCalledWith(other);
+  expect(document.body.inert).toBe(true);
+  expect(quickSwitchShortcut()).toBe(false);
+  await send("server:" + other);
+  expect(select).toHaveBeenCalledOnce();
+  await act(async () => selected());
+  expect(document.body.inert).toBe(true);
+  expect(quickSwitchShortcut()).toBe(false);
+  unmount();
+  expect(document.body.inert).toBe(false);
+});
+
+test("a failed server selection restores workspace input", async () => {
+  let returnTo: Element | null;
+  HTMLDialogElement.prototype.showModal = function () {
+    returnTo = document.activeElement;
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+    if (returnTo instanceof HTMLElement) returnTo.focus();
+  };
+  const { select } = mount();
+  const draft = document.createElement("textarea");
+  document.body.append(draft);
+  draft.focus();
+  select.mockImplementationOnce(async () => {
+    draft.blur();
+    throw new Error("not available");
+  });
+  await waitFor(() => expect(invoke).toHaveBeenCalled());
+  await send("server:" + other);
+  expect(select).toHaveBeenCalledOnce();
+  expect(document.body.inert).toBe(false);
+  expect(quickSwitchShortcut()).toBe(true);
+  expect(screen.getByText("Не удалось сменить сервер")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Понятно" }));
+  expect(document.activeElement).toBe(draft);
+  draft.remove();
+});
+
+test.runIf(import.meta.env.UMMKA_PLATFORM === "linux")(
+  "a late status reply cannot undo a newer panel event",
+  async () => {
+    let finish!: (shown: boolean) => void;
+    vi.mocked(invoke).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <DesktopStatus
+        notifications={{ observeUnread: () => () => {} }}
+        language="ru"
+      >
+        <DesktopStatusSettings language="ru" />
+      </DesktopStatus>,
+    );
+    await waitFor(() => expect(invoke).toHaveBeenCalled());
+    await act(async () => {
+      handlers.get("ummka-status-available")?.({ payload: true });
+      finish(false);
+    });
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(
+      (screen.getByRole("checkbox", { name: /Оставлять/ }) as HTMLInputElement)
+        .disabled,
+    ).toBe(false);
+  },
+);
