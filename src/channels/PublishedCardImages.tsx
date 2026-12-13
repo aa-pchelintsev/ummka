@@ -553,6 +553,7 @@ export function PublishedCardImage({
   const holdFailure = state.kind === "loading" && state.reservedFailure;
   const style = size
     ? ({
+        "--image-height-limit": `${Math.min(size.height, 320)}px`,
         "--card-image-ratio": `${size.width} / ${size.height}`,
         "--card-image-natural": `${Math.min(size.width, (320 * size.width) / size.height)}px`,
       } as CSSProperties)

@@ -368,6 +368,9 @@
   cursor: pointer;
 }
 /* Reserve each row before its thumbnail is decoded, including in WKWebView 14. */
+.single-picture > li {
+  width: 100%;
+}
 .media-grid > li {
   width: calc(50% - 1.5px);
 }
@@ -507,7 +510,7 @@
 }
 .media-photo[data-sized-photo]::before {
   display: block;
-  padding-bottom: var(--photo-height);
+  padding-bottom: min(var(--photo-height), var(--image-height-limit));
   content: "";
 }
 .single-picture .media-photo[data-sized-photo] .file-image-thumbnail {

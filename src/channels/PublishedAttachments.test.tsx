@@ -2527,28 +2527,39 @@ test.each([
   },
 );
 
-test("one photo reserves its scaled dimensions before pixel data arrives", () => {
-  setup([
-    message({
-      files: [
-        {
-          id: a,
-          name: "photo.png",
-          mimeType: "image/png",
-          width: 900,
-          height: 600,
-        },
-      ],
-    }),
-  ]);
-  const button = screen.getByRole("button", {
-    name: "Open attachment photo.png",
-  });
-  expect(button.style.width).toBe("480px");
-  expect(
-    parseFloat(button.style.getPropertyValue("--photo-height")),
-  ).toBeCloseTo(66.67);
-});
+test.each([
+  [900, 600, 480, 320],
+  [48, 24, 48, 24],
+  [100, 800, 40, 320],
+  [900, 20, 900, 20],
+])(
+  "a %i × %i photo reserves its scaled dimensions before pixel data arrives",
+  (width, height, scaledWidth, scaledHeight) => {
+    setup([
+      message({
+        files: [
+          {
+            id: a,
+            name: "photo.png",
+            mimeType: "image/png",
+            width,
+            height,
+          },
+        ],
+      }),
+    ]);
+    const button = screen.getByRole("button", {
+      name: "Open attachment photo.png",
+    });
+    expect(button.style.width).toBe(`${scaledWidth}px`);
+    expect(button.style.getPropertyValue("--image-height-limit")).toBe(
+      `${scaledHeight}px`,
+    );
+    expect(
+      parseFloat(button.style.getPropertyValue("--photo-height")),
+    ).toBeCloseTo((100 * height) / width);
+  },
+);
 
 test("file search marks the photo control offered by the platform", () => {
   render(
