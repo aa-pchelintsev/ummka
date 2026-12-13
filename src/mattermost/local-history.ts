@@ -37,7 +37,7 @@ export type ThreadWindowQuery = ChannelScope & {
   rootId: string;
   limit: number;
   position:
-    | { kind: "latest" }
+    | { kind: "latest"; includeOpen?: true }
     | { kind: "oldestInLatest" }
     | { kind: "around"; postId: string }
     | { kind: "unread"; lastViewedAt: number }

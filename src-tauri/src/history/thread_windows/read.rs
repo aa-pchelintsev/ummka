@@ -26,13 +26,26 @@ pub(crate) struct Query {
     deny_unknown_fields
 )]
 enum Position {
-    Latest,
+    Latest {
+        #[serde(default)]
+        include_open: bool,
+    },
     OldestInLatest,
-    Around { post_id: String },
-    Unread { last_viewed_at: i64 },
-    AroundCursor { cursor: Cursor },
-    Before { cursor: Cursor },
-    After { cursor: Cursor },
+    Around {
+        post_id: String,
+    },
+    Unread {
+        last_viewed_at: i64,
+    },
+    AroundCursor {
+        cursor: Cursor,
+    },
+    Before {
+        cursor: Cursor,
+    },
+    After {
+        cursor: Cursor,
+    },
 }
 
 #[derive(Serialize, Debug)]
@@ -109,6 +122,16 @@ const BY_MEMBER: &str = "w.id IN (SELECT window_id FROM thread_window_member WHE
 const BY_POSITION: &str = "(lower_time,lower_id)<=(?4,?5) AND (upper_time,upper_id)>=(?4,?5)";
 const LATEST: &str = "upper_time=9223372036854775807";
 const UNREAD: &str = "(lower_time,lower_id)<=(?4,'~') AND (upper_time,upper_id)>=(?4,'~')";
+
+// An offline jump needs the newest readable member, even if its window
+// has a continuation. A standalone live post is not a paged member.
+const LAST_SAVED: &str = "SELECT p.id FROM history_visible_post p
+    WHERE p.channel_id=?1 AND p.root_id=?2
+    AND NOT EXISTS(SELECT 1 FROM permalink_restriction r WHERE r.channel_id=p.channel_id AND r.post_id=p.id)
+    AND EXISTS(SELECT 1 FROM thread_window_member m JOIN thread_window w ON w.id=m.window_id
+        WHERE m.post_id=p.id AND m.created=p.create_at
+        AND w.channel_id=?1 AND w.root_id=?2 AND w.collapsed=?3)
+    ORDER BY p.create_at DESC,p.id DESC LIMIT 1";
 
 const LATER_REPLY: &str = "SELECT 1 FROM history_visible_post p
     WHERE p.channel_id=?1 AND p.root_id=?2 AND (p.create_at,p.id)>(?3,?4)
@@ -226,7 +249,7 @@ impl Query {
                     !is_mattermost_id(&cursor.id) || cursor.create_at <= 0
                 }
                 Position::Unread { last_viewed_at } => *last_viewed_at < 0,
-                Position::Latest | Position::OldestInLatest => false,
+                Position::Latest { .. } | Position::OldestInLatest => false,
             }
         {
             return Err(HistoryError::InvalidPost);
@@ -234,7 +257,7 @@ impl Query {
         history.read(|tx| self.snapshot(tx))
     }
 
-    fn snapshot(&self, tx: &Transaction<'_>) -> rusqlite::Result<Slice> {
+    fn snapshot(self, tx: &Transaction<'_>) -> rusqlite::Result<Slice> {
         let channel = &self.channel_id;
         let root = &self.root_id;
         let scope = params![channel, root, self.collapsed_threads];
@@ -293,7 +316,20 @@ impl Query {
                 reason: Denial::Root,
             });
         }
-        let removed_position = match &self.position {
+        let position = match self.position {
+            Position::Latest { include_open: true } => {
+                let Some(post_id) = tx
+                    .prepare_cached(LAST_SAVED)?
+                    .query_row(scope, |row| row.get(0))
+                    .optional()?
+                else {
+                    return Ok(Slice::Missing);
+                };
+                Position::Around { post_id }
+            }
+            position => position,
+        };
+        let removed_position = match &position {
             Position::Before { cursor } | Position::After { cursor } | Position::AroundCursor { cursor } => match cursor_access(tx,channel,root,cursor,None)? {
                 CursorAccess::Restricted => return Ok(Slice::Unavailable {reason: Denial::Reply}),
                 CursorAccess::Deleted => true,
@@ -316,8 +352,8 @@ impl Query {
                 .query_row(scope, window)
                 .optional()
         };
-        let selected = match &self.position {
-            Position::Latest | Position::OldestInLatest => latest()?,
+        let selected = match &position {
+            Position::Latest { .. } | Position::OldestInLatest => latest()?,
             Position::Around { post_id } if post_id == root => latest()?,
             Position::Around { post_id } => member(post_id)?,
             Position::Before { cursor }
@@ -359,7 +395,7 @@ impl Query {
         {
             return Ok(Slice::Missing);
         }
-        let origin = match &self.position {
+        let origin = match &position {
             Position::Around { post_id } if post_id != root => {
                 if posts::channel_post_revoked(tx, channel, post_id, Some(root))?
                     || !read_access::visible(tx, post_id)?
@@ -398,8 +434,8 @@ impl Query {
             _ => Cursor::last(),
         };
         let limit = usize::from(self.limit);
-        let before = !matches!(self.position, Position::After { .. });
-        let after = !matches!(self.position, Position::Before { .. }) && origin != Cursor::last();
+        let before = !matches!(position, Position::After { .. });
+        let after = !matches!(position, Position::Before { .. }) && origin != Cursor::last();
         let mut left = Vec::new();
         let mut right = Vec::new();
         let mut left_blocked = false;
@@ -415,7 +451,7 @@ impl Query {
                 older,
                 !removed_position
                     && matches!(
-                        self.position,
+                        position,
                         Position::Around { .. } | Position::AroundCursor { .. }
                     ),
             );
@@ -577,6 +613,7 @@ mod tests {
                 ANALYZE;")?;
             for (sql, required) in [
                 (select_window(LATEST), "thread_window_upper"),
+                (LAST_SAVED.to_string(), "history_reply_order"),
                 (select_window(BY_MEMBER), "thread_member_post"),
                 (select_window(UNREAD), "thread_window_"),
                 (select_window(BY_POSITION), "thread_window_"),

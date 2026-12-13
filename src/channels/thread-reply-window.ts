@@ -67,6 +67,9 @@ type Account = Pick<
   NativeAccount,
   "lifetime" | "readSavedProfiles" | "prepareOpeningPosts"
 > & {
+  readLatestThreadWindow?: ReturnType<
+    typeof import("./read-saved-thread.ts").threadHistoryAccount
+  >["readLatestThreadWindow"];
   observeReadingPlace?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
   >["observeReadingPlace"];
@@ -98,6 +101,7 @@ type Edge =
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
+  supersededEnd?: { membershipAt: number; replyId?: string };
   isFollowing?: boolean;
   followingChecked?: boolean;
   savedAuthorsPrepared?: boolean;
@@ -115,6 +119,31 @@ interface ReplyWindow {
   replies: readonly LocalPost[];
   up: Edge;
   down: Edge;
+}
+
+// An end is relative to the observation which produced the window.
+// A root and the inbox membership are observed independently.
+export function knownThreadEnd(
+  window: Pick<ReplyWindow, "root" | "replies" | "supersededEnd">,
+  membershipAt = 0,
+) {
+  const rootAt = window.root?.threadSummary?.lastReplyAt ?? 0;
+  // Deleting the last reply can move the server end backwards. Only
+  // supersede the inbox observation that preceded this exact destination.
+  return window.supersededEnd?.membershipAt === membershipAt &&
+    window.supersededEnd.replyId === window.replies.at(-1)?.id
+    ? rootAt
+    : Math.max(membershipAt, rootAt);
+}
+
+export function isLatestThreadWindow(
+  window: Pick<ReplyWindow, "down" | "replies">,
+  lastReplyAt = 0,
+) {
+  return (
+    window.down.status === "end" &&
+    (window.replies.at(-1)?.createAt ?? 0) >= lastReplyAt
+  );
 }
 
 type RetainedEdge = {
@@ -728,13 +757,15 @@ export function openThreadReplyWindow(
     direction: Direction,
     observed: LocalPost,
     projected: readonly LocalPost[],
+    replace = false,
   ) {
     const other = direction === "up" ? "down" : "up";
     const opposite = state[other];
     // The other opening request owns its retry cursor and keyboard control.
     const preserve =
-      (opposite.status === "loading" && !pendingLocal.has(other)) ||
-      opposite.status === "error";
+      !replace &&
+      ((opposite.status === "loading" && !pendingLocal.has(other)) ||
+        opposite.status === "error");
     for (const side of ["up", "down"] as const) {
       if (side === other && preserve) continue;
       setLocalEdge(side, seed[side]);
@@ -915,21 +946,19 @@ export function openThreadReplyWindow(
             : undefined;
       // Forward pages exclude their cursor. Recheck the terminal reply itself
       // so an unchanged thread can provide a read receipt for this visit.
-      if (
-        quietly &&
-        direction === "down" &&
-        savedEdge?.status === "end" &&
-        retained
-      ) {
-        const previous = retained.replies.at(-2);
-        if (previous || retained.up.status === "end") {
-          query ??= {
-            ...scope,
-            direction,
-            cursor: previous && cursorFor(previous),
-            verifyTail: true,
-          };
-        }
+      if (quietly && direction === "down" && savedEdge?.status === "end") {
+        const previous = state.replies.at(-2);
+        // An isolated end has no predecessor to overlap. Ask for the
+        // newest page, keeping the check owned by the lower edge.
+        query ??=
+          !previous && state.replies.length && state.up.status !== "end"
+            ? { ...scope, direction: "up", verifyTail: true }
+            : {
+                ...scope,
+                direction,
+                cursor: previous && cursorFor(previous),
+                verifyTail: true,
+              };
       }
       query ??= {
         channelId,
@@ -961,10 +990,17 @@ export function openThreadReplyWindow(
       const { root, replies: candidates } = visible;
       if (signal.aborted || !acceptRoot(root)) return;
       const received = candidates.filter(canShow);
-      if (direction === "up") received.reverse();
+      if (request.direction === "up") received.reverse();
+      const priorEnd = state.replies.at(-1);
       const newReply =
         quietly && retained?.down.status === "end"
-          ? received.find(({ id }) => !seen.has(id))
+          ? received.find(
+              (row) =>
+                !seen.has(row.id) &&
+                (request.direction === direction ||
+                  !priorEnd ||
+                  compareReplies(row, priorEnd) > 0),
+            )
           : undefined;
       let replies: LocalPost[];
       if (hasRestoredBodies || received.some((row) => seen.has(row.id))) {
@@ -1325,6 +1361,113 @@ export function openThreadReplyWindow(
         storedView(page.stored, reconcile ? "down" : "up", newestRoot, rows)),
     });
   }
+  function cancelPages() {
+    pageReads.abort();
+    pageReads = new AbortController();
+    for (const side of ["up", "down"] as const) {
+      delete requests[side];
+      delete failedReads[side];
+    }
+    pendingLocal.clear();
+  }
+
+  // A jump replaces the displayed slice only once its destination is ready.
+  // A row outside the current slice does not imply a gap in saved history.
+  async function jumpToLatest(
+    attempt: AbortSignal,
+    online: boolean,
+    readMembershipAt?: () => number | undefined,
+  ) {
+    const signal = AbortSignal.any([attempt, lifetime.signal]);
+    if (signal.aborted) return false;
+    const stamp = ++observation;
+    try {
+      let seed: StoredThreadSeed;
+      let membershipAt: number | undefined;
+      let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
+      if (!online) {
+        const revision = accessRevision;
+        const local = await account.readLatestThreadWindow?.(scope, signal);
+        signal.throwIfAborted();
+        if (revision !== accessRevision) return false;
+        if (local?.kind === "unavailable") {
+          if (local.reason === "reply") return false;
+          stop(local.reason === "deleted" ? "deleted" : "forbidden");
+          return false;
+        }
+        // Latest compares saved windows across gaps. The current slice
+        // can already contain the newest accessible reply.
+        const current = state.replies.at(-1);
+        const latest =
+          local?.kind === "ready" ? local.seed.replies.at(-1) : undefined;
+        if (current && (!latest || compareReplies(latest, current) <= 0))
+          return true;
+        if (local?.kind !== "ready") return false;
+        seed = local.seed;
+        await preparePageAuthors(seed.root, seed.replies, signal);
+        signal.throwIfAborted();
+        if (revision !== accessRevision) return false;
+      } else {
+        // Inbox and saved history can both lag by several pages. Only a
+        // cursorless request reaches the newest page in one jump.
+        membershipAt = readMembershipAt?.();
+        const visible = await retryPostObservation(async () => {
+          const at = accessRevision;
+          const page = await account.readThreadPage(
+            { ...scope, direction: "up" },
+            signal,
+          );
+          signal.throwIfAborted();
+          return prepareVisiblePage(page, "up", signal, at);
+        }, signal);
+        signal.throwIfAborted();
+        if (!visible?.page.stored) return false;
+        seed = visible.page.stored;
+        signed = visible;
+      }
+      const empty =
+        !seed.replies.length &&
+        seed.up.status === "end" &&
+        seed.down.status === "end";
+      if (!acceptRoot(seed.root) || (!empty && !seed.replies.some(canShow)))
+        return false;
+      cancelPages();
+      // Keep edits received while preparing the destination. Only the new
+      // window determines membership, including a confirmed empty thread.
+      const current = new Map(state.replies.map((row) => [row.id, row]));
+      let root = state.root ?? seed.root;
+      if (signed) {
+        readReplies = true;
+        root = merge(state.root, signed.root, "refresh", stamp);
+        for (const row of signed.replies.filter(canShow)) {
+          verified.add(row.id);
+          current.set(row.id, merge(current.get(row.id), row, "keep", stamp));
+        }
+      }
+      const view = storedView(seed, "up", root, [...current.values()], true);
+      const end = view.replies.at(-1);
+      const supersededEnd =
+        signed &&
+        membershipAt !== undefined &&
+        membershipAt === readMembershipAt?.() &&
+        membershipAt > (end?.createAt ?? 0) &&
+        view.down.status === "end" &&
+        (empty || signed.replies.some((row) => row.id === end?.id))
+          ? { membershipAt, replyId: end?.id }
+          : undefined;
+      publish({
+        ...state,
+        ...view,
+        supersededEnd,
+        isFollowing: observedFollowing(signed?.page.root.isFollowing, stamp),
+        savedAuthorsPrepared: true,
+      });
+      return true;
+    } catch (error) {
+      if (!signal.aborted) stopOnReadRefusal(error);
+      return false;
+    }
+  }
   if (removedRoot) stop("deleted");
   function getUnreadPosition(boundary = unread) {
     if (!boundary || lifetime.signal.aborted) return null;
@@ -1585,6 +1728,16 @@ export function openThreadReplyWindow(
       };
     },
     hasReadPage: () => readReplies,
+    jumpToLatest,
+    verifyEnd() {
+      if (
+        requests.down ||
+        state.down.status !== "end" ||
+        lifetime.signal.aborted
+      )
+        return;
+      return load("down", "end", "retained");
+    },
     rememberFollowing(value: boolean | undefined) {
       if (!collapsedThreads || lifetime.signal.aborted) return;
       // Keep the control's explicit confirmation (or uncertainty) for this visit.
@@ -1664,14 +1817,8 @@ export function openThreadReplyWindow(
               beforeRetained)));
       if (boundary && !lifetime.signal.aborted && (replace || startAtUnread)) {
         if (replace) {
-          pageReads.abort();
-          pageReads = new AbortController();
+          cancelPages();
           opened = undefined;
-          for (const side of ["up", "down"] as const) {
-            delete requests[side];
-            delete failedReads[side];
-          }
-          pendingLocal.clear();
           readReplies = readForwardPage = false;
         }
         unread = { ...boundary };

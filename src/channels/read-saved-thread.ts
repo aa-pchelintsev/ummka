@@ -300,6 +300,32 @@ export function threadHistoryAccount(
     lifetime: connection.lifetime,
     readSavedProfiles: connection.readSavedProfiles,
     prepareOpeningPosts: connection.prepareOpeningPosts,
+    async readLatestThreadWindow(
+      address: Omit<ThreadAddress, "teamId">,
+      signal: AbortSignal,
+    ) {
+      const scope = { ...address, teamId };
+      const snapshot = await connection.readThreadWindow(
+        {
+          ...scope,
+          position: { kind: "latest", includeOpen: true },
+          limit: localThreadWindowLimit,
+        },
+        { signal },
+      );
+      signal.throwIfAborted();
+      if (snapshot.kind !== "ready") return snapshot;
+      const prepared = await prepareThreadWindow(
+        connection,
+        snapshot,
+        signal,
+        () => !signal.aborted,
+      );
+      return {
+        kind: "ready" as const,
+        seed: savedThreadSeed(connection, scope, prepared),
+      };
+    },
     async readThreadPage(
       { verifyTail, ...query }: ThreadViewPageRequest,
       signal?: AbortSignal,

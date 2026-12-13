@@ -1,0 +1,397 @@
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import "../empty-link-inbox.test-utils.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  fixture,
+  root as parent,
+  reply,
+  user,
+} from "./navigation-app.test-utils.tsx";
+
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
+vi.mock("../mattermost/device-launch.ts", () => ({
+  getDeviceLaunchContext: vi.fn(),
+}));
+vi.mock("../mattermost/native-rest.ts", () => ({
+  openAccountRestConnection: vi.fn(),
+}));
+const foreign = "f".repeat(26);
+
+test.each([
+  "scroll",
+  "failed older page",
+  "jump",
+  "typing",
+  "stale end",
+  "both stale",
+  "mounted stale end",
+  "deleted last reply",
+  "two deletions",
+  "restricted slice",
+  "repeat after error",
+  "newer root",
+  "empty destination",
+  "restricted edge",
+  "own last reply",
+  "offline gap",
+  "delayed opening",
+] as const)(
+  "a long thread confirms the last reply in the same visit after %s",
+  async (path) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const markers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          markers.set(target, () =>
+            this.callback(
+              [{ target, isIntersecting: true } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            ),
+          );
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    const { account } = fixture();
+    const rows = Array.from({ length: 554 }, (_, i) => ({
+      ...reply,
+      id: (i + 1).toString(36).padStart(26, "0"),
+      channelId: parent.channelId,
+      rootId: parent.id,
+      createAt: 200 + i,
+      updateAt: 200 + i,
+      userId: foreign,
+      message: `Reply number ${i + 1}`,
+      messageSource: null,
+    }));
+    const withSummary = (replyCount: number, lastReplyAt: number) => ({
+      ...parent,
+      threadSummary: { replyCount, lastReplyAt, participantIds: [] },
+    });
+    const previousEnd = rows[553];
+    const restricted = path === "restricted slice";
+    const two = path === "two deletions";
+    const shortened = two || path === "deleted last reply";
+    if (two) rows.pop();
+    const membershipEnd = rows[rows.length - 1];
+    if (shortened) rows.pop();
+    const last = rows[rows.length - 1];
+    if (path === "own last reply") last.userId = user;
+    const offline = path === "offline gap";
+    const cold = path === "delayed opening";
+    const mounted = path === "mounted stale end";
+    const both = mounted || path === "both stale";
+    const stale =
+      both || shortened || path === "stale end" || path === "newer root";
+    const item = {
+      id: parent.id,
+      post: parent,
+      participantIds: [],
+      unreadMentions: 0,
+      isUrgent: false,
+      following: true,
+      replyCount: both ? 450 : 554,
+      lastReplyAt:
+        both || path === "newer root"
+          ? rows[449].createAt
+          : membershipEnd.createAt,
+      lastViewedAt: rows[cold ? 552 : 368].createAt,
+      unreadReplies: cold ? 1 : both ? 81 : 185,
+    };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [item],
+      nextBefore: null,
+    });
+    account.readFollowedThreadState.mockResolvedValue({
+      ...item,
+      following: true,
+    });
+    const sentAt: number[] = [];
+    account.markFollowedThreadRead.mockImplementation(
+      async (_team, _id, at, signal, sent, check) => {
+        const prior = signal && (await check?.(signal));
+        if (prior) return prior;
+        const through = (typeof at === "function" ? at() : at) ?? Date.now();
+        sentAt.push(through);
+        sent?.();
+        return { ...item, lastViewedAt: through, unreadReplies: 0 };
+      },
+    );
+    const edge = ({ id, createAt }: LocalPost) => ({
+      kind: "local" as const,
+      cursor: { id, createAt },
+    });
+    let saved = !cold;
+    let newest = false;
+    let release!: () => void;
+    const terminal = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
+      if (!saved) return { kind: "missing" };
+      if (restricted && !newest) {
+        return {
+          kind: "ready",
+          root: parent,
+          replies: [],
+          up: { kind: "restricted" },
+          down: { kind: "restricted" },
+        };
+      }
+      if (position.kind === "latest" && path === "empty destination") {
+        return {
+          kind: "ready",
+          root: parent,
+          replies: [],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        };
+      }
+      if (
+        (position.kind === "latest" && stale) ||
+        (mounted && position.kind === "after")
+      ) {
+        return {
+          kind: "ready",
+          root: both
+            ? withSummary(450, rows[449].createAt)
+            : path === "newer root"
+              ? withSummary(554, last.createAt)
+              : parent,
+          replies: rows.slice(
+            position.kind === "after"
+              ? position.cursor.createAt - 199
+              : 450 - limit,
+            450,
+          ),
+          up: edge(rows[450 - limit]),
+          down: { kind: "end" },
+        };
+      }
+      if (path === "failed older page" && position.kind === "before")
+        throw Error("Older page failed");
+      if (offline && position.kind === "latest" && !position.includeOpen)
+        return { kind: "missing" };
+      const start =
+        position.kind === "after"
+          ? position.cursor.createAt - 199
+          : position.kind === "latest" ||
+              newest ||
+              cold ||
+              (position.kind === "around" && position.postId === last.id)
+            ? rows.length - limit
+            : 309;
+      const replies = rows.slice(start, start + limit);
+      return {
+        kind: "ready",
+        root:
+          two && !newest
+            ? withSummary(554, previousEnd.createAt)
+            : shortened && newest
+              ? withSummary(rows.length, last.createAt)
+              : parent,
+        replies,
+        up: edge(replies[0]),
+        down:
+          replies.at(-1) === last && !offline
+            ? { kind: "end" }
+            : path === "restricted edge"
+              ? { kind: "restricted" }
+              : offline
+                ? {
+                    kind: "remote",
+                    cursor: edge(replies[replies.length - 1]).cursor,
+                  }
+                : edge(replies[replies.length - 1]),
+      };
+    });
+    let failOnce = path === "repeat after error";
+    account.readThreadPage.mockImplementation(
+      async ({ direction, cursor, fromCreateAt }) => {
+        const after = direction === "down";
+        const from = cursor?.createAt ?? fromCreateAt ?? 0;
+        newest = !after && from === 0;
+        const available = after
+          ? rows.filter((r) => r.createAt > from)
+          : rows.filter((r) => newest || r.createAt < from).reverse();
+        const page =
+          newest && path === "empty destination" ? [] : available.slice(0, 60);
+        if (page.includes(last) && failOnce) {
+          failOnce = false;
+          throw Error("Verification failed");
+        }
+        if (page.includes(last)) await terminal;
+        saved = true;
+        return {
+          kind: "page",
+          root: {
+            ...parent,
+            rootId: "",
+            messageSource: undefined,
+            isFollowing: true,
+            ...(shortened &&
+              newest && {
+                replyCount: rows.length,
+                lastReplyAt: last.createAt,
+              }),
+          },
+          replies: page.map((row) => ({ ...row, messageSource: undefined })),
+          next:
+            page.length && available.length > 60 ? edge(page[59]).cursor : null,
+        };
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Published root/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const feed = pane.getByRole("region", { name: "Replies" });
+    const marker = (side: string) =>
+      markers.get(
+        feed.querySelector(`[data-thread-edge="${side}"]`) as Element,
+      );
+    if (cold) {
+      await pane.findByText(last.message);
+      expect(marker("up")).toBeUndefined();
+      expect(
+        pane.queryByRole("separator", { name: "Unread replies" }),
+      ).toBeNull();
+    } else {
+      if (!restricted)
+        await pane.findByRole("separator", { name: "Unread replies" });
+      await waitFor(() =>
+        expect(
+          account.readThreadWindow.mock.calls.some(
+            ([q]) =>
+              q.position.kind === "aroundCursor" ||
+              (restricted && q.position.kind === "around"),
+          ),
+        ).toBe(true),
+      );
+      expect(pane.queryByText(last.message)).toBeNull();
+      if (offline) {
+        const network = vi
+          .spyOn(navigator, "onLine", "get")
+          .mockReturnValue(false);
+        try {
+          act(() => {
+            window.dispatchEvent(new Event("offline"));
+          });
+          const jump = await pane.findByRole("button", {
+            name: "Jump to last saved reply",
+          });
+          fireEvent.click(jump);
+          await pane.findByText(last.message);
+          expect(jump.hidden).toBe(true);
+          expect(account.readThreadPage).toHaveBeenCalledOnce();
+          expect(sentAt).toHaveLength(0);
+        } finally {
+          network.mockRestore();
+        }
+        return;
+      }
+      const button = pane.getByRole("button", { name: "Jump to latest reply" });
+      const scroll =
+        path === "scroll" ||
+        path === "failed older page" ||
+        path === "repeat after error";
+      if (!scroll) {
+        if (mounted) {
+          Object.defineProperty(feed, "scrollHeight", { get: () => 600 });
+          const down = marker("down");
+          if (!down) throw Error("Missing lower edge");
+          await act(async () => down());
+          await pane.findByText(rows[449].message);
+          expect(account.readThreadPage).toHaveBeenCalledOnce();
+          expect(button.hidden).toBe(false);
+        }
+        button.focus();
+        fireEvent.click(button);
+        if (path === "empty destination") {
+          await pane.findByText("No replies yet.");
+          expect(button.isConnected).toBe(false);
+          expect(document.activeElement).toBe(feed);
+          return;
+        }
+        const composer = pane.getByRole("textbox", {
+          name: "Reply in thread…",
+        });
+        if (path === "typing") composer.focus();
+        const openingPages = restricted ? 2 : 1;
+        await waitFor(() =>
+          expect(account.readThreadPage).toHaveBeenCalledTimes(
+            openingPages + 1,
+          ),
+        );
+        const request = account.readThreadPage.mock.calls[openingPages][0];
+        expect(request.direction).toBe("up");
+        expect(request.cursor).toBeUndefined();
+        expect(request.fromCreateAt).toBeUndefined();
+        expect(sentAt).toHaveLength(0);
+        await act(async () => release());
+        await pane.findByText(last.message);
+        expect(
+          account.readThreadWindow.mock.calls.filter(
+            ([q]) => q.position.kind === "after",
+          ),
+        ).toHaveLength(mounted ? 1 : 0);
+        expect(document.activeElement).toBe(
+          path === "typing" ? composer : feed,
+        );
+      } else {
+        fireEvent.wheel(feed, { deltaY: 400 });
+        for (let i = 0; i < 3; i++) {
+          const next = marker("down");
+          if (!next) throw Error("Missing lower edge");
+          await act(async () => next());
+        }
+        await pane.findByText(last.message);
+        fireEvent.scroll(feed);
+      }
+      if (path === "repeat after error") {
+        await pane.findByText(/Couldn’t load later replies/);
+        expect(sentAt).toHaveLength(0);
+        fireEvent.click(button);
+        await waitFor(() =>
+          expect(account.readThreadPage).toHaveBeenCalledTimes(3),
+        );
+        await act(async () => release());
+      }
+      expect(button.hidden).toBe(true);
+    }
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(
+        path === "repeat after error" || restricted ? 3 : 2,
+      ),
+    );
+    if (path === "failed older page") {
+      const earlier = marker("up");
+      if (!earlier) throw Error("Missing older edge");
+      await act(async () => earlier());
+      await pane.findByText(/Couldn’t load earlier replies/);
+    }
+    if (cold || path === "scroll" || path === "failed older page")
+      expect(sentAt).toHaveLength(0);
+    await act(async () => release());
+    await waitFor(() => expect(sentAt).toHaveLength(1));
+    expect(sentAt[0]).toBeGreaterThanOrEqual(last.createAt);
+    if (shortened) expect(sentAt[0]).toBe(last.createAt);
+    expect(pane.getByText(last.message)).toBeTruthy();
+  },
+);

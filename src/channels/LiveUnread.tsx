@@ -8,6 +8,8 @@ const labels = {
   en: {
     jump: "New messages",
     latest: "Jump to latest message",
+    latestReply: "Jump to latest reply",
+    savedReply: "Jump to last saved reply",
     saved: "Jump to last saved message",
     channel: "Unread messages",
     thread: "Unread replies",
@@ -19,6 +21,8 @@ const labels = {
   ru: {
     jump: "Новые сообщения",
     latest: "К последнему сообщению",
+    latestReply: "К последнему ответу",
+    savedReply: "К последнему сохранённому ответу",
     saved: "К последнему сохранённому сообщению",
     channel: "Непрочитанные сообщения",
     thread: "Непрочитанные ответы",
@@ -95,7 +99,20 @@ export function LiveUnreadStatus({
   );
 }
 
-export function ChannelEndJump({
+export function updateEndJump(
+  pane: HTMLElement,
+  jump?: HTMLButtonElement | null,
+) {
+  if (!jump) return;
+  const hide =
+    jump.hasAttribute("data-only-away") &&
+    pane.scrollHeight - pane.clientHeight - pane.scrollTop < 180;
+  if (hide && document.activeElement === jump)
+    pane.focus({ preventScroll: true });
+  jump.hidden = hide;
+}
+
+export function TimelineEndJump({
   language,
   jump,
   mode,
@@ -105,7 +122,7 @@ export function ChannelEndJump({
 }: {
   language: EntryLanguage;
   jump: () => void;
-  mode: "jump" | "latest" | "saved";
+  mode: "jump" | "latest" | "saved" | "latestReply" | "savedReply";
   pending: boolean;
   onlyAway: boolean;
   buttonRef: Ref<HTMLButtonElement>;

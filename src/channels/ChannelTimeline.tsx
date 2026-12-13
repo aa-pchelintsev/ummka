@@ -21,10 +21,11 @@ import {
   historyPageError,
 } from "./HistoryPageEdge.tsx";
 import {
-  ChannelEndJump,
   focusLiveUnread,
   LiveUnreadDivider,
   LiveUnreadStatus,
+  TimelineEndJump,
+  updateEndJump,
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
@@ -686,14 +687,7 @@ class TimelineScroller extends Component<ScrollProps> {
     const jump = this.frame.current?.querySelector<HTMLButtonElement>(
       ".timeline-unread-jump",
     );
-    if (pane && jump) {
-      const hide =
-        jump.hasAttribute("data-only-away") &&
-        pane.scrollHeight - pane.clientHeight - pane.scrollTop < 180;
-      if (hide && document.activeElement === jump)
-        pane.focus({ preventScroll: true });
-      jump.hidden = hide;
-    }
+    if (pane) updateEndJump(pane, jump);
     const { page, unread } = this.props;
     if (!page || !unread) return;
     const position = unreadViewportPosition(pane, "channel");
@@ -1237,7 +1231,7 @@ export function ChannelTimeline({
           <>
             <LiveUnreadStatus language={locale} count={live.count} />
             {showEndJump ? (
-              <ChannelEndJump
+              <TimelineEndJump
                 language={locale}
                 mode={
                   fresh ? "jump" : offline && !atLatest ? "saved" : "latest"

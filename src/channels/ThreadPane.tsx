@@ -34,6 +34,8 @@ import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
 import {
   LiveUnreadDivider,
   LiveUnreadStatus,
+  TimelineEndJump,
+  updateEndJump,
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
@@ -77,6 +79,8 @@ import {
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
   compareReplies,
+  isLatestThreadWindow,
+  knownThreadEnd,
   openThreadReplyWindow,
   type RemovedThreadRoot,
   type ReplyPageObserver,
@@ -122,6 +126,7 @@ import "./thread-pane.css";
 const copy = {
   en: {
     replies: "Replies",
+    latestError: "Couldn’t load the latest replies.",
     unknownDate: "Unknown date",
     loading: "Loading replies…",
     empty: "No replies yet.",
@@ -149,6 +154,7 @@ const copy = {
   },
   ru: {
     replies: "Ответы",
+    latestError: "Не удалось загрузить последние ответы.",
     unknownDate: "Дата неизвестна",
     loading: "Загружаем ответы…",
     empty: "Пока нет ответов.",
@@ -715,6 +721,7 @@ export function ThreadPane(props: Props) {
         manual={read.manual}
         lastViewedAt={unreadBoundary}
         readThrough={read.readThrough}
+        lastReplyAt={read.lastReplyAt ?? navigationMark?.lastReplyAt}
         confirmView={
           props.reading?.visible && read.canAutoRead
             ? read.confirmView
@@ -761,6 +768,7 @@ function ThreadContent({
   retryObservation,
   lastViewedAt,
   readThrough,
+  lastReplyAt,
   manual,
   onUnavailable,
   inboxWindow,
@@ -780,6 +788,7 @@ function ThreadContent({
   commandAction?: "read" | "unread";
   lastViewedAt?: number;
   readThrough?: number;
+  lastReplyAt?: number;
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
   confirmView?: ReturnType<typeof useThreadPaneRead>["confirmView"];
   readVisit?: ThreadReadVisit;
@@ -834,10 +843,21 @@ function ThreadContent({
         readVisit?.coversReply,
       ),
   );
+  const [reached, setReached] = useState<string>();
+  const last = state.replies.at(-1);
+  const reachedEnd =
+    state.down.status === "end" && last && last.id === reached
+      ? last
+      : undefined;
+  const verifiedEnd = reachedEnd && reader.isReplyVerified(reachedEnd.id);
   const replyToRead =
     arrival && readThrough !== undefined && arrival.createAt > readThrough
       ? arrival
-      : undefined;
+      : verifiedEnd &&
+          lastViewedAt !== undefined &&
+          reachedEnd.createAt > lastViewedAt
+        ? reachedEnd
+        : undefined;
   const mark = useEffectEvent(async (signal: AbortSignal) => {
     const confirmed = await confirmView?.(
       signal,
@@ -858,6 +878,35 @@ function ThreadContent({
     (manual?.mark ?? observed)?.unreadReplies === 0
       ? null
       : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
+  const checkingEnd = useRef<string>(undefined);
+  useEffect(() => {
+    if (state.down.status === "error") checkingEnd.current = undefined;
+    if (
+      !online ||
+      !confirmView ||
+      opened !== reader ||
+      !reachedEnd ||
+      verifiedEnd ||
+      lastViewedAt === undefined ||
+      reachedEnd.createAt <= lastViewedAt ||
+      checkingEnd.current === reachedEnd.id ||
+      state.unavailable ||
+      review
+    )
+      return;
+    if (reader.verifyEnd()) checkingEnd.current = reachedEnd.id;
+  }, [
+    online,
+    confirmView,
+    opened,
+    reader,
+    reachedEnd,
+    verifiedEnd,
+    state.down.status,
+    lastViewedAt,
+    state.unavailable,
+    review,
+  ]);
   const canMark = Boolean(
     confirmView &&
       (lastViewedAt !== undefined || replyToRead) &&
@@ -865,11 +914,13 @@ function ThreadContent({
       opened === reader &&
       reader.hasReadPage() &&
       reader.pendingTailCursor() === undefined &&
-      (post.rootId || position?.kind !== "pending") &&
+      (post.rootId || verifiedEnd || position?.kind !== "pending") &&
       state.isFollowing !== false &&
       state.root &&
       !state.unavailable &&
-      (state.up.status === "ready" || state.up.status === "end") &&
+      (verifiedEnd ||
+        state.up.status === "ready" ||
+        state.up.status === "end") &&
       (state.down.status === "end" ||
         (!replyToRead && state.down.status === "ready")),
   );
@@ -1153,6 +1204,13 @@ function ThreadContent({
             : text.viewCheckedRead;
   }
   const waitingForEarlierUnread = position?.kind === "pending";
+  const openingPreview =
+    waitingForEarlierUnread &&
+    !post.rootId &&
+    state.down.status === "loading" &&
+    state.up.status !== "loading"
+      ? boundary
+      : undefined;
   const firstUnread =
     manual?.postId ??
     (position?.kind === "found"
@@ -1358,6 +1416,14 @@ function ThreadContent({
       >
         <ThreadFeed
           ref={feedRef}
+          reader={reader}
+          online={online}
+          locale={locale}
+          onEnd={
+            lastViewedAt !== undefined && confirmView ? setReached : undefined
+          }
+          openingPreview={openingPreview}
+          membershipAt={lastReplyAt}
           timeZone={time.timeZone}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
@@ -1454,6 +1520,7 @@ function ThreadContent({
             <ThreadEdge
               reader={reader}
               direction="up"
+              hold={openingPreview !== undefined}
               edge={state.up}
               online={online && !waitingForMark}
               locale={locale}
@@ -1613,7 +1680,9 @@ function ThreadEdge({
   online,
   locale,
   gap = false,
+  hold = false,
 }: {
+  hold?: boolean;
   reader: Reader;
   direction: Direction;
   edge: WindowState[Direction];
@@ -1632,6 +1701,7 @@ function ThreadEdge({
   useEffect(() => {
     const target = marker.current;
     if (
+      hold ||
       pendingTail !== undefined ||
       (!online && !local) ||
       edge.status !== "ready" ||
@@ -1647,7 +1717,7 @@ function ThreadEdge({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [online, local, edge.status, direction, reader, pendingTail]);
+  }, [online, local, edge.status, direction, reader, pendingTail, hold]);
   if (
     edge.status === "end" ||
     edge.status === "restricted" ||
@@ -1695,6 +1765,12 @@ function ThreadEdge({
 }
 
 type FeedProps = {
+  reader: Reader;
+  online: boolean;
+  locale: EntryLanguage;
+  onEnd?: (id: string) => void;
+  openingPreview?: number;
+  membershipAt?: number;
   messages: readonly TimelineMessage[];
   timeZone?: string;
   state: WindowState;
@@ -1713,12 +1789,63 @@ type FeedProps = {
 };
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
+  jumpFocused: boolean;
   place: FeedPlace;
   edge?: Direction;
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
 };
 
-class ThreadFeed extends Component<FeedProps> {
+class ThreadFeed extends Component<
+  FeedProps,
+  { jump: "idle" | "loading" | "failed" }
+> {
+  state = { jump: "idle" as "idle" | "loading" | "failed" };
+  private readonly jumpButton = createRef<HTMLButtonElement>();
+  private jumping?: AbortController;
+  private lastSavedReply?: string;
+  private moveToEnd = () => {
+    const pane = this.pane.current;
+    if (!pane) return;
+    setTimelineScrollTop(pane, pane.scrollHeight);
+    if (document.activeElement === this.jumpButton.current)
+      pane.focus({ preventScroll: true });
+    this.rememberPlace();
+    this.observeUnread();
+  };
+  private get lastReplyAt() {
+    return knownThreadEnd(this.props.state, this.props.membershipAt);
+  }
+  private jumpToLatest = async () => {
+    if (this.jumping) return;
+    this.markUserScroll();
+    const { state, reader, online } = this.props;
+    const last = state.replies.at(-1);
+    if (
+      last &&
+      isLatestThreadWindow(state, this.lastReplyAt) &&
+      (!online || reader.isReplyVerified(last.id))
+    ) {
+      this.moveToEnd();
+      return;
+    }
+    const current = new AbortController();
+    this.jumping = current;
+    this.setState({ jump: "loading" });
+    const loaded = await reader.jumpToLatest(
+      current.signal,
+      online,
+      () => this.props.membershipAt,
+    );
+    if (this.jumping !== current) return;
+    this.jumping = undefined;
+    const cancelled = current.signal.aborted || reader !== this.props.reader;
+    if (loaded && !cancelled && !online)
+      this.lastSavedReply = reader.getSnapshot().replies.at(-1)?.id;
+    this.setState(
+      { jump: loaded || cancelled ? "idle" : "failed" },
+      loaded && !cancelled ? this.moveToEnd : undefined,
+    );
+  };
   private readonly frame = createRef<HTMLDivElement>();
   private readonly postTouch = createTimelinePostTouch();
   private resize?: ResizeObserver;
@@ -1799,7 +1926,10 @@ class ThreadFeed extends Component<FeedProps> {
   private positionOpeningReply = true;
   private placedUnread = false;
   private acceptedReply?: { postId: string; pendingId?: string };
+  private userNavigated = false;
   private markUserScroll = () => {
+    this.userNavigated = true;
+    this.jumping?.abort();
     this.positionOpeningReply = false;
     this.acceptedReply = undefined;
   };
@@ -1857,6 +1987,23 @@ class ThreadFeed extends Component<FeedProps> {
 
   private observeUnread = () => {
     const { state, liveUnread } = this.props;
+    const pane = this.pane.current;
+    if (pane) {
+      updateEndJump(pane, this.jumpButton.current);
+      const last = state.replies.at(-1);
+      if (
+        this.props.onEnd &&
+        !this.jumping &&
+        last &&
+        this.userNavigated &&
+        // At high zoom a few CSS pixels can exceed Android's physical
+        // follow distance. A receipt must not pull the reader back down.
+        this.lastViewport?.withinFollowDistance !== false &&
+        isLatestThreadWindow(state, this.lastReplyAt) &&
+        this.isReadingAtEnd()
+      )
+        this.props.onEnd(last.id);
+    }
     if (!liveUnread) return;
     const position = this.getUnreadReadingPosition();
     if (position !== "inactive")
@@ -1889,13 +2036,27 @@ class ThreadFeed extends Component<FeedProps> {
 
   private placeOpeningEnd() {
     const pane = this.pane.current;
-    if (
-      !pane ||
-      !this.positionOpeningReply ||
-      this.props.retainedPlace ||
-      !this.props.placeOpeningAtEnd
-    )
+    if (!pane || !this.positionOpeningReply || this.props.retainedPlace) return;
+    // The older half may arrive first. Keep its newest rows in view without
+    // committing the unread divider or a receipt until the forward page arrives.
+    const { openingPreview, state } = this.props;
+    if (openingPreview !== undefined && state.replies.length) {
+      const first = state.replies.find((row) => row.createAt > openingPreview);
+      const target =
+        first &&
+        pane.querySelector<HTMLElement>(
+          `[data-post-id="${CSS.escape(first.id)}"]`,
+        );
+      if (target)
+        positionTimelineTarget(
+          pane,
+          target,
+          Math.min(64, pane.clientHeight / 5),
+        );
+      else setTimelineScrollTop(pane, pane.scrollHeight);
       return;
+    }
+    if (!this.props.placeOpeningAtEnd) return;
     this.positionOpeningReply = this.props.waitingForMark;
     setTimelineScrollTop(pane, pane.scrollHeight);
   }
@@ -1918,6 +2079,8 @@ class ThreadFeed extends Component<FeedProps> {
   }
 
   componentWillUnmount() {
+    this.jumping?.abort();
+    this.jumping = undefined;
     this.pane.current?.ownerDocument.removeEventListener(
       "visibilitychange",
       this.onVisibilityChange,
@@ -1969,6 +2132,7 @@ class ThreadFeed extends Component<FeedProps> {
           )
         : undefined;
     return {
+      jumpFocused: focused === this.jumpButton.current,
       place: append ? { ...place, atEnd: append === "end" } : place,
       edge: edge === "up" || edge === "down" ? edge : undefined,
       postFocus:
@@ -2129,6 +2293,7 @@ class ThreadFeed extends Component<FeedProps> {
     const pane = this.pane.current;
     if (!pane || !snapshot) return;
     const { place, edge, postFocus } = snapshot;
+    if (this.props.online) this.lastSavedReply = undefined;
     this.watchContent(pane);
     const { state } = this.props;
     const liveEnd =
@@ -2191,7 +2356,12 @@ class ThreadFeed extends Component<FeedProps> {
     }
     this.rememberPlace();
     this.observeUnread();
-    if (document.activeElement === document.body) postFocus?.(pane);
+    if (document.activeElement === document.body) {
+      // A confirmed empty discussion unmounts the focused jump button.
+      if (snapshot.jumpFocused && !this.jumpButton.current)
+        pane.focus({ preventScroll: true });
+      else postFocus?.(pane);
+    }
     if (
       !edge ||
       previous.state[edge].status !== "loading" ||
@@ -2222,6 +2392,16 @@ class ThreadFeed extends Component<FeedProps> {
     target?.focus({ preventScroll: true });
   }
   render() {
+    const { state, online, locale } = this.props;
+    const pending = this.state.jump === "loading";
+    const lastReplyAt = this.lastReplyAt;
+    const later =
+      !isLatestThreadWindow(state, lastReplyAt) &&
+      (state.down.status !== "restricted" ||
+        lastReplyAt > (state.replies.at(-1)?.createAt ?? 0)) &&
+      (online ||
+        !this.lastSavedReply ||
+        state.replies.at(-1)?.id !== this.lastSavedReply);
     return (
       <div className="timeline-frame" ref={this.frame}>
         <section
@@ -2291,6 +2471,26 @@ class ThreadFeed extends Component<FeedProps> {
             <span aria-hidden="true" className="timeline-range-marker" />
           </TimelineLayoutScrollOwner>
         </section>
+        {(state.replies.length > 0 ||
+          (later &&
+            lastReplyAt > 0 &&
+            state.root &&
+            state.down.status !== "loading")) &&
+          !state.unavailable && (
+            <TimelineEndJump
+              language={locale}
+              mode={online ? "latestReply" : "savedReply"}
+              jump={this.jumpToLatest}
+              pending={pending}
+              onlyAway={!later && !pending}
+              buttonRef={this.jumpButton}
+            />
+          )}
+        {this.state.jump === "failed" && later && !state.unavailable && (
+          <p className="timeline-jump-error" role="alert">
+            {copy[locale].latestError}
+          </p>
+        )}
       </div>
     );
   }
