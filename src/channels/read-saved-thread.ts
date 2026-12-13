@@ -288,7 +288,10 @@ export function threadHistoryAccount(
   teamId: string,
 ) {
   let filling = false;
-  let currentPlace: (() => ThreadReadingPlace | null | undefined) | undefined;
+  type ProjectionPlace = ThreadReadingPlace & {
+    viewport?: { middle: string; last: string };
+  };
+  let currentPlace: (() => ProjectionPlace | null | undefined) | undefined;
   return {
     observeReadingPlace(read: NonNullable<typeof currentPlace>) {
       currentPlace = read;
@@ -416,6 +419,9 @@ export function threadHistoryAccount(
         snapshot = await readWindow(position);
       }
       let checkedLatest = position.kind === "latest";
+      // A deletion or an access boundary may prevent the viewport fitting.
+      // Never chase the same midpoint twice during one signed projection.
+      const centered = new Set<string>();
       function lookup(): ThreadWindowQuery["position"] | undefined {
         if (!keepPlace || snapshot.kind !== "ready") return;
         const place = currentPlace?.();
@@ -434,8 +440,22 @@ export function threadHistoryAccount(
           (id) =>
             id && id !== query.rootId && isMattermostId(id) && !refused.has(id),
         );
-        if (id && !snapshot.replies.some((row) => row.id === id))
-          return { kind: "around", postId: id };
+        if (!id) return;
+        const viewport = place.viewport;
+        const hasAnchor = snapshot.replies.some((row) => row.id === id);
+        if (
+          viewport &&
+          id === place.id &&
+          !centered.has(viewport.middle) &&
+          !refused.has(viewport.middle) &&
+          ((!hasAnchor && snapshot.up.kind === "local") ||
+            (snapshot.down.kind === "local" &&
+              !snapshot.replies.some((row) => row.id === viewport.last)))
+        ) {
+          centered.add(viewport.middle);
+          return { kind: "around", postId: viewport.middle };
+        }
+        if (!hasAnchor) return { kind: "around", postId: id };
       }
       function recheckPlace() {
         const next = lookup();

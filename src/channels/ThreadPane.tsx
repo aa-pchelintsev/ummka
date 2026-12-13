@@ -1062,7 +1062,7 @@ function ThreadContent({
   useLayoutEffect(
     () =>
       reader.observeReadingPlace?.(
-        () => feedRef.current?.getReadingPlace() ?? retained?.place,
+        () => feedRef.current?.getProjectionPlace() ?? retained?.place,
       ),
     [reader, feedRef, retained],
   );
@@ -2388,6 +2388,39 @@ class ThreadFeed extends Component<
     return Boolean(
       pane && isReadingVisible(pane) && this.currentPlace()?.atEnd,
     );
+  }
+  // Measure only for a signed projection, never on every scroll event.
+  // An anchor alone cannot tell whether the new end will clamp scrollTop.
+  getProjectionPlace() {
+    const place = this.getReadingPlace();
+    const pane = this.pane.current;
+    if (!place?.id || place.atEnd || !pane || !isReadingVisible(pane))
+      return place;
+    const replies = this.props.state.replies;
+    const start = replies.findIndex((row) => row.id === place.id);
+    if (start < 0) return place;
+    const bottom = pane.getBoundingClientRect().bottom;
+    let low = start;
+    let high = Math.min(replies.length, start + localThreadWindowLimit);
+    while (low + 1 < high) {
+      const index = Math.floor((low + high) / 2);
+      const row = pane.querySelector<HTMLElement>(
+        `.thread-reply [data-post-id="${CSS.escape(replies[index].id)}"]`,
+      );
+      if (
+        row &&
+        row.getBoundingClientRect().top - threadReplyEntranceY(row) < bottom
+      )
+        low = index;
+      else high = index;
+    }
+    return {
+      ...place,
+      viewport: {
+        middle: replies[Math.floor((start + high) / 2)].id,
+        last: replies[low].id,
+      },
+    };
   }
   getReadingPlace(): ThreadReadingPlace | null {
     const place = this.currentPlace();

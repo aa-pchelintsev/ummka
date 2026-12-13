@@ -382,6 +382,81 @@ test.each([
   },
 );
 
+test.each([28, 90, 120])(
+  "a signed page retaining the anchor but clipping %i visible replies restores the full viewport",
+  async (count) => {
+    const rows = numberedReplies(500);
+    const start = count === 28 ? 434 : 380;
+    const visible = rows.slice(start, start + count);
+    const middle = rows[start + Math.floor(count / 2)];
+    const account = {
+      lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+      prepareOpeningPosts: vi.fn(),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async () => ({
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: rows
+            .slice(320, 380)
+            .reverse()
+            .map((r) => ({
+              ...r,
+              rootId: root.id,
+              messageSource: undefined,
+            })),
+          next: rows[320],
+        }),
+      ),
+      readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+        async ({ position, limit }) => {
+          const index =
+            position.kind === "around"
+              ? rows.findIndex((r) => r.id === position.postId)
+              : 380;
+          const from = Math.max(
+            320,
+            Math.min(500 - limit, index - Math.floor(limit / 2)),
+          );
+          const replies = rows.slice(from, from + limit);
+          return {
+            kind: "ready",
+            root,
+            replies,
+            up: { kind: from === 320 ? "remote" : "local", cursor: replies[0] },
+            down:
+              from + limit === 500
+                ? { kind: "end" }
+                : { kind: "local", cursor: replies[limit - 1] },
+          };
+        },
+      ),
+    };
+    const adapter = threadHistoryAccount(account, "t".repeat(26));
+    const page = await adapter.readThreadPage(
+      { ...scope, direction: "up", cursor: rows[380] },
+      undefined,
+      true,
+    );
+    if (page.kind !== "page") throw Error("Missing signed page");
+    expect(page.stored?.replies.at(-1)?.id).toBe(rows[439].id);
+    // The reader moved while the page was preparing authors.
+    adapter.observeReadingPlace(() => ({
+      id: rows[start].id,
+      top: 1642,
+      atEnd: false,
+      viewport: { middle: middle.id, last: visible[count - 1].id },
+    }));
+    const current = await page.recheckPlace?.();
+    if (current?.kind !== "page")
+      throw Error("The projected page clipped the viewport");
+    expect(current.stored?.replies).toEqual(expect.arrayContaining(visible));
+    expect(current.recheckPlace?.()).toBeUndefined();
+    expect(account.readThreadPage).toHaveBeenCalledOnce();
+  },
+);
+
 test("both local edges keep the address, tuple and current paging signal", async () => {
   const readThreadWindow = vi
     .fn<WorkspaceConnection["readThreadWindow"]>()
