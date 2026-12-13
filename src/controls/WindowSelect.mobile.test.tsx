@@ -79,7 +79,7 @@ test("an open phone search follows viewport changes and accepts an external keyb
   expect(write).not.toHaveBeenCalled();
 });
 
-test("shrinking the list reveals the active filtered result before Enter", () => {
+test("resizing preserves manual scrolling and keeps a visible keyboard result in view", () => {
   vi.stubGlobal("innerWidth", 900);
   vi.stubGlobal("innerHeight", 700);
   let resized!: () => void;
@@ -122,6 +122,17 @@ test("shrinking the list reveals the active filtered result before Enter", () =>
   expect(observe).toHaveBeenCalledWith(list);
   const input = screen.getByRole("combobox");
   fireEvent.change(input, { target: { value: "america/" } });
+  list.getBoundingClientRect = () => new DOMRect(0, 0, 320, 540);
+  const first = screen.getByRole("option", { name: "City 0" });
+  first.getBoundingClientRect = () => new DOMRect(0, -list.scrollTop, 320, 44);
+  list.scrollTop = 90;
+  fireEvent.scroll(list);
+  list.getBoundingClientRect = () => new DOMRect(0, 0, 320, 340);
+  resized();
+  expect(list.scrollTop).toBe(90);
+  list.getBoundingClientRect = () => new DOMRect(0, 0, 320, 540);
+  resized();
+  expect(list.scrollTop).toBe(90);
   for (let i = 0; i < 10; i++) fireEvent.keyDown(input, { key: "ArrowDown" });
   const row = screen.getByRole("option", { name: "City 10" });
   expect(input.getAttribute("aria-activedescendant")).toBe(row.id);

@@ -106,6 +106,7 @@ export function WindowSelect<Value extends string>({
   const panel = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; y: number } | null>(null);
+  const followActive = useRef(true);
   const typed = useRef({ text: "", time: 0 });
   const [showing, setShowing] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -175,7 +176,11 @@ export function WindowSelect<Value extends string>({
       reveal(results, results.querySelector("[data-active]"));
     revealActive();
     // Switching between a screen and a popover can resize the list again after placement.
-    const sizes = input.current ? new ResizeObserver(revealActive) : undefined;
+    const sizes = input.current
+      ? new ResizeObserver(() => {
+          if (followActive.current) revealActive();
+        })
+      : undefined;
     sizes?.observe(results);
     window.addEventListener("resize", place);
     viewport?.addEventListener("resize", place);
@@ -195,6 +200,7 @@ export function WindowSelect<Value extends string>({
   const searchable = Boolean(search);
   useLayoutEffect(() => {
     if (!open || !list.current || !searchable) return;
+    followActive.current = true;
     if (query) list.current.scrollTop = 0;
     reveal(list.current, list.current.querySelector("[data-active]"));
   }, [open, query, searchable]);
@@ -214,6 +220,7 @@ export function WindowSelect<Value extends string>({
   function highlight(index: number, scroll: boolean) {
     const option = visible[index];
     if (!option) return;
+    followActive.current = true;
     setActive(option.value);
     if (scroll && list.current)
       reveal(list.current, list.current.children[index]);
@@ -426,6 +433,20 @@ export function WindowSelect<Value extends string>({
             role="listbox"
             id={listId}
             ref={list}
+            onScroll={
+              search
+                ? (event) => {
+                    const results = event.currentTarget;
+                    const row = results
+                      .querySelector("[data-active]")
+                      ?.getBoundingClientRect();
+                    if (!row) return;
+                    const bounds = results.getBoundingClientRect();
+                    followActive.current =
+                      row.bottom > bounds.top && row.top < bounds.bottom;
+                  }
+                : undefined
+            }
             tabIndex={-1}
             aria-label={label}
             aria-activedescendant={descendant}
