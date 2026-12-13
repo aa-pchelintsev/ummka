@@ -1,0 +1,207 @@
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import "../empty-link-inbox.test-utils.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  fixture,
+  root as parent,
+  reply,
+} from "./navigation-app.test-utils.tsx";
+
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
+vi.mock("../mattermost/device-launch.ts", () => ({
+  getDeviceLaunchContext: vi.fn(),
+}));
+vi.mock("../mattermost/native-rest.ts", () => ({
+  openAccountRestConnection: vi.fn(),
+}));
+const foreign = "f".repeat(26);
+
+test.each(["scroll", "jump", "delayed opening"] as const)(
+  "a long thread confirms the last reply in the same visit after %s",
+  async (path) => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const markers = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(target: Element) {
+          markers.set(target, () =>
+            this.callback(
+              [{ target, isIntersecting: true } as IntersectionObserverEntry],
+              this as unknown as IntersectionObserver,
+            ),
+          );
+        }
+        disconnect() {}
+        unobserve() {}
+      },
+    );
+    const { account } = fixture();
+    const rows = Array.from({ length: 554 }, (_, i) => ({
+      ...reply,
+      id: (i + 1).toString(36).padStart(26, "0"),
+      channelId: parent.channelId,
+      rootId: parent.id,
+      createAt: 200 + i,
+      updateAt: 200 + i,
+      userId: foreign,
+      message: `Reply number ${i + 1}`,
+      messageSource: null,
+    }));
+    const last = rows[553];
+    const cold = path === "delayed opening";
+    const item = {
+      id: parent.id,
+      post: parent,
+      participantIds: [],
+      unreadMentions: 0,
+      isUrgent: false,
+      following: true,
+      replyCount: rows.length,
+      lastReplyAt: last.createAt,
+      lastViewedAt: rows[cold ? 552 : 368].createAt,
+      unreadReplies: cold ? 1 : 185,
+    };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [item],
+      nextBefore: null,
+    });
+    account.readFollowedThreadState.mockResolvedValue({
+      ...item,
+      following: true,
+    });
+    const sentAt: number[] = [];
+    account.markFollowedThreadRead.mockImplementation(
+      async (_team, _id, at, signal, sent, check) => {
+        const prior = signal && (await check?.(signal));
+        if (prior) return prior;
+        const through = (typeof at === "function" ? at() : at) ?? Date.now();
+        sentAt.push(through);
+        sent?.();
+        return { ...item, lastViewedAt: through, unreadReplies: 0 };
+      },
+    );
+    const edge = ({ id, createAt }: LocalPost) => ({
+      kind: "local" as const,
+      cursor: { id, createAt },
+    });
+    let saved = !cold;
+    let release!: () => void;
+    const terminal = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
+      if (!saved) return { kind: "missing" };
+      const start =
+        position.kind === "after"
+          ? position.cursor.createAt - 199
+          : position.kind === "latest" ||
+              cold ||
+              (position.kind === "around" && position.postId === last.id)
+            ? rows.length - limit
+            : 309;
+      const replies = rows.slice(start, start + limit);
+      return {
+        kind: "ready",
+        root: parent,
+        replies,
+        up: edge(replies[0]),
+        down:
+          replies.at(-1) === last
+            ? { kind: "end" }
+            : edge(replies[replies.length - 1]),
+      };
+    });
+    account.readThreadPage.mockImplementation(
+      async ({ direction, cursor, fromCreateAt }) => {
+        const after = direction === "down";
+        const from = cursor?.createAt ?? fromCreateAt ?? 0;
+        const available = after
+          ? rows.filter((r) => r.createAt > from)
+          : rows.filter((r) => r.createAt < from).reverse();
+        const page = available.slice(0, 60);
+        if (after && page.includes(last)) await terminal;
+        saved = true;
+        return {
+          kind: "page",
+          root: {
+            ...parent,
+            rootId: "",
+            messageSource: undefined,
+            isFollowing: true,
+          },
+          replies: page.map((row) => ({ ...row, messageSource: undefined })),
+          next: available.length > 60 ? edge(page[59]).cursor : null,
+        };
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Published root/ }),
+    );
+    const pane = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    const feed = pane.getByRole("region", { name: "Replies" });
+    const marker = (side: string) =>
+      markers.get(
+        feed.querySelector(`[data-thread-edge="${side}"]`) as Element,
+      );
+    if (cold) {
+      await pane.findByText(last.message);
+      expect(marker("up")).toBeUndefined();
+      expect(
+        pane.queryByRole("separator", { name: "Unread replies" }),
+      ).toBeNull();
+    } else {
+      await pane.findByRole("separator", { name: "Unread replies" });
+      await waitFor(() =>
+        expect(
+          account.readThreadWindow.mock.calls.some(
+            ([q]) => q.position.kind === "aroundCursor",
+          ),
+        ).toBe(true),
+      );
+      expect(pane.queryByText(last.message)).toBeNull();
+      const button = pane.getByRole("button", { name: "Jump to latest reply" });
+      if (path === "jump") {
+        fireEvent.click(button);
+        await pane.findByText(last.message);
+        expect(
+          account.readThreadWindow.mock.calls.some(
+            ([q]) => q.position.kind === "after",
+          ),
+        ).toBe(false);
+        expect(document.activeElement).toBe(feed);
+      } else {
+        fireEvent.wheel(feed, { deltaY: 400 });
+        for (let i = 0; i < 3; i++) {
+          const next = marker("down");
+          if (!next) throw Error("Missing lower edge");
+          await act(async () => next());
+        }
+        await pane.findByText(last.message);
+        fireEvent.scroll(feed);
+      }
+      expect(button.hidden).toBe(true);
+    }
+    await waitFor(() =>
+      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+    );
+    expect(sentAt).toHaveLength(0);
+    await act(async () => release());
+    await waitFor(() => expect(sentAt).toHaveLength(1));
+    expect(sentAt[0]).toBeGreaterThanOrEqual(last.createAt);
+    expect(pane.getByText(last.message)).toBeTruthy();
+  },
+);

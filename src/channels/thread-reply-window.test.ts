@@ -25,7 +25,12 @@ import { authorsFor } from "./warm-author-profiles.ts";
 type ThreadAccount = Parameters<typeof openWithProfiles>[0];
 function openThreadReplyWindow(
   account: Pick<ThreadAccount, "readThreadPage"> &
-    Partial<Pick<ThreadAccount, "lifetime" | "readSavedProfiles">>,
+    Partial<
+      Pick<
+        ThreadAccount,
+        "lifetime" | "readSavedProfiles" | "readLatestThreadWindow"
+      >
+    >,
   ...position: Parameters<typeof openWithProfiles> extends [
     unknown,
     ...infer Args,
@@ -2694,6 +2699,60 @@ test.each([180, 189])(
       kind: "found",
       postId: covered ? tail.id : first.id,
     });
+    reader.close();
+  },
+);
+
+test.each(["online", "cancel", "failed", "offline"] as const)(
+  "a latest window jump replaces only a successful current destination (%s)",
+  async (path) => {
+    const parent = { ...root, rootId: null, messageSource: null };
+    const first = local("a", 130);
+    const last = local("z", 990);
+    const attempt = new AbortController();
+    const stored = threadHistorySeed(
+      {
+        kind: "ready",
+        root: parent,
+        replies: [last],
+        up: { kind: "remote", cursor: cursor(last) },
+        down: { kind: "end" },
+      },
+      async () => ({ kind: "missing" }),
+    );
+    const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>(async () => {
+      if (path === "cancel") attempt.abort();
+      if (path === "failed") throw Error("offline");
+      return { ...page([last]), stored };
+    });
+    const reader = openThreadReplyWindow(
+      {
+        readThreadPage,
+        readLatestThreadWindow: async () => ({ kind: "missing" }),
+      },
+      scope,
+      first,
+      parent,
+    );
+    const before = reader.getSnapshot();
+    expect(await reader.jumpToLatest(attempt.signal, path !== "offline")).toBe(
+      path === "online",
+    );
+    expect(readThreadPage.mock.calls.map(([request]) => request)).toEqual(
+      path === "offline" ? [] : [{ ...scope, direction: "up" }],
+    );
+    if (path === "online") {
+      expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual([
+        last.id,
+      ]);
+      expect(reader.readReceiptWindow()).toMatchObject({
+        atEnd: true,
+        through: last.createAt,
+      });
+    } else {
+      expect(reader.getSnapshot()).toBe(before);
+      expect(reader.isReplyVerified(last.id)).toBe(false);
+    }
     reader.close();
   },
 );

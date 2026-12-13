@@ -67,6 +67,9 @@ type Account = Pick<
   NativeAccount,
   "lifetime" | "readSavedProfiles" | "prepareOpeningPosts"
 > & {
+  readLatestThreadWindow?: ReturnType<
+    typeof import("./read-saved-thread.ts").threadHistoryAccount
+  >["readLatestThreadWindow"];
   observeReadingPlace?: ReturnType<
     typeof import("./read-saved-thread.ts").threadHistoryAccount
   >["observeReadingPlace"];
@@ -728,13 +731,15 @@ export function openThreadReplyWindow(
     direction: Direction,
     observed: LocalPost,
     projected: readonly LocalPost[],
+    replace = false,
   ) {
     const other = direction === "up" ? "down" : "up";
     const opposite = state[other];
     // The other opening request owns its retry cursor and keyboard control.
     const preserve =
-      (opposite.status === "loading" && !pendingLocal.has(other)) ||
-      opposite.status === "error";
+      !replace &&
+      ((opposite.status === "loading" && !pendingLocal.has(other)) ||
+        opposite.status === "error");
     for (const side of ["up", "down"] as const) {
       if (side === other && preserve) continue;
       setLocalEdge(side, seed[side]);
@@ -915,14 +920,9 @@ export function openThreadReplyWindow(
             : undefined;
       // Forward pages exclude their cursor. Recheck the terminal reply itself
       // so an unchanged thread can provide a read receipt for this visit.
-      if (
-        quietly &&
-        direction === "down" &&
-        savedEdge?.status === "end" &&
-        retained
-      ) {
-        const previous = retained.replies.at(-2);
-        if (previous || retained.up.status === "end") {
+      if (quietly && direction === "down" && savedEdge?.status === "end") {
+        const previous = state.replies.at(-2);
+        if (previous || state.up.status === "end") {
           query ??= {
             ...scope,
             direction,
@@ -1325,6 +1325,79 @@ export function openThreadReplyWindow(
         storedView(page.stored, reconcile ? "down" : "up", newestRoot, rows)),
     });
   }
+  function cancelPages() {
+    pageReads.abort();
+    pageReads = new AbortController();
+    for (const side of ["up", "down"] as const) {
+      delete requests[side];
+      delete failedReads[side];
+    }
+    pendingLocal.clear();
+  }
+
+  // A jump replaces the displayed slice only once its destination is ready.
+  // A row outside the current slice does not imply a gap in saved history.
+  async function jumpToLatest(attempt: AbortSignal, online: boolean) {
+    const signal = AbortSignal.any([attempt, lifetime.signal]);
+    if (signal.aborted) return false;
+    const stamp = ++observation;
+    try {
+      const revision = accessRevision;
+      const local = await account.readLatestThreadWindow?.(scope, signal);
+      signal.throwIfAborted();
+      if (revision !== accessRevision) return false;
+      if (local?.kind === "unavailable") {
+        if (local.reason === "reply") return false;
+        stop(local.reason === "deleted" ? "deleted" : "forbidden");
+        return false;
+      }
+      let seed: StoredThreadSeed;
+      let signed: LocalPost[] = [];
+      let following = state.isFollowing;
+      if (
+        local?.kind === "ready" &&
+        (local.seed.down.status === "end" || !online)
+      ) {
+        seed = local.seed;
+        await preparePageAuthors(seed.root, seed.replies, signal);
+        signal.throwIfAborted();
+        if (revision !== accessRevision) return false;
+      } else {
+        if (!online) return false;
+        const visible = await retryPostObservation(async () => {
+          const at = accessRevision;
+          const page = await account.readThreadPage(
+            { ...scope, direction: "up" },
+            signal,
+          );
+          signal.throwIfAborted();
+          return prepareVisiblePage(page, "up", signal, at);
+        }, signal);
+        signal.throwIfAborted();
+        if (!visible?.page.stored) return false;
+        seed = visible.page.stored;
+        signed = visible.replies.filter(canShow);
+        following = observedFollowing(visible.page.root.isFollowing, stamp);
+      }
+      if (!acceptRoot(seed.root) || !seed.replies.some(canShow)) return false;
+      cancelPages();
+      if (signed.length) {
+        readReplies = true;
+        for (const row of signed) verified.add(row.id);
+      }
+      const view = storedView(seed, "up", seed.root, signed, true);
+      publish({
+        ...state,
+        ...view,
+        isFollowing: following,
+        savedAuthorsPrepared: true,
+      });
+      return true;
+    } catch (error) {
+      if (!signal.aborted) stopOnReadRefusal(error);
+      return false;
+    }
+  }
   if (removedRoot) stop("deleted");
   function getUnreadPosition(boundary = unread) {
     if (!boundary || lifetime.signal.aborted) return null;
@@ -1585,6 +1658,16 @@ export function openThreadReplyWindow(
       };
     },
     hasReadPage: () => readReplies,
+    jumpToLatest,
+    verifyEnd() {
+      if (
+        requests.down ||
+        state.down.status !== "end" ||
+        lifetime.signal.aborted
+      )
+        return;
+      return load("down", "end", "retained");
+    },
     rememberFollowing(value: boolean | undefined) {
       if (!collapsedThreads || lifetime.signal.aborted) return;
       // Keep the control's explicit confirmation (or uncertainty) for this visit.
@@ -1664,14 +1747,8 @@ export function openThreadReplyWindow(
               beforeRetained)));
       if (boundary && !lifetime.signal.aborted && (replace || startAtUnread)) {
         if (replace) {
-          pageReads.abort();
-          pageReads = new AbortController();
+          cancelPages();
           opened = undefined;
-          for (const side of ["up", "down"] as const) {
-            delete requests[side];
-            delete failedReads[side];
-          }
-          pendingLocal.clear();
           readReplies = readForwardPage = false;
         }
         unread = { ...boundary };
