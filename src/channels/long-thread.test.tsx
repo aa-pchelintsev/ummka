@@ -30,6 +30,10 @@ const foreign = "f".repeat(26);
 test.each([
   "scroll",
   "reversed local read",
+  "left local margin",
+  "reversed local miss",
+  "earlier server page",
+  "later server page",
   "local retry",
   "queued retry",
   "queued continuation",
@@ -155,6 +159,14 @@ test.each([
       release = resolve;
     });
     const queued = path.startsWith("queued");
+    const reversed =
+      path === "reversed local read" ||
+      path === "left local margin" ||
+      path === "reversed local miss";
+    const remoteUp = path === "earlier server page";
+    const remoteDown = path === "later server page";
+    let moved = false;
+    let scrolling = false;
     if (queued) {
       Object.assign(account, {
         getOutgoingPostState: (post: Parameters<typeof outgoingRowState>[0]) =>
@@ -185,9 +197,11 @@ test.each([
     account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
       if (
         position.kind === "after" &&
-        (path === "reversed local read" || path === "queued preparation")
+        (reversed || path === "queued preparation")
       )
         await terminal;
+      if (position.kind === "after" && path === "reversed local miss")
+        return { kind: "missing" };
       if (position.kind === "after" && savedFailures > 0) {
         savedFailures--;
         throw Error("Local page failed");
@@ -244,7 +258,11 @@ test.each([
               cold ||
               (position.kind === "around" && position.postId === last.id)
             ? rows.length - limit
-            : 309;
+            : moved
+              ? remoteUp
+                ? 249
+                : 369
+              : 309;
       const replies = rows.slice(start, start + limit);
       return {
         kind: "ready",
@@ -255,13 +273,15 @@ test.each([
               ? withSummary(rows.length, last.createAt)
               : parent,
         replies,
-        up: edge(replies[0]),
+        up: remoteUp
+          ? { ...edge(replies[0]), kind: "remote" }
+          : edge(replies[0]),
         down:
           replies.at(-1) === last && !offline
             ? { kind: "end" }
             : path === "restricted edge"
               ? { kind: "restricted" }
-              : offline
+              : offline || remoteDown
                 ? {
                     kind: "remote",
                     cursor: edge(replies[replies.length - 1]).cursor,
@@ -274,6 +294,10 @@ test.each([
       async ({ direction, cursor, fromCreateAt }) => {
         const after = direction === "down";
         const from = cursor?.createAt ?? fromCreateAt ?? 0;
+        if (scrolling && cursor) {
+          await terminal;
+          moved = true;
+        }
         newest = !after && from === 0;
         const available = after
           ? rows.filter((r) => r.createAt > from)
@@ -343,15 +367,56 @@ test.each([
             feed.querySelector(`[data-thread-edge="${side}"]`)?.textContent,
           ).toBe("");
       }
-      if (path === "reversed local read") {
+      if (remoteUp || remoteDown) {
+        scrolling = true;
+        const direction = remoteUp ? "up" : "down";
+        const key = remoteUp ? 309 : 428;
+        const before = account.readThreadPage.mock.calls.length;
         Object.defineProperties(feed, {
           scrollHeight: { get: () => 8000 },
           clientHeight: { get: () => 500 },
         });
-        // The opposite half still fits after reversing. Only distance can
-        // reject this swap, as all row rectangles end above the viewport.
-        feed.scrollTop = 7000;
+        expect(feed.querySelector(".thread-root, .thread-count")).toBeNull();
+        if (remoteUp) {
+          feed.scrollTop = 3000;
+          fireEvent.scroll(feed);
+        }
+        feed.scrollTop = remoteUp ? 950 : 6550;
         fireEvent.scroll(feed);
+        await waitFor(() =>
+          expect(account.readThreadPage).toHaveBeenCalledTimes(before + 1),
+        );
+        expect(account.readThreadPage.mock.calls[before][0]).toMatchObject({
+          direction,
+          cursor: { id: rows[key].id },
+        });
+        expect(
+          feed.querySelector(`[data-thread-edge="${direction}"][data-loading]`),
+        ).toBeTruthy();
+        feed.scrollTop = remoteUp ? 0 : 7500;
+        fireEvent.scroll(feed);
+        await act(async () => release());
+        await pane.findByText(rows[remoteUp ? 249 : 488].message);
+        expect(pane.getByText(rows[key].message)).toBeTruthy();
+        expect(account.readThreadPage).toHaveBeenCalledTimes(before + 1);
+        expect(sentAt).toHaveLength(0);
+        return;
+      }
+      if (reversed) {
+        const requests = account.readThreadPage.mock.calls.length;
+        Object.defineProperties(feed, {
+          scrollHeight: { get: () => 8000 },
+          clientHeight: { get: () => 500 },
+        });
+        // The rows would still fit. Recheck the distance even if the
+        // observer started the read at the physical boundary.
+        if (path === "left local margin") {
+          feed.scrollTop = 7500;
+          await act(async () => marker("down")?.());
+        } else {
+          feed.scrollTop = 7000;
+          fireEvent.scroll(feed);
+        }
         await waitFor(() =>
           expect(
             account.readThreadWindow.mock.calls.some(
@@ -359,9 +424,14 @@ test.each([
             ),
           ).toBe(true),
         );
-        feed.scrollTop = 3000;
+        feed.scrollTop = path === "left local margin" ? 4500 : 3000;
         fireEvent.scroll(feed);
         await act(async () => release());
+        expect(account.readThreadPage).toHaveBeenCalledTimes(requests);
+        if (path === "reversed local miss")
+          expect(
+            feed.querySelector('[data-thread-edge="down"]')?.textContent,
+          ).toMatch(/later replies/i);
         expect(pane.queryByText(rows[429].message)).toBeNull();
         expect(pane.getByText(rows[309].message)).toBeTruthy();
         expect(sentAt).toHaveLength(0);
@@ -487,7 +557,15 @@ test.each([
         path === "repeat after error";
       if (!scroll) {
         if (mounted) {
-          Object.defineProperty(feed, "scrollHeight", { get: () => 600 });
+          Object.defineProperties(feed, {
+            scrollHeight: {
+              get: () =>
+                feed.querySelector(`[data-post-id="${rows[449].id}"]`)
+                  ? 1200
+                  : 600,
+            },
+            clientHeight: { get: () => 250 },
+          });
           feed.scrollTop = 350;
           const down = marker("down");
           if (!down) throw Error("Missing lower edge");

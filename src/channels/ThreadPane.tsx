@@ -1350,7 +1350,15 @@ function ThreadContent({
         return reading?.kind !== "deleted" && reading?.kind !== "unavailable";
       }).length
     : 0;
-  const showStart = !reader.hasLocalEdge("up");
+  // An earlier server page inserts above the first reply too. Keeping the
+  // root pinned above its marker would immediately request the next page.
+  const showStart =
+    !reader.hasLocalEdge("up") &&
+    (!online ||
+      !state.replies.length ||
+      state.up.status === "end" ||
+      state.up.status === "restricted" ||
+      (!reader.hasStoredWindow && !reader.hasReadPage()));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =
@@ -1699,19 +1707,20 @@ function localWindowCapacity(
   pane: Element,
   reader: Reader,
   direction: Direction,
-  atEdge: boolean,
 ) {
-  // A reversal can leave the same replies trimmable when heights vary.
+  // Measure again at publication. The user may have moved away while
+  // SQLite was reading, including after an intersection at the boundary.
   const { range, distance } = threadEdgeDistance(pane, direction);
   const view = pane.getBoundingClientRect();
-  if (distance > range / 2) {
-    // A queued reply can extend past the lower continuation.
-    const edge = pane
-      .querySelector(`[data-thread-edge="${direction}"]`)
-      ?.getBoundingClientRect();
-    if (!atEdge || !edge || edge.bottom <= view.top || edge.top >= view.bottom)
-      return 0;
-  }
+  const marker = pane
+    .querySelector(`[data-thread-edge="${direction}"]`)
+    ?.getBoundingClientRect();
+  if (!marker) return 0;
+  // Outgoing replies may extend below a visible continuation.
+  const atEdge =
+    distance <= 0.5 || (marker.bottom > view.top && marker.top < view.bottom);
+  if (!atEdge && distance > Math.min(range / 2, pane.clientHeight * 4))
+    return 0;
   const { replies } = reader.getSnapshot();
   const overlap = localThreadWindowLimit / 2;
   // Find the shortest prefix (or suffix) that covers the viewport and
@@ -1741,19 +1750,23 @@ function approachThreadEdge(
   pane: HTMLElement,
   reader: Reader,
   direction: Direction,
+  online: boolean,
 ) {
   if (
-    !reader.hasLocalEdge(direction) ||
-    reader.getSnapshot()[direction].status !== "ready"
+    reader.getSnapshot()[direction].status !== "ready" ||
+    !pane.querySelector(`[data-thread-edge="${direction}"]`)
   )
     return;
-  const { range, distance } = threadEdgeDistance(pane, direction);
-  if (!pane.querySelector(`[data-thread-edge="${direction}"]`)) return;
+  if (!reader.hasLocalEdge(direction)) {
+    const { range, distance } = threadEdgeDistance(pane, direction);
+    if (online && distance <= Math.min(range / 2, pane.clientHeight * 2))
+      void reader.more(direction);
+    return;
+  }
   reader.prepareLocal(direction);
-  if (distance > Math.min(range / 2, pane.clientHeight * 4)) return;
   // Only actual reader movement can advance early. Restoring an anchor may
   // put the opposite edge nearby, but it does not reverse reading direction.
-  const capacity = () => localWindowCapacity(pane, reader, direction, false);
+  const capacity = () => localWindowCapacity(pane, reader, direction);
   if (capacity()) void reader.more(direction, capacity);
 }
 
@@ -1785,7 +1798,7 @@ function ThreadEdge({
     : undefined;
   const capacity = useCallback(() => {
     const pane = marker.current?.closest(".thread-feed");
-    return pane ? localWindowCapacity(pane, reader, direction, true) : 0;
+    return pane ? localWindowCapacity(pane, reader, direction) : 0;
   }, [reader, direction]);
   const pendingTail =
     direction === "down" ? reader.pendingTailCursor() : undefined;
@@ -2316,7 +2329,7 @@ class ThreadFeed extends Component<
     }
     if (
       pane.scrollTop === 0 &&
-      !this.props.reader.hasLocalEdge("up") &&
+      root &&
       !this.props.retainedPlace &&
       !this.props.focusedId &&
       !preserveFirstReply
@@ -2582,6 +2595,7 @@ class ThreadFeed extends Component<
                   pane,
                   this.props.reader,
                   movement < 0 ? "up" : "down",
+                  this.props.online && !this.props.waitingForMark,
                 );
             }
             if (this.lastViewport?.top !== pane.scrollTop) {

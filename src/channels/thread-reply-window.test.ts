@@ -2642,6 +2642,12 @@ test.each([
     reader.confirmBodies([{ kind: "remove", channelId, id: anchor.id }]);
     release();
     await pending;
+    if (snapshot === "missing") {
+      expect(reader.hasLocalEdge(direction)).toBe(false);
+      expect(reader.getSnapshot()[direction].status).toBe("ready");
+      expect(remote).not.toHaveBeenCalled();
+      await reader.more(direction);
+    }
     expect(reader.getSnapshot().replies.map((row) => row.id)).toContain(
       adjacent.id,
     );
@@ -2652,7 +2658,7 @@ test.each([
       expect(remote).toHaveBeenCalledWith(
         expect.objectContaining({ direction, cursor: cursor(anchor) }),
         expect.any(AbortSignal),
-        false,
+        true,
       );
     } else {
       expect(remote).not.toHaveBeenCalled();

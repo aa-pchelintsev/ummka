@@ -20067,10 +20067,13 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
     ),
   );
 
+  // The root stays accessible in the channel until the first page
+  // reaches the top of the thread.
+  expect(pane.queryByText(root.message)).toBeNull();
   fireEvent.click(
-    await pane.findByRole("button", { name: /^Reaction eyes, 1\b/ }),
+    await screen.findByRole("button", { name: /^Reaction eyes, 1\b/ }),
   );
-  const accepted = await pane.findByRole("button", {
+  const accepted = await screen.findByRole("button", {
     name: /^Reaction eyes, 2\b/,
     pressed: true,
   });
@@ -20091,7 +20094,8 @@ test("keeps an accepted reaction when a latest thread prepends an older signed p
   await pane.findByText(earliest.message);
   expect(
     pane.getByRole("button", { name: /^Reaction eyes, 2\b/, pressed: true }),
-  ).toBe(accepted);
+  ).toBeTruthy();
+  expect(accepted.isConnected).toBe(true);
   expect(pane.queryByRole("button", { name: "Check" })).toBeNull();
   expect(pane.getAllByRole("article").map((row) => row.dataset.postId)).toEqual(
     [root.id, earliest.id, reply.id, newest.id],

@@ -1010,6 +1010,11 @@ export function openThreadReplyWindow(
           if (windowCapacity) prepareLocal(direction);
           return;
         }
+        // A missing saved interval changes the kind of edge. A fresh
+        // intersection or user movement owns the signed request.
+        setLocalEdge(direction, { status: "ready", cursor });
+        finish(direction, { ...state, [direction]: { status: "ready" } });
+        return;
       }
       pendingLocal.delete(direction);
       const time = savedEdge?.pendingTail ? undefined : unread?.lastViewedAt;
@@ -1052,7 +1057,7 @@ export function openThreadReplyWindow(
         openingAtUnread &&
         (retained || state.replies.length)
           ? "openingUnread"
-          : quietly || Boolean(savedEdge?.pendingTail);
+          : quietly || kind === "edge" || Boolean(savedEdge?.pendingTail);
       const visible = await retryPostObservation(async () => {
         const revision = accessRevision;
         const page = await account.readThreadPage(request, signal, keepPlace);
