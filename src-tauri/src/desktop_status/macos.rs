@@ -38,7 +38,7 @@ pub(super) fn publish<R: Runtime>(
         }
     }
     let (size, data) = pixels(
-        include_bytes!("../../icons/symbols/png/ummka-symbolic-36.png"),
+        include_bytes!("../../icons/symbols/png/ummka-menu-36.png"),
         status.mark,
     );
     let icon = Image::new_owned(data, size, size);

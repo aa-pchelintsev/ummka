@@ -116,7 +116,7 @@ function StatusHost({
             try {
               localStorage.setItem("ummka.desktop." + name, String(value));
               setError(false);
-              setPreferences({ ...{ icon, background }, [name]: value });
+              setPreferences({ icon, background, [name]: value });
             } catch {
               setError(true);
             }
@@ -168,23 +168,25 @@ export function DesktopStatusSettings({
             options.change("background", event.target.checked)
           }
         />
-        {ru
-          ? "Оставлять Ummka работать после закрытия окна"
-          : "Keep Ummka running when the window is closed"}
+        <span>
+          {ru
+            ? "Оставлять Ummka работать после закрытия окна"
+            : "Keep Ummka running when the window is closed"}
+          <small id={hint}>
+            {canHide
+              ? ru
+                ? `Уведомления продолжат приходить. Чтобы завершить Ummka, нажмите ${shortcut}.`
+                : `You’ll keep receiving notifications. Press ${shortcut} to quit Ummka.`
+              : options.icon
+                ? ru
+                  ? "Панель не показывает значки приложений. При закрытии окна Ummka завершит работу."
+                  : "This desktop does not show tray icons. Closing the window will quit Ummka."
+                : ru
+                  ? "Сначала включите значок на панели."
+                  : "Turn on the system tray icon first."}
+          </small>
+        </span>
       </label>
-      <p className="settings-note" id={hint}>
-        {canHide
-          ? ru
-            ? `Уведомления продолжат приходить. Чтобы завершить Ummka, нажмите ${shortcut}.`
-            : `You’ll keep receiving notifications. Press ${shortcut} to quit Ummka.`
-          : options.icon
-            ? ru
-              ? "Панель не показывает значки приложений. При закрытии окна Ummka завершит работу."
-              : "This desktop does not show tray icons. Closing the window will quit Ummka."
-            : ru
-              ? "Сначала включите значок на панели."
-              : "Turn on the system tray icon first."}
-      </p>
       {options.error && (
         <p role="alert">
           {ru ? "Не удалось применить настройки." : "Could not apply settings."}

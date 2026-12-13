@@ -132,8 +132,8 @@ fn pixels(source: &[u8], mark: Mark) -> (u32, Vec<u8>) {
     let extent = size as f32;
     let (radius, rgb) = match mark {
         Mark::Read => return (size, rgba),
-        Mark::Mention => (extent * 0.21, [243, 73, 77]),
-        Mark::Unread => (extent * 0.14, [64, 158, 255]),
+        Mark::Mention => (extent * 0.175, [243, 73, 77]),
+        Mark::Unread => (extent * 0.11, [64, 158, 255]),
     };
     let center = extent - radius;
     for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
@@ -143,7 +143,7 @@ fn pixels(source: &[u8], mark: Mark) -> (u32, Vec<u8>) {
         if edge < 0.5 {
             pixel[..3].copy_from_slice(&rgb);
             pixel[3] = ((0.5 - edge).min(1.0) * 255.0) as u8;
-        } else if edge < extent * 0.08 + 0.5 {
+        } else if edge < extent * 0.067 + 0.5 {
             pixel[3] = 0;
         }
     }
@@ -155,7 +155,7 @@ mod tests {
     use super::*;
     #[test]
     fn mention_has_a_larger_mark_even_without_color() {
-        let source = include_bytes!("../icons/symbols/png/ummka-symbolic-36.png");
+        let source = include_bytes!("../icons/symbols/png/ummka-menu-36.png");
         let (size, original) = pixels(source, Mark::Read);
         assert_eq!(size, 36);
         let changes = |mark| {

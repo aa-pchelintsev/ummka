@@ -382,8 +382,8 @@ export default function WorkspaceSettings({
             )}
             {active === "app" && (
               <>
-                {!isMobile && <DeviceTextSettings language={language} />}
                 <DesktopStatusSettings language={language} />
+                {!isMobile && <DeviceTextSettings language={language} />}
                 <UpdateSettings language={language} saveDrafts={saveDrafts} />
               </>
             )}

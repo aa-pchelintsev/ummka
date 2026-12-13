@@ -13,4 +13,4 @@ Edit the [Night Aurora SVG](night-aurora.svg) for the full app icon. The [1024 Ã
 
 The README and sign-in screens use the bear and wordmark together. Choose the [light-background](../../src/entry/brand/lockup-light.svg) or [dark-background](../../src/entry/brand/lockup.svg) artwork. At heights up to 32 px, use the [small light-background](../../src/entry/brand/lockup-small-light.svg) or [small dark-background](../../src/entry/brand/lockup-small.svg) artwork. The wordmark is also available [on its own](../../src/entry/brand/wordmark.svg) and [in a theme color](../../src/entry/brand/wordmark-symbolic.svg).
 
-The [standalone symbols](symbols/) include the bear in color, a small-size variant and a monochrome version, with [PNG exports](symbols/png/).
+The [macOS menu bar template](symbols/ummka-menu.svg) uses a heavier 1.65 pt outline at 18 pt. The [standalone symbols](symbols/) include the bear in color, a small-size variant and a monochrome version, with [PNG exports](symbols/png/).
