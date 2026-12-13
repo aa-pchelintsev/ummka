@@ -2932,6 +2932,7 @@ export function webviewServers(
         workspace !== "live-own-presence-readback" &&
         workspace !== "live-own-presence-dnd" &&
         (![
+          "live-timezones",
           "info-channel-members",
           "post-presence-peer-profile",
           "post-presence-peer-read",
@@ -5069,6 +5070,7 @@ export function webviewServers(
         "account-notifications-finish",
         "account-language-start",
         "account-language-finish",
+        "live-timezones",
         "live-account-language-read",
         ...Array.from({ length: 3 }, () => "live-account-language-write"),
         ...Array.from({ length: 2 }, () => [

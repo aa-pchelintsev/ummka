@@ -12,6 +12,7 @@ import {
 import {
   Configuration,
   PostsApi,
+  SystemApi,
   type Timezone,
   UsersApi,
 } from "../../../vendor/mattermost/index.js";
@@ -24,6 +25,12 @@ export async function checkUserTimezone(
   postAt: (text: string, createAt: number) => Promise<string>,
 ) {
   const config = new Configuration({ basePath: base, accessToken: token });
+  const zones = await new SystemApi(config).getSupportedTimezone();
+  assert.ok(
+    Array.isArray(zones) && zones.every((zone) => typeof zone === "string"),
+  );
+  assert.ok(zones.includes("America/New_York"));
+  assert.ok(zones.includes("Asia/Kathmandu"));
   const users = new UsersApi(config);
   const posts = new PostsApi(config);
   const marker = "ummkazoneboundary";

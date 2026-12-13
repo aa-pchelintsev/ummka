@@ -6029,6 +6029,114 @@ test("Display offers a retry when the pending time zone read fails", async () =>
   expect(picker.hasAttribute("aria-disabled")).toBe(false);
 });
 
+test("the time zone list retries separately, searches server choices and keeps an absent saved zone", async () => {
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const { account } = publishedConversation("Time zone list");
+  let timeZone = "Europe/Madrid";
+  const write = vi.fn(async (zone: string) => {
+    timeZone = zone;
+  });
+  const catalog = deferred();
+  const read = vi
+    .fn()
+    .mockImplementationOnce(async () => {
+      await catalog.promise;
+      throw new Error("network");
+    })
+    .mockResolvedValue([
+      "Asia/Kathmandu",
+      "America/New_York",
+      "Mars/Olympus",
+      "Asia/Kathmandu",
+      "+03:00",
+    ]);
+  Object.assign(account, {
+    readSupportedTimezones: read,
+    refreshAccountDisplayTimezone: async () => ({
+      selection: timeZone,
+      manualZone: timeZone,
+      timeZone,
+    }),
+    updateAccountDisplayTimezone: write,
+  });
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Settings" }),
+  );
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(
+    dialog.queryByRole("tab", { name: "Display" }) ??
+      dialog.getByRole("button", { name: "Display" }),
+  );
+  const announcements = dialog.getAllByRole("status");
+  const picker = await dialog.findByRole("button", {
+    name: "Time zone Madrid",
+  });
+  const loading = await dialog.findByText("Loading time zones…");
+  expect(picker.getAttribute("aria-disabled")).toBe("true");
+  expect(picker.getAttribute("aria-describedby")).toBe(loading.id);
+  catalog.resolve();
+  const error = await dialog.findByText(
+    "Couldn’t load the list of time zones.",
+  );
+  expect(announcements).toContain(error);
+  expect(error).toBe(loading);
+  expect(error.getAttribute("aria-live")).toBe("polite");
+  expect(picker.getAttribute("aria-describedby")).toBe(error.id);
+  expect(picker.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(picker.hasAttribute("aria-disabled")).toBe(false));
+  expect(picker.hasAttribute("aria-describedby")).toBe(false);
+  expect(loading.textContent).toBe("");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-03-08T06:30:00Z"));
+    fireEvent.click(picker);
+    const search = screen.getByRole("combobox", {
+      name: "City, time zone or UTC",
+    });
+    const list = within(screen.getByRole("listbox", { name: "Time zone" }));
+    expect(list.getAllByRole("option")).toHaveLength(3);
+    expect(list.queryByRole("option", { name: "Madrid" })).toBeNull();
+    const filter = (value: string) =>
+      fireEvent.change(search, { target: { value } });
+    fireEvent.keyDown(search, { key: "Enter", repeat: true });
+    expect(write).not.toHaveBeenCalled();
+    filter("UTC-5");
+    list.getByRole("option", { name: "New York" });
+    filter("UTC+5:45");
+    expect(
+      list.getByRole("option", { name: "Kathmandu" }).textContent,
+    ).toContain("Asia/Kathmandu");
+    filter("unknown");
+    screen.getByText("No results");
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(write).not.toHaveBeenCalled();
+    filter("AMERICA/NEW_YORK");
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(document.activeElement).toBe(picker);
+    expect(write).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date("2026-03-08T07:30:00Z"));
+    fireEvent.click(picker);
+    expect((search as HTMLInputElement).value).toBe("");
+    filter("UTC-4");
+    list.getByRole("option", { name: "New York" });
+    filter("new york");
+    fireEvent.keyDown(search, { key: "Enter" });
+  } finally {
+    vi.useRealTimers();
+  }
+  await dialog.findByRole("button", { name: "Time zone New York" });
+  expect(write).toHaveBeenCalledWith(
+    "America/New_York",
+    expect.any(AbortSignal),
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
 test("the timezone picker keeps the old message clock until a signed read confirms the change", async () => {
   vi.stubGlobal("matchMedia", () =>
     Object.assign(new EventTarget(), { matches: false }),
@@ -6068,7 +6176,7 @@ test("the timezone picker keeps the old message clock until a signed read confir
       dialog.getByRole("button", { name: "Display" }),
   );
   const zone = await dialog.findByRole("button", {
-    name: "Time zone Kathmandu · UTC+5:45",
+    name: "Time zone Kathmandu",
   });
   const before = clock();
   expect(before).toBeTruthy();

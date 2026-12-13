@@ -6,6 +6,7 @@ import {
 import { contrast } from "./palette.ts";
 
 export type AndroidNavigationInsets = {
+  top: number;
   bottom: number;
   left: number;
   right: number;
@@ -14,8 +15,9 @@ export type AndroidNavigationInsets = {
 export async function observeAndroidNavigationInsets(signal: AbortSignal) {
   let observed = false;
   const style = document.documentElement.style;
-  function apply({ bottom, left, right }: AndroidNavigationInsets) {
+  function apply({ top, bottom, left, right }: AndroidNavigationInsets) {
     if (signal.aborted) return;
+    style.setProperty("--android-navigation-top", `${top}px`);
     style.setProperty("--android-navigation-bottom", `${bottom}px`);
     style.setProperty("--android-navigation-left", `${left}px`);
     style.setProperty("--android-navigation-right", `${right}px`);

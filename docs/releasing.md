@@ -27,6 +27,10 @@
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
 
+## Frontend notices
+
+When a release adds or updates third-party frontend code or data, check its source notice against the pinned version. Include required notices in `public/licenses/` and verify the production build copies them to `dist/licenses/` for the Tauri bundle. Check the packaged app or its distributed documentation for the notice. For the Russian time zone labels, compare `vendor/timezones/LICENSE` with `dist/licenses/unicode-cldr.txt`.
+
 ## Testing changes to Linux installation and storage
 
 In the PR that changes the package, profile location or storage format, test an upgrade on the Linux runner setup with Docker. Use the previous stable deb and a higher-version candidate from the change. Run `sh scripts/check-minimal-linux-preview.sh --upgrade-from OLD.deb NEW.deb` and report both versions and the result in that PR. The check verifies the installed files and opens the same signed-in profile, cached message and unsent draft offline before and after the upgrade. Tag builds do not need an earlier release.

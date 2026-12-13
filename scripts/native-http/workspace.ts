@@ -304,6 +304,13 @@ export async function respondToWorkspace(
   const base = "/browser-action-check/api/v4/";
   if (!url.pathname.startsWith(base)) return;
   const path = url.pathname.slice(base.length);
+  if (path === "system/timezones") {
+    assert.equal(req.method, "GET");
+    assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
+    assert.equal(req.headers.cookie, undefined);
+    assert.equal(url.search, "");
+    return json(["America/New_York", "Asia/Kathmandu"], "live-timezones");
+  }
   const canCheckPostPresence = visible && !systemLinks;
   if (path === "channels/members/me/view") {
     assert.equal(req.headers.authorization, `Bearer ${browserToken}`);
@@ -488,6 +495,7 @@ export async function respondToWorkspace(
     return json(
       {
         id: member,
+        username: "fixture-author",
         timezone: browserFixtureTimezone,
         locale: language.locale,
         update_at: language.updatedAt,

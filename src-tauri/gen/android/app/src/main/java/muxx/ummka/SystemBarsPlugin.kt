@@ -24,12 +24,15 @@ class SystemBarsPlugin(private val host: Activity) : Plugin(host) {
     private fun navigationInsets(insets: WindowInsetsCompat): JSObject {
         // Fullscreen video can hide the bars without resizing the window when it exits.
         val navigation = insets.getInsetsIgnoringVisibility(
-            WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+            WindowInsetsCompat.Type.navigationBars() or
+                WindowInsetsCompat.Type.statusBars() or
+                WindowInsetsCompat.Type.displayCutout()
         )
         // MainActivity has already reserved the docked keyboard's height.
         val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime())
         val density = host.resources.displayMetrics.density.toDouble()
         return JSObject()
+            .put("top", navigation.top / density)
             .put("bottom", (navigation.bottom - keyboard.bottom).coerceAtLeast(0) / density)
             .put("left", navigation.left / density)
             .put("right", navigation.right / density)

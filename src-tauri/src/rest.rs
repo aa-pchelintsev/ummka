@@ -901,6 +901,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn timezones_only_allow_a_signed_get_without_query_or_body() {
+        let base = "https://fixture.test/team/chat";
+        let user = "u".repeat(26);
+        let sessions = AccountSessions::default();
+        sessions.activate(base, &user, "test-token").await.unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap();
+        let anonymous = RestConnection::new(base).unwrap();
+        let url = Url::parse(&format!("{base}/api/v4/system/timezones")).unwrap();
+        let mut request = Request::new(reqwest::Method::GET, url);
+        signed.check_request(&request).unwrap();
+        assert!(anonymous.check_request(&request).is_err());
+        *request.method_mut() = reqwest::Method::POST;
+        assert!(signed.check_request(&request).is_err());
+        *request.method_mut() = reqwest::Method::GET;
+        request.url_mut().set_query(Some("extra=true"));
+        assert!(signed.check_request(&request).is_err());
+        request.url_mut().set_query(None);
+        *request.body_mut() = Some("{}".into());
+        assert!(signed.check_request(&request).is_err());
+    }
+
+    #[tokio::test]
     async fn own_profile_patch_requires_the_signed_me_route_and_allowed_fields() {
         let base = "https://fixture.test/team/chat";
         let user = "u".repeat(26);

@@ -27,4 +27,7 @@ export declare class SystemApi extends runtime.BaseAPI {
     getPingRequestOpts(requestParameters: GetPingRequest): Promise<runtime.RequestOpts>;
     getPingRaw(requestParameters: GetPingRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<SystemStatusResponse>>;
     getPing(requestParameters?: GetPingRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<SystemStatusResponse>;
+    getSupportedTimezoneRequestOpts(): Promise<runtime.RequestOpts>;
+    getSupportedTimezoneRaw(initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<string>>>;
+    getSupportedTimezone(initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<string>>;
 }
