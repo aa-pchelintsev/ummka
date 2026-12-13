@@ -2262,6 +2262,79 @@ test("a current committed reply returns to its mounted thread after an archive r
   reader.close();
 });
 
+test.each(["reading", "prepared", "applying"] as const)(
+  "a reaction committed while a local page is %s reaches an unmounted reply",
+  async (phase) => {
+    const parent = { ...local("r", 100), rootId: null };
+    const anchor = local("a", 130);
+    const older = {
+      ...local("b", 120),
+      reactions: [],
+      reactionObservation: "17",
+    };
+    const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(async () => ({
+      kind: "ready",
+      root: parent,
+      replies: [older],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }));
+    const reader = openThreadReplyWindow(
+      { readThreadPage: vi.fn() },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [anchor],
+        cardRevisions: new Map(),
+        up: { status: "ready", cursor: anchor, local: read },
+        down: { status: "end" },
+      },
+    );
+    reader.prepareLocal("up");
+    if (phase !== "reading") await read.mock.results[0].value;
+    const pending = phase === "applying" ? reader.more("up") : undefined;
+    if (pending) await Promise.resolve();
+    const reaction = {
+      userId: older.userId,
+      postId: older.id,
+      channelId,
+      emojiName: "wave",
+      createAt: 123,
+      updateAt: 123,
+      deleteAt: 0,
+      remoteId: "",
+    };
+    const publication = {
+      channelId,
+      postId: older.id,
+      reactions: [reaction],
+      observation: "19",
+    };
+    reader.applyReactionSnapshot(publication);
+    reader.applyReactionSnapshot({
+      ...publication,
+      observation: "18",
+      reactions: [],
+    });
+    reader.applyReactionSnapshot({
+      ...publication,
+      channelId: "x".repeat(26),
+      observation: "20",
+      reactions: [],
+    });
+    expect(reader.getSnapshot().replies).toEqual([anchor]);
+    await (pending ?? reader.more("up"));
+    expect(read).toHaveBeenCalledOnce();
+    expect(reader.getSnapshot().replies[0]).toMatchObject({
+      reactionObservation: "19",
+      reactions: [reaction],
+    });
+    reader.close();
+  },
+);
+
 test("preparation never changes the window on reversal, failure, access change or close", async () => {
   const parent = { ...local("r", 100), rootId: null };
   const anchor = local("a", 130);
@@ -2315,29 +2388,29 @@ test.each(["up", "down"] as const)(
   "a tall viewport grows by one saved page %s and shrinks on the next swap after resize",
   async (direction) => {
     const root = { ...local("r", 1), rootId: null };
-    const rows = Array.from({ length: 240 }, (_, i) => ({
+    const rows = Array.from({ length: 360 }, (_, i) => ({
       ...local("a", i + 2),
       id: String(i + 1).padStart(26, "0"),
     }));
     const up = direction === "up";
-    const opening = up ? rows.slice(120) : rows.slice(0, 120);
+    const opening = up ? rows.slice(240) : rows.slice(0, 120);
     const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
       async (_side, cursor) => {
         const index = rows.findIndex((row) => row.id === cursor.id);
         const page = up
-          ? rows.slice(index - 60, index)
-          : rows.slice(index + 1, index + 61);
+          ? rows.slice(index - 120, index)
+          : rows.slice(index + 1, index + 121);
         return {
           kind: "ready",
           root,
           replies: page,
           up:
-            up && index > 60
+            up && index > 120
               ? { kind: "local", cursor: page[0] }
               : { kind: "end" },
           down:
-            !up && index < 179
-              ? { kind: "local", cursor: page[59] }
+            !up && index < 239
+              ? { kind: "local", cursor: page[119] }
               : { kind: "end" },
         };
       },
@@ -2360,13 +2433,13 @@ test.each(["up", "down"] as const)(
         },
       },
     );
+    await reader.more(direction, () => 240);
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+      (up ? rows.slice(120) : rows.slice(0, 240)).map((row) => row.id),
+    );
     await reader.more(direction, () => 180);
     expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
-      (up ? rows.slice(60) : rows.slice(0, 180)).map((row) => row.id),
-    );
-    await reader.more(direction, () => 120);
-    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
-      (up ? rows.slice(0, 120) : rows.slice(120)).map((row) => row.id),
+      (up ? rows.slice(0, 180) : rows.slice(180)).map((row) => row.id),
     );
     expect(reader.getSnapshot()[direction].status).toBe("end");
     reader.close();

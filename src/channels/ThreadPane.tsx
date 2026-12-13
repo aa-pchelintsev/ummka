@@ -18,7 +18,6 @@ import { createPortal } from "react-dom";
 import { targetPlatform } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
-import { historyPageSize } from "../mattermost/channel-history-page.ts";
 import { mergePostObservation } from "../mattermost/channel-post-records.ts";
 import {
   type NameFormat,
@@ -1714,7 +1713,7 @@ function localWindowCapacity(
       return 0;
   }
   const { replies } = reader.getSnapshot();
-  const overlap = localThreadWindowLimit - historyPageSize;
+  const overlap = localThreadWindowLimit / 2;
   // Find the shortest prefix (or suffix) that covers the viewport and
   // one hidden reply. Only grow beyond the normal overlap at the edge.
   let low = overlap;
@@ -1735,7 +1734,7 @@ function localWindowCapacity(
     else if (!atEdge) return 0;
     else low = keep + 1;
   }
-  return low + historyPageSize;
+  return low + localThreadWindowLimit;
 }
 
 function approachThreadEdge(
@@ -1749,10 +1748,9 @@ function approachThreadEdge(
   )
     return;
   const { range, distance } = threadEdgeDistance(pane, direction);
-  if (distance > Math.min(range / 2, pane.clientHeight * 8)) return;
-  if (!pane.querySelector(`[data-local-page="${direction}"]`)) return;
+  if (!pane.querySelector(`[data-thread-edge="${direction}"]`)) return;
   reader.prepareLocal(direction);
-  if (distance > Math.min(range / 4, pane.clientHeight * 2)) return;
+  if (distance > Math.min(range / 2, pane.clientHeight * 4)) return;
   // Only actual reader movement can advance early. Restoring an anchor may
   // put the opposite edge nearby, but it does not reverse reading direction.
   const capacity = () => localWindowCapacity(pane, reader, direction, false);
@@ -1794,6 +1792,12 @@ function ThreadEdge({
   useEffect(() => {
     if (online && pendingTail !== undefined) void reader.more("down");
   }, [online, pendingTail, reader]);
+  // A signed opening replaces the provisional SQLite cursors. Warm the
+  // only continuation once the opening settles, or on first movement.
+  const warm =
+    local &&
+    (!online || reader.hasReadPage()) &&
+    reader.getSnapshot()[direction === "up" ? "down" : "up"].status === "end";
   useEffect(() => {
     const target = marker.current;
     if (
@@ -1804,6 +1808,7 @@ function ThreadEdge({
       !target
     )
       return;
+    if (warm) reader.prepareLocal(direction);
     const root = target.closest(".thread-feed");
     const observer = new IntersectionObserver(
       (entries) => {
@@ -1824,6 +1829,7 @@ function ThreadEdge({
     reader,
     pendingTail,
     hold,
+    warm,
   ]);
   if (
     edge.status === "end" ||
@@ -1839,42 +1845,36 @@ function ThreadEdge({
     !failed &&
     !(edge.status === "loading" && edge.retrying)
   )
-    return (
-      <div
-        ref={marker}
-        aria-hidden="true"
-        data-local-page={hold ? undefined : direction}
-        data-thread-edge={direction}
-      />
-    );
-  const description =
-    edge.status === "loading"
-      ? text.loading
-      : failed
-        ? historyPageError(
-            locale,
-            gap && pendingTail === undefined
-              ? text.gapError
-              : direction === "up"
-                ? text.upError
-                : text.downError,
-            edge.reason,
-          )
-        : gap
-          ? text.gap
-          : text[direction];
+    return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
+  const loading = edge.status === "loading" && !local;
+  const description = loading
+    ? text.loading
+    : failed
+      ? historyPageError(
+          locale,
+          gap && pendingTail === undefined
+            ? text.gapError
+            : direction === "up"
+              ? text.upError
+              : text.downError,
+          edge.reason,
+        )
+      : gap
+        ? text.gap
+        : text[direction];
   return (
     <HistoryPageEdge
       marker={marker}
       direction={direction}
       locale={locale}
       description={description}
-      loading={edge.status === "loading"}
+      loading={loading}
       failed={failed}
       action={
-        failed || ((online || local) && gap && edge.status === "ready")
+        failed || (gap && (local || (online && edge.status === "ready")))
           ? {
               label: text.more,
+              busy: edge.status === "loading",
               run: () => {
                 if (failed)
                   void reader.retry(direction, local ? capacity : undefined);
@@ -2577,11 +2577,12 @@ class ThreadFeed extends Component<
             }
             if (movement) {
               this.markUserScroll();
-              approachThreadEdge(
-                pane,
-                this.props.reader,
-                movement < 0 ? "up" : "down",
-              );
+              if (this.props.openingPreview === undefined)
+                approachThreadEdge(
+                  pane,
+                  this.props.reader,
+                  movement < 0 ? "up" : "down",
+                );
             }
             if (this.lastViewport?.top !== pane.scrollTop) {
               this.lastCorrection = undefined;

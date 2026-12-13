@@ -334,17 +334,46 @@ export function openThreadReplyWindow(
     ...(parked && { up: parked.up, down: parked.down }),
   };
   const requests: Partial<Record<Direction, Promise<void>>> = {};
-  const pendingLocal = new Map<Direction, AbortController>();
-  // Speculation owns one SQLite result only. Access, quote projection and
-  // publication still belong to the normal edge read.
-  let ahead:
-    | {
-        direction: Direction;
-        cursor: Cursor;
-        controller: AbortController;
-        result: ReturnType<ReadLocalEdge>;
-      }
-    | undefined;
+  // Keep reaction publications with their read until the selected posts are
+  // published. The IDs are unknown only while SQLite is reading the page.
+  function startLocal(
+    direction: Direction,
+    cursor: Cursor,
+    readLocal: ReadLocalEdge,
+  ) {
+    const controller = new AbortController();
+    const reactions = new Map<string, ReactionPublication>();
+    let replies: readonly LocalPost[] | undefined;
+    const result = withAbortSignals(
+      [pageReads.signal, controller.signal],
+      (signal) => readLocal(direction, cursor, signal),
+    );
+    // A speculative failure is reported only if the reader reaches this edge.
+    void result.then(
+      (part) => {
+        replies = part.kind === "ready" ? part.replies : [];
+      },
+      () => {
+        replies = [];
+      },
+    );
+    return {
+      direction,
+      cursor,
+      controller,
+      result,
+      reactions,
+      observe(publication: ReactionPublication) {
+        const { postId, observation } = publication;
+        if (replies && !replies.some((row) => row.id === postId)) return;
+        const prior = reactions.get(postId);
+        if (!prior || BigInt(observation) > BigInt(prior.observation))
+          reactions.set(postId, publication);
+      },
+    };
+  }
+  const pendingLocal = new Map<Direction, ReturnType<typeof startLocal>>();
+  let ahead: ReturnType<typeof startLocal> | undefined;
   function cancelAhead() {
     ahead?.controller.abort();
     ahead = undefined;
@@ -362,20 +391,12 @@ export function openThreadReplyWindow(
     )
       return;
     cancelAhead();
-    const controller = new AbortController();
-    const readLocal = edge.local;
-    const result = withAbortSignals(
-      [pageReads.signal, controller.signal],
-      (signal) => readLocal(direction, cursor, signal),
-    );
-    // A speculative failure is reported only if the reader reaches this edge.
-    void result.catch(() => {});
-    ahead = { direction, cursor, controller, result };
+    ahead = startLocal(direction, cursor, edge.local);
   }
   function setLocalEdge(direction: Direction, edge?: RetainedEdge) {
     if (localEdges[direction] !== edge) {
       if (ahead?.direction === direction) cancelAhead();
-      pendingLocal.get(direction)?.abort();
+      pendingLocal.get(direction)?.controller.abort();
     }
     if (edge) localEdges[direction] = edge;
     else delete localEdges[direction];
@@ -875,15 +896,13 @@ export function openThreadReplyWindow(
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
       if (!query && kind === "edge" && savedEdge?.local && cursor) {
-        const local = new AbortController();
-        pendingLocal.set(direction, local);
-        const prepared =
+        const local =
           ahead?.direction === direction && ahead.cursor === cursor
             ? ahead
-            : undefined;
-        if (prepared) ahead = undefined;
-        const part = await (prepared?.result ??
-          savedEdge.local(direction, cursor, signal));
+            : startLocal(direction, cursor, savedEdge.local);
+        if (local === ahead) ahead = undefined;
+        pendingLocal.set(direction, local);
+        const part = await local.result;
         signal.throwIfAborted();
         if (
           (part.kind !== "unavailable" || part.reason === "reply") &&
@@ -907,7 +926,7 @@ export function openThreadReplyWindow(
             ).filter((row) => !deleted.has(row.id));
             return { rows, blocked };
           }
-          const active = AbortSignal.any([signal, local.signal]);
+          const active = AbortSignal.any([signal, local.controller.signal]);
           // A confirmed body can extend the accessible prefix while an earlier
           // quote is pending. Only newly eligible rows need a lookup.
           const prepared = new Map<string, LocalPost>();
@@ -946,7 +965,8 @@ export function openThreadReplyWindow(
           const visibleRows = selected.rows.map((row) => {
             const post = prepared.get(row.id);
             if (!post) throw new TypeError("Missing selected reply.");
-            return post;
+            const reaction = local.reactions.get(post.id);
+            return reaction ? applyReactionPublication(post, reaction) : post;
           });
           const next: ThreadWindowEdge =
             selected.blocked < 0 ? part[direction] : { kind: "restricted" };
@@ -955,10 +975,10 @@ export function openThreadReplyWindow(
           cursors[direction] = edge.cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
-            rows.set(
-              row.id,
-              mergePostObservation(rows.get(row.id), row, "keep"),
-            );
+            const merged = mergePostObservation(rows.get(row.id), row, "keep");
+            rows.set(row.id, merged);
+            if (merged.reactionObservation !== undefined)
+              storedReactions.set(row.id, BigInt(merged.reactionObservation));
             seen.add(row.id);
           }
           const ordered = [...rows.values()].sort(compareReplies);
@@ -987,6 +1007,7 @@ export function openThreadReplyWindow(
             ...(trimmed && { [opposite]: { status: "ready" } }),
             [direction]: { status: edge.status },
           });
+          if (windowCapacity) prepareLocal(direction);
           return;
         }
       }
@@ -1579,7 +1600,10 @@ export function openThreadReplyWindow(
     signal: lifetime.signal,
     refreshEvents,
     applyReactionSnapshot(publication: ReactionPublication) {
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted || publication.channelId !== channelId)
+        return;
+      ahead?.observe(publication);
+      for (const local of pendingLocal.values()) local.observe(publication);
       const { postId } = publication;
       const row =
         state.root?.id === postId

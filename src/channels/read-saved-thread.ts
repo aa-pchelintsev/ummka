@@ -1,5 +1,4 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import { historyPageSize } from "../mattermost/channel-history-page.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
@@ -69,7 +68,7 @@ export function savedThreadSeed(
         {
           ...address,
           position: { kind: direction === "up" ? "before" : "after", cursor },
-          limit: historyPageSize,
+          limit: localThreadWindowLimit,
         },
         { signal },
       ),

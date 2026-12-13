@@ -407,7 +407,7 @@ test("both local edges keep the address, tuple and current paging signal", async
       {
         ...address,
         position: { kind: direction === "up" ? "before" : "after", cursor },
-        limit: 60,
+        limit: 120,
       },
       { signal },
     );
@@ -1054,7 +1054,7 @@ test("a completed signed refresh keeps the older SQLite edge across a timestamp 
         ...scope,
         teamId: "t".repeat(26),
         position: { kind: "before", cursor },
-        limit: 60,
+        limit: 120,
       },
       { signal: expect.any(AbortSignal) },
     );

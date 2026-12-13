@@ -28353,7 +28353,7 @@ test("an offline thread can page back after a local continuation trims its older
     },
   );
   const account = mount(true);
-  const rows = Array.from({ length: 180 }, (_, i) => ({
+  const rows = Array.from({ length: 240 }, (_, i) => ({
     ...reply,
     id: String(i + 1).padStart(26, "p"),
     rootId: root.id,
@@ -28392,7 +28392,16 @@ test("an offline thread can page back after a local continuation trims its older
   await waitFor(() => expect(edges.has("down")).toBe(true));
   expect(edges.has("up")).toBe(false);
   await act(async () => edges.get("down")?.());
-  await pane.findByText(rows[179].message);
+  await pane.findByText(rows[239].message);
+  expect(pane.queryByText(rows[59].message)).toBeNull();
+  expect(pane.getByText(rows[60].message)).toBeTruthy();
+  await waitFor(() =>
+    expect(
+      account.readThreadWindow.mock.calls.some(
+        ([q]) => q.position.kind === "before" && q.limit === 120,
+      ),
+    ).toBe(true),
+  );
   await waitFor(() => expect(edges.has("up")).toBe(true));
   await act(async () => edges.get("up")?.());
   await pane.findByText(rows[0].message);

@@ -34,6 +34,7 @@ test.each([
   "queued retry",
   "queued continuation",
   "queued observer",
+  "queued preparation",
   "one hidden reply",
   "all replies visible",
   "failed older page",
@@ -65,7 +66,7 @@ test.each([
           private options?: IntersectionObserverInit,
         ) {}
         observe(target: Element) {
-          if (target.hasAttribute("data-local-page"))
+          if (target.hasAttribute("data-thread-edge"))
             expect(this.options?.rootMargin ?? "0px").toBe("0px");
           markers.set(target, () =>
             this.callback(
@@ -182,7 +183,10 @@ test.each([
     const retrySaved = path === "local retry" || path === "queued retry";
     let savedFailures = retrySaved ? 2 : 0;
     account.readThreadWindow.mockImplementation(async ({ position, limit }) => {
-      if (position.kind === "after" && path === "reversed local read")
+      if (
+        position.kind === "after" &&
+        (path === "reversed local read" || path === "queued preparation")
+      )
         await terminal;
       if (position.kind === "after" && savedFailures > 0) {
         savedFailures--;
@@ -382,9 +386,9 @@ test.each([
           );
         }
         await act(async () => down());
-        for (const i of [309, 310, 429, 488])
+        for (const i of [309, 310, 429, 548])
           expect(pane.getByText(rows[i].message)).toBeTruthy();
-        expect(feed.querySelectorAll(".thread-reply")).toHaveLength(180);
+        expect(feed.querySelectorAll(".thread-reply")).toHaveLength(240);
         expect(sentAt).toHaveLength(0);
         return;
       }
@@ -401,6 +405,34 @@ test.each([
         vi.spyOn(kept, "getBoundingClientRect").mockReturnValue(
           new DOMRect(0, 0, 400, 20),
         );
+        if (path === "queued preparation") {
+          Object.defineProperties(feed, {
+            scrollHeight: { get: () => 8000 },
+            clientHeight: { get: () => 500 },
+          });
+          feed.scrollTop = 5000;
+          fireEvent.scroll(feed);
+          expect(
+            account.readThreadWindow.mock.calls.some(
+              ([q]) => q.position.kind === "after" && q.limit === 120,
+            ),
+          ).toBe(true);
+          expect(pane.queryByText(rows[429].message)).toBeNull();
+          feed.scrollTop = 7500;
+          await act(async () => down());
+          expect(
+            feed.querySelector('[data-thread-edge="down"][data-loading]'),
+          ).toBeNull();
+          expect(pane.queryByText(/Loading replies/)).toBeNull();
+          expect(
+            pane
+              .getByRole("button", { name: /Show replies/ })
+              .getAttribute("aria-disabled"),
+          ).toBe("true");
+          await act(async () => release());
+          expect(pane.getByText(rows[548].message)).toBeTruthy();
+          return;
+        }
         if (path === "queued continuation") {
           await act(async () => {
             fireEvent.click(pane.getByRole("button", { name: /Show replies/ }));
@@ -534,11 +566,17 @@ test.each([
             fireEvent.scroll(feed);
           });
           expect(bounds).toHaveBeenCalled();
-          expect(forwardReads()).toHaveLength(1);
+          expect(forwardReads()).toHaveLength(2);
+          expect(forwardReads()[1][0].position).toMatchObject({
+            kind: "after",
+            cursor: { id: rows[548].id },
+          });
+          expect(pane.getByText(rows[548].message)).toBeTruthy();
+          expect(pane.queryByText(rows[549].message)).toBeNull();
           expect(pane.getByText(rows[429].message)).toBeTruthy();
           expect(pane.queryByText(rows[368].message)).toBeNull();
         }
-        for (let i = path === "scroll" ? 1 : 0; i < 3; i++) {
+        for (let i = path === "scroll" ? 1 : 0; i < 2; i++) {
           const next = marker("down");
           if (!next) throw Error("Missing lower edge");
           await act(async () => next());
