@@ -8,6 +8,14 @@
   {
     "file": "system.yaml",
     "method": "GET",
+    "path": "/api/v4/system/timezones",
+    "id": "GetSupportedTimezone",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "system.yaml",
+    "method": "GET",
     "path": "/api/v4/config/client",
     "id": "GetClientConfig"
   },

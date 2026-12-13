@@ -10,6 +10,7 @@ import {
   type Post,
   PostsApi,
   ResponseError,
+  SystemApi,
   TeamsApi,
   type UpdateUserCustomStatusRequest,
   UserNotifyPropsFromJSON,
@@ -4173,6 +4174,19 @@ export async function openAccountRestConnection(
         );
         await cacheDisplayLanguage(observed, request, active);
         return observed.locale;
+      }, signal);
+    },
+    readSupportedTimezones(signal?: AbortSignal) {
+      return runAccountRequest(async (active) => {
+        const zones = await new SystemApi(config).getSupportedTimezone({
+          signal: active,
+        });
+        if (
+          !Array.isArray(zones) ||
+          zones.some((zone) => typeof zone !== "string")
+        )
+          throw new TypeError("Invalid time zone list.");
+        return zones;
       }, signal);
     },
     refreshAccountDisplayTimezone(signal?: AbortSignal, synchronize = false) {

@@ -41,6 +41,8 @@
   cursor: default;
 }
 
+.window-select__search svg,
+.window-select__heading svg,
 .window-select__trigger > svg,
 .window-select__option > svg {
   flex: none;
@@ -173,4 +175,89 @@
   .window-select__option {
     min-height: 44px;
   }
+}
+
+.window-select--search {
+  height: 400px;
+}
+.window-select__search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: 4px 4px 8px;
+  padding: 5px 8px;
+  gap: 9px;
+  border: 1px solid var(--field-border);
+  border-radius: 7px;
+  color: var(--muted);
+}
+.window-select__search:focus-within {
+  border-color: var(--accent);
+}
+.window-select__search input {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 20px;
+  background: transparent;
+  color: var(--text);
+}
+.window-select--search .window-select__option {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  min-height: 44px;
+}
+.window-select--search .window-select__option small,
+.window-select__suffix,
+.window-select__empty {
+  font-size: 0.75rem;
+  line-height: 16px;
+  color: var(--muted);
+}
+.window-select__empty {
+  text-align: center;
+}
+.window-select__suffix {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  font-variant-numeric: tabular-nums;
+}
+.window-select--search .window-select__option > svg {
+  grid-row: 1 / 3;
+}
+.window-select--search[data-sheet] {
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  padding: var(--window-dialog-safe-top)
+    max(8px, var(--window-dialog-safe-right))
+    max(8px, var(--window-dialog-safe-bottom))
+    max(8px, var(--window-dialog-safe-left));
+}
+.window-select--search[data-sheet] .window-select__heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+}
+.window-select__heading button {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+}
+.window-select--search[data-sheet] .window-select__search {
+  padding: 11px 10px;
+}
+.window-select--search[data-sheet] input {
+  font-size: 1rem;
+}
+.window-select--search[data-sheet] .window-select__option {
+  min-height: 52px;
 }

@@ -98,6 +98,25 @@ export async function checkBrowserAccountLanguage(
     click(list.getByRole("option", { name: to }));
   };
   await settings.findByText(/using English for the interface and dates/u);
+  const picker = await settings.findByRole("button", { name: /^Time zone /u });
+  await waitFor(() => {
+    if (picker.getAttribute("aria-disabled") === "true")
+      throw Error("The signed time zones are not ready");
+  });
+  click(picker);
+  const search = await within(document.body).findByRole("combobox", {
+    name: "City, time zone or UTC",
+  });
+  flushSync(() => fireEvent.input(search, { target: { value: "new york" } }));
+  const options = within(
+    await within(document.body).findByRole("listbox", { name: "Time zone" }),
+  );
+  options.getByRole("option", { name: "New York" });
+  if (options.queryByRole("option", { name: "Kathmandu" }))
+    throw Error("Filtering retained an unrelated time zone");
+  flushSync(() => fireEvent.keyDown(search, { key: "Escape" }));
+  if (document.activeElement !== picker)
+    throw Error("Time zone search lost focus on cancellation");
   await choose("Language", "Language Español (not supported)", "English");
   await settings.findByText("Saved “Language”.");
   await choose("Language", "Language English", "Русский");

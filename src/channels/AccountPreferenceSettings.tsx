@@ -1,4 +1,5 @@
-import { useContext, useId } from "react";
+import { useContext, useEffect, useId, useMemo, useState } from "react";
+import russianCities from "../../vendor/timezones/ru.json";
 import { usesCommandKey } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
 import { AccountDisplayLanguage } from "../entry/account-display-language.ts";
@@ -9,6 +10,7 @@ import {
   isEntryLanguage,
 } from "../entry/language";
 import type { AccountDisplayTimezone } from "../entry/use-account-display-timezone.ts";
+import { directoryProblem } from "../mattermost/account-directory-error.ts";
 import {
   type AccountDisplaySetting,
   matchesAccountDisplaySetting,
@@ -18,6 +20,7 @@ import {
   type AccountTimezone,
   automaticTimezone,
 } from "../mattermost/account-display-timezone.ts";
+import { validTimezone } from "../mattermost/profile-timezone.ts";
 import { searchTimezoneOffsetSeconds } from "../mattermost/search-timezone.ts";
 import type { WorkspacePreferences } from "../mattermost/workspace-preferences";
 import type { SidebarCommandContext } from "./SidebarCommands";
@@ -26,18 +29,22 @@ import { verifyPreference, writeMismatch } from "./use-sidebar-actions";
 export type AccountPreferenceContext = Pick<
   SidebarCommandContext,
   "connection" | "online" | "actions"
->;
+> & { sessionIssue: (issue: "session" | "unauthorized") => void };
 
-const timezoneCities = [
-  ["Europe/Kaliningrad", "Калининград", "Kaliningrad"],
-  ["Europe/Moscow", "Москва", "Moscow"],
-  ["Europe/Samara", "Самара", "Samara"],
-  ["Asia/Yekaterinburg", "Екатеринбург", "Yekaterinburg"],
-  ["Asia/Novosibirsk", "Новосибирск", "Novosibirsk"],
-  ["Asia/Vladivostok", "Владивосток", "Vladivostok"],
-  ["Europe/Berlin", "Берлин", "Berlin"],
-  ["UTC", "UTC", "UTC"],
-] as const;
+function namedOffset(zone: string) {
+  const offset = Math.trunc(searchTimezoneOffsetSeconds(zone) / 60);
+  const hours = Math.floor(Math.abs(offset) / 60);
+  const minutes = Math.abs(offset) % 60;
+  return offset
+    ? `UTC${offset < 0 ? "-" : "+"}${hours}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""}`
+    : "UTC";
+}
+
+function zoneLabel(zone: string, language: EntryLanguage) {
+  if (language === "ru" && Object.hasOwn(russianCities, zone))
+    return russianCities[zone as keyof typeof russianCities];
+  return (zone.split("/").at(-1) ?? zone).replaceAll("_", " ");
+}
 
 export const accountPreferenceNames = {
   ru: {
@@ -394,81 +401,134 @@ function AccountTimezoneSelect({
   const key = "accountTimezone";
   const title = accountPreferenceNames[language][key];
   const ru = language === "ru";
-  const { actions, connection, online } = context;
+  const { actions, connection, online, sessionIssue } = context;
   const { value, refresh, deviceZone, readFailed } = preference;
-  const cities = timezoneCities.map(([value, russian, english]) => ({
-    value,
-    label: ru ? russian : english,
-  }));
-  const zoneLabel = (zone: string) =>
-    cities.find(({ value }) => value === zone)?.label ??
-    (zone.split("/").at(-1) ?? zone).replaceAll("_", " ");
   const shown = value ?? cached;
-  const manual = shown?.manualZone;
   const selection = shown?.selection ?? "";
-  function namedOffset(zone: string) {
-    const offset = Math.trunc(searchTimezoneOffsetSeconds(zone) / 60);
-    const hours = Math.floor(Math.abs(offset) / 60);
-    const minutes = Math.abs(offset) % 60;
-    return offset
-      ? `UTC${offset < 0 ? "-" : "+"}${hours}${minutes ? `:${String(minutes).padStart(2, "0")}` : ""}`
-      : "UTC";
-  }
-  const options = [
-    {
-      value: automaticTimezone,
-      label: `${ru ? "Автоматически" : "Automatic"} · ${zoneLabel(deviceZone)}`,
-    },
-    ...(manual && !cities.some(({ value }) => value === manual)
-      ? [
-          {
-            value: manual,
-            label: `${zoneLabel(manual)} · ${namedOffset(manual)}`,
-          },
-        ]
-      : []),
-    ...cities,
-    ...(!selection
-      ? [
-          {
-            value: "",
-            label: shown ? (ru ? "Выберите пояс" : "Select a time zone") : "—",
-            disabledReason: ru
-              ? "Текущий пояс недоступен"
-              : "Current time zone is unavailable",
-          },
-        ]
-      : []),
-  ];
-  return (
-    <WindowSelect
-      label={title}
-      value={selection}
-      options={options}
-      disabled={!value || !online || !!actions.blocked([key])}
-      disabledReason={
-        !value && online && !readFailed
+  const automatic = `${ru ? "Автоматически" : "Automatic"} · ${zoneLabel(deviceZone, language)}`;
+  const currentLabel =
+    selection === automaticTimezone
+      ? automatic
+      : selection
+        ? zoneLabel(selection, language)
+        : shown
           ? ru
-            ? "Пояс аккаунта ещё не загружен"
-            : "The account time zone hasn’t loaded"
-          : undefined
-      }
-      describedBy={offlineId}
-      onChange={(selection) => {
-        if (!value || !online || !selection) return;
-        actions.run({
-          target: "preferences",
-          keys: [key],
-          verifyBeforeFeedback: true,
-          write: (signal) =>
-            connection.updateAccountDisplayTimezone(selection, signal),
-          verify: async (signal) =>
-            (await refresh(signal)).selection === selection || writeMismatch,
-          onVerified: () => saved(key, title),
-          onWriteFailure: () => failed(key, title),
-        });
-      }}
-    />
+            ? "Выберите пояс"
+            : "Select a time zone"
+          : "—";
+
+  const [attempt, retry] = useState(0);
+  const [catalog, setCatalog] = useState<{
+    owner: AccountPreferenceContext["connection"];
+    attempt: number;
+    zones: string[] | null;
+  }>();
+  useEffect(() => {
+    if (!online) {
+      setCatalog(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const finish = (zones: string[] | null) => {
+      if (!controller.signal.aborted)
+        setCatalog({ owner: connection, zones, attempt });
+    };
+    connection
+      .readSupportedTimezones(controller.signal)
+      .then(finish, (error) => {
+        const issue = directoryProblem(error);
+        if (controller.signal.aborted) return;
+        if (typeof issue === "string") sessionIssue(issue);
+        else finish(null);
+      });
+    return () => controller.abort();
+  }, [connection, online, attempt, sessionIssue]);
+  const zones =
+    catalog?.owner === connection && catalog.attempt === attempt
+      ? catalog.zones
+      : undefined;
+  const options = useMemo(() => {
+    if (!zones) return [];
+    const manual = [];
+    for (const zone of new Set(zones)) {
+      if (!validTimezone(zone)) continue;
+      manual.push({
+        value: zone,
+        label: zoneLabel(zone, language),
+        detail: zone,
+        suffix: namedOffset(zone),
+      });
+    }
+    const collator = new Intl.Collator(language);
+    manual.sort((a, b) => collator.compare(a.label, b.label));
+    return [
+      {
+        value: automaticTimezone,
+        label: automatic,
+        detail: deviceZone,
+        suffix: namedOffset(deviceZone),
+      },
+      ...manual,
+    ];
+  }, [zones, automatic, deviceZone, language]);
+  return (
+    <>
+      <WindowSelect
+        label={title}
+        value={selection}
+        options={options}
+        search={{
+          currentLabel,
+          placeholder: ru
+            ? "Город, часовой пояс или UTC"
+            : "City, time zone or UTC",
+          empty: ru ? "Ничего не найдено" : "No results",
+          back: ru ? "Назад" : "Back",
+        }}
+        disabled={!value || !online || !zones || !!actions.blocked([key])}
+        disabledReason={
+          !value && online && !readFailed
+            ? ru
+              ? "Пояс аккаунта ещё не загружен"
+              : "The account time zone hasn’t loaded"
+            : undefined
+        }
+        describedBy={offlineId}
+        onChange={(selection) => {
+          if (!value || !online || !selection) return;
+          actions.run({
+            target: "preferences",
+            keys: [key],
+            verifyBeforeFeedback: true,
+            write: (signal) =>
+              connection.updateAccountDisplayTimezone(selection, signal),
+            verify: async (signal) =>
+              (await refresh(signal)).selection === selection || writeMismatch,
+            onVerified: () => saved(key, title),
+            onWriteFailure: () => failed(key, title),
+          });
+        }}
+      />
+      {online && zones === null && (
+        <div className="settings-result" role="status">
+          {ru
+            ? "Не удалось загрузить список часовых поясов."
+            : "Couldn’t load the list of time zones."}{" "}
+          <button
+            type="button"
+            className="form-action"
+            onClick={(event) => {
+              event.currentTarget
+                .closest("section")
+                ?.focus({ preventScroll: true });
+              retry((previous) => previous + 1);
+            }}
+          >
+            {ru ? "Повторить" : "Retry"}
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 

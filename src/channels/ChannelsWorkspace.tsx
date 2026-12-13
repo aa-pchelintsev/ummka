@@ -7103,6 +7103,7 @@ export function ChannelsWorkspace({
             sidebar={sidebarContext}
             preferenceContext={{
               connection,
+              sessionIssue: workspace.sessionIssue,
               online: online && !directoryDenied,
               actions: sidebarActions,
             }}

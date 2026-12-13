@@ -436,6 +436,13 @@ export function fixture({
     readRecentTeamSearches: vi.fn().mockResolvedValue([]),
     rememberTeamSearch: vi.fn().mockResolvedValue(true),
     readSearchTimezone: vi.fn().mockResolvedValue("UTC"),
+    readSupportedTimezones: vi
+      .fn()
+      .mockResolvedValue([
+        "Asia/Vladivostok",
+        "Europe/Berlin",
+        "Asia/Kathmandu",
+      ]),
     readChannelBookmarks: vi
       .fn<Account["readChannelBookmarks"]>()
       .mockResolvedValue({ kind: "available", bookmarks: [] }),

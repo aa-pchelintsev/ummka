@@ -78,3 +78,58 @@ test("the focused listbox navigates, explains disabled choices, and commits only
   expect(onChange).toHaveBeenCalledExactlyOnceWith("third");
   expect(submit).not.toHaveBeenCalled();
 });
+
+test("searchable options support keyboard filtering without changing other selects", () => {
+  const change = vi.fn();
+  render(
+    <WindowSelect
+      label="Zone"
+      value="auto"
+      options={[
+        {
+          value: "auto",
+          label: "Automatic · Rome",
+          detail: "Europe/Rome",
+          suffix: "UTC+1",
+        },
+        {
+          value: "Rome",
+          label: "Rome",
+          detail: "Europe/Rome",
+          suffix: "UTC+1",
+        },
+        {
+          value: "New_York",
+          label: "New York",
+          detail: "America/New_York",
+          suffix: "UTC-5",
+        },
+      ]}
+      search={{
+        placeholder: "Search zones",
+        empty: "Nothing found",
+        back: "Back",
+        currentLabel: "Automatic · Rome",
+      }}
+      onChange={change}
+    />,
+  );
+  const trigger = screen.getByRole("button", { name: "Zone Automatic · Rome" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const input = screen.getByRole("combobox", { name: "Search zones" });
+  fireEvent.change(input, { target: { value: "UTC" } });
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
+  fireEvent.change(input, { target: { value: "Europe" } });
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  const manual = screen.getByRole("option", {
+    name: "Rome",
+    description: "Europe/Rome UTC+1",
+  });
+  expect(input.getAttribute("aria-activedescendant")).toBe(manual.id);
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(change).toHaveBeenCalledWith("Rome");
+  expect(document.activeElement).toBe(trigger);
+});

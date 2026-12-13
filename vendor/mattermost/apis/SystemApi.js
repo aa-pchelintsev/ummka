@@ -134,4 +134,31 @@ export class SystemApi extends runtime.BaseAPI {
         const response = await this.getPingRaw(requestParameters, initOverrides);
         return await response.value();
     }
+    async getSupportedTimezoneRequestOpts() {
+        const queryParameters = {};
+        const headerParameters = {};
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/system/timezones`;
+        return {
+            path: urlPath,
+            method: 'GET',
+            headers: headerParameters,
+            query: queryParameters,
+        };
+    }
+    async getSupportedTimezoneRaw(initOverrides) {
+        const requestOptions = await this.getSupportedTimezoneRequestOpts();
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response);
+    }
+    async getSupportedTimezone(initOverrides) {
+        const response = await this.getSupportedTimezoneRaw(initOverrides);
+        return await response.value();
+    }
 }
