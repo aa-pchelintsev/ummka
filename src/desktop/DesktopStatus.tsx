@@ -22,10 +22,20 @@ const Registration = createContext<((servers?: Servers) => void) | null>(null);
 const Settings = createContext<{
   icon: boolean;
   available: boolean;
-  change: (icon: boolean) => void;
+  background: boolean;
+  change: (name: "icon" | "background", enabled: boolean) => void;
   error: boolean;
 } | null>(null);
-const iconKey = "ummka.desktop.icon";
+function readPreferences() {
+  try {
+    return {
+      icon: localStorage.getItem("ummka.desktop.icon") !== "false",
+      background: localStorage.getItem("ummka.desktop.background") !== "false",
+    };
+  } catch {
+    return null;
+  }
+}
 type Props = {
   notifications: Pick<
     ReturnType<typeof desktopNotifications>,
@@ -56,15 +66,11 @@ function StatusHost({
     new Map(),
   );
   const [servers, setServers] = useState<Servers>();
-  const [icon, setIcon] = useState(() => {
-    try {
-      return localStorage.getItem(iconKey) !== "false";
-    } catch {
-      return null;
-    }
-  });
+  const [preferences, setPreferences] = useState(readPreferences);
+  const icon = preferences?.icon === true;
+  const background = preferences?.background === true;
   const [available, setAvailable] = useState(false);
-  const [error, setError] = useState(icon === null);
+  const [error, setError] = useState(preferences === null);
   const writes = useRef(Promise.resolve());
   useEffect(() => observe(setUnread), [observe]);
   useEffect(() => {
@@ -83,6 +89,7 @@ function StatusHost({
       if (!current) return;
       try {
         const shown = await invoke<boolean>("sync_desktop_status", {
+          background,
           status: icon ? desktopStatus(language, unread, servers) : null,
         });
         if (current) setAvailable(shown);
@@ -96,19 +103,20 @@ function StatusHost({
     return () => {
       current = false;
     };
-  }, [icon, language, unread, servers]);
+  }, [icon, background, language, unread, servers]);
   return (
     <Registration.Provider value={setServers}>
       <Settings.Provider
         value={{
-          icon: icon === true,
+          icon,
+          background,
           available,
           error,
-          change(value) {
+          change(name, value) {
             try {
-              localStorage.setItem(iconKey, String(value));
+              localStorage.setItem("ummka.desktop." + name, String(value));
               setError(false);
-              setIcon(value);
+              setPreferences({ ...{ icon, background }, [name]: value });
             } catch {
               setError(true);
             }
@@ -127,9 +135,12 @@ export function DesktopStatusSettings({
   language: EntryLanguage;
 }) {
   const options = useContext(Settings);
+  const hint = useId();
   if (!options) return null;
   const ru = language === "ru";
   const mac = targetPlatform === "darwin";
+  const canHide = mac || (options.icon && options.available);
+  const shortcut = mac ? "⌘Q" : "Ctrl+Q";
   return (
     <section className="settings-group">
       <h4>{ru ? "Запуск и окно" : "Startup and window"}</h4>
@@ -137,7 +148,7 @@ export function DesktopStatusSettings({
         <input
           type="checkbox"
           checked={options.icon}
-          onChange={(event) => options.change(event.target.checked)}
+          onChange={(event) => options.change("icon", event.target.checked)}
         />
         {mac
           ? ru
@@ -147,17 +158,38 @@ export function DesktopStatusSettings({
             ? "Значок на панели"
             : "Show icon in system tray"}
       </label>
-      {options.error ? (
+      <label className="settings-check" data-disabled={!canHide || undefined}>
+        <input
+          type="checkbox"
+          checked={canHide && options.background}
+          disabled={!canHide}
+          aria-describedby={hint}
+          onChange={(event) =>
+            options.change("background", event.target.checked)
+          }
+        />
+        {ru
+          ? "Оставлять Ummka работать после закрытия окна"
+          : "Keep Ummka running when the window is closed"}
+      </label>
+      <p className="settings-note" id={hint}>
+        {canHide
+          ? ru
+            ? `Уведомления продолжат приходить. Чтобы завершить Ummka, нажмите ${shortcut}.`
+            : `You’ll keep receiving notifications. Press ${shortcut} to quit Ummka.`
+          : options.icon
+            ? ru
+              ? "Панель не показывает значки приложений. При закрытии окна Ummka завершит работу."
+              : "This desktop does not show tray icons. Closing the window will quit Ummka."
+            : ru
+              ? "Сначала включите значок на панели."
+              : "Turn on the system tray icon first."}
+      </p>
+      {options.error && (
         <p role="alert">
           {ru ? "Не удалось применить настройки." : "Could not apply settings."}
         </p>
-      ) : options.icon && !mac && !options.available ? (
-        <p className="settings-note">
-          {ru
-            ? "Панель не показывает значки приложений."
-            : "The desktop panel does not display application icons."}
-        </p>
-      ) : null}
+      )}
     </section>
   );
 }

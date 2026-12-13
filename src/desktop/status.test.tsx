@@ -150,3 +150,33 @@ test("turning off the icon is local to this profile and survives a restart", asy
       .checked,
   ).toBe(false);
 });
+
+test("the background preference is independent of the icon on Mac and needs a usable panel on Linux", async () => {
+  mount();
+  const background = screen.getByRole("checkbox", {
+    name: /Оставлять/,
+  }) as HTMLInputElement;
+  const icon = screen.getByRole("checkbox", { name: /Значок/ });
+  await waitFor(() => expect(background.checked).toBe(true));
+  fireEvent.click(background);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenLastCalledWith(
+      "sync_desktop_status",
+      expect.objectContaining({ background: false }),
+    ),
+  );
+  fireEvent.click(background);
+  fireEvent.click(icon);
+  const mac = import.meta.env.UMMKA_PLATFORM === "darwin";
+  expect(background.disabled).toBe(!mac);
+  expect(background.checked).toBe(mac);
+  fireEvent.click(icon);
+  await waitFor(() => expect(background.checked).toBe(true));
+  if (import.meta.env.UMMKA_PLATFORM === "linux") {
+    act(() => handlers.get("ummka-status-available")?.({ payload: false }));
+    expect(background.disabled).toBe(true);
+    expect(background.checked).toBe(false);
+    act(() => handlers.get("ummka-status-available")?.({ payload: true }));
+    expect(background.checked).toBe(true);
+  }
+});

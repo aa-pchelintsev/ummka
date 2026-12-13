@@ -1,10 +1,11 @@
 use serde::Deserialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::Panel;
+pub(crate) use linux::{Panel, shortcuts};
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 
@@ -29,11 +30,59 @@ pub(crate) struct Status {
     menu: Vec<Option<Item>>,
 }
 
+#[derive(Default)]
+pub(crate) struct ClosePolicy {
+    background: AtomicBool,
+    #[cfg(target_os = "macos")]
+    hide_after_fullscreen: AtomicBool,
+}
+
+pub(crate) fn hide_on_close<R: Runtime>(window: &tauri::Window<R>) -> bool {
+    let policy = window.state::<ClosePolicy>();
+    if !policy.background.load(Ordering::Acquire) {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    if !window.state::<Panel<R>>().online.load(Ordering::Acquire) {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    if window.is_fullscreen().unwrap_or(false) {
+        if policy.hide_after_fullscreen.swap(true, Ordering::AcqRel) {
+            return true;
+        }
+        if window.set_fullscreen(false).is_ok() {
+            return true;
+        }
+        policy.hide_after_fullscreen.store(false, Ordering::Release);
+        return false;
+    }
+    window.hide().is_ok()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn exited_fullscreen<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    if window
+        .state::<ClosePolicy>()
+        .hide_after_fullscreen
+        .swap(false, Ordering::AcqRel)
+    {
+        let _ = window.hide();
+    }
+}
+
 #[tauri::command]
 pub(crate) async fn sync_desktop_status<R: Runtime>(
     app: AppHandle<R>,
     status: Option<Status>,
+    background: bool,
 ) -> Result<bool, String> {
+    if app.config().plugins.0.contains_key("ummkaFixture") {
+        return Ok(false);
+    }
+    app.state::<ClosePolicy>()
+        .background
+        .store(background, Ordering::Release);
     #[cfg(target_os = "linux")]
     return linux::publish(app, status).await;
     #[cfg(target_os = "macos")]
@@ -48,6 +97,9 @@ pub(crate) fn present<R: Runtime>(app: &AppHandle<R>) {
         }
         #[cfg(target_os = "macos")]
         {
+            app.state::<ClosePolicy>()
+                .hide_after_fullscreen
+                .store(false, Ordering::Release);
             let _ = window.show();
             let _ = window.unminimize();
             let _ = window.set_focus();

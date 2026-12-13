@@ -4,6 +4,31 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::Mutex;
 
+pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Result<()> {
+    use gtk::{
+        gdk::{ModifierType, keys::constants},
+        glib::Propagation,
+        prelude::*,
+    };
+    let app = main.app_handle().clone();
+    main.gtk_window()?.connect_key_press_event(move |_, event| {
+        if event.state() & gtk::accelerator_get_default_mod_mask() != ModifierType::CONTROL_MASK {
+            return Propagation::Proceed;
+        }
+        match event.keyval().to_lower() {
+            constants::q => app.exit(0),
+            constants::w => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.close();
+                }
+            }
+            _ => return Propagation::Proceed,
+        }
+        Propagation::Stop
+    });
+    Ok(())
+}
+
 pub(crate) struct Panel<R: Runtime> {
     handle: Mutex<Option<Handle<Indicator<R>>>>,
     pub(super) online: AtomicBool,

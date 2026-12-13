@@ -75,7 +75,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(app_updates::PendingUpdate::default());
+        .manage(app_updates::PendingUpdate::default())
+        .manage(desktop_status::ClosePolicy::default());
     #[cfg(target_os = "macos")]
     let builder = builder.on_menu_event(|app, event| {
         desktop_status::macos::menu_event(app, event.id().as_ref());
@@ -390,7 +391,10 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                 .get_webview_window("main")
                 .ok_or("missing main WebView")?;
             #[cfg(target_os = "linux")]
-            device_document::picker::file_drop::linux::install(&main)?;
+            {
+                device_document::picker::file_drop::linux::install(&main)?;
+                desktop_status::shortcuts(&main)?;
+            }
             #[cfg(all(feature = "webview-check", any(target_os = "android", target_os = "macos")))]
             app.add_capability(
                 r#"{"identifier":"fixture-progress","local":true,"webviews":["main"],"permissions":["allow-trace-webview-check","allow-prepare-draft-picker-fixture","allow-activate-image-fixture-account"]}"#,
@@ -428,6 +432,11 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if window.label() == "main" && let tauri::WindowEvent::CloseRequested {api,..} = event
+                && desktop_status::hide_on_close(window) {
+                api.prevent_close();
+            }
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::DragDrop(drop) = event {
                 device_document::picker::file_drop::handle(window, drop);
@@ -623,6 +632,10 @@ pub fn run() {
             tauri::RunEvent::Ready => {
                 window_chrome::install(app).expect("observe the main AppKit window");
             }
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => desktop_status::present(app),
             tauri::RunEvent::Exit => window_state::save_before_exit(app),
             _ => {}
         }
