@@ -850,8 +850,7 @@ function ThreadContent({
       ? arrival
       : verifiedEnd &&
           lastViewedAt !== undefined &&
-          reachedEnd.createAt > lastViewedAt &&
-          reachedEnd.userId !== userId
+          reachedEnd.createAt > lastViewedAt
         ? reachedEnd
         : undefined;
   const mark = useEffectEvent(async (signal: AbortSignal) => {
@@ -1791,6 +1790,7 @@ class ThreadFeed extends Component<
   state = { jump: "idle" as "idle" | "loading" | "failed" };
   private readonly jumpButton = createRef<HTMLButtonElement>();
   private jumping?: AbortController;
+  private lastSavedReply?: string;
   private moveToEnd = () => {
     const pane = this.pane.current;
     if (!pane) return;
@@ -1803,10 +1803,7 @@ class ThreadFeed extends Component<
     if (this.jumping) return;
     this.markUserScroll();
     const { state, reader, online } = this.props;
-    if (
-      state.down.status === "end" ||
-      (!online && !reader.hasLocalEdge("down"))
-    ) {
+    if (state.down.status === "end") {
       this.moveToEnd();
       return;
     }
@@ -1817,6 +1814,8 @@ class ThreadFeed extends Component<
     if (this.jumping !== current) return;
     this.jumping = undefined;
     const cancelled = current.signal.aborted || reader !== this.props.reader;
+    if (loaded && !cancelled && !online)
+      this.lastSavedReply = reader.getSnapshot().replies.at(-1)?.id;
     this.setState(
       { jump: loaded || cancelled ? "idle" : "failed" },
       loaded && !cancelled ? this.moveToEnd : undefined,
@@ -2267,6 +2266,7 @@ class ThreadFeed extends Component<
     const pane = this.pane.current;
     if (!pane || !snapshot) return;
     const { place, edge, postFocus } = snapshot;
+    if (this.props.online) this.lastSavedReply = undefined;
     this.watchContent(pane);
     const { state } = this.props;
     const liveEnd =
@@ -2360,12 +2360,12 @@ class ThreadFeed extends Component<
     target?.focus({ preventScroll: true });
   }
   render() {
-    const { state, online, locale, reader } = this.props;
+    const { state, online, locale } = this.props;
     const pending = this.state.jump === "loading";
     const later =
       state.down.status !== "end" &&
       state.down.status !== "restricted" &&
-      (online || reader.hasLocalEdge("down"));
+      (online || state.replies.at(-1)?.id !== this.lastSavedReply);
     return (
       <div className="timeline-frame" ref={this.frame}>
         <section

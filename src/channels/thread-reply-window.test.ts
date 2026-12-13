@@ -2736,7 +2736,7 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
     );
     const before = reader.getSnapshot();
     expect(await reader.jumpToLatest(attempt.signal, path !== "offline")).toBe(
-      path === "online",
+      path === "online" || path === "offline",
     );
     expect(readThreadPage.mock.calls.map(([request]) => request)).toEqual(
       path === "offline" ? [] : [{ ...scope, direction: "up" }],
@@ -2756,3 +2756,61 @@ test.each(["online", "cancel", "failed", "offline"] as const)(
     reader.close();
   },
 );
+
+test("a latest window with an isolated reply keeps an intervening unfollow and verifies the newest page", async () => {
+  const parent = { ...root, rootId: null, messageSource: null };
+  const last = local("z", 990);
+  const seed = threadHistorySeed(
+    {
+      kind: "ready",
+      root: parent,
+      replies: [last],
+      up: { kind: "remote", cursor: cursor(last) },
+      down: { kind: "end" },
+    },
+    async () => ({ kind: "missing" }),
+  );
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const readSavedProfiles = vi.fn<ThreadAccount["readSavedProfiles"]>(
+    async () => {
+      await wait;
+      return { profiles: {}, usernames: {} };
+    },
+  );
+  const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>(
+    async (request) => ({
+      ...page(request.direction === "up" ? [last] : []),
+      stored: seed,
+    }),
+  );
+  const reader = openThreadReplyWindow(
+    {
+      readThreadPage,
+      readSavedProfiles,
+      readLatestThreadWindow: async () => ({ kind: "ready", seed }),
+    },
+    scope,
+    { ...unreadFromStart, lastViewedAt: 125 },
+    parent,
+  );
+  reader.rememberFollowing(true);
+  const jumped = reader.jumpToLatest(new AbortController().signal, true);
+  await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalled());
+  reader.rememberFollowing(false);
+  release();
+  expect(await jumped).toBe(true);
+  expect(reader.getSnapshot().isFollowing).toBe(false);
+  await reader.verifyEnd();
+  expect(readThreadPage.mock.calls.map(([request]) => request)).toEqual([
+    { ...scope, direction: "up", verifyTail: true },
+  ]);
+  expect(reader.readReceiptWindow()).toMatchObject({
+    atEnd: true,
+    through: 990,
+  });
+  expect(reader.getSnapshot().isFollowing).toBe(false);
+  reader.close();
+});

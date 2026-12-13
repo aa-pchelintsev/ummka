@@ -922,14 +922,17 @@ export function openThreadReplyWindow(
       // so an unchanged thread can provide a read receipt for this visit.
       if (quietly && direction === "down" && savedEdge?.status === "end") {
         const previous = state.replies.at(-2);
-        if (previous || state.up.status === "end") {
-          query ??= {
-            ...scope,
-            direction,
-            cursor: previous && cursorFor(previous),
-            verifyTail: true,
-          };
-        }
+        // An isolated end has no predecessor to overlap. Ask for the
+        // newest page, keeping the check owned by the lower edge.
+        query ??=
+          !previous && state.replies.length && state.up.status !== "end"
+            ? { ...scope, direction: "up", verifyTail: true }
+            : {
+                ...scope,
+                direction,
+                cursor: previous && cursorFor(previous),
+                verifyTail: true,
+              };
       }
       query ??= {
         channelId,
@@ -961,10 +964,17 @@ export function openThreadReplyWindow(
       const { root, replies: candidates } = visible;
       if (signal.aborted || !acceptRoot(root)) return;
       const received = candidates.filter(canShow);
-      if (direction === "up") received.reverse();
+      if (request.direction === "up") received.reverse();
+      const priorEnd = state.replies.at(-1);
       const newReply =
         quietly && retained?.down.status === "end"
-          ? received.find(({ id }) => !seen.has(id))
+          ? received.find(
+              (row) =>
+                !seen.has(row.id) &&
+                (request.direction === direction ||
+                  !priorEnd ||
+                  compareReplies(row, priorEnd) > 0),
+            )
           : undefined;
       let replies: LocalPost[];
       if (hasRestoredBodies || received.some((row) => seen.has(row.id))) {
@@ -1353,7 +1363,16 @@ export function openThreadReplyWindow(
       }
       let seed: StoredThreadSeed;
       let signed: LocalPost[] = [];
-      let following = state.isFollowing;
+      let observedFollow: boolean | undefined;
+      if (!online) {
+        // Latest compares saved windows across gaps. The current slice
+        // can already contain the newest accessible reply.
+        const current = state.replies.at(-1);
+        const latest =
+          local?.kind === "ready" ? local.seed.replies.at(-1) : undefined;
+        if (current && (!latest || compareReplies(latest, current) <= 0))
+          return true;
+      }
       if (
         local?.kind === "ready" &&
         (local.seed.down.status === "end" || !online)
@@ -1377,7 +1396,7 @@ export function openThreadReplyWindow(
         if (!visible?.page.stored) return false;
         seed = visible.page.stored;
         signed = visible.replies.filter(canShow);
-        following = observedFollowing(visible.page.root.isFollowing, stamp);
+        observedFollow = visible.page.root.isFollowing;
       }
       if (!acceptRoot(seed.root) || !seed.replies.some(canShow)) return false;
       cancelPages();
@@ -1389,7 +1408,7 @@ export function openThreadReplyWindow(
       publish({
         ...state,
         ...view,
-        isFollowing: following,
+        isFollowing: observedFollowing(observedFollow, stamp),
         savedAuthorsPrepared: true,
       });
       return true;

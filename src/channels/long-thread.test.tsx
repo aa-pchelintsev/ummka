@@ -12,6 +12,7 @@ import {
   fixture,
   root as parent,
   reply,
+  user,
 } from "./navigation-app.test-utils.tsx";
 
 vi.mock("@tauri-apps/api/app", () => ({
@@ -25,7 +26,13 @@ vi.mock("../mattermost/native-rest.ts", () => ({
 }));
 const foreign = "f".repeat(26);
 
-test.each(["scroll", "jump", "delayed opening"] as const)(
+test.each([
+  "scroll",
+  "jump",
+  "own last reply",
+  "offline gap",
+  "delayed opening",
+] as const)(
   "a long thread confirms the last reply in the same visit after %s",
   async (path) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -59,6 +66,8 @@ test.each(["scroll", "jump", "delayed opening"] as const)(
       messageSource: null,
     }));
     const last = rows[553];
+    if (path === "own last reply") last.userId = user;
+    const offline = path === "offline gap";
     const cold = path === "delayed opening";
     const item = {
       id: parent.id,
@@ -119,7 +128,12 @@ test.each(["scroll", "jump", "delayed opening"] as const)(
         down:
           replies.at(-1) === last
             ? { kind: "end" }
-            : edge(replies[replies.length - 1]),
+            : offline
+              ? {
+                  kind: "remote",
+                  cursor: edge(replies[replies.length - 1]).cursor,
+                }
+              : edge(replies[replies.length - 1]),
       };
     });
     account.readThreadPage.mockImplementation(
@@ -173,8 +187,29 @@ test.each(["scroll", "jump", "delayed opening"] as const)(
         ).toBe(true),
       );
       expect(pane.queryByText(last.message)).toBeNull();
+      if (offline) {
+        const network = vi
+          .spyOn(navigator, "onLine", "get")
+          .mockReturnValue(false);
+        try {
+          act(() => {
+            window.dispatchEvent(new Event("offline"));
+          });
+          const jump = await pane.findByRole("button", {
+            name: "Jump to last saved reply",
+          });
+          fireEvent.click(jump);
+          await pane.findByText(last.message);
+          expect(jump.hidden).toBe(true);
+          expect(account.readThreadPage).toHaveBeenCalledOnce();
+          expect(sentAt).toHaveLength(0);
+        } finally {
+          network.mockRestore();
+        }
+        return;
+      }
       const button = pane.getByRole("button", { name: "Jump to latest reply" });
-      if (path === "jump") {
+      if (path !== "scroll") {
         fireEvent.click(button);
         await pane.findByText(last.message);
         expect(
