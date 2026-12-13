@@ -9,12 +9,7 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 - Use Tauri 2 with a Rust host, React and TypeScript for the UI, and SQLite for local history. Connect to Mattermost over REST v4 and WebSocket.
 - Build the UI with Vite and package it with the Tauri CLI in GitHub Actions. Pin toolchain versions and commit the JavaScript and Cargo lockfiles.
 - Use Vitest and React Testing Library for UI tests and `cargo test` for Rust. Verify native interactions on the target OS and measure performance in release builds.
-
-## Supported platforms
-
-- Ship features for macOS (Apple Silicon), Linux (amd64 deb for updated Ubuntu 24.04, Linux Mint 22 Cinnamon and 22.3 MATE) and Android (ARM64). Windows and iOS are planned. Desktop includes Linux. Keep shared behavior in one implementation and isolate OS integrations.
-- Own Linux coverage in the feature PR. Add shared tests for common behavior. `make check-js` runs the full UI suite with the Linux target as well as the default configuration. Use `TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/path/to/file.test.tsx` for focused checks. Cover changed Linux integrations in `make check-linux` or the installed Debian package checks. Include Linux evidence and any unverified native behavior in the PR when platform behavior differs.
-- Both `linux` and `macos` are required checks. Linux CI installs and exercises the deb. Use `no-desktop/release/vX.Y.Z` for version bumps. Only PRs from `no-desktop/` branches in this repository skip the two native desktop jobs. Shared UI tests still run. Pushes to master and release tags run both jobs. For changes to packaging, profile location or storage format, [test an in-place Linux upgrade](docs/releasing.md#testing-changes-to-linux-installation-and-storage) in the same PR. Do not defer Linux feature testing to release time.
+- Support macOS, Linux and Android. Desktop includes both macOS and Linux. Cover all affected platforms in the feature PR with shared tests for common behavior and native tests for OS integrations.
 
 ## Development workflow
 
