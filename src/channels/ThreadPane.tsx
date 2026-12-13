@@ -2401,7 +2401,7 @@ class ThreadFeed extends Component<
     if (start < 0) return place;
     const bottom = pane.getBoundingClientRect().bottom;
     let low = start;
-    let high = Math.min(replies.length, start + localThreadWindowLimit);
+    let high = replies.length;
     while (low + 1 < high) {
       const index = Math.floor((low + high) / 2);
       const row = pane.querySelector<HTMLElement>(
@@ -2414,13 +2414,7 @@ class ThreadFeed extends Component<
         low = index;
       else high = index;
     }
-    return {
-      ...place,
-      viewport: {
-        middle: replies[Math.floor((start + high) / 2)].id,
-        last: replies[low].id,
-      },
-    };
+    return { ...place, visibleThrough: replies[low] };
   }
   getReadingPlace(): ThreadReadingPlace | null {
     const place = this.currentPlace();

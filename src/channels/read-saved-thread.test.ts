@@ -382,13 +382,14 @@ test.each([
   },
 );
 
-test.each([28, 90, 120])(
-  "a signed page retaining the anchor but clipping %i visible replies restores the full viewport",
-  async (count) => {
+test.each([28, 90, 120, 141, 261, "refused", "stalled", "restricted"] as const)(
+  "a signed projection keeps the visible range within its confirmed continuation (%s)",
+  async (scenario) => {
+    const count = typeof scenario === "number" ? scenario : 28;
     const rows = numberedReplies(500);
-    const start = count === 28 ? 434 : 380;
+    const start = Math.min(434, 500 - count);
     const visible = rows.slice(start, start + count);
-    const middle = rows[start + Math.floor(count / 2)];
+
     const account = {
       lifetime: new AbortController().signal,
       completeThreadHistory: vi.fn(async () => {}),
@@ -399,34 +400,37 @@ test.each([28, 90, 120])(
           kind: "page",
           root: { ...root, rootId: "", messageSource: undefined },
           replies: rows
-            .slice(320, 380)
+            .slice(351, 411)
             .reverse()
             .map((r) => ({
               ...r,
               rootId: root.id,
               messageSource: undefined,
             })),
-          next: rows[320],
+          next: rows[351],
         }),
       ),
       readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
         async ({ position, limit }) => {
-          const index =
+          const center =
             position.kind === "around"
               ? rows.findIndex((r) => r.id === position.postId)
               : 380;
-          const from = Math.max(
-            320,
-            Math.min(500 - limit, index - Math.floor(limit / 2)),
-          );
+          const from =
+            position.kind === "after"
+              ? rows.findIndex((r) => r.id === position.cursor.id) + 1
+              : Math.max(
+                  0,
+                  Math.min(500 - limit, center - Math.floor(limit / 2)),
+                );
           const replies = rows.slice(from, from + limit);
           return {
             kind: "ready",
             root,
             replies,
-            up: { kind: from === 320 ? "remote" : "local", cursor: replies[0] },
+            up: { kind: from === 0 ? "end" : "local", cursor: replies[0] },
             down:
-              from + limit === 500
+              from + limit >= 500
                 ? { kind: "end" }
                 : { kind: "local", cursor: replies[limit - 1] },
           };
@@ -435,7 +439,7 @@ test.each([28, 90, 120])(
     };
     const adapter = threadHistoryAccount(account, "t".repeat(26));
     const page = await adapter.readThreadPage(
-      { ...scope, direction: "up", cursor: rows[380] },
+      { ...scope, direction: "up", cursor: rows[411] },
       undefined,
       true,
     );
@@ -446,12 +450,43 @@ test.each([28, 90, 120])(
       id: rows[start].id,
       top: 1642,
       atEnd: false,
-      viewport: { middle: middle.id, last: visible[count - 1].id },
+      visibleThrough: visible[count - 1],
     }));
+    if (scenario === "refused" || scenario === "stalled") {
+      account.readThreadWindow.mockResolvedValueOnce(
+        scenario === "refused"
+          ? { kind: "unavailable", reason: "reply" }
+          : {
+              kind: "ready",
+              root,
+              replies: [],
+              up: { kind: "end" },
+              down: { kind: "local", cursor: rows[439] },
+            },
+      );
+      await expect(page.recheckPlace?.()).rejects.toBeInstanceOf(
+        PostObservationSuperseded,
+      );
+      return;
+    }
+    if (scenario === "restricted") {
+      account.readThreadWindow.mockResolvedValueOnce({
+        kind: "ready",
+        root,
+        replies: rows.slice(440, 445),
+        up: { kind: "local", cursor: rows[440] },
+        down: { kind: "restricted" },
+      });
+    }
     const current = await page.recheckPlace?.();
     if (current?.kind !== "page")
       throw Error("The projected page clipped the viewport");
-    expect(current.stored?.replies).toEqual(expect.arrayContaining(visible));
+    if (scenario === "restricted") {
+      expect(current.stored?.down.status).toBe("restricted");
+      expect(current.stored?.replies.at(-1)?.id).toBe(rows[444].id);
+    } else {
+      expect(current.stored?.replies).toEqual(expect.arrayContaining(visible));
+    }
     expect(current.recheckPlace?.()).toBeUndefined();
     expect(account.readThreadPage).toHaveBeenCalledOnce();
   },

@@ -15,6 +15,7 @@ import {
   type ThreadReadingPlace,
 } from "./thread-inbox.ts";
 import {
+  compareReplies,
   type ThreadPage,
   type ThreadViewPageRequest,
   threadHistorySeed,
@@ -289,7 +290,7 @@ export function threadHistoryAccount(
 ) {
   let filling = false;
   type ProjectionPlace = ThreadReadingPlace & {
-    viewport?: { middle: string; last: string };
+    visibleThrough?: Pick<LocalPost, "id" | "createAt">;
   };
   let currentPlace: (() => ProjectionPlace | null | undefined) | undefined;
   return {
@@ -419,9 +420,6 @@ export function threadHistoryAccount(
         snapshot = await readWindow(position);
       }
       let checkedLatest = position.kind === "latest";
-      // A deletion or an access boundary may prevent the viewport fitting.
-      // Never chase the same midpoint twice during one signed projection.
-      const centered = new Set<string>();
       function lookup(): ThreadWindowQuery["position"] | undefined {
         if (!keepPlace || snapshot.kind !== "ready") return;
         const place = currentPlace?.();
@@ -441,21 +439,17 @@ export function threadHistoryAccount(
             id && id !== query.rootId && isMattermostId(id) && !refused.has(id),
         );
         if (!id) return;
-        const viewport = place.viewport;
-        const hasAnchor = snapshot.replies.some((row) => row.id === id);
+        if (!snapshot.replies.some((row) => row.id === id))
+          return { kind: "around", postId: id };
+        // One projection can be shorter than the visible range. Follow only
+        // confirmed local continuations, without replacing the anchor.
         if (
-          viewport &&
+          place.visibleThrough &&
           id === place.id &&
-          !centered.has(viewport.middle) &&
-          !refused.has(viewport.middle) &&
-          ((!hasAnchor && snapshot.up.kind === "local") ||
-            (snapshot.down.kind === "local" &&
-              !snapshot.replies.some((row) => row.id === viewport.last)))
-        ) {
-          centered.add(viewport.middle);
-          return { kind: "around", postId: viewport.middle };
-        }
-        if (!hasAnchor) return { kind: "around", postId: id };
+          snapshot.down.kind === "local" &&
+          compareReplies(snapshot.down.cursor, place.visibleThrough) < 0
+        )
+          return { kind: "after", cursor: snapshot.down.cursor };
       }
       function recheckPlace() {
         const next = lookup();
@@ -470,7 +464,28 @@ export function threadHistoryAccount(
       async function project(next = lookup()): Promise<ThreadPage> {
         while (next) {
           signal?.throwIfAborted();
-          const candidate = await readWindow(next);
+          let candidate = await readWindow(next);
+          if (next.kind === "after") {
+            // A changed or refused join invalidates the projection. Never
+            // concatenate across a gap or retry a non-advancing cursor.
+            if (
+              candidate.kind === "missing" ||
+              (candidate.kind === "unavailable" && candidate.reason === "reply")
+            )
+              throw new PostObservationSuperseded();
+            if (candidate.kind === "ready" && snapshot.kind === "ready") {
+              if (
+                candidate.down.kind === "local" &&
+                compareReplies(candidate.down.cursor, next.cursor) <= 0
+              )
+                throw new PostObservationSuperseded();
+              candidate = {
+                ...candidate,
+                up: snapshot.up,
+                replies: [...snapshot.replies, ...candidate.replies],
+              };
+            }
+          }
           checkedLatest = next.kind === "latest";
           if (next.kind === "around") {
             const id = next.postId;
