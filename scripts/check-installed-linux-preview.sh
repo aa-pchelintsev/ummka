@@ -140,8 +140,9 @@ until grep -qx ready "$1"; do sleep .1; done
 WAIT
 }
 wait_item() {
-    timeout 15 sh -s -- "$fixture/panel.log" "$tray_pid" "$1" <<'WAIT'
-until grep -m1 "^${3}org\.kde\.StatusNotifierItem-$2-" "$1"; do sleep .1; done
+    timeout 15 sh -s -- "$fixture/panel.log" "$tray_pid" "$1" "${2:-1}" <<'WAIT'
+until item=$(grep "^${3}org\.kde\.StatusNotifierItem-$2-" "$1" | sed -n "${4}p") && [ -n "$item" ]; do sleep .1; done
+printf '%s\n' "$item"
 WAIT
 }
 stop_panel() {
@@ -152,7 +153,7 @@ stop_panel() {
 start_profile
 start_panel ready
 wait_menu() {
-    item=$(wait_item "")
+    item=$(wait_item "" "${1:-1}")
     gdbus call --session -d "$item" -o /MenuBar -m com.canonical.dbusmenu.GetLayout 0 1 "['label']" | grep -F 'Quit Ummka'
 }
 wait_menu
@@ -165,6 +166,19 @@ xdotool key alt+F4
 wait_hidden
 gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
 wait_active "$tray_window"
+xdotool key ctrl+w
+wait_hidden
+# Mint can lose the last host without releasing the watcher bus name.
+set_host() {
+    gdbus call --session -d org.kde.StatusNotifierWatcher -o /StatusNotifierWatcher -m org.kde.StatusNotifierWatcher.SetHost "$1"
+}
+set_host false
+timeout 15 sh -s -- "$tray_window" <<'WAIT'
+until xwininfo -id "$1" | grep -q 'Map State: IsViewable'; do sleep .1; done
+WAIT
+wait_active "$tray_window"
+set_host true
+wait_menu 2
 xdotool key ctrl+w
 wait_hidden
 stop_panel

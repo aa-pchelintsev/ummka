@@ -43,7 +43,7 @@ pub(crate) fn hide_on_close<R: Runtime>(window: &tauri::Window<R>) -> bool {
         return false;
     }
     #[cfg(target_os = "linux")]
-    if !window.state::<Panel>().online.load(Ordering::Acquire) {
+    if !window.state::<Panel>().available() {
         return false;
     }
     #[cfg(target_os = "macos")]

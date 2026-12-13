@@ -1,13 +1,24 @@
 // The installed preview runs inside a private D-Bus session without a desktop.
 const { Gio, GLib } = imports.gi;
 const name = "org.kde.StatusNotifierWatcher";
+let host = true;
 const service = Gio.DBusExportedObject.wrapJSObject(
   `<node><interface name="${name}">
   <method name="RegisterStatusNotifierItem"><arg type="s" direction="in"/></method>
+  <method name="SetHost"><arg type="b" direction="in"/></method>
   <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
   </interface></node>`,
   {
-    IsStatusNotifierHostRegistered: true,
+    get IsStatusNotifierHostRegistered() {
+      return host;
+    },
+    SetHost(value) {
+      host = value;
+      service.emit_property_changed(
+        "IsStatusNotifierHostRegistered",
+        new GLib.Variant("b", value),
+      );
+    },
     RegisterStatusNotifierItemAsync([item], invocation) {
       print("pending " + item);
       if (ARGV[0] === "hold") return;

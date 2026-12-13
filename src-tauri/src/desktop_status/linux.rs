@@ -34,7 +34,7 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
 pub(crate) struct Panel {
     status: watch::Sender<Option<Status>>,
     registration: Mutex<Option<glib::JoinHandle<()>>>,
-    pub(super) online: AtomicBool,
+    online: AtomicBool,
 }
 
 impl Default for Panel {
@@ -129,7 +129,7 @@ impl<R: Runtime> Tray for Indicator<R> {
                 && window.is_focused().unwrap_or(false)
                 && window.is_visible().unwrap_or(false)
                 && !window.is_minimized().unwrap_or(true)
-                && app.state::<Panel>().online.load(Ordering::Acquire)
+                && app.state::<Panel>().available()
             {
                 let _ = window.hide();
             } else {
@@ -143,11 +143,17 @@ impl<R: Runtime> Tray for Indicator<R> {
     }
 }
 
+impl Panel {
+    pub(super) fn available(&self) -> bool {
+        // Disabling takes effect before GTK tears down the old registration.
+        self.status.borrow().is_some() && self.online.load(Ordering::Acquire)
+    }
+}
+
 pub(super) fn publish<R: Runtime>(app: &AppHandle<R>, status: Option<Status>) -> bool {
     let panel = app.state::<Panel>();
-    let enabled = status.is_some();
     panel.status.send_replace(status);
-    enabled && panel.online.load(Ordering::Acquire)
+    panel.available()
 }
 
 fn availability<R: Runtime>(app: &AppHandle<R>, online: bool) {
@@ -163,33 +169,63 @@ fn availability<R: Runtime>(app: &AppHandle<R>, online: bool) {
     }
 }
 
-// One registration task per watcher lifetime on the GTK context. ksni's
-// watcher_online callback precedes registration and cannot authorize hiding.
+// ksni's watcher_online callback precedes registration and cannot authorize hiding.
+fn set_host(app: &AppHandle, present: bool) {
+    let panel = app.state::<Panel>();
+    let mut registration = panel.registration.lock().unwrap();
+    if present {
+        if registration.is_none() {
+            *registration = Some(
+                glib::MainContext::default()
+                    .spawn_local(register(app.clone(), panel.status.subscribe())),
+            );
+        } else {
+            // The first registration may have found a watcher without a host.
+            panel.status.send_modify(|_| {});
+        }
+    } else {
+        if let Some(task) = registration.take() {
+            task.abort();
+        }
+        drop(registration);
+        availability(app, false);
+    }
+}
+
 pub(crate) fn watch_panel(app: &AppHandle, bus: &gio::DBusConnection) {
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    const HOST: &str = "IsStatusNotifierHostRegistered";
+    // Mint keeps the watcher name during a panel restart.
+    let changed = app.clone();
+    bus.signal_subscribe(
+        Some(WATCHER),
+        Some("org.freedesktop.DBus.Properties"),
+        Some("PropertiesChanged"),
+        Some("/StatusNotifierWatcher"),
+        Some(WATCHER),
+        gio::DBusSignalFlags::NONE,
+        move |_, _, _, _, _, params| {
+            type Properties = std::collections::HashMap<String, glib::Variant>;
+            if let Some((_, values, invalidated)) =
+                params.get::<(String, Properties, Vec<String>)>()
+            {
+                if let Some(host) = values.get(HOST).and_then(|v| v.get::<bool>()) {
+                    set_host(&changed, host);
+                } else if invalidated.iter().any(|name| name == HOST) {
+                    set_host(&changed, false);
+                    set_host(&changed, true);
+                }
+            }
+        },
+    );
     let appeared = app.clone();
     let vanished = app.clone();
     gio::bus_watch_name_on_connection(
         bus,
-        "org.kde.StatusNotifierWatcher",
+        WATCHER,
         gio::BusNameWatcherFlags::NONE,
-        move |_, _, _| {
-            let panel = appeared.state::<Panel>();
-            let task = glib::MainContext::default()
-                .spawn_local(register(appeared.clone(), panel.status.subscribe()));
-            *panel.registration.lock().unwrap() = Some(task);
-        },
-        move |_, _| {
-            if let Some(task) = vanished
-                .state::<Panel>()
-                .registration
-                .lock()
-                .unwrap()
-                .take()
-            {
-                task.abort();
-            }
-            availability(&vanished, false);
-        },
+        move |_, _, _| set_host(&appeared, true),
+        move |_, _| set_host(&vanished, false),
     );
 }
 
@@ -235,6 +271,21 @@ async fn register(app: AppHandle, mut updates: watch::Receiver<Option<Status>>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabling_prevents_hiding_before_gtk_removes_the_item() {
+        let panel = Panel::default();
+        panel.status.send_replace(Some(Status {
+            mark: Mark::Read,
+            title: String::new(),
+            menu: vec![],
+        }));
+        assert!(!panel.available());
+        panel.online.store(true, Ordering::Release);
+        assert!(panel.available());
+        panel.status.send_replace(None);
+        assert!(!panel.available());
+    }
+
     #[test]
     fn panel_uses_argb_at_each_scale() {
         for icon in icons(Mark::Mention) {
