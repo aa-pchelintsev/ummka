@@ -387,11 +387,13 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [javascript, mattermost, macos, android]
+    needs: [javascript, mattermost, linux, macos, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -405,7 +407,34 @@ jobs:
         with:
           name: ummka-macos-update
           path: downloads
-      - name: Publish the signed macOS app and Android APK
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ummka-linux-candidate-amd64
+          path: linux
+      - name: Verify the tested Debian package against the release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          deb=linux/ummka-linux-candidate-amd64.deb
+          test "$(dpkg-deb -f "$deb" Package)" = ummka
+          test "$(dpkg-deb -f "$deb" Architecture)" = amd64
+          test "v$(dpkg-deb -f "$deb" Version)" = "$RELEASE_TAG"
+          mv "$deb" downloads/ummka-linux-amd64.deb
+      - name: Attest the Linux package
+        id: provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: downloads/ummka-linux-amd64.deb
+          create-storage-record: false
+      - name: Verify provenance before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          gh attestation verify downloads/ummka-linux-amd64.deb --bundle "$BUNDLE" \
+            --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+      - name: Publish macOS, Android and Linux
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -417,5 +446,5 @@ jobs:
             --arg sig "$(cat "$archive.sig")" --argjson code "$(cat android-version-code)" \
             --arg sha "$(sha256sum ummka-android-arm64.apk | cut -d ' ' -f1)" \
             '{version:$version,platforms:{"darwin-aarch64":{url:$url,signature:$sig}},android:{versionCode:$code,sha256:$sha}}' > latest.json
-          gh release create "$RELEASE_TAG" ummka-macos-arm64.zip ummka-android-arm64.apk "$archive" "$archive.sig" latest.json \
+          gh release create "$RELEASE_TAG" ummka-macos-arm64.zip ummka-android-arm64.apk ummka-linux-amd64.deb "$archive" "$archive.sig" latest.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Ummka $RELEASE_TAG"
