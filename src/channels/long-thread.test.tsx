@@ -16,6 +16,8 @@ import {
   user,
 } from "./navigation-app.test-utils.tsx";
 
+import { setTimelineScrollTop } from "./timeline-viewport.ts";
+
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
 }));
@@ -35,6 +37,8 @@ test.each([
   "reversed local miss",
   "visible local miss",
   "earlier server page",
+  "layout before earlier server page",
+  "layout before later server page",
   "stationary server page",
   "later server page",
   "queued server page",
@@ -65,6 +69,24 @@ test.each([
   "a long thread confirms the last reply in the same visit after %s",
   async (path) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const layoutFirst = path.startsWith("layout before");
+    const layouts = new Map<Element, () => void>();
+    if (layoutFirst)
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(private callback: ResizeObserverCallback) {}
+          observe(node: Element) {
+            layouts.set(node, () =>
+              this.callback([], this as unknown as ResizeObserver),
+            );
+          }
+          unobserve(node: Element) {
+            layouts.delete(node);
+          }
+          disconnect() {}
+        },
+      );
     const queuedGap = path === "queued server page";
     const queuedReversal = path === "queued reversal";
     const markers = new Map<Element, (visible?: boolean) => void>();
@@ -185,8 +207,8 @@ test.each([
       path === "left local margin" ||
       path === "reversed local miss";
     const stationary = path === "stationary server page";
-    const remoteUp = path === "earlier server page" || stationary;
-    const remoteDown = path === "later server page" || queuedGap;
+    const remoteUp = path.endsWith("earlier server page") || stationary;
+    const remoteDown = path.endsWith("later server page") || queuedGap;
     let moved = false;
     let scrolling = false;
     if (queued) {
@@ -419,7 +441,23 @@ test.each([
         }
         if (stationary) await act(async () => marker("up")?.());
         else {
-          feed.scrollTop = remoteUp ? 950 : queuedGap ? 5000 : 6550;
+          const near = remoteUp ? 950 : queuedGap ? 5000 : 6550;
+          if (layoutFirst) {
+            const layout =
+              feed.parentElement && layouts.get(feed.parentElement);
+            if (!layout) throw Error("Missing feed resize observer");
+            // Programmatic anchor restoration at the same distance is silent.
+            setTimelineScrollTop(feed, near);
+            await act(async () => layout());
+            fireEvent.scroll(feed);
+            await act(async () => {});
+            expect(account.readThreadPage).toHaveBeenCalledTimes(before);
+            setTimelineScrollTop(feed, 3000);
+            feed.scrollTop = near;
+            await act(async () => layout());
+            expect(feed.scrollTop).toBe(near);
+            expect(account.readThreadPage).toHaveBeenCalledTimes(before);
+          } else feed.scrollTop = near;
           fireEvent.scroll(feed);
         }
         await waitFor(() =>

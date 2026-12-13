@@ -106,6 +106,7 @@ import {
   isTimelineScrollPosition,
   observeTimelineContent,
   observeTimelineOffset,
+  pendingTimelineMovement,
   positionTimelineTarget,
   recordTimelineScroll,
   restoreTimelineAnchor,
@@ -2312,7 +2313,7 @@ class ThreadFeed extends Component<
     const saved = this.readingPlace;
     if (pane && saved && !isReadingVisible(pane)) return saved;
     if (!pane) return null;
-    const movement = observeTimelineOffset(pane);
+    const movement = pendingTimelineMovement(pane);
     const samePosition =
       this.lastViewport && isTimelineScrollPosition(pane, this.lastViewport);
     // The browser may have applied the reader's scroll before dispatching its event.
