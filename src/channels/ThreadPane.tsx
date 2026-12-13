@@ -23,7 +23,10 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  type LocalPost,
+  localThreadWindowLimit,
+} from "../mattermost/local-history.ts";
 import type {
   AccountThreadReads,
   ThreadReadVisit,
@@ -103,6 +106,7 @@ import {
   isTimelineScrollPosition,
   observeTimelineContent,
   observeTimelineOffset,
+  pendingTimelineMovement,
   positionTimelineTarget,
   recordTimelineScroll,
   restoreTimelineAnchor,
@@ -1059,7 +1063,7 @@ function ThreadContent({
   useLayoutEffect(
     () =>
       reader.observeReadingPlace?.(
-        () => feedRef.current?.getReadingPlace() ?? retained?.place,
+        () => feedRef.current?.getProjectionPlace() ?? retained?.place,
       ),
     [reader, feedRef, retained],
   );
@@ -1347,6 +1351,15 @@ function ThreadContent({
         return reading?.kind !== "deleted" && reading?.kind !== "unavailable";
       }).length
     : 0;
+  // An earlier server page inserts above the first reply too. Keeping the
+  // root pinned above its marker would immediately request the next page.
+  const showStart =
+    !reader.hasLocalEdge("up") &&
+    (!online ||
+      !state.replies.length ||
+      state.up.status === "end" ||
+      state.up.status === "restricted" ||
+      (!reader.hasStoredWindow && !reader.hasReadPage()));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =
@@ -1480,7 +1493,7 @@ function ThreadContent({
               {workspace.offlineEmpty}
             </p>
           )}
-          {root && (
+          {root && showStart && (
             <div className="thread-root">
               {firstUnread === root.id && (
                 <LiveUnreadDivider language={locale} thread />
@@ -1502,11 +1515,14 @@ function ThreadContent({
               {localFailure === "storage" ? workspace.storage : text.noRoot}
             </p>
           )}
-          {!deletedRoot && collapsedThreads && shownReplyCount > 0 && (
-            <p className="thread-count">
-              {formatReplyCount(shownReplyCount, locale)}
-            </p>
-          )}
+          {!deletedRoot &&
+            showStart &&
+            collapsedThreads &&
+            shownReplyCount > 0 && (
+              <p className="thread-count">
+                {formatReplyCount(shownReplyCount, locale)}
+              </p>
+            )}
           {!deletedRoot && online && waitingForMark && retryObservation ? (
             <PanelState
               variant="error"
@@ -1680,6 +1696,89 @@ function ThreadContent({
   );
 }
 
+// A queued outgoing post can extend well below the continuation. Measure
+// the actual marker in viewport pixels, including CSS zoom.
+function nearbyThreadEdge(
+  pane: Element,
+  direction: Direction,
+  heights: number,
+) {
+  const marker = pane
+    .querySelector(`[data-thread-edge="${direction}"]`)
+    ?.getBoundingClientRect();
+  if (!marker) return;
+  const view = pane.getBoundingClientRect();
+  const up = direction === "up";
+  const distance = up ? view.top - marker.bottom : marker.top - view.bottom;
+  if (distance <= 0.5) {
+    if (marker.bottom >= view.top - 0.5 && marker.top <= view.bottom + 0.5)
+      return { view, atEdge: true };
+    return;
+  }
+  // A queued reply can put the gap well before the physical end. Use
+  // scroll offsets for the nearer half and viewport pixels for proximity.
+  const top = pane.scrollTop;
+  const bottom = pane.scrollHeight - pane.clientHeight - top;
+  if ((up ? top <= bottom : bottom <= top) && distance <= view.height * heights)
+    return { view, atEdge: false };
+}
+
+// Keep one fully hidden reply beyond the viewport. Without that buffer a
+// tall pane can intersect the opposite edge immediately after restoration.
+function localWindowCapacity(
+  pane: Element,
+  reader: Reader,
+  direction: Direction,
+) {
+  // Measure again at publication. The user may have moved away while
+  // SQLite was reading, including after an intersection at the boundary.
+  const position = nearbyThreadEdge(pane, direction, 4);
+  if (!position) return 0;
+  const { view, atEdge } = position;
+  const { replies } = reader.getSnapshot();
+  const overlap = localThreadWindowLimit / 2;
+  // Find the shortest prefix (or suffix) that covers the viewport and
+  // one hidden reply. Only grow beyond the normal overlap at the edge.
+  let low = overlap;
+  let high = Math.max(overlap, replies.length);
+  while (low < high) {
+    const keep = low === overlap ? overlap : Math.floor((low + high) / 2);
+    const boundary = direction === "up" ? replies[keep - 1] : replies.at(-keep);
+    if (!boundary) return 0;
+    const row = pane
+      .querySelector(
+        `.thread-reply [data-post-id="${CSS.escape(boundary.id)}"]`,
+      )
+      ?.closest(".thread-reply");
+    if (!row) return 0;
+    const box = row.getBoundingClientRect();
+    if (direction === "up" ? box.top >= view.bottom : box.bottom <= view.top)
+      high = keep;
+    else if (!atEdge) return 0;
+    else low = keep + 1;
+  }
+  return low + localThreadWindowLimit;
+}
+
+function approachThreadEdge(
+  pane: HTMLElement,
+  reader: Reader,
+  direction: Direction,
+  online: boolean,
+) {
+  if (reader.getSnapshot()[direction].status !== "ready") return;
+  if (!reader.hasLocalEdge(direction)) {
+    if (online && nearbyThreadEdge(pane, direction, 2))
+      void reader.more(direction);
+    return;
+  }
+  reader.prepareLocal(direction);
+  // Only actual reader movement can advance early. Restoring an anchor may
+  // put the opposite edge nearby, but it does not reverse reading direction.
+  const capacity = () => localWindowCapacity(pane, reader, direction);
+  if (capacity()) void reader.more(direction, capacity);
+}
+
 function ThreadEdge({
   reader,
   direction,
@@ -1698,13 +1797,30 @@ function ThreadEdge({
   gap?: boolean;
 }) {
   const marker = useRef<HTMLDivElement>(null);
+  const [manual, setManual] = useState(false);
   const text = copy[locale];
-  const local = reader.hasLocalEdge(direction);
+  // The queued-reply gap replaces the silent marker with a control.
+  // Observe the new element even if the local cursor is unchanged.
+  const local = reader.hasLocalEdge(direction)
+    ? gap
+      ? "gap"
+      : "contiguous"
+    : undefined;
+  const capacity = useCallback(() => {
+    const pane = marker.current?.closest(".thread-feed");
+    return pane ? localWindowCapacity(pane, reader, direction) : 0;
+  }, [reader, direction]);
   const pendingTail =
     direction === "down" ? reader.pendingTailCursor() : undefined;
   useEffect(() => {
     if (online && pendingTail !== undefined) void reader.more("down");
   }, [online, pendingTail, reader]);
+  // A signed opening replaces the provisional SQLite cursors. Warm the
+  // only continuation once the opening settles, or on first movement.
+  const warm =
+    local &&
+    (!online || reader.hasReadPage()) &&
+    reader.getSnapshot()[direction === "up" ? "down" : "up"].status === "end";
   useEffect(() => {
     const target = marker.current;
     if (
@@ -1715,16 +1831,44 @@ function ThreadEdge({
       !target
     )
       return;
+    if (warm) reader.prepareLocal(direction);
+    const root = target.closest(".thread-feed");
+    let active = true;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting))
-          void reader.more(direction);
+        if (!active || marker.current !== target) return;
+        const last = entries.at(-1);
+        if (!last) return;
+        // A fresh observer reports the same visible edge after publication.
+        // Only a real exit and re-entry can start another signed page here.
+        // Explicit actions and scrolling toward the edge still work.
+        const held = reader.holdSignedEdge(
+          direction,
+          entries.every((entry) => entry.isIntersecting),
+        );
+        setManual(held && !local);
+        if (!last.isIntersecting || (held && !local)) return;
+        if (!local || capacity())
+          void reader.more(direction, local ? capacity : undefined);
       },
-      { root: target.closest(".thread-feed") },
+      { root },
     );
     observer.observe(target);
-    return () => observer.disconnect();
-  }, [online, local, edge.status, direction, reader, pendingTail, hold]);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [
+    online,
+    local,
+    capacity,
+    edge.status,
+    direction,
+    reader,
+    pendingTail,
+    hold,
+    warm,
+  ]);
   if (
     edge.status === "end" ||
     edge.status === "restricted" ||
@@ -1732,37 +1876,49 @@ function ThreadEdge({
   )
     return null;
   const failed = edge.status === "error";
-  const description =
-    edge.status === "loading"
-      ? text.loading
-      : failed
-        ? historyPageError(
-            locale,
-            gap && pendingTail === undefined
-              ? text.gapError
-              : direction === "up"
-                ? text.upError
-                : text.downError,
-            edge.reason,
-          )
-        : gap
-          ? text.gap
-          : text[direction];
+  // A manual retry keeps its focusable edge mounted until focus can move
+  // to the adjacent reply or back to the retry button.
+  if (
+    local === "contiguous" &&
+    !failed &&
+    !(edge.status === "loading" && edge.retrying)
+  )
+    return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
+  const loading = edge.status === "loading" && !local;
+  const description = loading
+    ? text.loading
+    : failed
+      ? historyPageError(
+          locale,
+          gap && pendingTail === undefined
+            ? text.gapError
+            : direction === "up"
+              ? text.upError
+              : text.downError,
+          edge.reason,
+        )
+      : gap
+        ? text.gap
+        : text[direction];
   return (
     <HistoryPageEdge
       marker={marker}
       direction={direction}
       locale={locale}
       description={description}
-      loading={edge.status === "loading"}
+      loading={loading}
       failed={failed}
       action={
-        failed || (online && gap && edge.status === "ready")
+        failed ||
+        (gap && local) ||
+        ((gap || (manual && !local)) && online && edge.status === "ready")
           ? {
               label: text.more,
+              busy: edge.status === "loading",
               run: () => {
-                if (failed) void reader.retry(direction);
-                else void reader.more(direction);
+                if (failed)
+                  void reader.retry(direction, local ? capacity : undefined);
+                else void reader.more(direction, local ? capacity : undefined);
               },
             }
           : undefined
@@ -2157,7 +2313,7 @@ class ThreadFeed extends Component<
     const saved = this.readingPlace;
     if (pane && saved && !isReadingVisible(pane)) return saved;
     if (!pane) return null;
-    const movement = observeTimelineOffset(pane);
+    const movement = pendingTimelineMovement(pane);
     const samePosition =
       this.lastViewport && isTimelineScrollPosition(pane, this.lastViewport);
     // The browser may have applied the reader's scroll before dispatching its event.
@@ -2200,6 +2356,7 @@ class ThreadFeed extends Component<
     }
     if (
       pane.scrollTop === 0 &&
+      root &&
       !this.props.retainedPlace &&
       !this.props.focusedId &&
       !preserveFirstReply
@@ -2232,6 +2389,37 @@ class ThreadFeed extends Component<
     return Boolean(
       pane && isReadingVisible(pane) && this.currentPlace()?.atEnd,
     );
+  }
+  // Measure only for a signed projection, never on every scroll event.
+  // An anchor alone cannot tell whether the new end will clamp scrollTop.
+  getProjectionPlace() {
+    const place = this.getReadingPlace();
+    const pane = this.pane.current;
+    if (!place?.id || !pane || !isReadingVisible(pane)) return place;
+    const replies = this.props.state.replies;
+    const start = replies.findIndex((row) => row.id === place.id);
+    if (start < 0) return place;
+    if (place.atEnd) return { ...place, visibleCount: replies.length - start };
+    const bottom = pane.getBoundingClientRect().bottom;
+    let low = start;
+    let high = replies.length;
+    while (low + 1 < high) {
+      const index = Math.floor((low + high) / 2);
+      const row = pane.querySelector<HTMLElement>(
+        `.thread-reply [data-post-id="${CSS.escape(replies[index].id)}"]`,
+      );
+      if (
+        row &&
+        row.getBoundingClientRect().top - threadReplyEntranceY(row) < bottom
+      )
+        low = index;
+      else high = index;
+    }
+    return {
+      ...place,
+      visibleCount: high - start,
+      visibleThrough: replies[low],
+    };
   }
   getReadingPlace(): ThreadReadingPlace | null {
     const place = this.currentPlace();
@@ -2458,7 +2646,16 @@ class ThreadFeed extends Component<
               );
               return;
             }
-            if (movement) this.markUserScroll();
+            if (movement) {
+              this.markUserScroll();
+              if (this.props.openingPreview === undefined)
+                approachThreadEdge(
+                  pane,
+                  this.props.reader,
+                  movement < 0 ? "up" : "down",
+                  this.props.online && !this.props.waitingForMark,
+                );
+            }
             if (this.lastViewport?.top !== pane.scrollTop) {
               this.lastCorrection = undefined;
               this.rememberPlace();

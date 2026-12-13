@@ -3,6 +3,7 @@ import {
   type Reaction,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import {
@@ -97,7 +98,8 @@ type Direction = ThreadPageRequest["direction"];
 type ReadKind = "initial" | "retained" | "edge";
 type Cursor = NonNullable<ThreadPageRequest["cursor"]>;
 type Edge =
-  | { status: "ready" | "end" | "restricted" | "loading" }
+  | { status: "ready" | "end" | "restricted" }
+  | { status: "loading"; retrying?: true }
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
@@ -332,9 +334,73 @@ export function openThreadReplyWindow(
     ...(parked && { up: parked.up, down: parked.down }),
   };
   const requests: Partial<Record<Direction, Promise<void>>> = {};
-  const pendingLocal = new Map<Direction, AbortController>();
+  // The marker can remount inside a different day on each page. Remember
+  // a served edge for this visit until the marker actually leaves the pane.
+  const servedEdges = new Set<Direction>();
+  // Keep reaction publications with their read until the selected posts are
+  // published. The IDs are unknown only while SQLite is reading the page.
+  function startLocal(
+    direction: Direction,
+    cursor: Cursor,
+    readLocal: ReadLocalEdge,
+  ) {
+    const controller = new AbortController();
+    const reactions = new Map<string, ReactionPublication>();
+    let replies: readonly LocalPost[] | undefined;
+    const result = withAbortSignals(
+      [pageReads.signal, controller.signal],
+      (signal) => readLocal(direction, cursor, signal),
+    );
+    // A speculative failure is reported only if the reader reaches this edge.
+    void result.then(
+      (part) => {
+        replies = part.kind === "ready" ? part.replies : [];
+      },
+      () => {
+        replies = [];
+      },
+    );
+    return {
+      direction,
+      cursor,
+      controller,
+      result,
+      reactions,
+      observe(publication: ReactionPublication) {
+        const { postId, observation } = publication;
+        if (replies && !replies.some((row) => row.id === postId)) return;
+        const prior = reactions.get(postId);
+        if (!prior || BigInt(observation) > BigInt(prior.observation))
+          reactions.set(postId, publication);
+      },
+    };
+  }
+  const pendingLocal = new Map<Direction, ReturnType<typeof startLocal>>();
+  let ahead: ReturnType<typeof startLocal> | undefined;
+  function cancelAhead() {
+    ahead?.controller.abort();
+    ahead = undefined;
+  }
+  function prepareLocal(direction: Direction) {
+    const edge = localEdges[direction];
+    const cursor = cursors[direction];
+    if (
+      lifetime.signal.aborted ||
+      requests[direction] ||
+      state[direction].status !== "ready" ||
+      !edge?.local ||
+      !cursor ||
+      (ahead?.direction === direction && ahead.cursor === cursor)
+    )
+      return;
+    cancelAhead();
+    ahead = startLocal(direction, cursor, edge.local);
+  }
   function setLocalEdge(direction: Direction, edge?: RetainedEdge) {
-    if (localEdges[direction] !== edge) pendingLocal.get(direction)?.abort();
+    if (localEdges[direction] !== edge) {
+      if (ahead?.direction === direction) cancelAhead();
+      pendingLocal.get(direction)?.controller.abort();
+    }
     if (edge) localEdges[direction] = edge;
     else delete localEdges[direction];
   }
@@ -487,6 +553,7 @@ export function openThreadReplyWindow(
       for (const id of seen) archived.set(id, null);
     } else archived.clear();
     lifetime.abort();
+    cancelAhead();
     pageReads.abort();
     awaitingBody.clear();
     seen.clear();
@@ -813,6 +880,7 @@ export function openThreadReplyWindow(
     kind: ReadKind,
     query?: ThreadViewPageRequest,
     recheckTail = true,
+    windowCapacity?: () => number,
   ): Promise<void> {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
@@ -831,9 +899,13 @@ export function openThreadReplyWindow(
       // Full observations of the same post version are ordered by dispatch, not completion.
       const stamp = ++observation;
       if (!query && kind === "edge" && savedEdge?.local && cursor) {
-        const local = new AbortController();
+        const local =
+          ahead?.direction === direction && ahead.cursor === cursor
+            ? ahead
+            : startLocal(direction, cursor, savedEdge.local);
+        if (local === ahead) ahead = undefined;
         pendingLocal.set(direction, local);
-        const part = await savedEdge.local(direction, cursor, signal);
+        const part = await local.result;
         signal.throwIfAborted();
         if (
           (part.kind !== "unavailable" || part.reason === "reply") &&
@@ -857,7 +929,7 @@ export function openThreadReplyWindow(
             ).filter((row) => !deleted.has(row.id));
             return { rows, blocked };
           }
-          const active = AbortSignal.any([signal, local.signal]);
+          const active = AbortSignal.any([signal, local.controller.signal]);
           // A confirmed body can extend the accessible prefix while an earlier
           // quote is pending. Only newly eligible rows need a lookup.
           const prepared = new Map<string, LocalPost>();
@@ -886,32 +958,38 @@ export function openThreadReplyWindow(
             selected = select();
           }
           if (discardLocal()) return;
+          // A fast reversal while SQLite or the author lookup was pending can
+          // put the reader in the half that this swap would remove.
+          const capacity = windowCapacity?.() ?? localThreadWindowLimit;
+          if (!capacity) {
+            finish(direction, { ...state, [direction]: { status: "ready" } });
+            return;
+          }
           const visibleRows = selected.rows.map((row) => {
             const post = prepared.get(row.id);
             if (!post) throw new TypeError("Missing selected reply.");
-            return post;
+            const reaction = local.reactions.get(post.id);
+            return reaction ? applyReactionPublication(post, reaction) : post;
           });
-          const next =
-            selected.blocked < 0
-              ? part[direction]
-              : { kind: "restricted" as const };
+          const next: ThreadWindowEdge =
+            selected.blocked < 0 ? part[direction] : { kind: "restricted" };
           const edge = localEdge(next, savedEdge.local);
           setLocalEdge(direction, edge);
           cursors[direction] = edge.cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
-            rows.set(
-              row.id,
-              mergePostObservation(rows.get(row.id), row, "keep"),
-            );
+            const merged = mergePostObservation(rows.get(row.id), row, "keep");
+            rows.set(row.id, merged);
+            if (merged.reactionObservation !== undefined)
+              storedReactions.set(row.id, BigInt(merged.reactionObservation));
             seen.add(row.id);
           }
           const ordered = [...rows.values()].sort(compareReplies);
-          const trimmed = ordered.length > localThreadWindowLimit;
+          const trimmed = ordered.length > capacity;
           const replies = trimmed
             ? direction === "up"
-              ? ordered.slice(0, localThreadWindowLimit)
-              : ordered.slice(-localThreadWindowLimit)
+              ? ordered.slice(0, capacity)
+              : ordered.slice(-capacity)
             : ordered;
           const opposite = direction === "up" ? "down" : "up";
           if (trimmed) {
@@ -932,8 +1010,15 @@ export function openThreadReplyWindow(
             ...(trimmed && { [opposite]: { status: "ready" } }),
             [direction]: { status: edge.status },
           });
+          if (windowCapacity) prepareLocal(direction);
           return;
         }
+        // A missing saved interval changes the kind of edge. A fresh
+        // intersection or user movement owns the signed request.
+        servedEdges.add(direction);
+        setLocalEdge(direction, { status: "ready", cursor });
+        finish(direction, { ...state, [direction]: { status: "ready" } });
+        return;
       }
       pendingLocal.delete(direction);
       const time = savedEdge?.pendingTail ? undefined : unread?.lastViewedAt;
@@ -976,7 +1061,7 @@ export function openThreadReplyWindow(
         openingAtUnread &&
         (retained || state.replies.length)
           ? "openingUnread"
-          : quietly || Boolean(savedEdge?.pendingTail);
+          : quietly || kind === "edge" || Boolean(savedEdge?.pendingTail);
       const visible = await retryPostObservation(async () => {
         const revision = accessRevision;
         const page = await account.readThreadPage(request, signal, keepPlace);
@@ -1070,6 +1155,8 @@ export function openThreadReplyWindow(
           error: new Error("Thread tail is still unverified"),
         };
       }
+      if (kind === "edge" && !savedEdge?.pendingTail)
+        servedEdges.add(direction);
       finish(direction, next);
     } catch (error) {
       if (signal.aborted) return;
@@ -1091,6 +1178,7 @@ export function openThreadReplyWindow(
     direction: Direction,
     status: Edge["status"],
     kind: ReadKind = "edge",
+    windowCapacity?: () => number,
   ) {
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
@@ -1099,11 +1187,21 @@ export function openThreadReplyWindow(
     delete failedReads[direction];
     const { signal } = pageReads;
     const pending = Promise.resolve().then(() =>
-      read(signal, direction, failed?.kind ?? kind, failed?.query),
+      read(
+        signal,
+        direction,
+        failed?.kind ?? kind,
+        failed?.query,
+        true,
+        windowCapacity,
+      ),
     );
     requests[direction] = pending;
     if (kind !== "retained")
-      publish({ ...state, [direction]: { status: "loading" } });
+      publish({
+        ...state,
+        [direction]: { status: "loading", ...(failed && { retrying: true }) },
+      });
     return pending;
   }
   function removeReply(id: string) {
@@ -1127,6 +1225,7 @@ export function openThreadReplyWindow(
         row.channelId === channelId &&
         (row.postId === rootId || row.rootId === rootId),
     );
+    if (reconcile || relevant.length || changes.length) cancelAhead();
     if (relevant.some(deleteRoot)) return;
     const changed = new Map(changes.map((row) => [row.id, row]));
     for (const row of relevant) {
@@ -1362,6 +1461,8 @@ export function openThreadReplyWindow(
     });
   }
   function cancelPages() {
+    servedEdges.clear();
+    cancelAhead();
     pageReads.abort();
     pageReads = new AbortController();
     for (const side of ["up", "down"] as const) {
@@ -1511,7 +1612,10 @@ export function openThreadReplyWindow(
     signal: lifetime.signal,
     refreshEvents,
     applyReactionSnapshot(publication: ReactionPublication) {
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted || publication.channelId !== channelId)
+        return;
+      ahead?.observe(publication);
+      for (const local of pendingLocal.values()) local.observe(publication);
       const { postId } = publication;
       const row =
         state.root?.id === postId
@@ -1538,6 +1642,7 @@ export function openThreadReplyWindow(
     },
     deleteRoot,
     restrictHistory(access: LiveHistoryAccess, rootCreatedAt?: number) {
+      cancelAhead();
       if (lifetime.signal.aborted && !observedUnavailable) return;
       if (access.kind === "cutoff") {
         if (
@@ -1639,6 +1744,7 @@ export function openThreadReplyWindow(
     },
     confirmBodies(changes: readonly HistoryChange[]) {
       if (lifetime.signal.aborted) return;
+      if (changes.length) cancelAhead();
       const restored = [];
       let mentionsChanged = false;
       let removed = false;
@@ -1713,6 +1819,10 @@ export function openThreadReplyWindow(
         ? (localEdges.down.cursor?.id ?? "")
         : undefined,
     hasStoredWindow: Boolean(parked),
+    holdSignedEdge(direction: Direction, stayedVisible: boolean) {
+      if (!stayedVisible) servedEdges.delete(direction);
+      return servedEdges.has(direction);
+    },
     hasLocalEdge: (direction: Direction) =>
       Boolean(localEdges[direction]?.local),
     getSnapshot: () => state,
@@ -1844,8 +1954,11 @@ export function openThreadReplyWindow(
               ]).then(() => {});
       return opened;
     },
-    more: (direction: Direction) => load(direction, "ready"),
-    retry: (direction: Direction) => load(direction, "error"),
+    prepareLocal,
+    more: (direction: Direction, windowCapacity?: () => number) =>
+      load(direction, "ready", "edge", windowCapacity),
+    retry: (direction: Direction, windowCapacity?: () => number) =>
+      load(direction, "error", "edge", windowCapacity),
     close() {
       observeReplyPage = undefined;
       listeners.clear();

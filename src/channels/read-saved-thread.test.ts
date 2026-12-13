@@ -382,6 +382,176 @@ test.each([
   },
 );
 
+test.each([
+  28,
+  90,
+  120,
+  141,
+  261,
+  "latest",
+  "new tail",
+  "missing",
+  "refused",
+  "stalled",
+  "restricted",
+] as const)(
+  "a signed projection keeps the visible range within its confirmed continuation (%s)",
+  async (scenario) => {
+    const count =
+      typeof scenario === "number"
+        ? scenario
+        : scenario === "latest"
+          ? 141
+          : 28;
+    const rows = numberedReplies(500);
+    const start = scenario === "new tail" ? 30 : Math.min(434, 500 - count);
+    const visible = rows.slice(start, start + count);
+
+    const account = {
+      lifetime: new AbortController().signal,
+      completeThreadHistory: vi.fn(async () => {}),
+      readSavedProfiles: vi.fn(async () => ({ profiles: {}, usernames: {} })),
+      prepareOpeningPosts: vi.fn(),
+      readThreadPage: vi.fn<WorkspaceConnection["readThreadPage"]>(
+        async () => ({
+          kind: "page",
+          root: { ...root, rootId: "", messageSource: undefined },
+          replies: rows
+            .slice(351, 411)
+            .reverse()
+            .map((r) => ({
+              ...r,
+              rootId: root.id,
+              messageSource: undefined,
+            })),
+          next: rows[351],
+        }),
+      ),
+      readThreadWindow: vi.fn<WorkspaceConnection["readThreadWindow"]>(
+        async ({ position, limit }) => {
+          if (position.kind === "after") {
+            if (scenario === "refused")
+              return { kind: "unavailable", reason: "reply" };
+            if (scenario === "missing") return { kind: "missing" };
+            if (scenario === "stalled")
+              return {
+                kind: "ready",
+                root,
+                replies: [],
+                up: { kind: "end" },
+                down: { kind: "local", cursor: position.cursor },
+              };
+          }
+          if (position.kind === "aroundCursor" && limit > 1)
+            return {
+              kind: "ready",
+              root,
+              replies: rows.slice(380, scenario === "refused" ? 439 : 500),
+              up: { kind: "local", cursor: rows[380] },
+              down: { kind: scenario === "refused" ? "restricted" : "end" },
+            };
+          const center =
+            position.kind === "around"
+              ? rows.findIndex((r) => r.id === position.postId)
+              : 380;
+          const from =
+            position.kind === "latest"
+              ? rows.length - limit
+              : position.kind === "before"
+                ? rows.findIndex((r) => r.id === position.cursor.id) - limit
+                : position.kind === "after"
+                  ? rows.findIndex((r) => r.id === position.cursor.id) + 1
+                  : Math.max(
+                      0,
+                      Math.min(500 - limit, center - Math.floor(limit / 2)),
+                    );
+          const replies = rows.slice(from, from + limit);
+          return {
+            kind: "ready",
+            root,
+            replies,
+            up: { kind: from === 0 ? "end" : "local", cursor: replies[0] },
+            down:
+              from + limit >= 500
+                ? { kind: "end" }
+                : { kind: "local", cursor: replies[limit - 1] },
+          };
+        },
+      ),
+    };
+    const adapter = threadHistoryAccount(account, "t".repeat(26));
+    const place = () => ({
+      id: rows[start].id,
+      top: 1642,
+      atEnd: scenario === "latest" || scenario === "new tail",
+      visibleCount: visible.length,
+      visibleThrough: visible[count - 1],
+    });
+    if (
+      scenario === "refused" ||
+      scenario === "missing" ||
+      scenario === "stalled"
+    ) {
+      const reader = openThreadReplyWindow(adapter, scope, undefined, root, {
+        root,
+        replies: rows.slice(411),
+        up: { status: "ready", cursor: rows[411] },
+        down: { status: "end" },
+        cardRevisions: new Map(),
+      });
+      reader.observeReadingPlace?.(place);
+      await reader.more("up");
+      expect(account.readThreadPage).toHaveBeenCalledOnce();
+      const view = reader.getSnapshot();
+      expect(view.up.status).toBe("ready");
+      expect(view.down.status).toBe(
+        scenario === "refused" ? "restricted" : "end",
+      );
+      expect(view.replies.at(-1)?.id).toBe(
+        rows[scenario === "refused" ? 438 : 499].id,
+      );
+      expect(
+        account.readThreadWindow.mock.calls.filter(
+          ([q]) => q.position.kind === "after",
+        ),
+      ).toHaveLength(1);
+      reader.close();
+      return;
+    }
+    const page = await adapter.readThreadPage(
+      { ...scope, direction: "up", cursor: rows[411] },
+      undefined,
+      true,
+    );
+    if (page.kind !== "page") throw Error("Missing signed page");
+    expect(page.stored?.replies.at(-1)?.id).toBe(rows[439].id);
+    // The reader moved while the page was preparing authors.
+    adapter.observeReadingPlace(place);
+    if (scenario === "restricted") {
+      account.readThreadWindow.mockResolvedValueOnce({
+        kind: "ready",
+        root,
+        replies: rows.slice(440, 445),
+        up: { kind: "local", cursor: rows[440] },
+        down: { kind: "restricted" },
+      });
+    }
+    const current = await page.recheckPlace?.();
+    if (current?.kind !== "page")
+      throw Error("The projected page clipped the viewport");
+    if (scenario === "new tail") {
+      expect(current.stored?.replies).toEqual(rows.slice(-120));
+    } else if (scenario === "restricted") {
+      expect(current.stored?.down.status).toBe("restricted");
+      expect(current.stored?.replies.at(-1)?.id).toBe(rows[444].id);
+    } else {
+      expect(current.stored?.replies).toEqual(expect.arrayContaining(visible));
+    }
+    expect(current.recheckPlace?.()).toBeUndefined();
+    expect(account.readThreadPage).toHaveBeenCalledOnce();
+  },
+);
+
 test("both local edges keep the address, tuple and current paging signal", async () => {
   const readThreadWindow = vi
     .fn<WorkspaceConnection["readThreadWindow"]>()
@@ -407,7 +577,7 @@ test("both local edges keep the address, tuple and current paging signal", async
       {
         ...address,
         position: { kind: direction === "up" ? "before" : "after", cursor },
-        limit: 60,
+        limit: 120,
       },
       { signal },
     );
@@ -1054,7 +1224,7 @@ test("a completed signed refresh keeps the older SQLite edge across a timestamp 
         ...scope,
         teamId: "t".repeat(26),
         position: { kind: "before", cursor },
-        limit: 60,
+        limit: 120,
       },
       { signal: expect.any(AbortSignal) },
     );

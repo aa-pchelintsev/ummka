@@ -2262,6 +2262,190 @@ test("a current committed reply returns to its mounted thread after an archive r
   reader.close();
 });
 
+test.each(["reading", "prepared", "applying"] as const)(
+  "a reaction committed while a local page is %s reaches an unmounted reply",
+  async (phase) => {
+    const parent = { ...local("r", 100), rootId: null };
+    const anchor = local("a", 130);
+    const older = {
+      ...local("b", 120),
+      reactions: [],
+      reactionObservation: "17",
+    };
+    const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(async () => ({
+      kind: "ready",
+      root: parent,
+      replies: [older],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }));
+    const reader = openThreadReplyWindow(
+      { readThreadPage: vi.fn() },
+      scope,
+      undefined,
+      parent,
+      {
+        root: parent,
+        replies: [anchor],
+        cardRevisions: new Map(),
+        up: { status: "ready", cursor: anchor, local: read },
+        down: { status: "end" },
+      },
+    );
+    reader.prepareLocal("up");
+    if (phase !== "reading") await read.mock.results[0].value;
+    const pending = phase === "applying" ? reader.more("up") : undefined;
+    if (pending) await Promise.resolve();
+    const reaction = {
+      userId: older.userId,
+      postId: older.id,
+      channelId,
+      emojiName: "wave",
+      createAt: 123,
+      updateAt: 123,
+      deleteAt: 0,
+      remoteId: "",
+    };
+    const publication = {
+      channelId,
+      postId: older.id,
+      reactions: [reaction],
+      observation: "19",
+    };
+    reader.applyReactionSnapshot(publication);
+    reader.applyReactionSnapshot({
+      ...publication,
+      observation: "18",
+      reactions: [],
+    });
+    reader.applyReactionSnapshot({
+      ...publication,
+      channelId: "x".repeat(26),
+      observation: "20",
+      reactions: [],
+    });
+    expect(reader.getSnapshot().replies).toEqual([anchor]);
+    await (pending ?? reader.more("up"));
+    expect(read).toHaveBeenCalledOnce();
+    expect(reader.getSnapshot().replies[0]).toMatchObject({
+      reactionObservation: "19",
+      reactions: [reaction],
+    });
+    reader.close();
+  },
+);
+
+test("preparation never changes the window on reversal, failure, access change or close", async () => {
+  const parent = { ...local("r", 100), rootId: null };
+  const anchor = local("a", 130);
+  const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(async () => ({
+    kind: "ready",
+    root: parent,
+    replies: [local("b", 120)],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  }));
+  const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>();
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      replies: [anchor],
+      cardRevisions: new Map(),
+      up: { status: "ready", cursor: anchor, local: read },
+      down: { status: "ready", cursor: anchor, local: read },
+    },
+  );
+  reader.prepareLocal("down");
+  reader.prepareLocal("up");
+  expect(read.mock.calls[0][2].aborted).toBe(true);
+  await reader.more("up", () => 0);
+  expect(reader.getSnapshot().replies).toEqual([anchor]);
+  expect(reader.getSnapshot().up.status).toBe("ready");
+  reader.prepareLocal("down");
+  reader.restrictHistory({ kind: "unavailable", postId: local("x", 110).id });
+  expect(read.mock.calls[2][2].aborted).toBe(true);
+  read.mockRejectedValueOnce(Error("storage"));
+  reader.prepareLocal("up");
+  await Promise.resolve();
+  expect(reader.getSnapshot().up.status).toBe("ready");
+  await reader.more("up");
+  expect(reader.getSnapshot().up.status).toBe("error");
+  expect(read).toHaveBeenCalledTimes(4);
+  await reader.retry("up");
+  expect(reader.getSnapshot().up.status).toBe("end");
+  reader.prepareLocal("down");
+  reader.close();
+  expect(read).toHaveBeenCalledTimes(6);
+  expect(read.mock.calls[5][2].aborted).toBe(true);
+  expect(readThreadPage).not.toHaveBeenCalled();
+});
+
+test.each(["up", "down"] as const)(
+  "a tall viewport grows by one saved page %s and shrinks on the next swap after resize",
+  async (direction) => {
+    const root = { ...local("r", 1), rootId: null };
+    const rows = Array.from({ length: 360 }, (_, i) => ({
+      ...local("a", i + 2),
+      id: String(i + 1).padStart(26, "0"),
+    }));
+    const up = direction === "up";
+    const opening = up ? rows.slice(240) : rows.slice(0, 120);
+    const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
+      async (_side, cursor) => {
+        const index = rows.findIndex((row) => row.id === cursor.id);
+        const page = up
+          ? rows.slice(index - 120, index)
+          : rows.slice(index + 1, index + 121);
+        return {
+          kind: "ready",
+          root,
+          replies: page,
+          up:
+            up && index > 120
+              ? { kind: "local", cursor: page[0] }
+              : { kind: "end" },
+          down:
+            !up && index < 239
+              ? { kind: "local", cursor: page[119] }
+              : { kind: "end" },
+        };
+      },
+    );
+    const reader = openThreadReplyWindow(
+      { readThreadPage: vi.fn() },
+      scope,
+      undefined,
+      root,
+      {
+        root,
+        replies: opening,
+        cardRevisions: new Map(),
+        up: { status: "end" },
+        down: { status: "end" },
+        [direction]: {
+          status: "ready",
+          cursor: up ? opening[0] : opening[119],
+          local: read,
+        },
+      },
+    );
+    await reader.more(direction, () => 240);
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+      (up ? rows.slice(120) : rows.slice(0, 240)).map((row) => row.id),
+    );
+    await reader.more(direction, () => 180);
+    expect(reader.getSnapshot().replies.map((row) => row.id)).toEqual(
+      (up ? rows.slice(0, 180) : rows.slice(180)).map((row) => row.id),
+    );
+    expect(reader.getSnapshot()[direction].status).toBe("end");
+    reader.close();
+  },
+);
+
 test("paging backward and returning across stored replies keeps only a bounded visible slice", async () => {
   const rows = Array.from({ length: 180 }, (_, i) => ({
     ...local("a", i + 1),
@@ -2269,15 +2453,15 @@ test("paging backward and returning across stored replies keeps only a bounded v
     userId: (i < 60 ? "y" : "z").repeat(26),
   }));
   const root = { ...local("r", 1), rootId: null };
-  const read: Parameters<
-    typeof import("./thread-reply-window.ts").threadHistorySeed
-  >[1] = async (dir, cursor) => ({
-    kind: "ready",
-    root,
-    replies: dir === "up" ? rows.slice(0, 60) : rows.slice(120),
-    up: dir === "up" ? { kind: "end" } : { kind: "local", cursor },
-    down: dir === "down" ? { kind: "end" } : { kind: "local", cursor },
-  });
+  const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
+    async (dir, cursor) => ({
+      kind: "ready",
+      root,
+      replies: dir === "up" ? rows.slice(0, 60) : rows.slice(120),
+      up: dir === "up" ? { kind: "end" } : { kind: "local", cursor },
+      down: dir === "down" ? { kind: "end" } : { kind: "local", cursor },
+    }),
+  );
   const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>();
   const readSavedProfiles = vi.fn(async () => ({
     profiles: {},
@@ -2296,7 +2480,16 @@ test("paging backward and returning across stored replies keeps only a bounded v
       cardRevisions: new Map(),
     },
   );
+  const opening = reader.getSnapshot();
+  reader.prepareLocal("down");
+  expect(read).not.toHaveBeenCalled();
+  reader.prepareLocal("up");
+  reader.prepareLocal("up");
+  expect(read).toHaveBeenCalledOnce();
+  expect(reader.getSnapshot()).toBe(opening);
+  expect(readSavedProfiles).not.toHaveBeenCalled();
   await reader.more("up");
+  expect(read).toHaveBeenCalledOnce();
   expect(readSavedProfiles).toHaveBeenCalledWith(
     expect.objectContaining({ ids: expect.arrayContaining(["y".repeat(26)]) }),
   );
@@ -2449,6 +2642,12 @@ test.each([
     reader.confirmBodies([{ kind: "remove", channelId, id: anchor.id }]);
     release();
     await pending;
+    if (snapshot === "missing") {
+      expect(reader.hasLocalEdge(direction)).toBe(false);
+      expect(reader.getSnapshot()[direction].status).toBe("ready");
+      expect(remote).not.toHaveBeenCalled();
+      await reader.more(direction);
+    }
     expect(reader.getSnapshot().replies.map((row) => row.id)).toContain(
       adjacent.id,
     );
@@ -2459,7 +2658,7 @@ test.each([
       expect(remote).toHaveBeenCalledWith(
         expect.objectContaining({ direction, cursor: cursor(anchor) }),
         expect.any(AbortSignal),
-        false,
+        true,
       );
     } else {
       expect(remote).not.toHaveBeenCalled();

@@ -133,6 +133,12 @@ export function observeTimelineContent(
   return next;
 }
 
+// Layout may see a reader offset before the browser delivers scroll.
+// Leave the direction for the handler that decides whether to page.
+export function pendingTimelineMovement(pane: HTMLElement) {
+  return scrollRecord(pane).movement;
+}
+
 export function observeTimelineOffset(pane: HTMLElement) {
   const record = scrollRecord(pane);
   const movement = record.movement;
