@@ -39,6 +39,7 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
 }));
 vi.mock("../build-platform", async (original) => ({
   ...(await original<typeof import("../build-platform")>()),
+  targetPlatform: "android",
   isAndroid: true,
   isMobile: true,
   usesMacOSOverlay: true,

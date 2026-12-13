@@ -1,5 +1,5 @@
 mod app_error;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod app_updates;
 pub mod authentication;
 mod browser_ipc;
@@ -70,11 +70,12 @@ fn context<R: Runtime>() -> Context<R> {
 }
 
 fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<App<R>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(app_updates::PendingUpdate::default())
-        .on_menu_event(app_updates::menu_event);
+        .manage(app_updates::PendingUpdate::default());
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_menu_event(app_updates::menu_event);
     #[cfg(target_os = "android")]
     let builder = builder.plugin(
         tauri::plugin::Builder::<R>::new("app-updates")
@@ -125,12 +126,18 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             window_chrome::read_desktop_window_chrome,
             #[cfg(target_os = "macos")]
             app_updates::set_update_menu,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             app_updates::check_app_update,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             app_updates::download_app_update,
             #[cfg(target_os = "macos")]
             app_updates::install_app_update,
+            #[cfg(target_os = "linux")]
+            app_updates::linux::installed_app_update,
+            #[cfg(target_os = "linux")]
+            app_updates::linux::install_app_update,
+            #[cfg(target_os = "linux")]
+            app_updates::linux::restart_app_update,
             #[cfg(target_os = "linux")]
             rest_ipc::linux_notifications::linux_notifications_available,
             #[cfg(target_os = "linux")]
@@ -588,7 +595,7 @@ pub fn run() {
     else {
         return;
     };
-    app.run(move |app, event| {
+    let on_event = move |app: &tauri::AppHandle, event: tauri::RunEvent| {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if matches!(event, tauri::RunEvent::Exit) {
             authentication::history_reset::finish_before_exit();
@@ -596,7 +603,10 @@ pub fn run() {
         #[cfg(target_os = "linux")]
         match event {
             tauri::RunEvent::Ready => profile_window.ready(app),
-            tauri::RunEvent::Exit => rest_ipc::linux_notifications::shutdown(app),
+            tauri::RunEvent::Exit => {
+                app_updates::linux::clear_installer(app);
+                rest_ipc::linux_notifications::shutdown(app);
+            }
             _ => {}
         }
         #[cfg(target_os = "macos")]
@@ -624,5 +634,9 @@ pub fn run() {
         if rejected_control {
             check_link_window::observe_rejected_control(app);
         }
-    });
+    };
+    #[cfg(not(target_os = "linux"))]
+    app.run(on_event);
+    #[cfg(target_os = "linux")]
+    app_updates::linux::finish(app.run_return(on_event));
 }

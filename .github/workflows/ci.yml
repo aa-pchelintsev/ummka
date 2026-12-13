@@ -78,7 +78,10 @@ jobs:
           workspaces: src-tauri
           cache-bin: false
       - run: npm ci
-      - run: make check-linux package-linux-candidate
+      - run: make check-linux
+      - run: make package-linux-candidate
+        env:
+          UMMKA_RELEASE_UPDATES: ${{ github.ref_type == 'tag' && '1' || '' }}
       - name: Check graphical installation with standard and extra codecs
         run: sh scripts/check-linux-codecs.sh "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
       - name: Install and open the Debian package
@@ -99,11 +102,26 @@ jobs:
           path: artifacts/draft-gallery/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Sign the tested Linux package
+        if: github.ref_type == 'tag'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing updater signing key}"
+          npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" artifacts/ummka-linux-candidate-amd64.deb
+      - name: Verify the Linux package with the installed updater key
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          UMMKA_UPDATE_ARCHIVE="$PWD/artifacts/ummka-linux-candidate-amd64.deb" UMMKA_UPDATE_VERSION="${RELEASE_TAG#v}" \
+            cargo test --locked --manifest-path src-tauri/Cargo.toml --lib app_updates::tests::verifies_staged_release_archive -- --ignored --exact
       - name: Upload the tested Linux candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ummka-linux-candidate-amd64
-          path: artifacts/ummka-linux-candidate-amd64.deb
+          path: artifacts/ummka-linux-candidate-amd64.deb*
           if-no-files-found: error
           retention-days: 7
 
@@ -446,8 +464,10 @@ jobs:
           archive=ummka-macos-arm64.app.tar.gz
           jq -n --arg version "${RELEASE_TAG#v}" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$archive" \
+            --arg debUrl "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/ummka-linux-amd64.deb" \
+            --arg debSig "$(cat ../linux/ummka-linux-candidate-amd64.deb.sig)" \
             --arg sig "$(cat "$archive.sig")" --argjson code "$(cat android-version-code)" \
             --arg sha "$(sha256sum ummka-android-arm64.apk | cut -d ' ' -f1)" \
-            '{version:$version,platforms:{"darwin-aarch64":{url:$url,signature:$sig}},android:{versionCode:$code,sha256:$sha}}' > latest.json
+            '{version:$version,platforms:{"darwin-aarch64":{url:$url,signature:$sig},"linux-x86_64":{url:$debUrl,signature:$debSig}},android:{versionCode:$code,sha256:$sha}}' > latest.json
           gh release create "$RELEASE_TAG" ummka-macos-arm64.zip ummka-android-arm64.apk ummka-linux-amd64.deb "$archive" "$archive.sig" latest.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Ummka $RELEASE_TAG"

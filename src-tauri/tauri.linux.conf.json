@@ -1,7 +1,7 @@
 {
   "app": {
     "security": {
-      "csp": "default-src 'self'; media-src 'self' http://127.0.0.1:*; img-src 'self' blob: ummka-image://localhost; connect-src 'self' ipc://localhost; object-src 'none'; form-action 'none'; base-uri 'none'",
+      "csp": "default-src 'self'; media-src 'self' http://127.0.0.1:*; img-src 'self' blob: ummka-image://localhost; connect-src 'self' ipc://localhost https://us.i.posthog.com/i/v0/e/; object-src 'none'; form-action 'none'; base-uri 'none'",
       "devCsp": "default-src 'self'; media-src 'self' http://127.0.0.1:*; img-src 'self' blob: ummka-image://localhost; script-src 'self' 'unsafe-inline'; connect-src 'self' ipc://localhost ws://localhost:1420; object-src 'none'; form-action 'none'; base-uri 'none'"
     }
   },

@@ -1,0 +1,145 @@
+import { invoke } from "@tauri-apps/api/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  AppUpdates,
+  type SaveUpdateDrafts,
+  UpdateNotice,
+  UpdateSettings,
+} from "./AppUpdates";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("../build-platform", () => ({
+  targetPlatform: "linux",
+  isAndroid: false,
+  usesMacOSOverlay: false,
+  updatesFromGitHub: true,
+}));
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+function mount(save?: SaveUpdateDrafts, settings = false) {
+  render(
+    <AppUpdates language="ru">
+      {settings ? (
+        <UpdateSettings language="ru" saveDrafts={save} />
+      ) : (
+        <UpdateNotice saveDrafts={save} />
+      )}
+    </AppUpdates>,
+  );
+}
+async function click(name: string) {
+  fireEvent.click(await screen.findByRole("button", { name }));
+}
+const calls = (name: string) =>
+  vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === name);
+test("Linux keeps verified bytes across installer cancellation and guards drafts only at restart", async () => {
+  let installed: string | null = null;
+  let opens = 0;
+  const version = "1.0.0";
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    switch (cmd) {
+      case "installed_app_update":
+        return installed;
+      case "check_app_update":
+        return { version, downloaded: false };
+      case "download_app_update":
+        return;
+      case "install_app_update":
+        if (++opens === 1) throw Error("no installer");
+        return;
+      case "restart_app_update":
+        return;
+      default:
+        throw Error(cmd);
+    }
+  });
+  const save = vi
+    .fn<SaveUpdateDrafts>()
+    .mockResolvedValueOnce("editing")
+    .mockResolvedValue("ready");
+  mount(save);
+  await click("Скачать");
+  await click("Установить");
+  await click("Повторить");
+  await waitFor(() => expect(opens).toBe(2));
+  fireEvent.focus(window);
+  await click("Установить");
+  await waitFor(() => expect(opens).toBe(3));
+  expect(calls("download_app_update")).toHaveLength(1);
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.queryByText("Перезапустить")).toBeNull();
+  installed = version;
+  fireEvent.focus(window);
+  await click("Перезапустить");
+  await screen.findByText("Завершите редактирование сообщения");
+  expect(calls("restart_app_update")).toHaveLength(0);
+  await click("Повторить");
+  await waitFor(() =>
+    expect(calls("restart_app_update")).toEqual([
+      ["restart_app_update", { version }],
+    ]),
+  );
+});
+test("a package installed externally can be restarted without network or a new download", async () => {
+  vi.mocked(invoke).mockResolvedValue("1.2.0");
+  mount(undefined, true);
+  await screen.findByText("Ummka 1.2.0 установлена");
+  await click("Проверить сейчас");
+  await click("Перезапустить");
+  await waitFor(() => expect(calls("restart_app_update")).toHaveLength(1));
+  expect(calls("check_app_update")).toHaveLength(0);
+  expect(calls("install_app_update")).toHaveLength(0);
+});
+test("Linux checks silently offline and allows a manual retry in settings", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return null;
+    throw Error("offline");
+  });
+  mount(undefined, true);
+  await waitFor(() => expect(calls("check_app_update")).toHaveLength(1));
+  expect(screen.queryByText("Не удалось проверить обновления")).toBeNull();
+  await click("Проверить сейчас");
+  await screen.findByText("Не удалось проверить обновления");
+  expect(calls("check_app_update")).toHaveLength(2);
+});
+
+test("after cancellation Check now preserves a verified deb offline and finds newer releases", async () => {
+  let version = "1.0.0";
+  let downloaded = "";
+  let offline = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return null;
+    if (cmd === "check_app_update") {
+      if (offline) throw Error("offline");
+      return { version, downloaded: downloaded === version };
+    }
+    if (cmd === "download_app_update") downloaded = version;
+  });
+  mount(undefined, true);
+  await click("Скачать");
+  await click("Установить");
+  await waitFor(() => expect(calls("install_app_update")).toHaveLength(1));
+  await click("Проверить сейчас");
+  await screen.findByText("Ummka 1.0.0 загружена");
+  expect(calls("check_app_update")).toHaveLength(2);
+  offline = true;
+  await click("Проверить сейчас");
+  await screen.findByText(/Не удалось проверить обновления.*1.0.0 загружена/);
+  await click("Установить");
+  await waitFor(() => expect(calls("install_app_update")).toHaveLength(2));
+  expect(calls("download_app_update")).toHaveLength(1);
+  offline = false;
+  version = "2.0.0";
+  await click("Проверить сейчас");
+  await screen.findByText("Доступна Ummka 2.0.0");
+  expect(screen.queryByText("Установить")).toBeNull();
+});

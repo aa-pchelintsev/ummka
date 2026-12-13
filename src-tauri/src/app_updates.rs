@@ -1,21 +1,32 @@
+use std::time::Duration;
+#[cfg(target_os = "macos")]
 use std::{
     io::Write,
     os::unix::process::CommandExt,
     path::Path,
     process::{Child, Command, Stdio},
-    time::Duration,
 };
+use tauri::{AppHandle, Runtime, State};
+#[cfg(target_os = "macos")]
 use tauri::{
-    AppHandle, Emitter, Manager, Runtime, State,
+    Emitter, Manager,
     menu::{MenuEvent, MenuItem},
 };
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
 
+#[cfg(target_os = "macos")]
 const MENU_ID: &str = "ummka_check_for_updates";
 
+#[cfg(target_os = "linux")]
+pub mod linux;
+
 #[derive(Default)]
-pub struct PendingUpdate(Mutex<Option<Candidate>>);
+pub struct PendingUpdate {
+    candidate: Mutex<Option<Candidate>>,
+    #[cfg(target_os = "linux")]
+    installers: std::sync::Mutex<linux::Installers>,
+}
 
 struct Candidate {
     update: Update,
@@ -30,6 +41,7 @@ pub struct Offer {
     read_only_volume: bool,
 }
 
+#[cfg(target_os = "macos")]
 pub fn menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     if event.id().as_ref() == MENU_ID
         && let Some(main) = app.get_webview_window("main")
@@ -40,6 +52,7 @@ pub fn menu_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn set_update_menu<R: Runtime>(
     app: AppHandle<R>,
@@ -74,7 +87,7 @@ pub async fn check_app_update<R: Runtime>(
     app: AppHandle<R>,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<Offer>, String> {
-    let mut slot = pending.0.lock().await;
+    let mut slot = pending.candidate.lock().await;
     let update = app
         .updater_builder()
         .configure_client(|client| {
@@ -99,14 +112,19 @@ pub async fn check_app_update<R: Runtime>(
     let Some(candidate) = slot.as_ref() else {
         return Ok(None);
     };
+    #[cfg(target_os = "macos")]
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     Ok(Some(Offer {
         version: candidate.update.version.clone(),
         downloaded: candidate.archive.is_some(),
+        #[cfg(target_os = "linux")]
+        read_only_volume: false,
+        #[cfg(target_os = "macos")]
         read_only_volume: read_only_volume(&executable).map_err(|e| e.to_string())?,
     }))
 }
 
+#[cfg(target_os = "macos")]
 fn read_only_volume(executable: &std::path::Path) -> rustix::io::Result<bool> {
     use rustix::fs::{StatVfsMountFlags, statvfs};
     Ok(statvfs(executable)?
@@ -119,11 +137,19 @@ pub async fn download_app_update(
     pending: State<'_, PendingUpdate>,
     version: String,
 ) -> Result<(), String> {
-    let mut slot = pending.0.lock().await;
+    let mut slot = pending.candidate.lock().await;
     let candidate = slot
         .as_mut()
         .filter(|c| c.update.version == version)
         .ok_or("update changed")?;
+    #[cfg(target_os = "linux")]
+    if candidate.update.download_url.as_str()
+        != format!(
+            "https://github.com/muxx/ummka/releases/download/v{version}/ummka-linux-amd64.deb"
+        )
+    {
+        return Err("unexpected Linux package URL".into());
+    }
     candidate.archive = Some(
         candidate
             .update
@@ -134,13 +160,14 @@ pub async fn download_app_update(
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn install_app_update<R: Runtime>(
     app: AppHandle<R>,
     pending: State<'_, PendingUpdate>,
     version: String,
 ) -> Result<(), String> {
-    let mut slot = pending.0.lock().await;
+    let mut slot = pending.candidate.lock().await;
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let bundle = executable
         .ancestors()
@@ -174,6 +201,7 @@ pub async fn install_app_update<R: Runtime>(
 
 // Tauri's macOS restart uses open -n while the old app still owns its Dock tile.
 // A child survives the orderly exit and asks LaunchServices to open the installed bundle.
+#[cfg(target_os = "macos")]
 fn prepare_relaunch(pid: u32, bundle: &Path) -> std::io::Result<Child> {
     Command::new("/bin/sh")
         .args([

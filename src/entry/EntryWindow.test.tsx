@@ -129,6 +129,9 @@ test("an updater build without a native check command starts no check", () => {
   const mac = vi
     .spyOn(platform, "usesMacOSOverlay", "get")
     .mockReturnValue(false);
+  const target = vi
+    .spyOn(platform, "targetPlatform", "get")
+    .mockReturnValue("windows");
   const android = vi.spyOn(platform, "isAndroid", "get").mockReturnValue(false);
   const check = vi.spyOn(updates, "checkUpdate").mockResolvedValue(null);
   try {
@@ -141,6 +144,7 @@ test("an updater build without a native check command starts no check", () => {
     expect(check).not.toHaveBeenCalled();
   } finally {
     check.mockRestore();
+    target.mockRestore();
     android.mockRestore();
     mac.mockRestore();
     available.mockRestore();
