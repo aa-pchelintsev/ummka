@@ -1589,6 +1589,41 @@ test("a seeded reply is not acknowledged before the thread history check complet
   await waitFor(() => expect(queue).toHaveLength(0));
 });
 
+test.each(["up", "down", "both"])(
+  "a system reply still needs a signed thread page when %s fails",
+  async (failedDirection) => {
+    queue.push({ id: "linked-reply", href: href(reply.id) });
+    const { account } = boot();
+    const readThreadPage = account.readThreadPage.getMockImplementation();
+    if (!readThreadPage) throw Error("Missing thread history fixture");
+    account.readThreadPage.mockImplementation(async (query) => {
+      if (query.direction === failedDirection || failedDirection === "both")
+        throw Error("Thread page unavailable");
+      return readThreadPage(query);
+    });
+
+    if (failedDirection === "both") {
+      await screen.findByText(/Couldn’t open the linked message/);
+      expect(acks).toEqual([]);
+    } else {
+      await waitFor(() =>
+        expect(acks).toEqual([
+          { id: "linked-reply", row: reply.id, thread: true },
+        ]),
+      );
+      const thread = within(
+        screen.getByRole("complementary", { name: "Thread" }),
+      );
+      const edge = failedDirection === "up" ? "earlier" : "later";
+      expect(
+        thread.getByRole("button", {
+          name: new RegExp(`load ${edge} replies.*Try again`, "i"),
+        }),
+      ).toBeTruthy();
+    }
+  },
+);
+
 test("a desktop banner releases the queue when its visible reply loses focus during history verification", async () => {
   const { account } = publishedConversation("Source message");
   const readThreadPage = account.readThreadPage.getMockImplementation();
