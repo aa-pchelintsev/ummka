@@ -106,12 +106,12 @@ function key(chord) {
   ).wait_check(null);
 }
 
-function attachmentCard(name) {
+function attachmentCard(name, state = Atspi.StateType.SHOWING) {
   return waitFor(
     (node) =>
       node.get_role() === Atspi.Role.PUSH_BUTTON &&
       node.get_name().startsWith(`Open attachment ${name}`) &&
-      node.get_state_set().contains(Atspi.StateType.SHOWING),
+      node.get_state_set().contains(state),
     `card for ${name}`,
   );
 }
@@ -176,8 +176,10 @@ function showsCardThumbnail(root, tile) {
 }
 
 function readPdf(name, online) {
-  const tile = attachmentCard(name);
+  // A taller gallery can push the PDF above the viewport on offline restart.
+  const tile = attachmentCard(name, Atspi.StateType.VISIBLE);
   if (!tile.grab_focus()) throw new Error(`Cannot focus ${name}`);
+  attachmentCard(name);
   key("Return");
   if (online) {
     // The viewer may already have the original from an earlier opening.
@@ -304,7 +306,7 @@ function closeAttachment(name) {
 }
 
 function renderedPhoto(name) {
-  waitFor((node) => {
+  const showsPhoto = (node) => {
     if (node.get_role() !== Atspi.Role.DIALOG || node.get_name() !== name)
       return false;
     const rect = node.get_extents(Atspi.CoordType.SCREEN);
@@ -332,6 +334,17 @@ function renderedPhoto(name) {
           if (stripes % 2 === 0 ? red : blue) stripes++;
           if (stripes === 4) return true;
         }
+      } else if (name === "two-frames.gif") {
+        // The first frame has red on the left and green on the right.
+        const left = row + 32 * channels;
+        const right = row + 64 * channels;
+        if (
+          pixels[left] > 200 &&
+          pixels[left + 1] < 60 &&
+          pixels[right] < 60 &&
+          pixels[right + 1] > 190
+        )
+          return true;
       } else {
         const i = row + 48 * channels;
         if (pixels[i] > 200 && pixels[i + 1] < 50 && pixels[i + 2] < 60)
@@ -346,7 +359,16 @@ function renderedPhoto(name) {
       }
     }
     return false;
-  }, `the pixels of ${name}`);
+  };
+  const dialog = waitFor(showsPhoto, `the pixels of ${name}`);
+  if (name === "two-frames.gif") {
+    // Each frame lasts 100 ms. Sample across a full cycle.
+    for (let i = 0; i < 6; i++) {
+      GLib.usleep(40_000);
+      if (!showsPhoto(dialog))
+        throw new Error("The GIF did not stay on frame one");
+    }
+  }
 }
 
 switch (ARGV[1]) {
@@ -1280,26 +1302,46 @@ switch (ARGV[1]) {
   case "photo-gallery":
   case "photo-offline": {
     Gdk.init([]);
-    const names = ["panorama.png", "panels.jpg"];
-    const tile = waitFor(
+    const names = ["panorama.png", "panels.jpg", "two-frames.gif"];
+    const isTile = (node, name) =>
+      node.get_role() === Atspi.Role.PUSH_BUTTON &&
+      node.get_name().startsWith(`Open attachment ${name}`);
+    const gallery = waitFor(
       (node) =>
-        node.get_role() === Atspi.Role.PUSH_BUTTON &&
-        node.get_state_set().contains(Atspi.StateType.SHOWING) &&
-        names.some((name) =>
-          node.get_name().startsWith(`Open attachment ${name}`),
-        ),
-      "the first gallery tile",
+        node.get_role() === Atspi.Role.ARTICLE &&
+        names.every((name) => find(node, (child) => isTile(child, name))),
+      "the post with all three gallery tiles",
+    );
+    const tile = find(gallery, (node) =>
+      names.some((name) => isTile(node, name)),
     );
     const first = names.find((name) => tile.get_name().includes(name));
-    const second = names.find((name) => name !== first);
-
     if (!tile.grab_focus()) throw new Error("Cannot focus the gallery tile");
     key("Return");
-    renderedPhoto(first);
-    control(Atspi.Role.PUSH_BUTTON, "Next image").do_action(0);
-    renderedPhoto(second);
-    control(Atspi.Role.PUSH_BUTTON, "Previous image").do_action(0);
-    renderedPhoto(first);
+    const visit = (name) => {
+      renderedPhoto(name);
+      if (name === "two-frames.gif" && ARGV[1] === "photo-gallery")
+        saveOriginal(name, "/tmp/saved-animation.gif", `Download ${name}`);
+    };
+    visit(first);
+    // Upload order varies. Visit each remaining image exactly once.
+    const visited = [first];
+    while (visited.length < names.length) {
+      control(Atspi.Role.PUSH_BUTTON, "Next image").do_action(0);
+      const next = waitFor(
+        (node) =>
+          node.get_role() === Atspi.Role.DIALOG &&
+          names.includes(node.get_name()) &&
+          !visited.includes(node.get_name()),
+        "the next gallery image",
+      ).get_name();
+      visit(next);
+      visited.push(next);
+    }
+    for (const previous of visited.slice(0, -1).reverse()) {
+      control(Atspi.Role.PUSH_BUTTON, "Previous image").do_action(0);
+      renderedPhoto(previous);
+    }
     closeAttachment(first);
     break;
   }

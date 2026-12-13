@@ -167,17 +167,17 @@ export function canShowPicture(
   if (local) return isPicture(file, host.draftImageFormats);
   if (!host.canReadImagePreviews || file.archived) return false;
   if (videoMime(file) || isReadablePdf(file) || textFormat(file)) return false;
-  if (file.hasPreviewImage) return true;
+  // Mattermost generates a still preview for animated GIFs but clears the flag.
+  if (file.hasPreviewImage || isGif(file)) return true;
   if (host.canInferPublishedImagePreview && isPicture(file)) return true;
 
   // Upload sessions report decoded dimensions and omit the preview flag.
-  // SVG dimensions describe a vector and a GIF rendition loses its animation.
+  // SVG dimensions describe a vector.
   const mime = file.mimeType?.toLowerCase();
   return (
     file.hasPreviewImage !== false &&
     (file.width ?? 0) > 0 &&
     (file.height ?? 0) > 0 &&
-    !isGif(file) &&
     mime !== "image/svg+xml" &&
     fileExtension(file) !== "svg" &&
     (mime?.startsWith("image/") === true || isPicture(file))
