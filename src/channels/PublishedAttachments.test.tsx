@@ -2405,8 +2405,6 @@ test.each(["tile", "reader", "both"])(
 );
 
 test.each([
-  ["animation.gif", { width: 128, height: 86 }],
-  ["animation.gif", { hasPreviewImage: false }],
   ["camera.heic", {}],
   ["camera.heic", { hasPreviewImage: false }],
   ["scan.tiff", {}],
@@ -2455,9 +2453,21 @@ test.each([
   },
 );
 
-test.each([{ hasPreviewImage: true }, { width: 48, height: 32 }])(
-  "the gallery opens PSD with server metadata %j alongside upload-session photos",
-  async (metadata) => {
+test.each([
+  [
+    "design.psd",
+    { mimeType: "image/vnd.adobe.photoshop", hasPreviewImage: true },
+  ],
+  [
+    "design.psd",
+    { mimeType: "image/vnd.adobe.photoshop", width: 48, height: 32 },
+  ],
+  ["animation.gif", { width: 128, height: 86 }],
+  ["animation.gif", { hasPreviewImage: false }],
+  ["without-extension", { mimeType: "image/gif", hasPreviewImage: false }],
+] as const)(
+  "the gallery opens %s with server metadata %j alongside upload-session photos",
+  async (name, metadata) => {
     setup(
       [
         message({
@@ -2478,8 +2488,7 @@ test.each([{ hasPreviewImage: true }, { width: 48, height: 32 }])(
             },
             {
               id: c,
-              name: "design.psd",
-              mimeType: "image/vnd.adobe.photoshop",
+              name,
               ...metadata,
             },
           ],
@@ -2507,9 +2516,7 @@ test.each([{ hasPreviewImage: true }, { width: 48, height: 32 }])(
       await screen.findByRole("dialog", { name: "panorama.png" }),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Next image" }));
-    expect(
-      await screen.findByRole("dialog", { name: "design.psd" }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name })).toBeTruthy();
   },
 );
 

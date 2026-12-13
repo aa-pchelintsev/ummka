@@ -406,18 +406,20 @@ test("a confirmed upload uses its server thumbnail under the published-file rule
   openReady();
   await waitFor(() => expect(tile?.hasAttribute("data-thumbnail")).toBe(true));
   fireEvent.click(within(document.body).getByRole("button", { name: "Close" }));
-  for (const change of [
-    { hasPreviewImage: false },
-    { archived: true },
-    { mimeType: "image/gif", hasPreviewImage: undefined },
-  ]) {
+  const gif = { mimeType: "image/gif", hasPreviewImage: undefined };
+  for (const [change, thumbnail] of [
+    [{ hasPreviewImage: false }, false],
+    [{ archived: true }, false],
+    [{ ...gif, archived: true }, false],
+    [gif, true],
+  ] as const) {
     view.rerender(
       <DraftPreviewFixture
         connection={connection}
         file={{ ...local, upload: { ...remote, ...change } }}
       />,
     );
-    expect(tile?.hasAttribute("data-thumbnail")).toBe(false);
+    expect(tile?.hasAttribute("data-thumbnail")).toBe(thumbnail);
   }
   expect(connection.openDraftPreview).toHaveBeenCalledTimes(1);
 });

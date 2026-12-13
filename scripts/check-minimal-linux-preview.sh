@@ -89,7 +89,8 @@ pdf_post=$(as_preview post list preview:dev-test-group --number 5 --json | node 
 as_preview post create preview:dev-test-group --reply-to "$pdf_post" --message "Scanned checklist" --file /tmp/checklist.pdf
 compose cp "$PWD/scripts/native-http/fixtures/attachment-images/gallery-stripes.png" mattermost:/tmp/panorama.png
 compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mattermost:/tmp/panels.jpg
-as_preview post create preview:dev-test-group --message "Gallery check" --file /tmp/panorama.png --file /tmp/panels.jpg
+compose cp "$PWD/scripts/native-http/fixtures/attachment-images/two-frames.gif" mattermost:/tmp/two-frames.gif
+as_preview post create preview:dev-test-group --message "Gallery check" --file /tmp/panorama.png --file /tmp/panels.jpg --file /tmp/two-frames.gif
 photo_post=$(as_preview post list preview:dev-test-group --number 5 --json | node -p "JSON.parse(require('node:fs').readFileSync(0)).find(p => p.message === 'Gallery check').id")
 compose cp "$PWD/scripts/native-http/fixtures/video-seek.mp4" mattermost:/tmp/clip.mp4
 compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mattermost:/tmp/video-neighbor.jpg
