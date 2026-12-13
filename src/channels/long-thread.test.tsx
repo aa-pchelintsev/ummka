@@ -30,6 +30,7 @@ const foreign = "f".repeat(26);
 test.each([
   "scroll",
   "reversed local read",
+  "queued reversal",
   "left local margin",
   "reversed local miss",
   "earlier server page",
@@ -64,6 +65,7 @@ test.each([
   async (path) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const queuedGap = path === "queued server page";
+    const queuedReversal = path === "queued reversal";
     const markers = new Map<Element, (visible?: boolean) => void>();
     vi.stubGlobal(
       "IntersectionObserver",
@@ -80,7 +82,10 @@ test.each([
               const pane = target.closest(".thread-feed");
               if (!pane) return new DOMRect();
               const y =
-                side === "up" ? 0 : pane.scrollHeight - (queuedGap ? 2300 : 0);
+                side === "up"
+                  ? 0
+                  : pane.scrollHeight -
+                    (queuedReversal ? 4000 : queuedGap ? 2300 : 0);
               return new DOMRect(0, y - pane.scrollTop, 400, 0);
             });
           }
@@ -172,6 +177,7 @@ test.each([
     });
     const queued = path.startsWith("queued");
     const reversed =
+      queuedReversal ||
       path === "reversed local read" ||
       path === "left local margin" ||
       path === "reversed local miss";
@@ -460,7 +466,11 @@ test.each([
           feed.scrollTop = 7500;
           await act(async () => marker("down")?.());
         } else {
-          feed.scrollTop = 7000;
+          // A tall pending send puts the lower marker at content offset 4000.
+          // It stays near after reversing into the upper half of the feed.
+          if (queuedReversal)
+            await pane.findByText("Pending after the saved page");
+          feed.scrollTop = queuedReversal ? 3900 : 7000;
           fireEvent.scroll(feed);
         }
         await waitFor(() =>

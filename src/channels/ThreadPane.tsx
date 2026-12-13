@@ -1714,13 +1714,11 @@ function nearbyThreadEdge(
       return { view, atEdge: true };
     return;
   }
-  const opposite = up
-    ? pane.scrollHeight - pane.clientHeight - pane.scrollTop
-    : pane.scrollTop;
-  if (
-    distance <=
-    Math.min(opposite * (pane.currentCSSZoom ?? 1), view.height * heights)
-  )
+  // A queued reply can put the gap well before the physical end. Use
+  // scroll offsets for the nearer half and viewport pixels for proximity.
+  const top = pane.scrollTop;
+  const bottom = pane.scrollHeight - pane.clientHeight - top;
+  if ((up ? top <= bottom : bottom <= top) && distance <= view.height * heights)
     return { view, atEdge: false };
 }
 
