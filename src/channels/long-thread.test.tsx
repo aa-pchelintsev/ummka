@@ -32,6 +32,7 @@ test.each([
   "jump",
   "typing",
   "stale end",
+  "newer root",
   "empty destination",
   "restricted edge",
   "own last reply",
@@ -74,6 +75,7 @@ test.each([
     if (path === "own last reply") last.userId = user;
     const offline = path === "offline gap";
     const cold = path === "delayed opening";
+    const stale = path === "stale end" || path === "newer root";
     const item = {
       id: parent.id,
       post: parent,
@@ -82,7 +84,7 @@ test.each([
       isUrgent: false,
       following: true,
       replyCount: rows.length,
-      lastReplyAt: last.createAt,
+      lastReplyAt: path === "newer root" ? rows[449].createAt : last.createAt,
       lastViewedAt: rows[cold ? 552 : 368].createAt,
       unreadReplies: cold ? 1 : 185,
     };
@@ -132,10 +134,20 @@ test.each([
         };
       }
       if (position.kind === "latest" && path === "typing") await destination;
-      if (position.kind === "latest" && path === "stale end") {
+      if (position.kind === "latest" && stale) {
         return {
           kind: "ready",
-          root: parent,
+          root:
+            path === "newer root"
+              ? {
+                  ...parent,
+                  threadSummary: {
+                    replyCount: 554,
+                    lastReplyAt: last.createAt,
+                    participantIds: [],
+                  },
+                }
+              : parent,
           replies: rows.slice(450 - limit, 450),
           up: edge(rows[450 - limit]),
           down: { kind: "end" },
@@ -259,7 +271,7 @@ test.each([
           expect(document.activeElement).toBe(feed);
           return;
         }
-        if (path === "stale end") {
+        if (stale) {
           await waitFor(() =>
             expect(account.readThreadPage).toHaveBeenCalledTimes(2),
           );
@@ -309,7 +321,7 @@ test.each([
       await act(async () => earlier());
       await pane.findByText(/Couldn’t load earlier replies/);
     }
-    if (path !== "stale end") expect(sentAt).toHaveLength(0);
+    if (!stale) expect(sentAt).toHaveLength(0);
     await act(async () => release());
     await waitFor(() => expect(sentAt).toHaveLength(1));
     expect(sentAt[0]).toBeGreaterThanOrEqual(last.createAt);

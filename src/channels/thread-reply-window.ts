@@ -121,7 +121,14 @@ interface ReplyWindow {
 }
 
 // An end is relative to the observation which produced the window.
-// A newer membership can already announce replies beyond that observation.
+// A root and the inbox membership are observed independently.
+export function knownThreadEnd(
+  window: Pick<ReplyWindow, "root">,
+  membershipAt = 0,
+) {
+  return Math.max(membershipAt, window.root?.threadSummary?.lastReplyAt ?? 0);
+}
+
 export function isLatestThreadWindow(
   window: Pick<ReplyWindow, "down" | "replies">,
   lastReplyAt = 0,
@@ -1362,7 +1369,7 @@ export function openThreadReplyWindow(
   async function jumpToLatest(
     attempt: AbortSignal,
     online: boolean,
-    lastReplyAt?: number,
+    lastReplyAt?: () => number,
   ) {
     const signal = AbortSignal.any([attempt, lifetime.signal]);
     if (signal.aborted) return false;
@@ -1392,18 +1399,21 @@ export function openThreadReplyWindow(
         if (current && (!latest || compareReplies(latest, current) <= 0))
           return true;
       }
-      if (
-        local?.kind === "ready" &&
-        (!online ||
-          isLatestThreadWindow(
-            local.seed,
-            lastReplyAt ?? local.seed.root.threadSummary?.lastReplyAt,
-          ))
-      ) {
-        seed = local.seed;
-        await preparePageAuthors(seed.root, seed.replies, signal);
+      const currentEnd = (candidate: StoredThreadSeed) =>
+        !online ||
+        isLatestThreadWindow(
+          candidate,
+          knownThreadEnd(candidate, lastReplyAt?.()),
+        );
+      const saved = local?.kind === "ready" ? local.seed : undefined;
+      if (saved && currentEnd(saved)) {
+        await preparePageAuthors(saved.root, saved.replies, signal);
         signal.throwIfAborted();
         if (revision !== accessRevision) return false;
+      }
+      // A newer observation can arrive during the profile read.
+      if (saved && currentEnd(saved)) {
+        seed = saved;
       } else {
         if (!online) return false;
         const visible = await retryPostObservation(async () => {

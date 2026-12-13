@@ -80,6 +80,7 @@ import { threadInboxCopy } from "./thread-inbox-copy.ts";
 import {
   compareReplies,
   isLatestThreadWindow,
+  knownThreadEnd,
   openThreadReplyWindow,
   type RemovedThreadRoot,
   type ReplyPageObserver,
@@ -1420,7 +1421,7 @@ function ThreadContent({
             lastViewedAt !== undefined && confirmView ? setReached : undefined
           }
           openingPreview={openingPreview}
-          lastReplyAt={lastReplyAt ?? state.root?.threadSummary?.lastReplyAt}
+          lastReplyAt={knownThreadEnd(state, lastReplyAt)}
           timeZone={time.timeZone}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
@@ -1767,7 +1768,7 @@ type FeedProps = {
   locale: EntryLanguage;
   onEnd?: (id: string) => void;
   openingPreview?: number;
-  lastReplyAt?: number;
+  lastReplyAt: number;
   messages: readonly TimelineMessage[];
   timeZone?: string;
   state: WindowState;
@@ -1823,7 +1824,7 @@ class ThreadFeed extends Component<
     const loaded = await reader.jumpToLatest(
       current.signal,
       online,
-      lastReplyAt,
+      () => this.props.lastReplyAt,
     );
     if (this.jumping !== current) return;
     this.jumping = undefined;
@@ -2385,8 +2386,7 @@ class ThreadFeed extends Component<
     const later =
       !isLatestThreadWindow(state, this.props.lastReplyAt) &&
       (state.down.status !== "restricted" ||
-        (this.props.lastReplyAt ?? 0) >
-          (state.replies.at(-1)?.createAt ?? 0)) &&
+        this.props.lastReplyAt > (state.replies.at(-1)?.createAt ?? 0)) &&
       (online || state.replies.at(-1)?.id !== this.lastSavedReply);
     return (
       <div className="timeline-frame" ref={this.frame}>
