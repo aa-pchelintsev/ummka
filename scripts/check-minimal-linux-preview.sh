@@ -148,12 +148,15 @@ for stage in $PREVIEW_STAGES; do
     fi
     echo "Checking installed preview: $stage"
     xdotool getdisplaygeometry
-    if [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
+    case "$stage" in
+        card-image) card_target=$PREVIEW_CARD_POST ;;
+        card-image-thread|card-image-restored) card_target=$PREVIEW_CARD_REPLY ;;
+        *) card_target= ;;
+    esac
+    if [ -n "$card_target" ]; then
         openbox --sm-disable >/tmp/card-wm.log 2>&1 &
         wm=$!
-        target=$PREVIEW_CARD_POST
-        if [ "$stage" = card-image-thread ]; then target=$PREVIEW_CARD_REPLY; fi
-        /usr/bin/ummka "ummka://lan:8065/preview/pl/$target" &
+        /usr/bin/ummka "ummka://lan:8065/preview/pl/$card_target" &
     elif [ "$stage" = documents ]; then
         openbox --sm-disable >/tmp/documents-wm.log 2>&1 &
         wm=$!
@@ -218,7 +221,7 @@ for stage in $PREVIEW_STAGES; do
         wait "$pid" || test "$?" -eq 143
     fi
     if [ "$stage" = pdf-card ]; then cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf; fi
-    if [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ] || [ "$stage" = documents ] || [ "$stage" = card-image ] || [ "$stage" = card-image-thread ]; then
+    if [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ] || [ "$stage" = documents ] || [ -n "$card_target" ]; then
         kill "$wm"
         wait "$wm" || true
     fi
@@ -346,3 +349,8 @@ wait "$card_check"
 check_card_read denied
 docker cp "$desktop:/tmp/saved-card-original.jpg" "$fixture/card-original.jpg"
 cmp "$fixture/card-original.jpg" scripts/native-http/fixtures/attachment-images/preview.jpg
+
+# Reopen the same reply with the same profile that observed the removal.
+mmctl channel users add preview:dev-test-group preview
+check_card_read allowed
+run_stages card-image-restored
