@@ -15,6 +15,10 @@
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
 
+## Frontend notices
+
+When a release adds or updates third-party frontend code or data, check its source notice against the pinned version. Include required notices in `public/licenses/` and verify the production build copies them to `dist/licenses/` for the Tauri bundle. Check the packaged app or its distributed documentation for the notice. For the Russian time zone labels, compare `vendor/timezones/LICENSE` with `dist/licenses/unicode-cldr.txt`.
+
 ## Update restarts with unsent attachments
 
 Keep the native draft workspace open while it may hold unsent files. Cancelling an image paste hides the selection immediately. Allow an update restart only after removal succeeds and no other attachments remain, or a fresh snapshot confirms the workspace is empty.
