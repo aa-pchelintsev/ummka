@@ -72,15 +72,27 @@ function StatusHost({
   const [available, setAvailable] = useState(false);
   const [error, setError] = useState(preferences === null);
   const writes = useRef(Promise.resolve());
+  const panelChanges = useRef(0);
   useEffect(() => observe(setUnread), [observe]);
   useEffect(() => {
     if (targetPlatform !== "linux") return;
     const subscription = listen<boolean>(
       "ummka-status-available",
-      ({ payload }) => setAvailable(payload),
+      ({ payload }) => {
+        panelChanges.current++;
+        setAvailable(payload);
+      },
+    );
+    // Observe the first registration even when it finishes before invoke returns.
+    writes.current = subscription.then(
+      () => {},
+      () => setError(true),
     );
     return () => {
-      void subscription.then((stop) => stop());
+      void subscription.then(
+        (stop) => stop(),
+        () => {},
+      );
     };
   }, []);
   useEffect(() => {
@@ -88,11 +100,12 @@ function StatusHost({
     writes.current = writes.current.then(async () => {
       if (!current) return;
       try {
+        const before = panelChanges.current;
         const shown = await invoke<boolean>("sync_desktop_status", {
           background,
           status: icon ? desktopStatus(language, unread, servers) : null,
         });
-        if (current) setAvailable(shown);
+        if (current && before === panelChanges.current) setAvailable(shown);
       } catch {
         if (current) {
           setError(true);

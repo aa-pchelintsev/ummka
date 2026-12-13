@@ -1,8 +1,10 @@
 use super::{Mark, Status, activate, pixels, present};
+use gtk::{gio, glib};
 use ksni::{Handle, Icon, MenuItem, OfflineReason, ToolTip, Tray, TrayMethods, menu::StandardItem};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-use tokio::sync::Mutex;
+use tokio::sync::watch;
 
 pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Result<()> {
     use gtk::{
@@ -29,15 +31,17 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
     Ok(())
 }
 
-pub(crate) struct Panel<R: Runtime> {
-    handle: Mutex<Option<Handle<Indicator<R>>>>,
+pub(crate) struct Panel {
+    status: watch::Sender<Option<Status>>,
+    registration: Mutex<Option<glib::JoinHandle<()>>>,
     pub(super) online: AtomicBool,
 }
 
-impl<R: Runtime> Default for Panel<R> {
+impl Default for Panel {
     fn default() -> Self {
         Self {
-            handle: Mutex::new(None),
+            status: watch::channel(None).0,
+            registration: Mutex::default(),
             online: AtomicBool::new(false),
         }
     }
@@ -79,22 +83,6 @@ impl<R: Runtime> Indicator<R> {
     fn dispatch(&self, run: impl FnOnce(&AppHandle<R>) + Send + 'static) {
         let app = self.app.clone();
         let _ = self.app.run_on_main_thread(move || run(&app));
-    }
-
-    fn availability(&self, online: bool) {
-        self.app
-            .state::<Panel<R>>()
-            .online
-            .store(online, Ordering::Release);
-        self.dispatch(move |app| {
-            let _ = app.emit_to("main", "ummka-status-available", online);
-            if !online
-                && let Some(main) = app.get_webview_window("main")
-                && matches!(main.is_visible(), Ok(false))
-            {
-                present(app);
-            }
-        });
     }
 }
 
@@ -141,7 +129,7 @@ impl<R: Runtime> Tray for Indicator<R> {
                 && window.is_focused().unwrap_or(false)
                 && window.is_visible().unwrap_or(false)
                 && !window.is_minimized().unwrap_or(true)
-                && app.state::<Panel<R>>().online.load(Ordering::Acquire)
+                && app.state::<Panel>().online.load(Ordering::Acquire)
             {
                 let _ = window.hide();
             } else {
@@ -149,53 +137,99 @@ impl<R: Runtime> Tray for Indicator<R> {
             }
         });
     }
-    fn watcher_online(&self) {
-        self.availability(true);
-    }
     fn watcher_offline(&self, _: OfflineReason) -> bool {
-        self.availability(false);
-        true
+        // GIO owns the watcher lifetime. Never let ksni re-register this item.
+        false
     }
 }
 
-pub(super) async fn publish<R: Runtime>(
-    app: AppHandle<R>,
-    status: Option<Status>,
-) -> Result<bool, String> {
-    let panel = app.state::<Panel<R>>();
-    let mut current = panel.handle.lock().await;
-    if let Some(status) = status {
-        if let Some(handle) = current.as_ref() {
-            if handle
-                .update(|indicator| indicator.status = status)
-                .await
-                .is_none()
+pub(super) fn publish<R: Runtime>(app: &AppHandle<R>, status: Option<Status>) -> bool {
+    let panel = app.state::<Panel>();
+    let enabled = status.is_some();
+    panel.status.send_replace(status);
+    enabled && panel.online.load(Ordering::Acquire)
+}
+
+fn availability<R: Runtime>(app: &AppHandle<R>, online: bool) {
+    if app.state::<Panel>().online.swap(online, Ordering::AcqRel) == online {
+        return;
+    }
+    let _ = app.emit_to("main", "ummka-status-available", online);
+    if !online
+        && let Some(main) = app.get_webview_window("main")
+        && matches!(main.is_visible(), Ok(false))
+    {
+        present(app);
+    }
+}
+
+// One registration task per watcher lifetime on the GTK context. ksni's
+// watcher_online callback precedes registration and cannot authorize hiding.
+pub(crate) fn watch_panel(app: &AppHandle, bus: &gio::DBusConnection) {
+    let appeared = app.clone();
+    let vanished = app.clone();
+    gio::bus_watch_name_on_connection(
+        bus,
+        "org.kde.StatusNotifierWatcher",
+        gio::BusNameWatcherFlags::NONE,
+        move |_, _, _| {
+            let panel = appeared.state::<Panel>();
+            let task = glib::MainContext::default()
+                .spawn_local(register(appeared.clone(), panel.status.subscribe()));
+            *panel.registration.lock().unwrap() = Some(task);
+        },
+        move |_, _| {
+            if let Some(task) = vanished
+                .state::<Panel>()
+                .registration
+                .lock()
+                .unwrap()
+                .take()
             {
-                panel.online.store(false, Ordering::Release);
-                *current = None;
-                return Err("The desktop indicator stopped".into());
+                task.abort();
             }
-        } else {
-            let tray = Indicator {
-                app: app.clone(),
-                status,
-            };
-            match tray.spawn().await {
-                Ok(handle) => {
-                    *current = Some(handle);
-                    panel.online.store(true, Ordering::Release);
+            availability(&vanished, false);
+        },
+    );
+}
+
+struct Registered(Handle<Indicator<tauri::Wry>>);
+impl Drop for Registered {
+    fn drop(&mut self) {
+        // shutdown enqueues the request immediately, including on owner loss.
+        drop(self.0.shutdown());
+    }
+}
+
+async fn register(app: AppHandle, mut updates: watch::Receiver<Option<Status>>) {
+    let mut current: Option<Registered> = None;
+    loop {
+        let desired = updates.borrow_and_update().clone();
+        match (desired, current.as_ref()) {
+            (None, _) => current = None,
+            (Some(status), Some(item)) => {
+                if item.0.update(|tray| tray.status = status).await.is_none() {
+                    current = None;
                 }
-                Err(ksni::Error::Watcher(_) | ksni::Error::WontShow) => return Ok(false),
-                Err(error) => return Err(error.to_string()),
+            }
+            (Some(status), None) => {
+                let tray = Indicator {
+                    app: app.clone(),
+                    status,
+                };
+                // spawn waits for RegisterStatusNotifierItem and the host check.
+                match tray.spawn().await {
+                    Ok(handle) => current = Some(Registered(handle)),
+                    Err(ksni::Error::Watcher(_) | ksni::Error::WontShow) => {}
+                    Err(err) => eprintln!("Could not register the desktop indicator: {err}"),
+                }
             }
         }
-    } else {
-        panel.online.store(false, Ordering::Release);
-        if let Some(handle) = current.take() {
-            handle.shutdown().await;
+        availability(&app, current.is_some() && updates.borrow().is_some());
+        if updates.changed().await.is_err() {
+            break;
         }
     }
-    Ok(panel.online.load(Ordering::Acquire))
 }
 
 #[cfg(test)]

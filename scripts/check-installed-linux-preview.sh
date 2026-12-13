@@ -122,22 +122,40 @@ standalone=$(visible_windows --pid "$standalone_pid" | head -n 1)
 test -n "$standalone"
 echo "The first window opened with the session bus unavailable."
 
-# A StatusNotifier panel can go away while the only window is hidden.
-gjs scripts/check-linux-panel.js >"$fixture/panel.log" &
-panel_pid=$!
-timeout 15 sh -s -- "$fixture/panel.log" <<'WAIT'
+# Start a quiet profile before the panel. Wait for the entry screen so
+# registration cannot rely on another account, focus or unread change.
+export XDG_DATA_HOME="$fixture/panel"
+start_profile() {
+    /usr/bin/ummka &
+    tray_pid=$!
+    tray_window=$(visible_windows --pid "$tray_pid" | head -n 1)
+    wait_active "$tray_window"
+    timeout 45 gjs scripts/check-linux-entry-form.js "$tray_pid"
+}
+start_panel() {
+    gjs scripts/check-linux-panel.js "$1" >"$fixture/panel.log" &
+    panel_pid=$!
+    timeout 15 sh -s -- "$fixture/panel.log" <<'WAIT'
 until grep -qx ready "$1"; do sleep .1; done
 WAIT
-export XDG_DATA_HOME="$fixture/panel"
-/usr/bin/ummka &
-tray_pid=$!
-tray_window=$(visible_windows --pid "$tray_pid" | head -n 1)
-wait_active "$tray_window"
-item=$(timeout 30 sh -s -- "$fixture/panel.log" "$tray_pid" <<'WAIT'
-until grep -m1 "^org\.kde\.StatusNotifierItem-$2-" "$1"; do sleep .1; done
+}
+wait_item() {
+    timeout 15 sh -s -- "$fixture/panel.log" "$tray_pid" "$1" <<'WAIT'
+until grep -m1 "^${3}org\.kde\.StatusNotifierItem-$2-" "$1"; do sleep .1; done
 WAIT
-)
-gdbus call --session -d "$item" -o /MenuBar -m com.canonical.dbusmenu.GetLayout 0 1 "['label']" | grep -F 'Quit Ummka'
+}
+stop_panel() {
+    kill "$panel_pid"
+    wait "$panel_pid" || true
+    panel_pid=
+}
+start_profile
+start_panel ready
+wait_menu() {
+    item=$(wait_item "")
+    gdbus call --session -d "$item" -o /MenuBar -m com.canonical.dbusmenu.GetLayout 0 1 "['label']" | grep -F 'Quit Ummka'
+}
+wait_menu
 wait_hidden() {
     timeout 15 sh -s -- "$tray_window" <<'WAIT'
 until xwininfo -id "$1" | grep -q 'Map State: IsUnMapped'; do sleep .1; done
@@ -149,9 +167,28 @@ gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifier
 wait_active "$tray_window"
 xdotool key ctrl+w
 wait_hidden
-kill "$panel_pid"
-panel_pid=
+stop_panel
 wait_active "$tray_window"
+# Re-register the same quiet window with a new watcher and hide it again.
+start_panel ready
+wait_menu
+xdotool key alt+F4
+wait_hidden
+stop_panel
+wait_active "$tray_window"
+# A replacement watcher owns its bus name but has not accepted the icon.
+start_panel hold
+wait_item 'pending '
+xdotool key alt+F4
+timeout 15 tail --pid="$tray_pid" -f /dev/null
+wait "$tray_pid"
+tray_pid=
+stop_panel
+echo "Late panel startup and unconfirmed registration handled."
+
+start_panel ready
+start_profile
+wait_item ""
 xdotool key ctrl+q
 timeout 15 tail --pid="$tray_pid" -f /dev/null
 wait "$tray_pid"

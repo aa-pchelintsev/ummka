@@ -226,3 +226,34 @@ test("a failed server selection restores workspace input", async () => {
   expect(document.body.inert).toBe(false);
   expect(screen.getByText("Не удалось сменить сервер")).toBeTruthy();
 });
+
+test.runIf(import.meta.env.UMMKA_PLATFORM === "linux")(
+  "a late status reply cannot undo a newer panel event",
+  async () => {
+    let finish!: (shown: boolean) => void;
+    vi.mocked(invoke).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <DesktopStatus
+        notifications={{ observeUnread: () => () => {} }}
+        language="ru"
+      >
+        <DesktopStatusSettings language="ru" />
+      </DesktopStatus>,
+    );
+    await waitFor(() => expect(invoke).toHaveBeenCalled());
+    await act(async () => {
+      handlers.get("ummka-status-available")?.({ payload: true });
+      finish(false);
+    });
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(
+      (screen.getByRole("checkbox", { name: /Оставлять/ }) as HTMLInputElement)
+        .disabled,
+    ).toBe(false);
+  },
+);

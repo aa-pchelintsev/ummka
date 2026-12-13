@@ -5,7 +5,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{Panel, shortcuts};
+pub(crate) use linux::{Panel, shortcuts, watch_panel};
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 
@@ -17,13 +17,13 @@ enum Mark {
     Mention,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Item {
     label: String,
     action: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct Status {
     mark: Mark,
     title: String,
@@ -43,7 +43,7 @@ pub(crate) fn hide_on_close<R: Runtime>(window: &tauri::Window<R>) -> bool {
         return false;
     }
     #[cfg(target_os = "linux")]
-    if !window.state::<Panel<R>>().online.load(Ordering::Acquire) {
+    if !window.state::<Panel>().online.load(Ordering::Acquire) {
         return false;
     }
     #[cfg(target_os = "macos")]
@@ -84,7 +84,7 @@ pub(crate) async fn sync_desktop_status<R: Runtime>(
         .background
         .store(background, Ordering::Release);
     #[cfg(target_os = "linux")]
-    return linux::publish(app, status).await;
+    return Ok(linux::publish(&app, status));
     #[cfg(target_os = "macos")]
     macos::publish(&app, status).map_err(|error| error.to_string())
 }

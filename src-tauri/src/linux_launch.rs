@@ -139,6 +139,7 @@ impl ProfileWindow {
         let window = app.get_webview_window("main").expect("missing main window");
         let window = window.gtk_window().expect("missing GTK window");
         if let Some(bus) = self.registration.dbus_connection() {
+            crate::desktop_status::watch_panel(app, &bus);
             crate::rest_ipc::linux_notifications::install(app, bus);
         }
         let mut state = self.state.borrow_mut();

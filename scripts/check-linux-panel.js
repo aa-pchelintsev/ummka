@@ -8,7 +8,10 @@ const service = Gio.DBusExportedObject.wrapJSObject(
   </interface></node>`,
   {
     IsStatusNotifierHostRegistered: true,
-    RegisterStatusNotifierItem(item) {
+    RegisterStatusNotifierItemAsync([item], invocation) {
+      print("pending " + item);
+      if (ARGV[0] === "hold") return;
+      invocation.return_value(null);
       print(item);
     },
   },
