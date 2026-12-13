@@ -22,7 +22,12 @@
      --source-digest MERGE_SHA --deny-self-hosted-runners
    ```
 
-   Follow the [Linux installation and upgrade steps](linux.md). The release publishes the installed and tested package without rebuilding it. Linux updates use a new deb. The update manifest serves macOS and Android.
+   Check both a clean install and a populated in-place upgrade in disposable Linux sessions. For the first Linux release, start from the [0.1.39 stable-profile candidate](https://github.com/muxx/ummka/actions/runs/49080832206/job/150975242942) with identifier `muxx.ummka`. For later releases, use the previous published deb. Follow the [Linux installation and upgrade steps](linux.md).
+
+   - Sign in to a test server on the older version. Open a channel with a known message, type a distinct unsent draft and quit. Disconnect from the server and reopen to confirm that the account, message and draft are present offline.
+   - Quit and install the new deb over the old one without removing the package or profile. Confirm `dpkg-query -W ummka` reports the tagged version and `dpkg --verify ummka` reports no differences. Reopen offline as the same user. Check the same account, cached message and unsent draft, then reconnect.
+
+   The release publishes the installed and tested package without rebuilding it. Linux updates use a new deb. The update manifest serves macOS and Android.
 6. Edit the generated GitHub release notes in English. Describe the user-visible changes and keep the link to the full changelog.
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
