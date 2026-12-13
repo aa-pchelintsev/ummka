@@ -14,7 +14,7 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 
 - Ship features for macOS (Apple Silicon), Linux (amd64 deb for updated Ubuntu 24.04, Linux Mint 22 Cinnamon and 22.3 MATE) and Android (ARM64). Windows and iOS are planned. Desktop includes Linux. Keep shared behavior in one implementation and isolate OS integrations.
 - Own Linux coverage in the feature PR. Add shared tests for common behavior. `make check-js` runs the full UI suite with the Linux target as well as the default configuration. Use `TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src/path/to/file.test.tsx` for focused checks. Cover changed Linux integrations in `make check-linux` or the installed Debian package checks. Include Linux evidence and any unverified native behavior in the PR when platform behavior differs.
-- The required `linux` job tests the installed package on every PR. Release acceptance covers packaging, installation, upgrades and desktop integration. Do not defer Linux feature testing to release time.
+- Both `linux` and `macos` are required checks. Linux CI installs and exercises the deb. Use `no-desktop/release/vX.Y.Z` for version bumps. Only PRs from `no-desktop/` branches in this repository skip the two native desktop jobs. Shared UI tests still run. Pushes to master and release tags run both jobs. Release acceptance covers packaging, installation, upgrades and desktop integration. Do not defer Linux feature testing to release time.
 
 ## Development workflow
 

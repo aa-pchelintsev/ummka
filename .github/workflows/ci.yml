@@ -51,6 +51,7 @@ jobs:
       - run: make check-mattermost-${{ matrix.version }}
 
   linux:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
     concurrency:
       group: native-host-linux-${{ github.ref }}
       cancel-in-progress: true
@@ -105,7 +106,7 @@ jobs:
           retention-days: 7
 
   macos:
-    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'no-macos/')
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
     concurrency:
       group: native-host-macos-${{ github.ref }}
       cancel-in-progress: true

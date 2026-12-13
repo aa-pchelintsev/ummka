@@ -1,7 +1,7 @@
 # Release a new version
 
-1. Start a `no-macos/release/vX.Y.Z` branch from `master`. Run `npm version X.Y.Z --no-git-tag-version` to update `package.json` and `package-lock.json`. Commit both files and open a PR into `master`.
-2. Merge once all required PR checks pass. The `no-macos/` prefix skips the PR's macOS job. CI on the release tag builds and checks macOS, Android and Linux.
+1. Start a `no-desktop/release/vX.Y.Z` branch from `master`. Run `npm version X.Y.Z --no-git-tag-version` to update `package.json` and `package-lock.json`. Commit both files and open a PR into `master`.
+2. Merge once all required PR checks pass. The `no-desktop/` prefix skips the native macOS and Linux jobs only for pull requests from this repository. Shared UI tests still run, including the Linux configuration. CI on the release tag builds and checks macOS, Android and Linux.
 3. Fetch `origin/master` and push an annotated `vX.Y.Z` tag on the PR's merge commit. The tag must match the version in `package.json` on that commit. Replace `X.Y.Z` and `MERGE_SHA` with the release version and the PR's merge SHA.
 
    ```sh
