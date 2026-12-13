@@ -10,6 +10,7 @@ const ARCHIVE: &[u8] = include_bytes!("fixture/update.tar.gz");
 const SIGNATURE: &str = include_str!("fixture/update.tar.gz.sig");
 const PUBLIC_KEY: &str = include_str!("fixture/public.key");
 
+#[cfg(target_os = "macos")]
 #[test]
 fn detects_a_read_only_installation_volume() {
     // The sealed macOS system volume has the same read-only mount flag as App Translocation.
@@ -18,6 +19,7 @@ fn detects_a_read_only_installation_volume() {
     assert!(!super::read_only_volume(writable.path()).unwrap());
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn relaunch_opens_the_installed_bundle_only_after_confirmation_and_exit() {
     use std::{os::unix::fs::PermissionsExt, process::Command, time::Duration};
@@ -99,8 +101,12 @@ async fn verifies_the_signed_version_and_archive_before_replacing_the_bundle() {
             key,
         );
         let offer = updater.check().await.unwrap().unwrap();
+        #[cfg(target_os = "linux")]
+        let result = offer.download(|_, _| {}, || {}).await.map(|_| ());
+        #[cfg(target_os = "macos")]
         let result = offer.download_and_install(|_, _| {}, || {}).await;
         assert_eq!(result.is_ok(), succeeds, "{result:?}");
+        #[cfg(target_os = "macos")]
         assert_eq!(
             fs::read_to_string(&marker).unwrap(),
             if succeeds {
@@ -114,7 +120,7 @@ async fn verifies_the_signed_version_and_archive_before_replacing_the_bundle() {
 
 fn release_key() -> String {
     let config: serde_json::Value =
-        serde_json::from_str(include_str!("../../tauri.macos.conf.json")).unwrap();
+        serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
     config["plugins"]["updater"]["pubkey"]
         .as_str()
         .unwrap()
@@ -153,13 +159,17 @@ fn serve_update(
     signature: String,
     key: &str,
 ) -> tauri_plugin_updater::Updater {
+    #[cfg(target_os = "linux")]
+    let target = "linux-x86_64";
+    #[cfg(target_os = "macos")]
+    let target = "darwin-aarch64";
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let endpoint = format!("{base}/latest.json");
     thread::spawn(move || {
         let manifest = serde_json::json!({
                 "version": version,
-                "platforms":{"darwin-aarch64":{"url":format!("{base}/update.tar.gz"),"signature":signature.trim()}}
+                "platforms":{(target):{"url":format!("{base}/update.tar.gz"),"signature":signature.trim()}}
             }).to_string();
         for (path, bytes) in [
             ("/latest.json", manifest.as_bytes()),
@@ -195,7 +205,7 @@ fn serve_update(
         .unwrap();
     app.updater_builder()
         .no_proxy()
-        .target("darwin-aarch64")
+        .target(target)
         .timeout(std::time::Duration::from_secs(5))
         .executable_path(bundle.join("Contents/MacOS/ummka"))
         .build()

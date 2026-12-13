@@ -17,14 +17,5 @@
         "XPCServices/Reader.xpc": "target/pdf-reader/Reader.xpc"
       }
     }
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUxMThGRTA1QjVDODIyNzgKUldSNElzaTFCZjRZVWJrUUV6blZ5Mk9UeXllT2hCTytlUUVBNFR5UDJUa2NzS1RTS3VSTjMweDQK",
-      "requireSignedVersion": true,
-      "endpoints": [
-        "https://github.com/muxx/ummka/releases/latest/download/latest.json"
-      ]
-    }
   }
 }
