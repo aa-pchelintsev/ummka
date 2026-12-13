@@ -781,12 +781,13 @@ export function desktopNotifications(
         (value) => {
           const previous = unread.get(account.serverUrl);
           if (
-            previous?.mentions === value.mentions &&
-            previous.unread === value.unread
-          )
-            return;
-          unread.set(account.serverUrl, value);
-          status?.(new Map(unread));
+            previous?.mentions !== value.mentions ||
+            previous.unread !== value.unread
+          ) {
+            unread.set(account.serverUrl, value);
+            status?.(new Map(unread));
+          }
+          // A previous Dock write may have failed even if the snapshot is identical.
           update();
         },
         (address) =>

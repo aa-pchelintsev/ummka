@@ -118,8 +118,6 @@ test("only offered destinations can be selected and only after drafts are safe",
   await send("server:https://retired.example.org");
   await send("server:" + current);
   expect(saveDrafts).not.toHaveBeenCalled();
-  await send("server:" + other);
-  expect(select).toHaveBeenCalledWith(other);
   let finish!: () => void;
   saveDrafts.mockImplementationOnce(
     () =>
@@ -131,7 +129,8 @@ test("only offered destinations can be selected and only after drafts are safe",
   unmount();
   finish();
   await act(async () => {});
-  expect(select).toHaveBeenCalledOnce();
+  expect(select).not.toHaveBeenCalled();
+  expect(document.body.inert).toBe(false);
 });
 
 test("turning off the icon is local to this profile and survives a restart", async () => {
@@ -179,4 +178,51 @@ test("the background preference is independent of the icon on Mac and needs a us
     act(() => handlers.get("ummka-status-available")?.({ payload: true }));
     expect(background.checked).toBe(true);
   }
+});
+
+test("a server switch blocks new edits from the draft flush until selection completes", async () => {
+  const { select, saveDrafts, unmount } = mount();
+  await waitFor(() => expect(invoke).toHaveBeenCalled());
+  let saved!: () => void;
+  let selected!: () => void;
+  saveDrafts.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        saved = () => resolve("ready");
+      }),
+  );
+  select.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        selected = resolve;
+      }),
+  );
+  await send("server:" + other);
+  expect(saveDrafts).toHaveBeenCalledOnce();
+  expect(document.body.inert).toBe(true);
+  await act(async () => saved());
+  expect(select).toHaveBeenCalledWith(other);
+  expect(document.body.inert).toBe(true);
+  await send("server:" + other);
+  expect(select).toHaveBeenCalledOnce();
+  await act(async () => selected());
+  expect(document.body.inert).toBe(true);
+  unmount();
+  expect(document.body.inert).toBe(false);
+});
+
+test("a failed server selection restores workspace input", async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  const { select } = mount();
+  select.mockRejectedValueOnce(new Error("not available"));
+  await waitFor(() => expect(invoke).toHaveBeenCalled());
+  await send("server:" + other);
+  expect(select).toHaveBeenCalledOnce();
+  expect(document.body.inert).toBe(false);
+  expect(screen.getByText("Не удалось сменить сервер")).toBeTruthy();
 });

@@ -217,12 +217,11 @@ export function WorkspaceStatus({
   const publish = useContext(Registration);
   const installations = access?.installations;
   const [problem, setProblem] = useState<Problem>();
-  const pending = useRef(false);
   const act = useEffectEvent(async (action: string, signal: AbortSignal) => {
     if (
       !access ||
       signal.aborted ||
-      pending.current ||
+      document.body.inert ||
       document.querySelector("dialog[open]")
     )
       return;
@@ -230,17 +229,30 @@ export function WorkspaceStatus({
     if (!action.startsWith("server:")) return;
     const url = action.slice("server:".length);
     if (url === current || !access.installations.includes(url)) return;
-    pending.current = true;
+    // A native menu doesn't block WebView input. The composer, its portals
+    // and inline editors all belong to the outgoing document until reopen.
+    document.body.inert = true;
+    const release = () => {
+      document.body.inert = false;
+    };
+    signal.addEventListener("abort", release, { once: true });
+    let switching = false;
     try {
       const result = await saveDrafts();
       if (signal.aborted) return;
       if (result !== "ready") setProblem(result);
-      else if (!document.querySelector("dialog[open]"))
+      else if (!document.querySelector("dialog[open]")) {
         await access.select(url);
+        // selectSaved schedules a remount. Keep the guard until layout cleanup.
+        switching = true;
+      }
     } catch {
       if (!signal.aborted) setProblem("failed");
     } finally {
-      pending.current = false;
+      if (!switching && !signal.aborted) {
+        signal.removeEventListener("abort", release);
+        release();
+      }
     }
   });
   useLayoutEffect(() => {
