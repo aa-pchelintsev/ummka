@@ -88,6 +88,7 @@ fn main() {
     let manifest = tauri_build::AppManifest::new().commands(&[
         #[cfg(target_os = "macos")]
         "read_desktop_window_chrome",
+        "sync_desktop_status",
         "set_update_menu",
         "check_app_update",
         "update_statistics_identity",

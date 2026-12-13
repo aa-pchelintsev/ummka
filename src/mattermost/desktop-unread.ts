@@ -23,13 +23,17 @@ type Row = { channel: Channel; membership: ChannelMember };
 type Threads = ReturnType<typeof accountFollowedThreads>;
 export type DesktopUnread = { mentions: number; unread: boolean };
 
-export function dockLabel(accounts: Iterable<DesktopUnread>) {
+export function desktopTotals(accounts: Iterable<DesktopUnread>) {
   let mentions = 0;
   let unread = false;
   for (const account of accounts) {
     mentions += account.mentions;
     unread ||= account.unread;
   }
+  return { mentions, unread };
+}
+export function dockLabel(accounts: Iterable<DesktopUnread>) {
+  const { mentions, unread } = desktopTotals(accounts);
   return mentions ? String(mentions) : unread ? "•" : undefined;
 }
 

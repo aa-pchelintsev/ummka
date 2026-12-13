@@ -24,6 +24,7 @@ import {
   isMobile,
 } from "../build-platform.ts";
 import { FeedbackNotice } from "../controls/FeedbackNotice.tsx";
+import { WorkspaceStatus } from "../desktop/DesktopStatus";
 import { AccountSessionWindow } from "../entry/AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -513,10 +514,12 @@ const workingDraftsRoute = "working-drafts";
 
 export function ChannelsWorkspace({
   workspace,
+  desktopServers,
   teamVerifications,
   language,
 }: {
   workspace: TeamWorkspace;
+  desktopServers?: Parameters<typeof WorkspaceStatus>[0]["access"];
   teamVerifications: TeamSettingsVerifications;
   language: EntryLanguage;
 }) {
@@ -7563,6 +7566,13 @@ export function ChannelsWorkspace({
         open: search.fromHashtag,
       }}
     >
+      <WorkspaceStatus
+        access={desktopServers}
+        current={serverUrl}
+        settings={openSettingsFromFocus}
+        language={language}
+        saveDrafts={saveUpdateDrafts}
+      />
       {view}
     </HashtagSearch>
   );

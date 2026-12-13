@@ -1,0 +1,8 @@
+{
+  "identifier": "desktop-status",
+  "description": "Publish the main window's status and actions to the desktop.",
+  "local": true,
+  "webviews": ["main"],
+  "platforms": ["linux", "macOS"],
+  "permissions": ["allow-sync-desktop-status"]
+}

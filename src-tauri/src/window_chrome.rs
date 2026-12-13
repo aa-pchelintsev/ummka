@@ -253,6 +253,7 @@ pub(crate) fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                                 let native = unsafe { &*pointer.cast::<NSWindow>() };
                                 crate::window_state::finish_fullscreen_exit(native);
                                 restore_webkit_responder(native, main);
+                                crate::desktop_status::exited_fullscreen(&window);
                             }
                         });
                         unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&restore) };

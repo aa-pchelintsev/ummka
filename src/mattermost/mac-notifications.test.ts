@@ -29,6 +29,8 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     return true as never;
   });
   const a = desktopNotifications("ru", macNotificationCenter);
+  const snapshot = vi.fn();
+  const unsubscribe = a.observeUnread(snapshot);
   function account(server: string, rid: number, siteName: string) {
     const state = { collapsed: true, mentions: 0, unread: false };
     const owner = new AbortController();
@@ -122,6 +124,9 @@ test("a background server updates the Dock, clicks carry its account, and a reti
   );
   await vi.waitFor(() => expect(show).toHaveBeenCalledOnce());
   expect(badge).toHaveBeenLastCalledWith("1");
+  expect(snapshot.mock.lastCall?.[0].get(south.login.serverUrl).mentions).toBe(
+    1,
+  );
   expect(show.mock.calls[0][0]).toMatchObject({
     rid: 2,
     notice: { postId: "p", title: "south.test/chat · дежурство" },
@@ -193,6 +198,8 @@ test("a background server updates the Dock, clicks carry its account, and a reti
     }),
   );
   a.listener.closed(south.login.serverUrl, "u", true);
+  expect(snapshot.mock.lastCall?.[0].has(south.login.serverUrl)).toBe(false);
+  unsubscribe();
   await vi.waitFor(() => expect(badge).toHaveBeenLastCalledWith(undefined));
   expect(invoke).toHaveBeenCalledWith("clear_mac_notifications", {
     filter: { server: south.login.serverUrl, user: "u" },
