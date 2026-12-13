@@ -1033,7 +1033,14 @@ function ThreadContent({
     const opened = reader.getSnapshot();
     if (opened.unavailable) return;
     setOpened(reader);
-    if (opened.up.status === "error" || opened.down.status === "error")
+    // A linked reply already has a signed body. One signed page confirms its
+    // thread, and the other edge can still be retried from the open thread.
+    const confirmedArrival =
+      arrivalRequest !== undefined && reader.hasReadPage();
+    if (
+      !confirmedArrival &&
+      (opened.up.status === "error" || opened.down.status === "error")
+    )
       onUnavailable?.("failed");
     else onOpened?.();
   });
