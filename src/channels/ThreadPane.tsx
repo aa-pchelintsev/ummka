@@ -1347,6 +1347,7 @@ function ThreadContent({
         return reading?.kind !== "deleted" && reading?.kind !== "unavailable";
       }).length
     : 0;
+  const showStart = !reader.hasLocalEdge("up");
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =
@@ -1480,7 +1481,7 @@ function ThreadContent({
               {workspace.offlineEmpty}
             </p>
           )}
-          {root && (
+          {root && showStart && (
             <div className="thread-root">
               {firstUnread === root.id && (
                 <LiveUnreadDivider language={locale} thread />
@@ -1502,11 +1503,14 @@ function ThreadContent({
               {localFailure === "storage" ? workspace.storage : text.noRoot}
             </p>
           )}
-          {!deletedRoot && collapsedThreads && shownReplyCount > 0 && (
-            <p className="thread-count">
-              {formatReplyCount(shownReplyCount, locale)}
-            </p>
-          )}
+          {!deletedRoot &&
+            showStart &&
+            collapsedThreads &&
+            shownReplyCount > 0 && (
+              <p className="thread-count">
+                {formatReplyCount(shownReplyCount, locale)}
+              </p>
+            )}
           {!deletedRoot && online && waitingForMark && retryObservation ? (
             <PanelState
               variant="error"
@@ -1680,6 +1684,12 @@ function ThreadContent({
   );
 }
 
+function nearLocalEdge(pane: Element, direction: Direction) {
+  const range = pane.scrollHeight - pane.clientHeight;
+  const distance = direction === "up" ? pane.scrollTop : range - pane.scrollTop;
+  return distance <= Math.min(range / 2, pane.clientHeight * 8);
+}
+
 function ThreadEdge({
   reader,
   direction,
@@ -1700,6 +1710,7 @@ function ThreadEdge({
   const marker = useRef<HTMLDivElement>(null);
   const text = copy[locale];
   const local = reader.hasLocalEdge(direction);
+  const contiguous = local && !gap;
   const pendingTail =
     direction === "down" ? reader.pendingTailCursor() : undefined;
   useEffect(() => {
@@ -1715,16 +1726,40 @@ function ThreadEdge({
       !target
     )
       return;
+    const root = target.closest(".thread-feed");
+    // Leave room for the visible rows when the opposite page is trimmed.
+    const margin =
+      contiguous && root
+        ? Math.min(
+            root.clientHeight * 2,
+            Math.max(0, (root.scrollHeight - root.clientHeight) / 4),
+          )
+        : 0;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting))
-          void reader.more(direction);
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        const top = root?.scrollTop;
+        void reader.more(
+          direction,
+          contiguous && root
+            ? () => root.scrollTop === top || nearLocalEdge(root, direction)
+            : undefined,
+        );
       },
-      { root: target.closest(".thread-feed") },
+      { root, rootMargin: `${margin}px 0px` },
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [online, local, edge.status, direction, reader, pendingTail, hold]);
+  }, [
+    online,
+    local,
+    contiguous,
+    edge.status,
+    direction,
+    reader,
+    pendingTail,
+    hold,
+  ]);
   if (
     edge.status === "end" ||
     edge.status === "restricted" ||
@@ -1732,6 +1767,8 @@ function ThreadEdge({
   )
     return null;
   const failed = edge.status === "error";
+  if (contiguous && !failed)
+    return <div ref={marker} aria-hidden="true" data-thread-edge={direction} />;
   const description =
     edge.status === "loading"
       ? text.loading
@@ -2200,6 +2237,7 @@ class ThreadFeed extends Component<
     }
     if (
       pane.scrollTop === 0 &&
+      !this.props.reader.hasLocalEdge("up") &&
       !this.props.retainedPlace &&
       !this.props.focusedId &&
       !preserveFirstReply
@@ -2458,7 +2496,12 @@ class ThreadFeed extends Component<
               );
               return;
             }
-            if (movement) this.markUserScroll();
+            if (movement) {
+              this.markUserScroll();
+              const direction = movement < 0 ? "up" : "down";
+              if (nearLocalEdge(pane, direction))
+                this.props.reader.prepareLocal(direction);
+            }
             if (this.lastViewport?.top !== pane.scrollTop) {
               this.lastCorrection = undefined;
               this.rememberPlace();

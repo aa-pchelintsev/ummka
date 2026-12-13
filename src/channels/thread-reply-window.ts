@@ -3,6 +3,7 @@ import {
   type Reaction,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import { withAbortSignals } from "../device/abort-signal.ts";
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
 import { eventProfileIds } from "../mattermost/channel-event-details.ts";
 import {
@@ -333,8 +334,48 @@ export function openThreadReplyWindow(
   };
   const requests: Partial<Record<Direction, Promise<void>>> = {};
   const pendingLocal = new Map<Direction, AbortController>();
+  // Speculation owns one SQLite result only. Access, quote projection and
+  // publication still belong to the normal edge read.
+  let ahead:
+    | {
+        direction: Direction;
+        cursor: Cursor;
+        controller: AbortController;
+        result: ReturnType<ReadLocalEdge>;
+      }
+    | undefined;
+  function cancelAhead() {
+    ahead?.controller.abort();
+    ahead = undefined;
+  }
+  function prepareLocal(direction: Direction) {
+    const edge = localEdges[direction];
+    const cursor = cursors[direction];
+    if (
+      lifetime.signal.aborted ||
+      requests[direction] ||
+      state[direction].status !== "ready" ||
+      !edge?.local ||
+      !cursor ||
+      (ahead?.direction === direction && ahead.cursor === cursor)
+    )
+      return;
+    cancelAhead();
+    const controller = new AbortController();
+    const readLocal = edge.local;
+    const result = withAbortSignals(
+      [pageReads.signal, controller.signal],
+      (signal) => readLocal(direction, cursor, signal),
+    );
+    // A speculative failure is reported only if the reader reaches this edge.
+    void result.catch(() => {});
+    ahead = { direction, cursor, controller, result };
+  }
   function setLocalEdge(direction: Direction, edge?: RetainedEdge) {
-    if (localEdges[direction] !== edge) pendingLocal.get(direction)?.abort();
+    if (localEdges[direction] !== edge) {
+      if (ahead?.direction === direction) cancelAhead();
+      pendingLocal.get(direction)?.abort();
+    }
     if (edge) localEdges[direction] = edge;
     else delete localEdges[direction];
   }
@@ -487,6 +528,7 @@ export function openThreadReplyWindow(
       for (const id of seen) archived.set(id, null);
     } else archived.clear();
     lifetime.abort();
+    cancelAhead();
     pageReads.abort();
     awaitingBody.clear();
     seen.clear();
@@ -813,6 +855,7 @@ export function openThreadReplyWindow(
     kind: ReadKind,
     query?: ThreadViewPageRequest,
     recheckTail = true,
+    nearEdge?: () => boolean,
   ): Promise<void> {
     const quietly = kind === "retained";
     const savedEdge = localEdges[direction];
@@ -833,7 +876,13 @@ export function openThreadReplyWindow(
       if (!query && kind === "edge" && savedEdge?.local && cursor) {
         const local = new AbortController();
         pendingLocal.set(direction, local);
-        const part = await savedEdge.local(direction, cursor, signal);
+        const prepared =
+          ahead?.direction === direction && ahead.cursor === cursor
+            ? ahead
+            : undefined;
+        if (prepared) ahead = undefined;
+        const part = await (prepared?.result ??
+          savedEdge.local(direction, cursor, signal));
         signal.throwIfAborted();
         if (
           (part.kind !== "unavailable" || part.reason === "reply") &&
@@ -886,6 +935,12 @@ export function openThreadReplyWindow(
             selected = select();
           }
           if (discardLocal()) return;
+          // A fast reversal while SQLite or the author lookup was pending can
+          // put the reader in the half that this swap would remove.
+          if (nearEdge && !nearEdge()) {
+            finish(direction, { ...state, [direction]: { status: "ready" } });
+            return;
+          }
           const visibleRows = selected.rows.map((row) => {
             const post = prepared.get(row.id);
             if (!post) throw new TypeError("Missing selected reply.");
@@ -1091,6 +1146,7 @@ export function openThreadReplyWindow(
     direction: Direction,
     status: Edge["status"],
     kind: ReadKind = "edge",
+    nearEdge?: () => boolean,
   ) {
     if (lifetime.signal.aborted) return Promise.resolve();
     if (requests[direction]) return requests[direction];
@@ -1099,7 +1155,14 @@ export function openThreadReplyWindow(
     delete failedReads[direction];
     const { signal } = pageReads;
     const pending = Promise.resolve().then(() =>
-      read(signal, direction, failed?.kind ?? kind, failed?.query),
+      read(
+        signal,
+        direction,
+        failed?.kind ?? kind,
+        failed?.query,
+        true,
+        nearEdge,
+      ),
     );
     requests[direction] = pending;
     if (kind !== "retained")
@@ -1127,6 +1190,7 @@ export function openThreadReplyWindow(
         row.channelId === channelId &&
         (row.postId === rootId || row.rootId === rootId),
     );
+    if (reconcile || relevant.length || changes.length) cancelAhead();
     if (relevant.some(deleteRoot)) return;
     const changed = new Map(changes.map((row) => [row.id, row]));
     for (const row of relevant) {
@@ -1362,6 +1426,7 @@ export function openThreadReplyWindow(
     });
   }
   function cancelPages() {
+    cancelAhead();
     pageReads.abort();
     pageReads = new AbortController();
     for (const side of ["up", "down"] as const) {
@@ -1538,6 +1603,7 @@ export function openThreadReplyWindow(
     },
     deleteRoot,
     restrictHistory(access: LiveHistoryAccess, rootCreatedAt?: number) {
+      cancelAhead();
       if (lifetime.signal.aborted && !observedUnavailable) return;
       if (access.kind === "cutoff") {
         if (
@@ -1639,6 +1705,7 @@ export function openThreadReplyWindow(
     },
     confirmBodies(changes: readonly HistoryChange[]) {
       if (lifetime.signal.aborted) return;
+      if (changes.length) cancelAhead();
       const restored = [];
       let mentionsChanged = false;
       let removed = false;
@@ -1844,7 +1911,9 @@ export function openThreadReplyWindow(
               ]).then(() => {});
       return opened;
     },
-    more: (direction: Direction) => load(direction, "ready"),
+    prepareLocal,
+    more: (direction: Direction, nearEdge?: () => boolean) =>
+      load(direction, "ready", "edge", nearEdge),
     retry: (direction: Direction) => load(direction, "error"),
     close() {
       observeReplyPage = undefined;

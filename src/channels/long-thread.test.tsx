@@ -285,6 +285,13 @@ test.each([
         ).toBe(true),
       );
       expect(pane.queryByText(last.message)).toBeNull();
+      if (path === "scroll") {
+        expect(feed.querySelector(".thread-root, .thread-count")).toBeNull();
+        for (const side of ["up", "down"])
+          expect(
+            feed.querySelector(`[data-thread-edge="${side}"]`)?.textContent,
+          ).toBe("");
+      }
       if (offline) {
         const network = vi
           .spyOn(navigator, "onLine", "get")
@@ -356,12 +363,35 @@ test.each([
         );
       } else {
         fireEvent.wheel(feed, { deltaY: 400 });
+        const forwardReads = () =>
+          account.readThreadWindow.mock.calls.filter(
+            ([query]) => query.position.kind === "after",
+          );
+        if (path === "scroll") {
+          Object.defineProperties(feed, {
+            scrollHeight: { get: () => 8000 },
+            clientHeight: { get: () => 500 },
+          });
+          feed.scrollTop = 5000;
+          fireEvent.scroll(feed);
+          expect(forwardReads()).toHaveLength(1);
+          expect(pane.queryByText(rows[429].message)).toBeNull();
+          expect(pane.queryByText(/Loading replies/)).toBeNull();
+          feed.scrollTop = 7000;
+          fireEvent.scroll(feed);
+        }
         for (let i = 0; i < 3; i++) {
           const next = marker("down");
           if (!next) throw Error("Missing lower edge");
           await act(async () => next());
+          if (path === "scroll" && i === 0) {
+            expect(forwardReads()).toHaveLength(1);
+            expect(pane.getByText(rows[429].message)).toBeTruthy();
+          }
         }
         await pane.findByText(last.message);
+        if (path === "scroll")
+          feed.scrollTop = feed.scrollHeight - feed.clientHeight;
         fireEvent.scroll(feed);
       }
       if (path === "repeat after error") {

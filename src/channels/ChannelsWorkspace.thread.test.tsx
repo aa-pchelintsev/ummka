@@ -1378,8 +1378,8 @@ test.each([
         await act(async () => opening.resolve());
         expect(screen.getByText(last.message)).toBeTruthy();
         expect(await within(thread).findByText(reply.message)).toBeTruthy();
-        expect(within(thread).getByText(root.message)).toBeTruthy();
         if (removed !== "opening restored cutoff") {
+          expect(within(thread).queryByText(root.message)).toBeNull();
           await waitFor(() => expect(reachEarlier).toBeDefined());
           await act(async () => reachEarlier?.());
           expect(
@@ -1391,6 +1391,7 @@ test.each([
             ),
           ).toBe(true);
         }
+        expect(within(thread).getByText(root.message)).toBeTruthy();
         return;
       }
       await act(async () => opening.resolve());

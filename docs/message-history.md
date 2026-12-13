@@ -47,6 +47,8 @@ A refusal for one reply ends paging at that reply. The pane keeps the permitted 
 
 If the reply used for paging is deleted, SQLite uses its creation time and ID to find the saved interval containing that position. The reader can continue in either direction offline, including between replies created in the same millisecond. A direct link still requires the addressed reply. A missing interval needs a server page. Channel, root and reply access restrictions still apply.
 
+In Channels and Threads, scrolling toward the nearer local edge prepares one SQLite page (60 replies). Reaching the edge applies that page through the ordinary access and projection checks. A reversal can discard the result before it displaces visible rows. The pane keeps up to 120 saved replies and anchors the visible reply by ID and offset. The root and count appear above the first reply once there is no earlier local page. Local paging has no loading label. Gaps and failed reads retain their controls.
+
 The native thread query accepts 1–120 replies. It selects a window, pages its member index in `(create_at, post_id)` order, and hydrates the selected IDs in one SQLite snapshot. Both a saved opening and a signed refresh use [the same local edge reader](../src/channels/read-saved-thread.ts). Each paging request supplies its own cancellation signal and keeps the full time and ID cursor. A server cursor or timestamp marks where another REST request is needed. A response about one interval gives no evidence about messages across a gap. [Thread query](../src-tauri/src/history/thread_windows/read.rs) · [TypeScript contract](../src/mattermost/local-history.ts)
 
 ## Writing and invalidating history

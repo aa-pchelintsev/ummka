@@ -2262,6 +2262,55 @@ test("a current committed reply returns to its mounted thread after an archive r
   reader.close();
 });
 
+test("preparation never changes the window on reversal, failure, access change or close", async () => {
+  const parent = { ...local("r", 100), rootId: null };
+  const anchor = local("a", 130);
+  const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(async () => ({
+    kind: "ready",
+    root: parent,
+    replies: [local("b", 120)],
+    up: { kind: "end" },
+    down: { kind: "end" },
+  }));
+  const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>();
+  const reader = openThreadReplyWindow(
+    { readThreadPage },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      replies: [anchor],
+      cardRevisions: new Map(),
+      up: { status: "ready", cursor: anchor, local: read },
+      down: { status: "ready", cursor: anchor, local: read },
+    },
+  );
+  reader.prepareLocal("down");
+  reader.prepareLocal("up");
+  expect(read.mock.calls[0][2].aborted).toBe(true);
+  await reader.more("up", () => false);
+  expect(reader.getSnapshot().replies).toEqual([anchor]);
+  expect(reader.getSnapshot().up.status).toBe("ready");
+  reader.prepareLocal("down");
+  reader.restrictHistory({ kind: "unavailable", postId: local("x", 110).id });
+  expect(read.mock.calls[2][2].aborted).toBe(true);
+  read.mockRejectedValueOnce(Error("storage"));
+  reader.prepareLocal("up");
+  await Promise.resolve();
+  expect(reader.getSnapshot().up.status).toBe("ready");
+  await reader.more("up");
+  expect(reader.getSnapshot().up.status).toBe("error");
+  expect(read).toHaveBeenCalledTimes(4);
+  await reader.retry("up");
+  expect(reader.getSnapshot().up.status).toBe("end");
+  reader.prepareLocal("down");
+  reader.close();
+  expect(read).toHaveBeenCalledTimes(6);
+  expect(read.mock.calls[5][2].aborted).toBe(true);
+  expect(readThreadPage).not.toHaveBeenCalled();
+});
+
 test("paging backward and returning across stored replies keeps only a bounded visible slice", async () => {
   const rows = Array.from({ length: 180 }, (_, i) => ({
     ...local("a", i + 1),
@@ -2269,15 +2318,15 @@ test("paging backward and returning across stored replies keeps only a bounded v
     userId: (i < 60 ? "y" : "z").repeat(26),
   }));
   const root = { ...local("r", 1), rootId: null };
-  const read: Parameters<
-    typeof import("./thread-reply-window.ts").threadHistorySeed
-  >[1] = async (dir, cursor) => ({
-    kind: "ready",
-    root,
-    replies: dir === "up" ? rows.slice(0, 60) : rows.slice(120),
-    up: dir === "up" ? { kind: "end" } : { kind: "local", cursor },
-    down: dir === "down" ? { kind: "end" } : { kind: "local", cursor },
-  });
+  const read = vi.fn<Parameters<typeof threadHistorySeed>[1]>(
+    async (dir, cursor) => ({
+      kind: "ready",
+      root,
+      replies: dir === "up" ? rows.slice(0, 60) : rows.slice(120),
+      up: dir === "up" ? { kind: "end" } : { kind: "local", cursor },
+      down: dir === "down" ? { kind: "end" } : { kind: "local", cursor },
+    }),
+  );
   const readThreadPage = vi.fn<ThreadAccount["readThreadPage"]>();
   const readSavedProfiles = vi.fn(async () => ({
     profiles: {},
@@ -2296,7 +2345,16 @@ test("paging backward and returning across stored replies keeps only a bounded v
       cardRevisions: new Map(),
     },
   );
+  const opening = reader.getSnapshot();
+  reader.prepareLocal("down");
+  expect(read).not.toHaveBeenCalled();
+  reader.prepareLocal("up");
+  reader.prepareLocal("up");
+  expect(read).toHaveBeenCalledOnce();
+  expect(reader.getSnapshot()).toBe(opening);
+  expect(readSavedProfiles).not.toHaveBeenCalled();
   await reader.more("up");
+  expect(read).toHaveBeenCalledOnce();
   expect(readSavedProfiles).toHaveBeenCalledWith(
     expect.objectContaining({ ids: expect.arrayContaining(["y".repeat(26)]) }),
   );
