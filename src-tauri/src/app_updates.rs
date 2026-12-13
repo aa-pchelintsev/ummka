@@ -22,13 +22,15 @@ const MENU_ID: &str = "ummka_check_for_updates";
 pub mod linux;
 
 #[derive(Default)]
-pub struct PendingUpdate(Mutex<Option<Candidate>>);
+pub struct PendingUpdate {
+    candidate: Mutex<Option<Candidate>>,
+    #[cfg(target_os = "linux")]
+    installers: std::sync::Mutex<linux::Installers>,
+}
 
 struct Candidate {
     update: Update,
     archive: Option<Vec<u8>>,
-    #[cfg(target_os = "linux")]
-    installer: Option<tempfile::NamedTempFile>,
 }
 
 #[derive(serde::Serialize)]
@@ -85,7 +87,7 @@ pub async fn check_app_update<R: Runtime>(
     app: AppHandle<R>,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<Offer>, String> {
-    let mut slot = pending.0.lock().await;
+    let mut slot = pending.candidate.lock().await;
     let update = app
         .updater_builder()
         .configure_client(|client| {
@@ -105,12 +107,7 @@ pub async fn check_app_update<R: Runtime>(
                 old.update.signature == update.signature && old.update.version == update.version
             })
             .and_then(|old| old.archive);
-        Candidate {
-            update,
-            archive,
-            #[cfg(target_os = "linux")]
-            installer: None,
-        }
+        Candidate { update, archive }
     });
     let Some(candidate) = slot.as_ref() else {
         return Ok(None);
@@ -140,7 +137,7 @@ pub async fn download_app_update(
     pending: State<'_, PendingUpdate>,
     version: String,
 ) -> Result<(), String> {
-    let mut slot = pending.0.lock().await;
+    let mut slot = pending.candidate.lock().await;
     let candidate = slot
         .as_mut()
         .filter(|c| c.update.version == version)
@@ -170,7 +167,7 @@ pub async fn install_app_update<R: Runtime>(
     pending: State<'_, PendingUpdate>,
     version: String,
 ) -> Result<(), String> {
-    let mut slot = pending.0.lock().await;
+    let mut slot = pending.candidate.lock().await;
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let bundle = executable
         .ancestors()

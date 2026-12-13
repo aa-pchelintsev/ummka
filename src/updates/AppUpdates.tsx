@@ -614,7 +614,7 @@ function UpdateProvider({
         showResult(source);
         return;
       }
-      if (downloaded.current) {
+      if (downloaded.current && !linux) {
         showResult(source);
         return;
       }
@@ -792,6 +792,13 @@ function UpdateProvider({
       case "permission":
         return { text: w.permission, action: w.settings, run: install };
       case "failedCheck":
+        if (linux && downloaded.current) {
+          return {
+            text: `${w.failedCheck}. ${w.ready(versionOffered)}`,
+            action: w.install,
+            run: install,
+          };
+        }
         return {
           text: w.failedCheck,
           action: w.retry,

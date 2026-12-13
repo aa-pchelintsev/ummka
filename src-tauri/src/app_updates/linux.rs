@@ -1,7 +1,12 @@
 use super::PendingUpdate;
 use gtk::gio::{self, prelude::*};
 use semver::Version;
-use std::{io::Write, path::Path, process::Command};
+use std::{
+    collections::HashMap,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::Command,
+};
 use tauri::{AppHandle, Manager, Runtime, State};
 use tempfile::NamedTempFile;
 
@@ -39,10 +44,35 @@ pub async fn installed_app_update<R: Runtime>(app: AppHandle<R>) -> Result<Optio
 
 // Tauri can leave managed state alive across exec. Unlink the handoff explicitly.
 pub fn clear_installer<R: Runtime>(app: &AppHandle<R>) {
-    if let Ok(mut slot) = app.state::<PendingUpdate>().0.try_lock()
-        && let Some(candidate) = slot.as_mut()
-    {
-        candidate.installer.take();
+    if let Ok(mut files) = app.state::<PendingUpdate>().installers.lock() {
+        files.0.clear();
+    }
+}
+
+// GIO acknowledges launch before the installer consumes the path. A fresh
+// check may replace the offer while the first confirmation is still open.
+#[derive(Default)]
+pub(super) struct Installers(HashMap<String, NamedTempFile>);
+
+impl Installers {
+    fn prepare(&mut self, home: &Path, version: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+        if let Some(file) = self.0.get(version)
+            && let Ok(current) = file.reopen()
+        {
+            let mut copy = Vec::new();
+            if current
+                .take(bytes.len() as u64 + 1)
+                .read_to_end(&mut copy)
+                .is_ok()
+                && copy == bytes
+            {
+                return Ok(file.path().to_owned());
+            }
+        }
+        let file = stage(home, version, bytes)?;
+        let path = file.path().to_owned();
+        self.0.insert(version.to_owned(), file);
+        Ok(path)
     }
 }
 
@@ -75,12 +105,12 @@ pub async fn install_app_update<R: Runtime>(
     pending: State<'_, PendingUpdate>,
     version: String,
 ) -> Result<(), String> {
-    if installed_app_update(app).await?.is_some() {
+    if installed_app_update(app.clone()).await?.is_some() {
         return Ok(());
     }
-    let mut slot = pending.0.lock().await;
+    let slot = pending.candidate.lock().await;
     let candidate = slot
-        .as_mut()
+        .as_ref()
         .filter(|c| c.update.version == version)
         .ok_or("update changed")?;
     let bytes = candidate
@@ -88,20 +118,21 @@ pub async fn install_app_update<R: Runtime>(
         .as_ref()
         .ok_or("download the update first")?
         .clone();
-    candidate.installer.take();
-    // Always write a fresh copy from the verified bytes, including after cancellation.
-    let file = tauri::async_runtime::spawn_blocking(move || {
-        let downloads = dirs::download_dir().ok_or("no Downloads directory")?;
-        let file = stage(&downloads, &version, &bytes)?;
-        let uri = gio::File::for_path(file.path()).uri();
+    tauri::async_runtime::spawn_blocking(move || {
+        // XDG_DOWNLOAD_DIR may be unset, removed or outside the snap's accessible home.
+        let home = dirs::home_dir().ok_or("no home directory")?;
+        let path = app
+            .state::<PendingUpdate>()
+            .installers
+            .lock()
+            .map_err(|_| "installer unavailable")?
+            .prepare(&home, &version, &bytes)?;
+        let uri = gio::File::for_path(path).uri();
         gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>)
-            .map_err(|e| e.to_string())?;
-        Ok::<_, String>(file)
+            .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())??;
-    candidate.installer = Some(file);
-    Ok(())
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -179,6 +210,23 @@ mod tests {
             if name == "ummka" && arch == "amd64" {
                 let file = result.unwrap();
                 assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
+                let mut installers = Installers::default();
+                let first = installers.prepare(dir.path(), "1.0.0", &bytes).unwrap();
+                assert_eq!(first.parent().unwrap(), dir.path());
+                let retry = installers.prepare(dir.path(), "1.0.0", &bytes).unwrap();
+                assert_eq!(first, retry);
+                assert_eq!(std::fs::read(&first).unwrap(), bytes);
+                std::fs::write(&first, b"tampered").unwrap();
+                let fresh = installers.prepare(dir.path(), "1.0.0", &bytes).unwrap();
+                assert_ne!(first, fresh);
+                assert_eq!(std::fs::read(&fresh).unwrap(), bytes);
+                std::fs::remove_file(&fresh).unwrap();
+                assert!(
+                    installers
+                        .prepare(dir.path(), "1.0.0", &bytes)
+                        .unwrap()
+                        .exists()
+                );
             } else {
                 assert!(result.is_err());
             }

@@ -111,3 +111,35 @@ test("Linux checks silently offline and allows a manual retry in settings", asyn
   await screen.findByText("Не удалось проверить обновления");
   expect(calls("check_app_update")).toHaveLength(2);
 });
+
+test("after cancellation Check now preserves a verified deb offline and finds newer releases", async () => {
+  let version = "1.0.0";
+  let downloaded = "";
+  let offline = false;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return null;
+    if (cmd === "check_app_update") {
+      if (offline) throw Error("offline");
+      return { version, downloaded: downloaded === version };
+    }
+    if (cmd === "download_app_update") downloaded = version;
+  });
+  mount(undefined, true);
+  await click("Скачать");
+  await click("Установить");
+  await waitFor(() => expect(calls("install_app_update")).toHaveLength(1));
+  await click("Проверить сейчас");
+  await screen.findByText("Ummka 1.0.0 загружена");
+  expect(calls("check_app_update")).toHaveLength(2);
+  offline = true;
+  await click("Проверить сейчас");
+  await screen.findByText(/Не удалось проверить обновления.*1.0.0 загружена/);
+  await click("Установить");
+  await waitFor(() => expect(calls("install_app_update")).toHaveLength(2));
+  expect(calls("download_app_update")).toHaveLength(1);
+  offline = false;
+  version = "2.0.0";
+  await click("Проверить сейчас");
+  await screen.findByText("Доступна Ummka 2.0.0");
+  expect(screen.queryByText("Установить")).toBeNull();
+});
