@@ -56,6 +56,8 @@
   font-weight: 400;
 }
 .post-image-disclosure {
+  /* Keep the middle 48px clear of the collapse button in the corner. */
+  --image-target-width: 112px;
   position: relative;
   width: 100%;
   max-width: 100%;
@@ -118,4 +120,20 @@
   to {
     opacity: 1;
   }
+}
+
+.single-picture .media-photo {
+  min-inline-size: min(100%, var(--image-target-width, 44px));
+  min-block-size: 44px;
+}
+.message-image-link
+  .published-card-image:not([data-state="failed"]):not([data-reserve-error]) {
+  /* The 1px border surrounds the button. */
+  min-inline-size: min(100%, var(--image-target-width, 46px));
+  min-block-size: 46px;
+  max-block-size: var(--image-height-limit, 320px);
+}
+.message-image-link .published-card-image .published-card-image-open img,
+.single-picture .media-photo[data-sized-photo] img {
+  max-block-size: var(--image-height-limit, 320px);
 }

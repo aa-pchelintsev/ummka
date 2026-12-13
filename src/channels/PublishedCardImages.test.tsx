@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { isMobile } from "../build-platform.ts";
 import {
   CardImagePostUnavailable,
   CardImageTemporarilyUnavailable,
@@ -559,14 +560,15 @@ test.each([false, true])(
       [402, 100],
     ]) {
       page.rerender(scene(updateAt, { width, height: 300 }));
-      if (collapsed && width >= 150) {
+      const canCollapse = !isMobile && width >= 150;
+      if (collapsed && canCollapse) {
         expect(screen.queryByRole("img", { name: "Site" })).toBeNull();
         expect(image.isConnected).toBe(true);
         fireEvent.click(screen.getByRole("button", { name: "Expand Site" }));
       }
       expect(
         screen.queryByRole("button", { name: "Collapse Site" }) !== null,
-      ).toBe(width >= 150);
+      ).toBe(canCollapse);
       expect(screen.getByRole("img", { name: "Site" })).toBe(image);
       expect(openCardImageView.mock.calls[0][1].aborted).toBe(false);
     }

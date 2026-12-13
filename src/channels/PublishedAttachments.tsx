@@ -1272,6 +1272,7 @@ export function PublishedAttachments({
             : ({
                 width: Math.min(width, (320 * width) / height),
                 "--photo-height": (100 * height) / width + "%",
+                "--image-height-limit": `${Math.min(height, 320)}px`,
               } as CSSProperties);
           const downloadOnly =
             canDownload && save && !filePreview(item, window.connection);
