@@ -32,6 +32,8 @@ test.each([
   "jump",
   "typing",
   "stale end",
+  "deleted last reply",
+  "repeat after error",
   "newer root",
   "empty destination",
   "restricted edge",
@@ -71,11 +73,14 @@ test.each([
       message: `Reply number ${i + 1}`,
       messageSource: null,
     }));
-    const last = rows[553];
+    const previousEnd = rows[553];
+    const shortened = path === "deleted last reply";
+    if (shortened) rows.pop();
+    const last = rows[rows.length - 1];
     if (path === "own last reply") last.userId = user;
     const offline = path === "offline gap";
     const cold = path === "delayed opening";
-    const stale = path === "stale end" || path === "newer root";
+    const stale = shortened || path === "stale end" || path === "newer root";
     const item = {
       id: parent.id,
       post: parent,
@@ -83,8 +88,9 @@ test.each([
       unreadMentions: 0,
       isUrgent: false,
       following: true,
-      replyCount: rows.length,
-      lastReplyAt: path === "newer root" ? rows[449].createAt : last.createAt,
+      replyCount: 554,
+      lastReplyAt:
+        path === "newer root" ? rows[449].createAt : previousEnd.createAt,
       lastViewedAt: rows[cold ? 552 : 368].createAt,
       unreadReplies: cold ? 1 : 185,
     };
@@ -169,7 +175,17 @@ test.each([
       const replies = rows.slice(start, start + limit);
       return {
         kind: "ready",
-        root: parent,
+        root:
+          shortened && newest
+            ? {
+                ...parent,
+                threadSummary: {
+                  replyCount: 553,
+                  lastReplyAt: last.createAt,
+                  participantIds: [],
+                },
+              }
+            : parent,
         replies,
         up: edge(replies[0]),
         down:
@@ -185,6 +201,7 @@ test.each([
                 : edge(replies[replies.length - 1]),
       };
     });
+    let failOnce = path === "repeat after error";
     account.readThreadPage.mockImplementation(
       async ({ direction, cursor, fromCreateAt }) => {
         const after = direction === "down";
@@ -195,6 +212,10 @@ test.each([
           : rows.filter((r) => newest || r.createAt < from).reverse();
         const page =
           newest && path === "empty destination" ? [] : available.slice(0, 60);
+        if (page.includes(last) && failOnce) {
+          failOnce = false;
+          throw Error("Verification failed");
+        }
         if (page.includes(last)) await terminal;
         saved = true;
         return {
@@ -204,6 +225,8 @@ test.each([
             rootId: "",
             messageSource: undefined,
             isFollowing: true,
+            ...(shortened &&
+              newest && { replyCount: 553, lastReplyAt: last.createAt }),
           },
           replies: page.map((row) => ({ ...row, messageSource: undefined })),
           next:
@@ -310,10 +333,20 @@ test.each([
         await pane.findByText(last.message);
         fireEvent.scroll(feed);
       }
+      if (path === "repeat after error") {
+        await pane.findByText(/Couldn’t load later replies/);
+        expect(sentAt).toHaveLength(0);
+        fireEvent.click(button);
+        await waitFor(() =>
+          expect(account.readThreadPage).toHaveBeenCalledTimes(3),
+        );
+      }
       expect(button.hidden).toBe(true);
     }
     await waitFor(() =>
-      expect(account.readThreadPage).toHaveBeenCalledTimes(2),
+      expect(account.readThreadPage).toHaveBeenCalledTimes(
+        path === "repeat after error" ? 3 : 2,
+      ),
     );
     if (path === "failed older page") {
       const earlier = marker("up");
@@ -325,6 +358,7 @@ test.each([
     await act(async () => release());
     await waitFor(() => expect(sentAt).toHaveLength(1));
     expect(sentAt[0]).toBeGreaterThanOrEqual(last.createAt);
+    if (shortened) expect(sentAt[0]).toBe(last.createAt);
     expect(pane.getByText(last.message)).toBeTruthy();
   },
 );

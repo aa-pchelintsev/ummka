@@ -101,6 +101,7 @@ type Edge =
   | { status: "error"; error: unknown; reason: HistoryPageFailure };
 
 interface ReplyWindow {
+  supersededEnd?: { membershipAt: number; replyId?: string };
   isFollowing?: boolean;
   followingChecked?: boolean;
   savedAuthorsPrepared?: boolean;
@@ -123,10 +124,16 @@ interface ReplyWindow {
 // An end is relative to the observation which produced the window.
 // A root and the inbox membership are observed independently.
 export function knownThreadEnd(
-  window: Pick<ReplyWindow, "root">,
+  window: Pick<ReplyWindow, "root" | "replies" | "supersededEnd">,
   membershipAt = 0,
 ) {
-  return Math.max(membershipAt, window.root?.threadSummary?.lastReplyAt ?? 0);
+  const rootAt = window.root?.threadSummary?.lastReplyAt ?? 0;
+  // Deleting the last reply can move the server end backwards. Only
+  // supersede the inbox observation that preceded this exact destination.
+  return window.supersededEnd?.membershipAt === membershipAt &&
+    window.supersededEnd.replyId === window.replies.at(-1)?.id
+    ? rootAt
+    : Math.max(membershipAt, rootAt);
 }
 
 export function isLatestThreadWindow(
@@ -1389,6 +1396,7 @@ export function openThreadReplyWindow(
         return false;
       }
       let seed: StoredThreadSeed;
+      let membershipAt: number | undefined;
       let signed: Awaited<ReturnType<typeof prepareVisiblePage>>;
       if (!online) {
         // Latest compares saved windows across gaps. The current slice
@@ -1416,6 +1424,7 @@ export function openThreadReplyWindow(
         seed = saved;
       } else {
         if (!online) return false;
+        membershipAt = lastReplyAt?.();
         const visible = await retryPostObservation(async () => {
           const at = accessRevision;
           const page = await account.readThreadPage(
@@ -1450,9 +1459,20 @@ export function openThreadReplyWindow(
         }
       }
       const view = storedView(seed, "up", root, [...current.values()], true);
+      const end = view.replies.at(-1);
+      const supersededEnd =
+        signed &&
+        membershipAt !== undefined &&
+        membershipAt === lastReplyAt?.() &&
+        membershipAt > (end?.createAt ?? 0) &&
+        view.down.status === "end" &&
+        (empty || signed.replies.some((row) => row.id === end?.id))
+          ? { membershipAt, replyId: end?.id }
+          : undefined;
       publish({
         ...state,
         ...view,
+        supersededEnd,
         isFollowing: observedFollowing(signed?.page.root.isFollowing, stamp),
         savedAuthorsPrepared: true,
       });

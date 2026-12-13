@@ -880,6 +880,7 @@ function ThreadContent({
       : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   const checkingEnd = useRef<string>(undefined);
   useEffect(() => {
+    if (state.down.status === "error") checkingEnd.current = undefined;
     if (
       !online ||
       !confirmView ||
@@ -901,6 +902,7 @@ function ThreadContent({
     reader,
     reachedEnd,
     verifiedEnd,
+    state.down.status,
     lastViewedAt,
     state.unavailable,
     review,
