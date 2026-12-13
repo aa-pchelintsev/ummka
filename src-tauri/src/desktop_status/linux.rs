@@ -195,6 +195,17 @@ fn set_host(app: &AppHandle, present: bool) {
 pub(crate) fn watch_panel(app: &AppHandle, bus: &gio::DBusConnection) {
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
     const HOST: &str = "IsStatusNotifierHostRegistered";
+    // A watcher such as Sway can announce a new host without a property change.
+    let registered = app.clone();
+    bus.signal_subscribe(
+        Some(WATCHER),
+        Some(WATCHER),
+        Some("StatusNotifierHostRegistered"),
+        Some("/StatusNotifierWatcher"),
+        None,
+        gio::DBusSignalFlags::NONE,
+        move |_, _, _, _, _, _| set_host(&registered, true),
+    );
     // Mint keeps the watcher name during a panel restart.
     let changed = app.clone();
     bus.signal_subscribe(

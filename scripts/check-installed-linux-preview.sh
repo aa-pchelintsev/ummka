@@ -152,11 +152,28 @@ stop_panel() {
 }
 start_profile
 start_panel ready
-wait_menu() {
+wait_ready() {
     item=$(wait_item "" "${1:-1}")
     gdbus call --session -d "$item" -o /MenuBar -m com.canonical.dbusmenu.GetLayout 0 1 "['label']" | grep -F 'Quit Ummka'
+    # ksni exports its menu before checking the host. Only a confirmed item
+    # can hide the focused window on activation. Exercise that round trip.
+    wait_active "$tray_window"
+    timeout 15 sh -es -- "$item" "$tray_window" <<'WAIT'
+until xwininfo -id "$2" | grep -q 'Map State: IsUnMapped'; do
+    gdbus call --session -d "$1" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
+    sleep .1
+done
+WAIT
+    gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
+    wait_visible
 }
-wait_menu
+wait_visible() {
+    timeout 15 sh -s -- "$tray_window" <<'WAIT'
+until xwininfo -id "$1" | grep -q 'Map State: IsViewable'; do sleep .1; done
+WAIT
+    wait_active "$tray_window"
+}
+wait_ready
 wait_hidden() {
     timeout 15 sh -s -- "$tray_window" <<'WAIT'
 until xwininfo -id "$1" | grep -q 'Map State: IsUnMapped'; do sleep .1; done
@@ -173,23 +190,26 @@ set_host() {
     gdbus call --session -d org.kde.StatusNotifierWatcher -o /StatusNotifierWatcher -m org.kde.StatusNotifierWatcher.SetHost "$1"
 }
 set_host false
-timeout 15 sh -s -- "$tray_window" <<'WAIT'
-until xwininfo -id "$1" | grep -q 'Map State: IsViewable'; do sleep .1; done
-WAIT
-wait_active "$tray_window"
+wait_visible
 set_host true
-wait_menu 2
+wait_ready 2
 xdotool key ctrl+w
 wait_hidden
 stop_panel
-wait_active "$tray_window"
-# Re-register the same quiet window with a new watcher and hide it again.
-start_panel ready
-wait_menu
+wait_visible
+# Sway can announce a late host with a signal alone. Wait for ksni to
+# release the first item after discovering the missing host.
+start_panel late-host
+missing=$(wait_item "")
+timeout 15 sh -es -- "$missing" <<'WAIT'
+until gdbus call --session -d org.freedesktop.DBus -o /org/freedesktop/DBus -m org.freedesktop.DBus.NameHasOwner "$1" | grep -q false; do sleep .1; done
+WAIT
+set_host true
+wait_ready 2
 xdotool key alt+F4
 wait_hidden
 stop_panel
-wait_active "$tray_window"
+wait_visible
 # A replacement watcher owns its bus name but has not accepted the icon.
 start_panel hold
 wait_item 'pending '
