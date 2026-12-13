@@ -170,11 +170,17 @@ export function WindowSelect<Value extends string>({
     modal.showModal();
     place();
     focus.focus({ preventScroll: true });
-    reveal(results, results.querySelector("[aria-selected='true']"));
+    const revealActive = () =>
+      reveal(results, results.querySelector("[data-active]"));
+    revealActive();
+    // Switching between a screen and a popover can resize the list again after placement.
+    const sizes = input.current ? new ResizeObserver(revealActive) : undefined;
+    sizes?.observe(results);
     window.addEventListener("resize", place);
     viewport?.addEventListener("resize", place);
     viewport?.addEventListener("scroll", place);
     return () => {
+      sizes?.disconnect();
       window.removeEventListener("resize", place);
       viewport?.removeEventListener("resize", place);
       viewport?.removeEventListener("scroll", place);

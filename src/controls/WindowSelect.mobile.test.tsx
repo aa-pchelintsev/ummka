@@ -1,7 +1,9 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import "../channels/workspace-dom.test-utils.ts";
 import { WindowSelect } from "./WindowSelect.tsx";
+
+afterEach(cleanup);
 
 vi.mock("../build-platform.ts", () => ({ isMobile: true, isAndroid: true }));
 vi.mock("../appearance/android-system-bars.ts", () => ({
@@ -70,4 +72,62 @@ test("an open phone search follows viewport changes and accepts an external keyb
   expect(document.activeElement).toBe(input);
   expect((input as HTMLInputElement).value).toBe("Rom");
   expect(write).not.toHaveBeenCalled();
+});
+
+test("shrinking the list reveals the active filtered result before Enter", () => {
+  vi.stubGlobal("innerWidth", 900);
+  vi.stubGlobal("innerHeight", 700);
+  let resized!: () => void;
+  const observe = vi.fn(),
+    disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe = observe;
+      disconnect = disconnect;
+    },
+  );
+  const write = vi.fn();
+  render(
+    <WindowSelect
+      label="Zone"
+      value="Madrid"
+      options={[
+        { value: "Madrid", label: "Madrid" },
+        ...Array.from({ length: 14 }, (_, index) => ({
+          value: String(index),
+          label: `City ${index}`,
+          detail: `America/${index}`,
+        })),
+      ]}
+      search={{
+        currentLabel: "Madrid",
+        placeholder: "Search zones",
+        empty: "Nothing found",
+        back: "Back",
+      }}
+      onChange={write}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Zone Madrid" }));
+  const list = screen.getByRole("listbox");
+  expect(observe).toHaveBeenCalledWith(list);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "america/" } });
+  for (let i = 0; i < 10; i++) fireEvent.keyDown(input, { key: "ArrowDown" });
+  const row = screen.getByRole("option", { name: "City 10" });
+  expect(input.getAttribute("aria-activedescendant")).toBe(row.id);
+  vi.stubGlobal("innerHeight", 800);
+  fireEvent(window, new Event("resize"));
+  list.getBoundingClientRect = () => new DOMRect(0, 0, 320, 340);
+  row.getBoundingClientRect = () =>
+    new DOMRect(0, 440 - list.scrollTop, 320, 44);
+  resized();
+  expect(row.getBoundingClientRect().bottom).toBe(340);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(write).toHaveBeenCalledWith("10");
+  expect(disconnect).toHaveBeenCalledOnce();
 });
