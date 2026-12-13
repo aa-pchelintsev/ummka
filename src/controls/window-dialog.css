@@ -212,6 +212,12 @@
     border-radius: 18px;
     padding-block-end: 0;
   }
+  .window-select--search[data-presentation="screen"][data-platform="android"] {
+    --window-dialog-safe-top: var(
+      --android-navigation-top,
+      env(safe-area-inset-top)
+    );
+  }
   .window-select--search[data-presentation="screen"][data-platform="android"],
   .window-dialog[data-presentation="actions"][data-platform="android"] {
     --window-dialog-safe-bottom: var(

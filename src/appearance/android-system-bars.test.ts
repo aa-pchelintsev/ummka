@@ -84,7 +84,7 @@ function observeInsets() {
     dispatch: (insets: AndroidNavigationInsets) => dispatch(insets),
     stop() {
       controller.abort();
-      for (const edge of ["bottom", "left", "right"])
+      for (const edge of ["top", "bottom", "left", "right"])
         document.documentElement.style.removeProperty(
           `--android-navigation-${edge}`,
         );
@@ -93,6 +93,8 @@ function observeInsets() {
   };
 }
 
+const navigationTop = () =>
+  document.documentElement.style.getPropertyValue("--android-navigation-top");
 const navigationBottom = () =>
   document.documentElement.style.getPropertyValue(
     "--android-navigation-bottom",
@@ -100,7 +102,7 @@ const navigationBottom = () =>
 
 it("updates the inset when Android switches navigation modes at the same window size", async () => {
   const native = vi.mocked(invoke);
-  native.mockResolvedValueOnce({ bottom: 24, left: 0, right: 0 });
+  native.mockResolvedValueOnce({ top: 24, bottom: 24, left: 0, right: 0 });
   const observer = observeInsets();
   try {
     await observer.ready;
@@ -112,8 +114,10 @@ it("updates the inset when Android switches navigation modes at the same window 
     expect(native).toHaveBeenCalledExactlyOnceWith(
       "plugin:system-bars|navigation_insets",
     );
+    expect(navigationTop()).toBe("24px");
     expect(navigationBottom()).toBe("24px");
-    observer.dispatch({ bottom: 48, left: 0, right: 0 });
+    observer.dispatch({ top: 32, bottom: 48, left: 0, right: 0 });
+    expect(navigationTop()).toBe("32px");
     expect(navigationBottom()).toBe("48px");
     expect(native).toHaveBeenCalledTimes(1);
   } finally {
@@ -134,7 +138,8 @@ it("uses the next Android inset event when the initial measurement is unavailabl
       failure,
     );
     expect(navigationBottom()).toBe("");
-    observer.dispatch({ bottom: 48, left: 0, right: 0 });
+    observer.dispatch({ top: 32, bottom: 48, left: 0, right: 0 });
+    expect(navigationTop()).toBe("32px");
     expect(navigationBottom()).toBe("48px");
   } finally {
     observer.stop();
@@ -145,12 +150,13 @@ it("uses the next Android inset event when the initial measurement is unavailabl
 it("keeps a native inset event that arrives before the initial response", async () => {
   const native = vi.mocked(invoke);
   native.mockImplementationOnce(async () => {
-    observer.dispatch({ bottom: 48, left: 0, right: 0 });
-    return { bottom: 24, left: 0, right: 0 };
+    observer.dispatch({ top: 32, bottom: 48, left: 0, right: 0 });
+    return { top: 24, bottom: 24, left: 0, right: 0 };
   });
   const observer = observeInsets();
   try {
     await observer.ready;
+    expect(navigationTop()).toBe("32px");
     expect(navigationBottom()).toBe("48px");
   } finally {
     observer.stop();

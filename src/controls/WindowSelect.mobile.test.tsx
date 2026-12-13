@@ -35,6 +35,11 @@ test("an open phone search follows viewport changes and accepts an external keyb
   fireEvent.click(trigger);
   const panel = screen.getByRole("dialog", { name: "Zone" });
   const input = screen.getByRole("combobox", { name: "Search zones" });
+  expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(trigger.getAttribute("aria-controls")).toBe(panel.id);
+  expect(input.getAttribute("aria-controls")).toBe(
+    screen.getByRole("listbox").id,
+  );
   expect(panel.getAttribute("data-presentation")).toBe("popover");
   fireEvent.keyDown(input, { key: "Enter", repeat: true });
   expect(write).not.toHaveBeenCalled();

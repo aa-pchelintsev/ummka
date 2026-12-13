@@ -119,6 +119,7 @@ export function WindowSelect<Value extends string>({
   const blocked =
     disabled || Boolean(disabledReason) || selectedLabel === undefined;
   const open = showing && !blocked;
+  const dialogId = search ? `${id}-dialog` : undefined;
   const listId = `${id}-options`;
   const term = normalize(query);
   const visible = term
@@ -295,9 +296,9 @@ export function WindowSelect<Value extends string>({
         aria-labelledby={`${id}-label ${id}-value`}
         data-tooltip={selectedLabel}
         data-tooltip-overflow=".window-select__value"
-        aria-haspopup="listbox"
+        aria-haspopup={search ? "dialog" : "listbox"}
         aria-expanded={open}
-        aria-controls={listId}
+        aria-controls={dialogId ?? listId}
         aria-disabled={blocked || undefined}
         aria-describedby={description || undefined}
         onClick={show}
@@ -322,6 +323,7 @@ export function WindowSelect<Value extends string>({
       )}
       {createPortal(
         <WindowDialog
+          id={dialogId}
           presentation={search && sheet ? "screen" : "popover"}
           className={`window-select__panel modal-layout${search ? " window-select--search" : ""}`}
           aria-label={label}
