@@ -8,7 +8,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
@@ -3016,6 +3023,77 @@ test("Channel Files shares one retryable opening deadline across descriptor and 
     vi.useRealTimers();
   }
 });
+
+test.each([true, false])(
+  "Channel Files keeps the permitted original for an unavailable GIF preview (downloads %s)",
+  async (allowed) => {
+    const file = { id: b, name: "two-frames.gif", hasPreviewImage: false };
+    const save = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const acquire = vi.fn().mockRejectedValue(new Error("No preview"));
+    const connection = {
+      readPostFiles: vi.fn(),
+      canReadImagePreviews: true,
+      draftImageFormats: [],
+      canInferPublishedImagePreview: false,
+      canReadPdf: true,
+      observeOriginal: vi.fn(),
+      openCachedPdf: vi.fn(),
+      imageSources: { peek: () => undefined, acquire },
+      lifetime: new AbortController().signal,
+      saveMessageFile: save,
+    };
+    render(
+      <MediaDownloads value={allowed}>
+        <RefreshingFileList
+          connection={connection}
+          rows={[file]}
+          pending={async () => ({ file, postId: a })}
+        />
+      </MediaDownloads>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Open attachment two-frames.gif/ }),
+    );
+    const message = await screen.findByRole("alert");
+    const status = message.closest<HTMLElement>("[data-file-open-error]");
+    if (!status) throw Error("Missing file error row");
+    expect(status.textContent).toContain("Couldn’t load the preview.");
+    expect(
+      within(status).getByRole("button", { name: "Try again" }),
+    ).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    const download = within(status).queryByRole("button", {
+      name: "Download two-frames.gif",
+    });
+    if (!allowed) {
+      expect(download).toBeNull();
+      return;
+    }
+    if (!download) throw Error("Missing original download");
+    fireEvent.click(download);
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        a,
+        b,
+        file.name,
+        true,
+        expect.any(AbortSignal),
+        undefined,
+      ),
+    );
+    expect(save).toHaveBeenCalledOnce();
+  },
+);
 
 test("an undecodable file-list video can still save the authorized original", async () => {
   const file = {

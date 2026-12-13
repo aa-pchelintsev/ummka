@@ -174,6 +174,8 @@ for stage in $PREVIEW_STAGES; do
         test "$(curl --noproxy "" --proxy http://lan:18080 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1/test-proxy)" = 502
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_VIDEO_POST" &
     elif [ "$stage" = photo-gallery ]; then
+        openbox --sm-disable >/tmp/photo-wm.log 2>&1 &
+        wm=$!
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PHOTO_POST" &
     elif [ "$stage" = clipboard-thread ] || [ "$stage" = clipboard-edit ] || [ "$stage" = file-drop-thread ]; then
         /usr/bin/ummka "ummka://lan:8065/preview/pl/$PREVIEW_PDF_POST" &
@@ -222,7 +224,7 @@ for stage in $PREVIEW_STAGES; do
         wait "$pid" || test "$?" -eq 143
     fi
     if [ "$stage" = pdf-card ]; then cmp /tmp/ummka-fixture-pages.pdf /tmp/saved-roadmap.pdf; fi
-    if [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ] || [ "$stage" = documents ] || [ -n "$card_target" ]; then
+    if [ "$stage" = photo-gallery ] || [ "$stage" = pdf-card ] || [ "$stage" = draft-gallery ] || [ "$stage" = documents ] || [ -n "$card_target" ]; then
         kill "$wm"
         wait "$wm" || true
     fi
@@ -283,6 +285,8 @@ run_stages video
 # Only the explicit control request reached the proxy during playback and seeking.
 test "$(cat "$fixture/gate/media-proxy.log")" = 502
 run_stages file-drop file-drop-thread photo-gallery pdf-card
+docker cp "$desktop:/tmp/saved-animation.gif" "$fixture/saved-animation.gif"
+cmp scripts/native-http/fixtures/attachment-images/two-frames.gif "$fixture/saved-animation.gif"
 # Hold the private ingress only while choosing the file and reading its local pixels.
 # The desktop signals each transition, so the test also works on a slow runner.
 run_stages draft-gallery &

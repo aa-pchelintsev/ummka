@@ -304,7 +304,7 @@ function closeAttachment(name) {
 }
 
 function renderedPhoto(name) {
-  waitFor((node) => {
+  const showsPhoto = (node) => {
     if (node.get_role() !== Atspi.Role.DIALOG || node.get_name() !== name)
       return false;
     const rect = node.get_extents(Atspi.CoordType.SCREEN);
@@ -357,7 +357,16 @@ function renderedPhoto(name) {
       }
     }
     return false;
-  }, `the pixels of ${name}`);
+  };
+  const dialog = waitFor(showsPhoto, `the pixels of ${name}`);
+  if (name === "two-frames.gif") {
+    // Each frame lasts 100 ms. Sample across a full cycle.
+    for (let i = 0; i < 6; i++) {
+      GLib.usleep(40_000);
+      if (!showsPhoto(dialog))
+        throw new Error("The GIF did not stay on frame one");
+    }
+  }
 }
 
 switch (ARGV[1]) {
@@ -1307,7 +1316,12 @@ switch (ARGV[1]) {
     const first = names.find((name) => tile.get_name().includes(name));
     if (!tile.grab_focus()) throw new Error("Cannot focus the gallery tile");
     key("Return");
-    renderedPhoto(first);
+    const visit = (name) => {
+      renderedPhoto(name);
+      if (name === "two-frames.gif" && ARGV[1] === "photo-gallery")
+        saveOriginal(name, "/tmp/saved-animation.gif", `Download ${name}`);
+    };
+    visit(first);
     // Upload order varies. Visit each remaining image exactly once.
     const visited = [first];
     while (visited.length < names.length) {
@@ -1319,7 +1333,7 @@ switch (ARGV[1]) {
           !visited.includes(node.get_name()),
         "the next gallery image",
       ).get_name();
-      renderedPhoto(next);
+      visit(next);
       visited.push(next);
     }
     for (const previous of visited.slice(0, -1).reverse()) {
