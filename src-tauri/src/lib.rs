@@ -11,6 +11,8 @@ mod check_link_window;
 #[cfg(all(feature = "webview-check", target_os = "macos"))]
 mod check_thread_wheel;
 pub mod credentials;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod desktop_status;
 pub mod device_document;
 mod external_post_link;
 pub mod history;
@@ -75,7 +77,12 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_updates::PendingUpdate::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.on_menu_event(app_updates::menu_event);
+    let builder = builder.on_menu_event(|app, event| {
+        desktop_status::macos::menu_event(app, event.id().as_ref());
+        app_updates::menu_event(app, event);
+    });
+    #[cfg(target_os = "linux")]
+    let builder = builder.manage(desktop_status::Panel::<R>::default());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(
         tauri::plugin::Builder::<R>::new("app-updates")
@@ -126,6 +133,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             window_chrome::read_desktop_window_chrome,
             #[cfg(target_os = "macos")]
             app_updates::set_update_menu,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            desktop_status::sync_desktop_status,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             app_updates::check_app_update,
             #[cfg(any(target_os = "macos", target_os = "linux"))]

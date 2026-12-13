@@ -1,0 +1,120 @@
+use serde::Deserialize;
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::Panel;
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+
+#[derive(Clone, Copy, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Mark {
+    Read,
+    Unread,
+    Mention,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    label: String,
+    action: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Status {
+    mark: Mark,
+    title: String,
+    menu: Vec<Option<Item>>,
+}
+
+#[tauri::command]
+pub(crate) async fn sync_desktop_status<R: Runtime>(
+    app: AppHandle<R>,
+    status: Option<Status>,
+) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    return linux::publish(app, status).await;
+    #[cfg(target_os = "macos")]
+    macos::publish(&app, status).map_err(|error| error.to_string())
+}
+
+pub(crate) fn present<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window("main") {
+        #[cfg(target_os = "linux")]
+        if let Ok(native) = window.gtk_window() {
+            crate::linux_launch::present(&native, "");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+        }
+    }
+}
+
+fn activate<R: Runtime>(app: &AppHandle<R>, action: &str) {
+    if action == "quit" {
+        app.exit(0);
+        return;
+    }
+    present(app);
+    if action != "open" {
+        let _ = app.emit_to("main", "ummka-status-action", action);
+    }
+}
+
+// Use the existing small bear at each native size. The transparent gap around
+// the mark keeps it distinct when AppKit tints the whole mask a single color.
+fn pixels(source: &[u8], mark: Mark) -> (u32, Vec<u8>) {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(source))
+        .read_info()
+        .unwrap();
+    let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut rgba).unwrap();
+    let size = info.width;
+    assert_eq!(size, info.height);
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    let extent = size as f32;
+    let (radius, rgb) = match mark {
+        Mark::Read => return (size, rgba),
+        Mark::Mention => (extent * 0.21, [243, 73, 77]),
+        Mark::Unread => (extent * 0.14, [64, 158, 255]),
+    };
+    let center = extent - radius;
+    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        let x = (i as u32 % size) as f32 + 0.5;
+        let y = (i as u32 / size) as f32 + 0.5;
+        let edge = (x - center).hypot(y - center) - radius;
+        if edge < 0.5 {
+            pixel[..3].copy_from_slice(&rgb);
+            pixel[3] = ((0.5 - edge).min(1.0) * 255.0) as u8;
+        } else if edge < extent * 0.08 + 0.5 {
+            pixel[3] = 0;
+        }
+    }
+    (size, rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mention_has_a_larger_mark_even_without_color() {
+        let source = include_bytes!("../icons/symbols/png/ummka-symbolic-36.png");
+        let (size, original) = pixels(source, Mark::Read);
+        assert_eq!(size, 36);
+        let changes = |mark| {
+            pixels(source, mark)
+                .1
+                .chunks_exact(4)
+                .zip(original.chunks_exact(4))
+                .filter(|(a, b)| a[3] > b[3])
+                .count()
+        };
+        assert!(changes(Mark::Unread) > 0);
+        assert!(changes(Mark::Mention) > changes(Mark::Unread));
+    }
+}

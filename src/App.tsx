@@ -8,6 +8,7 @@ import {
 import { targetPlatform } from "./build-platform";
 import { ChannelsWorkspace } from "./channels/ChannelsWorkspace";
 import { PublishedLinkNavigation } from "./channels/PublishedPostLink";
+import { DesktopStatus } from "./desktop/DesktopStatus";
 import { AccountTeamWindow } from "./entry/AccountTeamWindow";
 import {
   type AccountDisplayLanguages,
@@ -136,22 +137,24 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
   }, [entry]);
   const inbox = useSystemPermalink(language, reopen);
   return (
-    <AppUpdates language={language}>
-      <EntryRoute
-        accounts={accounts}
-        registerReading={notifications?.registerReading}
-        key={entry.attempt}
-        language={language}
-        onDisplayLanguageChanged={setAccountLanguage}
-        reopen={reopen}
-        recheckPrepared={recheckPrepared}
-        inbox={inbox}
-        signedIn={entry.signedIn}
-        threadReads={threadReads}
-        displayLanguages={displayLanguages}
-        teamSettings={teamSettings}
-      />
-    </AppUpdates>
+    <DesktopStatus notifications={notifications} language={language}>
+      <AppUpdates language={language}>
+        <EntryRoute
+          accounts={accounts}
+          registerReading={notifications?.registerReading}
+          key={entry.attempt}
+          language={language}
+          onDisplayLanguageChanged={setAccountLanguage}
+          reopen={reopen}
+          recheckPrepared={recheckPrepared}
+          inbox={inbox}
+          signedIn={entry.signedIn}
+          threadReads={threadReads}
+          displayLanguages={displayLanguages}
+          teamSettings={teamSettings}
+        />
+      </AppUpdates>
+    </DesktopStatus>
   );
 }
 function EntryRoute({
@@ -422,6 +425,10 @@ function EntryRoute({
                   workspace.team.id,
                 ])}
                 workspace={workspace}
+                desktopServers={{
+                  installations: launch.installations,
+                  select: inbox.selectSaved,
+                }}
                 teamVerifications={launch.teamVerifications}
                 language={language}
               />

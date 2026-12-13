@@ -15,6 +15,7 @@ import { windowAppearance } from "../appearance/window";
 import { isMobile, usesCommandKey } from "../build-platform";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog";
 import { WindowSelect } from "../controls/WindowSelect";
+import { DesktopStatusSettings } from "../desktop/DesktopStatus";
 import { saveDeviceSpelling, useDeviceSpelling } from "../device/spelling";
 import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow";
@@ -382,6 +383,7 @@ export default function WorkspaceSettings({
             {active === "app" && (
               <>
                 {!isMobile && <DeviceTextSettings language={language} />}
+                <DesktopStatusSettings language={language} />
                 <UpdateSettings language={language} saveDrafts={saveDrafts} />
               </>
             )}

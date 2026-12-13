@@ -735,6 +735,9 @@ export function desktopNotifications(
     return result;
   }
   const unread = new Map<string, DesktopUnread>();
+  let status:
+    | ((values: ReadonlyMap<string, DesktopUnread>) => void)
+    | undefined;
   let focused: { server: string; user: string; reading: Reading } | undefined;
   let permission: Promise<boolean> | undefined;
   let badge: Promise<void> = Promise.resolve();
@@ -776,7 +779,14 @@ export function desktopNotifications(
         account,
         locale,
         (value) => {
+          const previous = unread.get(account.serverUrl);
+          if (
+            previous?.mentions === value.mentions &&
+            previous.unread === value.unread
+          )
+            return;
           unread.set(account.serverUrl, value);
+          status?.(new Map(unread));
           update();
         },
         (address) =>
@@ -804,7 +814,7 @@ export function desktopNotifications(
     closed(server, user, removed) {
       accounts.get(server)?.close();
       accounts.delete(server);
-      unread.delete(server);
+      if (unread.delete(server)) status?.(new Map(unread));
       update();
       if (removed) {
         const signal = lifetime;
@@ -822,6 +832,15 @@ export function desktopNotifications(
   };
   return {
     listener,
+    observeUnread(
+      changed: (values: ReadonlyMap<string, DesktopUnread>) => void,
+    ) {
+      status = changed;
+      changed(new Map(unread));
+      return () => {
+        if (status === changed) status = undefined;
+      };
+    },
     async reconcileRecipients(signal: AbortSignal) {
       lifetime = signal;
       const owners = await retryCenter(signal, () =>
