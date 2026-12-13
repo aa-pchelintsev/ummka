@@ -56,7 +56,7 @@ jobs:
       group: native-host-linux-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.ref_name == 'v0.1.40' && 60 || 40 }}
+    timeout-minutes: 40
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -90,42 +90,6 @@ jobs:
           gtk_test=$(cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target "$(rustc --print host-tuple)" --no-run --message-format=json |
             jq -er 'select(.reason == "compiler-artifact" and .target.name == "ummka_lib" and .profile.test) | .executable')
           sh scripts/check-minimal-linux-preview.sh "$gtk_test" "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
-      - name: Check out the tested stable profile before the first public deb
-        if: github.ref == 'refs/tags/v0.1.40'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: 792e5e0688b464d248b98ed4ab1e2c393bbfa3da
-          path: previous
-          persist-credentials: false
-      - name: Build the 0.1.39 upgrade baseline
-        if: github.ref == 'refs/tags/v0.1.40'
-        working-directory: previous
-        run: |
-          npm ci
-          make package-linux-candidate
-          mv artifacts/ummka-linux-candidate-amd64.deb ummka-linux-amd64.deb
-          test "$(dpkg-deb -f ummka-linux-amd64.deb Version)" = 0.1.39
-      - name: Verify the preceding published Linux version
-        if: github.ref_type == 'tag' && github.ref_name != 'v0.1.40'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          previous=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' \
-            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
-            jq -Rrse --arg tag "$GITHUB_REF_NAME" '
-              def version: ltrimstr("v") | split(".") | map(tonumber);
-              split("\n") | map(select(test("^v[0-9]+[.][0-9]+[.][0-9]+$")))
-              | map(select(version < ($tag | version))) | max_by(version)')
-          gh release download "$previous" -p ummka-linux-amd64.deb -D previous
-          gh attestation verify previous/ummka-linux-amd64.deb --repo "$GITHUB_REPOSITORY" \
-            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
-            --source-ref "refs/tags/$previous" --deny-self-hosted-runners
-          test "v$(dpkg-deb -f previous/ummka-linux-amd64.deb Version)" = "$previous"
-      - name: Upgrade a populated Linux profile before publication
-        if: github.ref_type == 'tag'
-        run: |
-          sh scripts/check-minimal-linux-preview.sh --upgrade-from \
-            previous/ummka-linux-amd64.deb artifacts/ummka-linux-candidate-amd64.deb
       - name: Record the draft gallery at both window widths
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

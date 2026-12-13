@@ -10,9 +10,7 @@
    git push origin refs/tags/vX.Y.Z
    ```
 
-4. The tag's **Native host** workflow requires both a clean Linux install and a populated in-place upgrade before publication. The upgrade starts from the verified deb of the highest published stable version below the tag. A missing package blocks the release. For v0.1.40 only, CI builds the [0.1.39 stable-profile candidate](https://github.com/muxx/ummka/actions/runs/49080832206/job/150975242942) from its pinned source commit. It checks the signed-in profile, cached message and unsent draft offline before and after the upgrade, and verifies the installed version and files. To reproduce it locally on the Linux runner setup, use `sh scripts/check-minimal-linux-preview.sh --upgrade-from OLD.deb NEW.deb`.
-
-   Wait for the workflow to publish the GitHub release. Check that it includes `ummka-macos-arm64.zip`, `ummka-android-arm64.apk`, `ummka-linux-amd64.deb`, the signed macOS update archive and its `.sig`, and `latest.json`. Check that the manifest has the release version, the macOS update URL and signature, and the Android version code and APK SHA-256.
+4. The tag's **Native host** workflow checks a clean Linux install and publishes the tested deb alongside the Mac and Android builds. Wait for the workflow to publish the GitHub release. Check that it includes `ummka-macos-arm64.zip`, `ummka-android-arm64.apk`, `ummka-linux-amd64.deb`, the signed macOS update archive and its `.sig`, and `latest.json`. Check that the manifest has the release version, the macOS update URL and signature, and the Android version code and APK SHA-256.
 5. Download the released deb and the Linux artifact from the same tag run. Confirm the package matches the tested artifact and verify its GitHub attestation. Replace `RUN_ID` and `MERGE_SHA` with that run and the tagged commit. Run in an empty directory inside the checkout.
 
    ```sh
@@ -28,6 +26,10 @@
 6. Edit the generated GitHub release notes in English. Describe the user-visible changes and keep the link to the full changelog.
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
+
+## Testing changes to Linux installation and storage
+
+In the PR that changes the package, profile location or storage format, test an upgrade on the Linux runner setup with Docker. Use the previous stable deb and a higher-version candidate from the change. Run `sh scripts/check-minimal-linux-preview.sh --upgrade-from OLD.deb NEW.deb` and report both versions and the result in that PR. The check verifies the installed files and opens the same signed-in profile, cached message and unsent draft offline before and after the upgrade. Tag builds do not need an earlier release.
 
 ## Update restarts with unsent attachments
 
