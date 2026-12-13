@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Result<()> {
     use gtk::{
@@ -33,7 +34,8 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
 
 pub(crate) struct Panel {
     status: watch::Sender<Option<Status>>,
-    registration: Mutex<Option<glib::JoinHandle<()>>>,
+    registration: Mutex<Option<CancellationToken>>,
+    lifetime: tokio::sync::Mutex<()>,
     online: AtomicBool,
 }
 
@@ -42,6 +44,7 @@ impl Default for Panel {
         Self {
             status: watch::channel(None).0,
             registration: Mutex::default(),
+            lifetime: tokio::sync::Mutex::default(),
             online: AtomicBool::new(false),
         }
     }
@@ -138,7 +141,7 @@ impl<R: Runtime> Tray for Indicator<R> {
         });
     }
     fn watcher_offline(&self, _: OfflineReason) -> bool {
-        // GIO owns the watcher lifetime. Never let ksni re-register this item.
+        // GIO starts a fresh registration when the watcher comes back.
         false
     }
 }
@@ -175,17 +178,16 @@ fn set_host(app: &AppHandle, present: bool) {
     let mut registration = panel.registration.lock().unwrap();
     if present {
         if registration.is_none() {
-            *registration = Some(
-                glib::MainContext::default()
-                    .spawn_local(register(app.clone(), panel.status.subscribe())),
-            );
+            let stop = CancellationToken::new();
+            glib::MainContext::default().spawn_local(register(app.clone(), stop.clone()));
+            *registration = Some(stop);
         } else {
             // The first registration may have found a watcher without a host.
             panel.status.send_modify(|_| {});
         }
     } else {
-        if let Some(task) = registration.take() {
-            task.abort();
+        if let Some(stop) = registration.take() {
+            stop.cancel();
         }
         drop(registration);
         availability(app, false);
@@ -240,40 +242,56 @@ pub(crate) fn watch_panel(app: &AppHandle, bus: &gio::DBusConnection) {
     );
 }
 
-struct Registered(Handle<Indicator<tauri::Wry>>);
-impl Drop for Registered {
-    fn drop(&mut self) {
-        // shutdown enqueues the request immediately, including on owner loss.
-        drop(self.0.shutdown());
+async fn register(app: AppHandle, stop: CancellationToken) {
+    let panel = app.state::<Panel>();
+    // On a direct owner change ksni can be re-registering the old item.
+    // Wait for its connection to close before publishing another service.
+    let _lifetime = panel.lifetime.lock().await;
+    let mut updates = panel.status.subscribe();
+    while !stop.is_cancelled() {
+        let desired = updates.borrow_and_update().clone();
+        if let Some(status) = desired {
+            let tray = Indicator {
+                app: app.clone(),
+                status,
+            };
+            // spawn waits for RegisterStatusNotifierItem and the host check.
+            match stop.run_until_cancelled(tray.spawn()).await {
+                None => return,
+                Some(Ok(item)) => {
+                    stop.run_until_cancelled(serve(&app, &item, &mut updates))
+                        .await;
+                    availability(&app, false);
+                    item.shutdown().await;
+                    continue;
+                }
+                Some(Err(ksni::Error::Watcher(_) | ksni::Error::WontShow)) => {}
+                Some(Err(err)) => eprintln!("Could not register the desktop indicator: {err}"),
+            }
+        }
+        if !matches!(
+            stop.run_until_cancelled(updates.changed()).await,
+            Some(Ok(()))
+        ) {
+            return;
+        }
     }
 }
 
-async fn register(app: AppHandle, mut updates: watch::Receiver<Option<Status>>) {
-    let mut current: Option<Registered> = None;
-    loop {
-        let desired = updates.borrow_and_update().clone();
-        match (desired, current.as_ref()) {
-            (None, _) => current = None,
-            (Some(status), Some(item)) => {
-                if item.0.update(|tray| tray.status = status).await.is_none() {
-                    current = None;
-                }
-            }
-            (Some(status), None) => {
-                let tray = Indicator {
-                    app: app.clone(),
-                    status,
-                };
-                // spawn waits for RegisterStatusNotifierItem and the host check.
-                match tray.spawn().await {
-                    Ok(handle) => current = Some(Registered(handle)),
-                    Err(ksni::Error::Watcher(_) | ksni::Error::WontShow) => {}
-                    Err(err) => eprintln!("Could not register the desktop indicator: {err}"),
-                }
-            }
-        }
-        availability(&app, current.is_some() && updates.borrow().is_some());
-        if updates.changed().await.is_err() {
+async fn serve(
+    app: &AppHandle,
+    item: &Handle<Indicator<tauri::Wry>>,
+    updates: &mut watch::Receiver<Option<Status>>,
+) {
+    if updates.borrow().is_none() {
+        return;
+    }
+    availability(app, true);
+    while updates.changed().await.is_ok() {
+        let Some(status) = updates.borrow_and_update().clone() else {
+            break;
+        };
+        if item.update(|tray| tray.status = status).await.is_none() {
             break;
         }
     }

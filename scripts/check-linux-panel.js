@@ -27,6 +27,14 @@ const service = Gio.DBusExportedObject.wrapJSObject(
     RegisterStatusNotifierItemAsync([item], invocation) {
       print("pending " + item);
       if (ARGV[0] === "hold") return;
+      if (item === ARGV[1]) {
+        // ksni can try to register the old service during a direct handoff.
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1200, () => {
+          invocation.return_value(null);
+          return GLib.SOURCE_REMOVE;
+        });
+        return;
+      }
       invocation.return_value(null);
       print(item);
     },
@@ -36,7 +44,7 @@ service.export(Gio.DBus.session, "/StatusNotifierWatcher");
 Gio.bus_own_name_on_connection(
   Gio.DBus.session,
   name,
-  Gio.BusNameOwnerFlags.NONE,
+  Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT | Gio.BusNameOwnerFlags.REPLACE,
   () => print("ready"),
   () => imports.system.exit(1),
 );

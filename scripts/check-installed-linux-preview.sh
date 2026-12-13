@@ -133,7 +133,7 @@ start_profile() {
     timeout 45 gjs scripts/check-linux-entry-form.js "$tray_pid"
 }
 start_panel() {
-    gjs scripts/check-linux-panel.js "$1" >"$fixture/panel.log" &
+    gjs scripts/check-linux-panel.js "$1" "${2:-}" >"$fixture/panel.log" &
     panel_pid=$!
     timeout 15 sh -s -- "$fixture/panel.log" <<'WAIT'
 until grep -qx ready "$1"; do sleep .1; done
@@ -173,6 +173,15 @@ until xwininfo -id "$1" | grep -q 'Map State: IsViewable'; do sleep .1; done
 WAIT
     wait_active "$tray_window"
 }
+wait_ready
+# Direct owner replacement can race ksni's own registration. Hold the old
+# request and require its bus name to be gone when the new item is exported.
+old_panel=$panel_pid
+old_item=$item
+start_panel replace "$old_item"
+wait "$old_panel" || true
+wait_item ""
+gdbus call --session -d org.freedesktop.DBus -o /org/freedesktop/DBus -m org.freedesktop.DBus.NameHasOwner "$old_item" | grep -q false
 wait_ready
 wait_hidden() {
     timeout 15 sh -s -- "$tray_window" <<'WAIT'
