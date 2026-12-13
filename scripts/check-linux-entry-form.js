@@ -106,12 +106,12 @@ function key(chord) {
   ).wait_check(null);
 }
 
-function attachmentCard(name) {
+function attachmentCard(name, state = Atspi.StateType.SHOWING) {
   return waitFor(
     (node) =>
       node.get_role() === Atspi.Role.PUSH_BUTTON &&
       node.get_name().startsWith(`Open attachment ${name}`) &&
-      node.get_state_set().contains(Atspi.StateType.SHOWING),
+      node.get_state_set().contains(state),
     `card for ${name}`,
   );
 }
@@ -176,8 +176,10 @@ function showsCardThumbnail(root, tile) {
 }
 
 function readPdf(name, online) {
-  const tile = attachmentCard(name);
+  // A taller gallery can push the PDF above the viewport on offline restart.
+  const tile = attachmentCard(name, Atspi.StateType.VISIBLE);
   if (!tile.grab_focus()) throw new Error(`Cannot focus ${name}`);
+  attachmentCard(name);
   key("Return");
   if (online) {
     // The viewer may already have the original from an earlier opening.
