@@ -5,7 +5,7 @@ set -eu
 profile_id=${1:-io.github.muxx.ummka.dev}
 fixture=$(mktemp -d)
 cleanup() {
-    for pid in ${standalone_pid:-} ${closing_pid:-} ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
+    for pid in ${tray_pid:-} ${panel_pid:-} ${standalone_pid:-} ${closing_pid:-} ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
         kill "$pid" 2>/dev/null || true
     done
     rm -rf "$fixture"
@@ -121,3 +121,39 @@ standalone_pid=$!
 standalone=$(visible_windows --pid "$standalone_pid" | head -n 1)
 test -n "$standalone"
 echo "The first window opened with the session bus unavailable."
+
+# A StatusNotifier panel can go away while the only window is hidden.
+gjs scripts/check-linux-panel.js >"$fixture/panel.log" &
+panel_pid=$!
+timeout 15 sh -s -- "$fixture/panel.log" <<'WAIT'
+until grep -qx ready "$1"; do sleep .1; done
+WAIT
+export XDG_DATA_HOME="$fixture/panel"
+/usr/bin/ummka &
+tray_pid=$!
+tray_window=$(visible_windows --pid "$tray_pid" | head -n 1)
+wait_active "$tray_window"
+item=$(timeout 30 sh -s -- "$fixture/panel.log" "$tray_pid" <<'WAIT'
+until grep -m1 "^org\.kde\.StatusNotifierItem-$2-" "$1"; do sleep .1; done
+WAIT
+)
+gdbus call --session -d "$item" -o /MenuBar -m com.canonical.dbusmenu.GetLayout 0 1 "['label']" | grep -F 'Quit Ummka'
+wait_hidden() {
+    timeout 15 sh -s -- "$tray_window" <<'WAIT'
+until xwininfo -id "$1" | grep -q 'Map State: IsUnMapped'; do sleep .1; done
+WAIT
+}
+xdotool key alt+F4
+wait_hidden
+gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
+wait_active "$tray_window"
+xdotool key ctrl+w
+wait_hidden
+kill "$panel_pid"
+panel_pid=
+wait_active "$tray_window"
+xdotool key ctrl+q
+timeout 15 tail --pid="$tray_pid" -f /dev/null
+wait "$tray_pid"
+tray_pid=
+echo "The panel, watcher loss and explicit quit restored or closed the same profile."
