@@ -106,6 +106,9 @@ const noChange = () => {};
 // ChannelTimeline control and ThreadPane loading and rendering path.
 let revealEmail: Promise<void> | undefined;
 if (params.has("profile")) {
+  window.addEventListener("hide-contact", () => {
+    revealEmail = undefined;
+  });
   window.addEventListener("hold-contact", () => {
     revealEmail = new Promise((resolve) => {
       window.addEventListener("show-contact", () => resolve(), { once: true });

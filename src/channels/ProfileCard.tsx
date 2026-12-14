@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   type Ref,
+  type RefCallback,
   useCallback,
   useEffect,
   useMemo,
@@ -80,10 +81,10 @@ export function ProfileCard({
 }) {
   const text = labels[language];
   const heading = useRef<HTMLHeadingElement>(null);
-  const retainFocus = useCallback((button: HTMLButtonElement | null) => {
-    if (!button) return;
+  const retainFocus = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
     return () => {
-      if (document.activeElement === button)
+      if (node.contains(document.activeElement))
         heading.current?.focus({ preventScroll: true });
     };
   }, []);
@@ -190,7 +191,7 @@ export function ProfileCard({
               email && (
                 <ProfileEmail
                   key={email}
-                  buttonRef={retainFocus}
+                  retainFocus={retainFocus}
                   address={email}
                   language={language}
                 />
@@ -204,11 +205,11 @@ export function ProfileCard({
 }
 
 function ProfileEmail({
-  buttonRef,
+  retainFocus,
   address,
   language,
 }: {
-  buttonRef: Ref<HTMLButtonElement>;
+  retainFocus: RefCallback<HTMLElement>;
   address: string;
   language: EntryLanguage;
 }) {
@@ -233,7 +234,7 @@ function ProfileEmail({
     }
   }
   return (
-    <div className="profile-card-email">
+    <div className="profile-card-email" ref={retainFocus}>
       <svg
         aria-hidden="true"
         width="14"
@@ -250,7 +251,7 @@ function ProfileEmail({
       {allowed && (
         <button
           type="button"
-          ref={buttonRef}
+          ref={retainFocus}
           className="post-code-copy-button"
           title={text.copyEmail}
           aria-label={text.copyEmail}

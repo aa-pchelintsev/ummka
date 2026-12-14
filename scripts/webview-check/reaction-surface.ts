@@ -1024,36 +1024,60 @@ try {
       `live reaction and reopening should agree: ${JSON.stringify({ updated, after })}`,
     );
     await backToList();
-    const lower = await evaluate(() => {
-      const row = document.querySelectorAll<HTMLElement>(
-        "dialog[open] [data-reactor]",
-      )[6];
-      return 'dialog[open] [data-reactor="' + row.dataset.reactor + '"]';
-    }, null);
-    await openParticipant(lower);
-    await waitFor(
-      () => point(".reaction-profile-message"),
-      "profile without email",
-    );
-    await backToList();
-    await evaluate(() => window.dispatchEvent(new Event("hold-contact")), null);
-    await openParticipant(lower);
-    const geometry = () =>
-      Promise.all([
-        point(".reaction-profile-dialog"),
-        point(".profile-card-identity h3"),
-        point(".reaction-profile-message"),
-      ]);
-    const loading = await geometry();
-    assert.ok(loading.every(Boolean));
-    await evaluate(() => window.dispatchEvent(new Event("show-contact")), null);
-    await waitFor(() => point(".profile-card-email"), "newly visible address");
-    await painted();
-    assert.deepEqual(
-      await geometry(),
-      loading,
-      "revealing a previously hidden email keeps the heading and action still",
-    );
+    for (const [width, scale] of [
+      [400, 2.5],
+      [1000, 1],
+    ]) {
+      await viewport(width, 790, true);
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: scale });
+      await painted();
+      const lower = await evaluate((scale) => {
+        const row = document.querySelectorAll<HTMLElement>(
+          "dialog[open] [data-reactor]",
+        )[scale === 1 ? 6 : 5];
+        return 'dialog[open] [data-reactor="' + row.dataset.reactor + '"]';
+      }, scale);
+      await openParticipant(lower);
+      await waitFor(
+        () => point(".reaction-profile-message"),
+        "profile without email",
+      );
+      await backToList();
+      await evaluate(
+        () => window.dispatchEvent(new Event("hold-contact")),
+        null,
+      );
+      await openParticipant(lower);
+      const geometry = () =>
+        Promise.all([
+          point(".reaction-profile-dialog"),
+          point(".profile-card-identity h3"),
+          point(".reaction-profile-message"),
+        ]);
+      const loading = await geometry();
+      assert.ok(loading.every(Boolean));
+      await evaluate(
+        () => window.dispatchEvent(new Event("show-contact")),
+        null,
+      );
+      await waitFor(
+        () => point(".profile-card-email"),
+        "newly visible address",
+      );
+      await painted();
+      assert.deepEqual(
+        await geometry(),
+        loading,
+        "revealing a previously hidden email keeps the heading and action still",
+      );
+      if (scale !== 1) {
+        await backToList();
+        await evaluate(
+          () => window.dispatchEvent(new Event("hide-contact")),
+          null,
+        );
+      }
+    }
     const addressSelector = ".profile-card-email bdi";
     const emailCenter = await waitFor(
       () => point(addressSelector),
