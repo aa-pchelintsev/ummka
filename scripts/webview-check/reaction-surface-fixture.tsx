@@ -138,7 +138,9 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
       cardDetails: {
         systemAdmin: false,
         showLastActive: false,
-        email: revealEmail ? "reader@example.org" : undefined,
+        email: revealEmail
+          ? "release.infrastructure.customer.operations@internal.notifications.example.org"
+          : undefined,
       },
     };
   },
@@ -477,7 +479,7 @@ observeKeyboardNavigation(window);
 const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");
 const menu = params.get("menu");
-if (menu) observeTextTooltips(window);
+if (menu || params.has("profile")) observeTextTooltips(window);
 createRoot(mount).render(
   menu ? (
     <PublishedLinkNavigation

@@ -1,3 +1,4 @@
+import "./workspace-dom.test-utils.ts";
 import { render, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { channelProfile } from "../mattermost/channel-profiles.ts";

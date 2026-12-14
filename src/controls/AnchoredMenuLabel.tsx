@@ -7,7 +7,7 @@ export function AnchoredMenuLabel({
   text,
   children,
 }: {
-  as?: "h2" | "small";
+  as?: "h2" | "small" | "bdi";
   id?: string;
   className?: string;
   text: string;

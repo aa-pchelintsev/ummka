@@ -200,6 +200,21 @@
 }
 .profile-card-email bdi {
   color: var(--text);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (any-pointer: coarse) {
+  .profile-card-email bdi {
+    overflow-x: auto;
+    text-overflow: clip;
+    scrollbar-width: none;
+  }
+  .profile-card-email bdi::-webkit-scrollbar {
+    display: none;
+  }
 }
 .profile-card-email > svg {
   flex: none;

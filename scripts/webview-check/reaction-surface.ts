@@ -1054,6 +1054,84 @@ try {
       loading,
       "revealing a previously hidden email keeps the heading and action still",
     );
+    const addressSelector = ".profile-card-email bdi";
+    const emailCenter = await waitFor(
+      () => point(addressSelector),
+      "long address",
+    );
+    const fullEmail = await evaluate((selector) => {
+      const email = document.querySelector<HTMLElement>(selector);
+      return (
+        email &&
+        email.scrollWidth > email.clientWidth &&
+        email.tabIndex === 0 &&
+        email.textContent
+      );
+    }, addressSelector);
+    assert.equal(
+      fullEmail,
+      "release.infrastructure.customer.operations@internal.notifications.example.org",
+    );
+    const fullTip = () =>
+      evaluate(
+        () =>
+          document.querySelector(".text-tooltip:not([hidden])")?.textContent,
+        null,
+      );
+    await move(emailCenter);
+    await waitFor(
+      async () => (await fullTip()) === fullEmail,
+      "full profile address on hover",
+    );
+    await move({ x: 4, y: 4 });
+    await waitFor(async () => !(await fullTip()), "address tooltip dismissed");
+    await evaluate(
+      () =>
+        document
+          .querySelector<HTMLElement>(".reaction-profile-message")
+          ?.focus(),
+      null,
+    );
+    await key("Tab");
+    await waitFor(
+      async () => (await fullTip()) === fullEmail,
+      "full profile address on focus",
+    );
+    await key("Escape");
+    await waitFor(async () => !(await fullTip()), "keyboard tooltip dismissed");
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await painted();
+    const finger = await waitFor(() => point(addressSelector), "touch address");
+    await touch("touchStart", [{ ...finger, x: finger.x + 60 }]);
+    for (const distance of [30, 0, -30, -60]) {
+      await touch("touchMove", [{ ...finger, x: finger.x + distance }]);
+    }
+    await touch("touchEnd", []);
+    await waitFor(
+      () =>
+        evaluate(
+          (selector) =>
+            (document.querySelector<HTMLElement>(selector)?.scrollLeft ?? 0) >
+            0,
+          addressSelector,
+        ),
+      "address pans under a finger",
+    );
+    await waitFor(
+      () =>
+        evaluate((selector) => {
+          const email = document.querySelector<HTMLElement>(selector);
+          if (!email || getComputedStyle(email).overflowX !== "auto")
+            return false;
+          email.scrollLeft = email.scrollWidth;
+          return (
+            email.scrollLeft > 0 &&
+            email.scrollLeft + email.clientWidth >= email.scrollWidth - 1
+          );
+        }, addressSelector),
+      "long address scrolls to the end on touch",
+    );
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
     for (const [width, height, scale] of [
       [1000, 790, 2],
       [400, 450, 2],

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { CopyMark } from "./CopyMark.tsx";
@@ -245,7 +246,7 @@ function ProfileEmail({
         <rect x="1.5" y="4" width="17" height="12" rx="2" />
         <path d="m2 5 8 6 8-6" />
       </svg>
-      <bdi>{address}</bdi>
+      <AnchoredMenuLabel as="bdi" text={address} />
       {allowed && (
         <button
           type="button"
