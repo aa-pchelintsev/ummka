@@ -1,6 +1,6 @@
 // The same short indent occurs in messages authored in Mattermost Web.
 export const listSample =
-  "99. Previous\n100. Current\n  - [x] Checked task\n  - [ ] Next task";
+  "99. Previous\n\n100. Current\n  - [x] Checked task\n  - [ ] Next task";
 
 export function checkPostLists(host: HTMLElement) {
   const list = host.querySelector<HTMLOListElement>(
@@ -14,6 +14,16 @@ export function checkPostLists(host: HTMLElement) {
     last.querySelectorAll(":scope > ul > li.post-task").length !== 2
   )
     throw Error("Missing numbered parent or nested tasks");
+
+  const nested = last.querySelector(":scope > ul");
+  if (
+    !list.classList.contains("post-loose-list") ||
+    !nested ||
+    getComputedStyle(last).marginBlockStart !== "0px" ||
+    getComputedStyle(nested).marginBlockStart !== "0px" ||
+    getComputedStyle(nested).marginBlockEnd !== "0px"
+  )
+    throw Error("Extra space between list items or around nested tasks");
 
   // Measure the actual WebView font at the active text size.
   const marker = document.createElement("span");
