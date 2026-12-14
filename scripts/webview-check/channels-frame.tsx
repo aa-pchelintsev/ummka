@@ -171,7 +171,7 @@ export async function checkChannelsFrame() {
     }
     show();
     checkScrollbarColors(host);
-    checkSingleThreadHeader();
+    await checkSingleThreadHeader();
     const draft = control("input");
     const main = control("main");
     const mainHead = control("main > .channels-pane-head");

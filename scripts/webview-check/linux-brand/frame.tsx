@@ -33,7 +33,7 @@ async function check() {
     ),
   );
   checkScrollbarColors(host);
-  checkSingleThreadHeader();
+  await checkSingleThreadHeader();
   const bear = host.querySelector<HTMLImageElement>(".channels-brand-mark");
   const lockup = host.querySelector<HTMLImageElement>(".channels-linux-lockup");
   if (!bear || !lockup) throw Error("Missing Linux brand images");

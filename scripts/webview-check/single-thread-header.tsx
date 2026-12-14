@@ -1,8 +1,9 @@
+import { waitFor } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelsFrame } from "../../src/channels/ChannelsFrame.tsx";
 
-export function checkSingleThreadHeader() {
+export async function checkSingleThreadHeader() {
   const host = document.createElement("div");
   host.style.width = "820px";
   document.body.append(host);
@@ -42,7 +43,9 @@ export function checkSingleThreadHeader() {
       ),
     );
     const head = host.querySelector(".channels-thread-head");
-    const back = head?.querySelector('[aria-label="Back to threads"]');
+    const back = head?.querySelector<HTMLButtonElement>(
+      '[aria-label="Back to threads"]',
+    );
     const icon = back?.querySelector(".thread-back-icon svg");
     const title = head?.querySelector("h2");
     const room = head?.querySelector(".message-metadata-link");
@@ -70,6 +73,21 @@ export function checkSingleThreadHeader() {
       throw Error(
         "Expected centered Back, title and truncated channel in one row",
       );
+
+    back.focus();
+    for (const [width, name] of [
+      [976, "Close thread"],
+      [975, "Back to threads"],
+    ] as const) {
+      host.style.width = `${width}px`;
+      await waitFor(() => {
+        if (
+          back.getAttribute("aria-label") !== name ||
+          document.activeElement !== back
+        )
+          throw Error(`Lost focus on ${name} at ${width}px`);
+      });
+    }
   } finally {
     root.unmount();
     host.remove();
