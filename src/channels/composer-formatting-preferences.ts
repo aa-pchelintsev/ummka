@@ -253,10 +253,26 @@ export function observeComposerFormatting(account: Account) {
       const result = await mutationFailure(error).catch((reason: unknown) => {
         return retired(reason) ? null : ({ kind: "unconfirmed" } as const);
       });
-      if (result === null) show("unauthorized");
-      else if (result.kind === "refused")
-        show(result.refusal.status === 403 ? "forbidden" : "refused");
-      else show(result.kind === "unconfirmed" ? "unknown" : result.kind);
+      if (signal.aborted) return;
+      if (result === null || result.kind === "unauthorized")
+        show("unauthorized");
+      else if (result.kind === "unconfirmed") show("unknown");
+      else if (result.refusal.status === 403) show("forbidden");
+      else {
+        // Never repeat the rejected value. A later, distinct click still owns
+        // its choice if an account publication changed the rollback state.
+        await acceptReceipt(
+          key,
+          preferences[key].hidden ?? confirmed,
+          version,
+          (current) => {
+            const latest = preferences[key].attempt;
+            if (latest?.queued !== undefined && latest.queued !== change.hidden)
+              settle(key, current);
+            else show("refused");
+          },
+        );
+      }
     } finally {
       cancelSlow();
       signal.removeEventListener("abort", cancelSlow);

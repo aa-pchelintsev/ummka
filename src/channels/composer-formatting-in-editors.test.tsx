@@ -537,3 +537,57 @@ test.each([
     expect(a().getAttribute("aria-expanded")).toBe(String(visible));
   },
 );
+
+test.each([
+  { status: 400, changed: true, expected: [true, false] },
+  { status: 400, changed: false, expected: [true] },
+  { status: 403, changed: true, expected: [true] },
+])(
+  "a $status refusal only rolls back the failed write (account changed: $changed)",
+  async ({ status, changed, expected }) => {
+    let saved = false;
+    const { account, publishWorkspacePreferences } = fixture({
+      readFormatting: async () => ({
+        formattingBarHidden: { ...base.formattingBarHidden, post: saved },
+      }),
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+    const writes = account.updateFormattingBarPreference;
+    let refuse!: (error: Error) => void;
+    writes
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            refuse = reject;
+          }),
+      )
+      .mockImplementationOnce(async (_key, hidden) => {
+        saved = hidden;
+        return "confirmed" as const;
+      });
+    fireEvent.click(a());
+    if (changed) {
+      saved = true;
+      await act(async () => publishWorkspacePreferences());
+    }
+    fireEvent.click(a());
+    expect(a().getAttribute("aria-expanded")).toBe("true");
+    await act(async () =>
+      refuse(
+        new ResponseError(
+          Response.json(
+            { id: "api.preference.refused", status_code: status },
+            { status },
+          ),
+        ),
+      ),
+    );
+    await waitFor(() => expect(a().hasAttribute("aria-busy")).toBe(false));
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(expected);
+    expect(a().getAttribute("aria-expanded")).toBe(String(!saved));
+  },
+);
