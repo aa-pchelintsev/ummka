@@ -194,7 +194,15 @@ function doubleTildeStrike(
 // Start bare addresses only at word boundaries. Leave email and other
 // inline syntax to Marked, including its escaped and balanced destinations.
 const bareUrlStart =
-  /(?:www\d{0,3}\.(?![\w.+-]+@)|[Tt][Ee][Ll]:(?=\+?\d)|[\p{L}\p{M}\d.。．｡-]+[.。．｡][\p{L}\p{M}]{2,4}\/)/u;
+  /(?:www\d{0,3}\.(?![\w.+-]+@)|[\p{L}\p{M}\d.。．｡-]+[.。．｡][\p{L}\p{M}]{2,4}\/)/u;
+const schemeStart = /[a-zA-Z][a-zA-Z\d+.-]*:(?=[/\p{L}\d%+])/u;
+// The WebApp keeps punctuation inside balanced groups. A Unicode dot
+// between labels is also a valid host separator.
+const webTail =
+  /(?:\((?:[^\s()<>]|\([^\s()<>]*\))*\)|[。．｡](?=[\p{L}\p{M}\d-])|[^\s<(\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011｡])+/u;
+// Only allow a complete number before prose. Never split off parameters.
+const phone =
+  /[Tt][Ee][Ll]:\+?\d+(?=$|[\s«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]|[.,!?:)"'\]_*~]+(?=\s|$))/u;
 const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
@@ -203,11 +211,13 @@ const postInlineRules = {
   ),
   // Keep Marked's mail captures and trimming of punctuation and entities.
   url: new RegExp(
-    gfm.url.source.replace(
-      String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
-      bareUrlStart.source +
-        String.raw`)[^\s<\uFF01-\uFF0D\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u300C-\u3011]+`,
-    ),
+    "^" +
+      phone.source +
+      "|" +
+      gfm.url.source.replace(
+        String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
+        bareUrlStart.source + ")" + webTail.source,
+      ),
     "u",
   ),
   // Treat Unicode quotes and dots like their ASCII equivalents. Keep
@@ -220,10 +230,10 @@ const postInlineRules = {
   // Marked tries URL before text. Consume unknown schemes whole as
   // text, including any domain after a parenthesis inside their path.
   text: new RegExp(
-    String.raw`^[a-zA-Z][a-zA-Z\d+.-]*:\/\/[^\s<]+|` +
+    String.raw`^${schemeStart.source}[^\s<]+|` +
       gfm.text.source.replace(
         String.raw`(?<![^\s*_~(])www\.`,
-        String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛])(?<!\]\()(?:[a-zA-Z][a-zA-Z\d+.-]*:\/\/|` +
+        String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛])(?<!\]\()(?:${schemeStart.source}|` +
           bareUrlStart.source +
           ")",
       ),

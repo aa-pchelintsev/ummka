@@ -556,6 +556,7 @@ test.each([
     "read",
     true,
   ],
+  ["[read]([::1]:8020/notes)", "web", "http://[::1]:8020/notes", "read", true],
   ["[team](team.org)", "web", "http://team.org/", "team", true],
   ["tel:+15550101001", "phone", "tel:+15550101001", "tel:+15550101001"],
   ["[call](tel:1234)", "phone", "tel:1234", "call", true],
@@ -927,22 +928,31 @@ test("keeps spaces inside balanced paths and separates a final title", () => {
     }),
   ]);
 });
-test.each(["。", "，", "！", "」", "』", "】", "）", "］", "｝"])(
-  "leaves %s after the phone address",
-  (mark) => {
-    expect(doc("電話 tel:+1234" + mark)).toEqual([
-      paragraph(
-        text("電話 "),
-        {
-          kind: "linkLabel",
-          target: { kind: "phone", href: "tel:+1234" },
-          children: [text("tel:+1234")],
-        },
-        text(mark),
-      ),
-    ]);
-  },
-);
+test.each([
+  "。次へ",
+  "，次へ",
+  "。",
+  "，",
+  "！",
+  "」",
+  "』",
+  "】",
+  "）",
+  "］",
+  "｝",
+])("leaves %s after the phone address", (mark) => {
+  expect(doc("電話 tel:+1234" + mark)).toEqual([
+    paragraph(
+      text("電話 "),
+      {
+        kind: "linkLabel",
+        target: { kind: "phone", href: "tel:+1234" },
+        children: [text("tel:+1234")],
+      },
+      text(mark),
+    ),
+  ]);
+});
 
 test.each([
   ['"', '"'],
@@ -1031,6 +1041,10 @@ test.each([
   "See custom://example.com/(team.org/page)",
   "custom://www12.example.com/team.org/page",
   "custom:team.org/page",
+  "custom:/example.com/(team.org/page)",
+  "custom:example.com/(team.org/page)",
+  "See custom:/foo(team.org/page)",
+  "See custom:foo(team.org/page)",
 ])("does not promote part of %s to HTTP", (source) => {
   expect(doc(source)).toEqual([paragraph(text(source))]);
 });
@@ -1050,6 +1064,10 @@ test.each([
 });
 
 test.each([
+  [
+    "https://example.test/area(甲，乙)/next",
+    "https://example.test/area(%E7%94%B2%EF%BC%8C%E4%B9%99)/next",
+  ],
   ["https://example。org/path", "https://example.org/path"],
   ["https://example．org/path", "https://example.org/path"],
   [
@@ -1070,4 +1088,13 @@ test("a backslash cannot balance an unmatched destination parenthesis", () => {
   expect(doc("[read](docs.org/a \\(b)")).toEqual([
     paragraph(text("[read](docs.org/a (b)")),
   ]);
+});
+
+test.each([
+  "tel:+1234;ext=456",
+  "tel:123?call=1",
+  "tel:+123.456",
+  "tel:1234%23",
+])("does not split a phone prefix out of %s", (source) => {
+  expect(doc(source)).toEqual([paragraph(text(source))]);
 });
