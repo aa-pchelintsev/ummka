@@ -72,7 +72,7 @@ jobs:
       - name: Install Linux native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-13 g++ cmake ninja-build libavcodec-dev libavutil-dev dpkg-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox marco mate-settings-daemon-common x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring squashfs-tools patchelf zsync desktop-file-utils gstreamer1.0-libav gstreamer1.0-plugins-good
+          sudo apt-get install -y --no-install-recommends gcc-13 g++ cmake ninja-build libavcodec-dev libavutil-dev dpkg-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox marco mate-settings-daemon-common x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring fuse3 squashfs-tools patchelf zsync desktop-file-utils gstreamer1.0-libav gstreamer1.0-plugins-good
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
@@ -89,6 +89,7 @@ jobs:
           cmp reconstructed "$image"
       - run: xvfb-run -a dbus-run-session -- sh scripts/check-linux-appimage.sh
       - run: sh scripts/check-appimage-upgrade.sh artifacts/ummka-linux-amd64.AppImage artifacts/ummka-linux-amd64.AppImage
+      - run: sh scripts/check-appimage-upgrade.sh artifacts/ummka-linux-amd64.AppImage artifacts/ummka-linux-amd64.AppImage fuse
       - name: Sign the tested AppImage
         if: github.ref_type == 'tag'
         env:

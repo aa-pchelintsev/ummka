@@ -68,6 +68,21 @@ pub fn restart() -> Result<(), String> {
     let dir = Path::new(&dir);
     let mut command = relaunch(&image.path, dir)?;
     if !extracted(dir) {
+        // The FUSE runtime keeps its mount alive with an inherited pipe.
+        // Its descriptor number varies. Pass only stdio to the next runtime.
+        // SAFETY: close_range takes integer arguments and CLOEXEC leaves
+        // descriptors usable by this process until the exec succeeds.
+        let result = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                3u32,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            )
+        };
+        if result == -1 {
+            return Err(io::Error::last_os_error().to_string());
+        }
         return Err(command.exec().to_string());
     }
     // The extracting runtime waits for this process to exit before deleting
