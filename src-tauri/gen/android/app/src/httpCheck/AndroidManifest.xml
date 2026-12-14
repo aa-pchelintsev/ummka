@@ -20,6 +20,11 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="mailto" android:ssp="probe@ummka.invalid" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" android:ssp="+15550101001" />
+            </intent-filter>
         </activity>
         <receiver android:name=".ClipboardPolicyCheckReceiver" android:exported="true"
             android:permission="android.permission.DUMP" />

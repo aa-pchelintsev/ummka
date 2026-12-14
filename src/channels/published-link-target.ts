@@ -22,9 +22,12 @@ export function publishedLinkTarget(
   source: string,
 ): PublishedLinkTarget | null {
   const decoded = decodeHTMLStrict(source);
-  const href = /^(?:[\p{L}\d-]+\.)+\p{L}{2,}(?::\d+)?(?:[/?#]|$)/u.test(decoded)
-    ? `http://${decoded}`
-    : decoded;
+  const href =
+    /^(?:[\p{L}\p{M}\d-]+\.)+[\p{L}\p{M}][\p{L}\p{M}\d-]+(?::\d+)?(?:[/?#]|$)/u.test(
+      decoded,
+    )
+      ? `http://${decoded}`
+      : decoded;
   if (!href || href !== href.trim() || /[\\\p{Cc}]/u.test(href)) return null;
   if (href.startsWith("/"))
     return href.startsWith("//") ? null : { kind: "sitePath", href };

@@ -293,6 +293,7 @@ async function checkResources() {
       // Browser sign-in and the subsequent App scenarios have their own deadlines.
       await checkBrowserAction(ports[0], ports[1]);
       await openExternalPostLink("mailto:probe@ummka.invalid");
+      await openExternalPostLink("tel:+15550101001");
       const missing = await openExternalPostLink(
         "mailto:unhandled@ummka.invalid",
       ).catch((reason: unknown) => reason);

@@ -194,7 +194,7 @@ function doubleTildeStrike(
 // Start bare addresses only at word boundaries. Leave email and other
 // inline syntax to Marked, including its escaped and balanced destinations.
 const bareUrlStart =
-  /(?:www\d{0,3}\.|[Tt][Ee][Ll]:(?=\+?\d)|[\p{L}\d.-]+\.\p{L}{2,4}\/)/u;
+  /(?:www\d{0,3}\.|[Tt][Ee][Ll]:(?=\+?\d)|[\p{L}\p{M}\d.-]+\.[\p{L}\p{M}]{2,4}\/)/u;
 const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
@@ -203,7 +203,8 @@ const postInlineRules = {
   url: new RegExp(
     gfm.url.source.replace(
       String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
-      bareUrlStart.source + String.raw`)[^\s<]+`,
+      bareUrlStart.source +
+        String.raw`)[^\s<\uFF01-\uFF0F\uFF1A-\uFF20\u3001\u3002]+`,
     ),
     "u",
   ),
@@ -216,6 +217,7 @@ const postInlineRules = {
   link: new RegExp(
     gfm.link.source
       .replace("(?!<)(?:", String.raw`(?![< ])(?: +(?=[^ \t\n"'()])|`)
+      .replaceAll(String.raw`\((?:\\[^ `, String.raw`\((?: |\\[^ `)
       // Mattermost accepts literal double quotes within the title.
       .replace(
         String.raw`[^"\\]`,

@@ -868,3 +868,48 @@ test("links only whole authored hashtags at visible text boundaries", () => {
     paragraph(text("("), { kind: "hashtag", text: "#road" }, text(":next")),
   ]);
 });
+
+test.each(["कंपनी.भारत/समाचार", "www12.example.xn--p1ai/path"])(
+  "opens international domains under a label and in prose: %s",
+  (address) => {
+    const href = new URL("http://" + address).href;
+    expect(doc(`[site](${address})`)).toEqual([
+      paragraph({
+        kind: "linkLabel",
+        target: { kind: "web", href },
+        showAddress: true,
+        children: [text("site")],
+      }),
+    ]);
+    expect(doc(`See ${address}`)).toEqual([
+      paragraph(text("See "), {
+        kind: "linkLabel",
+        target: { kind: "web", href },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+test("keeps spaces inside balanced paths and separates a final title", () => {
+  expect(doc('[read](docs.org/(June notes) "title")')).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/(June%20notes)" },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});
+test.each(["。", "，", "！"])("leaves %s after the phone address", (mark) => {
+  expect(doc("電話 tel:+1234" + mark)).toEqual([
+    paragraph(
+      text("電話 "),
+      {
+        kind: "linkLabel",
+        target: { kind: "phone", href: "tel:+1234" },
+        children: [text("tel:+1234")],
+      },
+      text(mark),
+    ),
+  ]);
+});
