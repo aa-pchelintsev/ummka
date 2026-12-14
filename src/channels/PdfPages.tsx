@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { hasPrimaryShortcutModifier } from "../build-platform.ts";
+import { onDocumentZoom, type ZoomAction, zoomKey } from "../desktop/zoom-key";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import { PdfSurface } from "./PdfSurface.tsx";
@@ -19,6 +19,7 @@ import {
   type PdfPlace,
   type PdfSize,
   pageLayout,
+  pdfZoomStep,
   placeAt,
 } from "./pdf-layout.ts";
 
@@ -28,6 +29,7 @@ type Props = {
   document: PdfDocument;
   language: EntryLanguage;
   places: Map<string, PdfPlace>;
+  openingPlace?: PdfPlace;
   fileId: string;
   name: string;
   fail: (error: unknown) => void;
@@ -37,6 +39,7 @@ export function PdfPages({
   document: doc,
   language,
   places,
+  openingPlace,
   fileId,
   name,
   fail,
@@ -44,7 +47,9 @@ export function PdfPages({
   const text = pdfCopy[language];
   const view = useRef<HTMLElement>(null);
   const pageStatus = useId();
-  const [initial] = useState(() => places.get(fileId) ?? beginning);
+  const [initial] = useState(
+    () => openingPlace ?? places.get(fileId) ?? beginning,
+  );
   const [center, setCenter] = useState(initial.page);
   const [zoom, setZoom] = useState(initial.zoom);
   const restore = useRef<PdfPlace | null>(
@@ -268,25 +273,30 @@ export function PdfPages({
     return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   }
   const group = useRef<HTMLDivElement>(null);
+  const zoomDocument = useEffectEvent((action: ZoomAction) => {
+    magnify(pdfZoomStep(zoom, action));
+  });
   const keyboard = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing || event.defaultPrevented || event.altKey) return;
     if (event.metaKey || event.ctrlKey) {
-      if (!hasPrimaryShortcutModifier(event)) return;
-      if (event.key === "+" || event.key === "=") magnify(zoom + 0.25);
-      else if (event.key === "-" || event.key === "_") magnify(zoom - 0.25);
-      else if (event.key === "0") magnify(1);
-      else return;
+      const action = zoomKey(event);
+      if (!action) return;
+      zoomDocument(action);
     } else if (event.target === view.current && event.key === "Home") move(1);
     else if (event.target === view.current && event.key === "End")
       move(doc.pages);
     else return;
     event.preventDefault();
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = group.current;
     const listen = (event: KeyboardEvent) => keyboard(event);
     node?.addEventListener("keydown", listen);
-    return () => node?.removeEventListener("keydown", listen);
+    const stop = onDocumentZoom((action) => zoomDocument(action), node);
+    return () => {
+      stop();
+      node?.removeEventListener("keydown", listen);
+    };
   }, []);
   return (
     <div className="pdf-reading" ref={group}>

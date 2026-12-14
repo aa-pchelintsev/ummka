@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   useCallback,
   useEffect,
@@ -80,6 +81,10 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
   const language = accountLanguage ?? deviceLanguage;
   useLayoutEffect(() => {
     document.documentElement.lang = language;
+    if (targetPlatform === "darwin" && isTauri())
+      void invoke("set_zoom_menu_language", {
+        russian: language === "ru",
+      }).catch(console.error);
   }, [language]);
   const [notifications] = useState(() =>
     targetPlatform === "darwin"

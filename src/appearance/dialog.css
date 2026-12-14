@@ -123,7 +123,7 @@
   border: 1px solid var(--divider);
   border-radius: 8px;
 }
-.appearance-modes button {
+.appearance-dialog .appearance-modes button {
   min-height: 32px;
   flex: 1;
   display: flex;
@@ -133,6 +133,11 @@
   padding: 6px 2px;
   font-size: 0.77rem;
   border-radius: 5px;
+}
+@media (max-width: 400px) {
+  .appearance-modes button {
+    flex-direction: column;
+  }
 }
 .appearance-modes svg {
   width: 15px;
@@ -146,7 +151,7 @@
 }
 .appearance-colors {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   gap: 4px 12px;
 }
 .appearance-colors label {
@@ -178,17 +183,6 @@
   align-items: center;
   gap: 12px;
   padding: 12px 18px 18px;
-}
-.appearance-actions button:last-child {
-  font-size: 0.77rem;
-  font-weight: 650;
-  color: var(--accent);
-  padding: 3px 0;
-  text-align: start;
-  border-radius: 3px;
-}
-.appearance-actions button:last-child:hover {
-  text-decoration: underline;
 }
 @media (prefers-reduced-motion: no-preference) {
   .appearance-dialog[open] {

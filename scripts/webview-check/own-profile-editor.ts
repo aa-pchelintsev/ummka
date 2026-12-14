@@ -415,8 +415,14 @@ async function checkCompactSettings(host: HTMLElement, gear: HTMLElement) {
   const workspace = gear.closest<HTMLElement>(".workspace-window");
   if (!workspace) throw Error("Missing workspace around Settings");
   const width = workspace.style.maxWidth;
+  const original = workspace.dataset.widthClass;
   workspace.style.maxWidth = "638px";
   try {
+    // Opening before ResizeObserver commits would preserve the wide section.
+    await waitFor(() => {
+      if (workspace.dataset.widthClass !== "compact")
+        throw Error("Waiting for compact workspace navigation");
+    });
     flushSync(() => fireEvent.click(gear));
     const dialog = await within(host).findByRole("dialog", {
       name: "Settings",
@@ -446,6 +452,10 @@ async function checkCompactSettings(host: HTMLElement, gear: HTMLElement) {
     );
   } finally {
     workspace.style.maxWidth = width;
+    await waitFor(() => {
+      if (workspace.dataset.widthClass !== original)
+        throw Error("Waiting for the original workspace layout");
+    });
   }
 }
 

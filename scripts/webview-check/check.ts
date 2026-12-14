@@ -10,7 +10,7 @@ import {
 import { findStandardEmoji } from "../../src/mattermost/standard-emoji.ts";
 import { checkAccountHistory } from "./account-history.tsx";
 import { resumeAndroidOriginalViewer } from "./android-original-viewer.ts";
-import { checkAppearance } from "./appearance.ts";
+import { checkAppearance, checkDesktopZoom } from "./appearance.ts";
 import { checkAttachmentWidth } from "./attachment-width.tsx";
 import { checkBrowserAction } from "./browser-action.ts";
 import { checkCardImageFrames } from "./card-image-frames.ts";
@@ -324,6 +324,8 @@ async function checkResources() {
   const next = await openNativeRestConnection(server);
   await next.close();
   checkRoute(4);
+  // Zoom and menu subscriptions use the same bridge as the measured REST calls.
+  await checkDesktopZoom();
   sessionStorage.removeItem("rest-connection");
   await beginExchanges(() => {
     if (

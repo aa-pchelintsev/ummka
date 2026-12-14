@@ -6,6 +6,7 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { isDesktop } from "../build-platform";
 import "../channels/workspace-dom.test-utils.ts";
 import AppearanceEditor from "./AppearanceEditor.tsx";
 import { startAppearance } from "./device.ts";
@@ -34,6 +35,19 @@ afterEach(() => {
 function open(language: "en" | "ru") {
   render(<AppearanceEditor language={language} />);
 }
+
+test("only desktop settings expose interface zoom above the theme", () => {
+  open("en");
+  const heading = screen.queryByText("Interface zoom");
+  expect(Boolean(heading)).toBe(isDesktop);
+  if (!isDesktop) return;
+  expect(screen.getAllByRole("heading")[0]).toBe(heading);
+  expect(
+    screen
+      .getByRole("button", { name: "Reset zoom" })
+      .getAttribute("aria-disabled"),
+  ).toBe("true");
+});
 
 test("invalid contrast keeps the dialog open and only valid changes update this mode", () => {
   open("en");

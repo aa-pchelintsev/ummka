@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
@@ -69,12 +69,15 @@ function feedbackGaps(
 const height = ({ top, bottom }: VerticalSpan) => bottom - top;
 const layouts = new WeakMap<Document, ReturnType<typeof windowFeedback>>();
 
+type BriefPlacement = (state: "waiting" | "visible" | "retired") => void;
+
 function windowFeedback(document: Document) {
   const root = document.documentElement;
   const safeArea = document.createElement("span");
   safeArea.className = "feedback-safe-area";
   document.body.append(safeArea);
   const notices = new Set<HTMLElement>();
+  const placements = new Map<HTMLElement, BriefPlacement>();
   const retired = new WeakSet<HTMLElement>();
   let controls = new Set<Element>();
   function update() {
@@ -174,6 +177,10 @@ function windowFeedback(document: Document) {
       root.style.removeProperty("--actionable-feedback-offset");
       root.style.removeProperty("--actionable-feedback-brief-space");
     }
+    for (const [notice, report] of placements) {
+      if (!notice.isConnected || retired.has(notice)) report("retired");
+      else report(notice === brief && !briefDeferred ? "visible" : "waiting");
+    }
   }
   const sizes = new ResizeObserver(update);
   function watchControls() {
@@ -220,12 +227,14 @@ function windowFeedback(document: Document) {
   sizes.observe(safeArea);
   document.addEventListener("scroll", update, true);
   document.addEventListener("load", update, true);
-  return (notice: HTMLElement) => {
+  return (notice: HTMLElement, report?: BriefPlacement) => {
     notices.add(notice);
+    if (report) placements.set(notice, report);
     sizes.observe(notice);
     watchControls();
     return () => {
       notices.delete(notice);
+      placements.delete(notice);
       sizes.unobserve(notice);
       if (notices.size) {
         update();
@@ -252,6 +261,20 @@ function windowFeedback(document: Document) {
   };
 }
 
+export function placeFeedback(
+  element: HTMLElement | null,
+  report?: BriefPlacement,
+) {
+  if (!element) return;
+  const document = element.ownerDocument;
+  let place = layouts.get(document);
+  if (!place) {
+    place = windowFeedback(document);
+    layouts.set(document, place);
+  }
+  return place(element, report);
+}
+
 export function FeedbackNotice({
   children,
   label,
@@ -267,20 +290,10 @@ export function FeedbackNotice({
   role?: "status" | "alert";
   tone?: "error" | "success" | "info";
 }) {
-  const ref = useCallback((element: HTMLElement | null) => {
-    if (!element) return;
-    const document = element.ownerDocument;
-    let place = layouts.get(document);
-    if (!place) {
-      place = windowFeedback(document);
-      layouts.set(document, place);
-    }
-    return place(element);
-  }, []);
   if (label)
     return (
       <aside
-        ref={ref}
+        ref={placeFeedback}
         className="workspace-feedback"
         aria-label={label}
         data-actionable
@@ -291,7 +304,7 @@ export function FeedbackNotice({
     );
   return (
     <span
-      ref={ref}
+      ref={placeFeedback}
       className="workspace-feedback"
       data-shown={shown}
       data-feedback-error={tone === "error" || undefined}

@@ -384,6 +384,14 @@ switch (ARGV[1]) {
     console.log("The packaged server connection form is ready.");
     break;
   case "sign-in": {
+    const address = control(Atspi.Role.ENTRY, "Server address");
+    if (!address.grab_focus()) throw new Error("Cannot focus the address");
+    const height = () => address.get_extents(Atspi.CoordType.SCREEN).height;
+    const initial = height();
+    key("ctrl+equal");
+    waitFor(() => height() > initial, "a larger server field at 110%");
+    key("ctrl+0");
+    waitFor(() => height() === initial, "the original server field at 100%");
     enter(Atspi.Role.ENTRY, "Server address", "https://lan:8065");
     control(Atspi.Role.PUSH_BUTTON, "Email or username");
     Gio.Subprocess.new(

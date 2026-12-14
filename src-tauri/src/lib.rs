@@ -48,6 +48,8 @@ mod webview_check_output;
 mod window_chrome;
 #[cfg(target_os = "macos")]
 mod window_state;
+#[cfg(target_os = "macos")]
+mod zoom_menu;
 
 use tauri::{App, Builder, Context, Runtime};
 
@@ -79,6 +81,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         .manage(desktop_status::ClosePolicy::default());
     #[cfg(target_os = "macos")]
     let builder = builder.on_menu_event(|app, event| {
+        zoom_menu::menu_event(app, event.id().as_ref());
         desktop_status::macos::menu_event(app, event.id().as_ref());
         app_updates::menu_event(app, event);
     });
@@ -134,6 +137,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             window_chrome::read_desktop_window_chrome,
             #[cfg(target_os = "macos")]
             app_updates::set_update_menu,
+            #[cfg(target_os = "macos")]
+            zoom_menu::set_zoom_menu_language,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             desktop_status::sync_desktop_status,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -575,6 +580,9 @@ pub fn run() {
         .or_else(|_| std::env::var("DESKTOP_STARTUP_ID"))
         .unwrap_or_default();
     let builder = Builder::default();
+    // Only the native entry point runs on AppKit's main thread.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(zoom_menu::menu);
     #[cfg(target_os = "linux")]
     let builder = if tauri::is_dev() {
         builder
