@@ -7,12 +7,28 @@ const clearOf = `${windowBars}, .channels-pane-head, .context-panel-header, .pan
 const deferredAttribute = "data-feedback-obscured";
 const actionDeferredAttribute = "data-feedback-action-deferred";
 
-function watchFeedbackDeferral(update: () => void) {
+function watchFeedbackDeferral(update: () => void, notice?: HTMLElement) {
   const observer = new MutationObserver(update);
   observer.observe(document.documentElement, {
     attributeFilter: [deferredAttribute],
   });
+  if (notice)
+    observer.observe(notice, { attributeFilter: ["data-feedback-covered"] });
   return () => observer.disconnect();
+}
+
+export function watchBriefVisibility(
+  notice: HTMLElement,
+  change: (visible: boolean) => void,
+) {
+  function update() {
+    change(
+      !notice.hasAttribute("data-feedback-covered") &&
+        !document.documentElement.hasAttribute(deferredAttribute),
+    );
+  }
+  update();
+  return watchFeedbackDeferral(update, notice);
 }
 
 export function useFeedbackDeferral() {

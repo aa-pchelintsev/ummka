@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { FeedbackNotice } from "../controls/FeedbackNotice";
 import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils";
 import { DesktopZoom } from "./DesktopZoom";
 import { changeZoom, currentZoom, startZoom } from "./zoom";
@@ -216,4 +217,37 @@ test("uses the available space above a 320 CSS pixel composer", async () => {
   await waitFor(() =>
     expect(root.style.getPropertyValue("--feedback-inset")).toBe("149px"),
   );
+});
+
+test("a covered zoom action leaves the tab order and restores focus", async () => {
+  await startZoom(session.signal);
+  render(<input />);
+  const input = screen.getByRole("textbox");
+  input.focus();
+  const error = (
+    <FeedbackNotice tone="error" role="alert">
+      Offline
+    </FeedbackNotice>
+  );
+  const first = render(error);
+  await changeZoom("zoom-in");
+  await screen.findByText("Zoom 110%");
+  const reset = screen.getByText<HTMLButtonElement>("Reset");
+  expect(reset.disabled).toBe(true);
+  first.unmount();
+  await waitFor(() => expect(reset.disabled).toBe(false));
+  reset.focus();
+  expect(document.activeElement).toBe(reset);
+  const second = render(error);
+  await waitFor(() => expect(document.activeElement).toBe(input));
+  second.unmount();
+  await changeZoom("zoom-in");
+  await waitFor(() => expect(reset.disabled).toBe(false));
+  const bar = reset.parentElement;
+  if (!bar) throw Error("missing notice");
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 190, 46),
+  );
+  fireEvent.scroll(document);
+  await waitFor(() => expect(reset.disabled).toBe(true));
 });

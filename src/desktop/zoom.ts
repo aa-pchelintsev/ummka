@@ -1,7 +1,10 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { usesCommandKey } from "../build-platform";
-import { placeFeedback } from "../controls/FeedbackNotice";
+import {
+  placeFeedback,
+  watchBriefVisibility,
+} from "../controls/FeedbackNotice";
 import { type ZoomAction, zoomKey } from "./zoom-key";
 import "./zoom.css";
 
@@ -50,12 +53,19 @@ function createNotice(host: Element) {
   bar.append(message, button);
   host.append(bar);
   const release = placeFeedback(bar);
+  let visible = false;
+  const stop = watchBriefVisibility(bar, (shown) => {
+    visible = shown;
+    if (!shown) restoreFocus();
+    button.disabled = !shown || bar.hasAttribute("data-registering");
+  });
   // Let the accessibility tree see the empty live region for a frame before
   // announcing the first result. Coalesce commands during registration.
   let pendingText = "";
   let frame = requestAnimationFrame(() => {
     frame = requestAnimationFrame(() => {
       delete bar.dataset.registering;
+      button.disabled = !visible;
       message.textContent = pendingText;
     });
   });
@@ -71,6 +81,7 @@ function createNotice(host: Element) {
   function close() {
     clearTimeout(timer);
     cancelAnimationFrame(frame);
+    stop();
     release?.();
     restoreFocus();
     bar.remove();

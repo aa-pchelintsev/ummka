@@ -65,7 +65,6 @@
   color: var(--accent);
 }
 .appearance-fields {
-  container-type: inline-size;
   padding: 3px 18px 0;
 }
 .appearance-fields h3 {
@@ -135,7 +134,7 @@
   font-size: 0.77rem;
   border-radius: 5px;
 }
-@container (max-width: 21rem) {
+@media (max-width: 400px) {
   .appearance-modes button {
     flex-direction: column;
   }

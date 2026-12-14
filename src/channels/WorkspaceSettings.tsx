@@ -325,6 +325,9 @@ export default function WorkspaceSettings({
           <section
             key={active}
             ref={panel}
+            onFocusCapture={() => {
+              if (!selected) select(active);
+            }}
             tabIndex={-1}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}

@@ -5080,6 +5080,28 @@ function resizeWorkspace(initialWidth: number) {
   };
 }
 
+test.skipIf(isMobile)(
+  "zoom keeps focus in the default notification panel",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const resize = resizeWorkspace(805);
+    const { account } = fixture();
+    Object.assign(account, {
+      readOwnNotificationSettings: async () => ({
+        desktopNotificationSound: "Bing",
+      }),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const sound = await screen.findByRole("button", { name: "Sound Bing" });
+    act(() => sound.focus());
+    resize(732);
+    expect(sound.isConnected).toBe(true);
+    expect(document.activeElement).toBe(sound);
+  },
+);
+
 test.skipIf(!isAndroid)(
   "rotating the phone preserves the leave alert and both levels of system Back",
   async () => {
