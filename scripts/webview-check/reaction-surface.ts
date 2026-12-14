@@ -935,17 +935,21 @@ try {
         ),
       sourceBadge,
     );
-    const openParticipant = async () => {
-      await waitFor(
-        () => point("dialog[open] [data-reactor]"),
-        "participant row",
-      );
-      await evaluate(
+    const backToList = () =>
+      evaluate(
         () =>
           document
-            .querySelector<HTMLElement>("dialog[open] [data-reactor]")
+            .querySelector<HTMLElement>(
+              '.reaction-profile-dialog button[aria-label="Back"]',
+            )
             ?.click(),
         null,
+      );
+    const openParticipant = async (target = "dialog[open] [data-reactor]") => {
+      await waitFor(() => point(target), "participant row");
+      await evaluate(
+        (selector) => document.querySelector<HTMLElement>(selector)?.click(),
+        target,
       );
       return waitFor(
         () => point(".reaction-profile-dialog[data-profile-anchor]"),
@@ -979,15 +983,7 @@ try {
         const card = await point(".reaction-profile-dialog");
         return card && card.x !== originalCard.x ? card : null;
       }, "profile following the resized roster");
-      await evaluate(
-        () =>
-          document
-            .querySelector<HTMLElement>(
-              '.reaction-profile-dialog button[aria-label="Back"]',
-            )
-            ?.click(),
-        null,
-      );
+      await backToList();
       const reopened = await openParticipant();
       assert.ok(
         Math.abs(moved.x - reopened.x) < 1 &&
@@ -996,8 +992,53 @@ try {
       );
       originalCard = reopened;
     }
+    await backToList();
+    await viewport(1000, 790, true);
+    const other = 'dialog[open] [data-reactor="' + "0".repeat(26) + '"]';
+    await openParticipant(other);
+    const hiddenRow = other.replace("dialog[open] ", "");
+    const before = await point(hiddenRow);
+    assert.ok(before);
+    await evaluate(
+      () => window.dispatchEvent(new Event("remove-own-reaction")),
+      null,
+    );
+    await waitFor(async () => {
+      const row = await point(hiddenRow);
+      return row && row.y < before.y;
+    }, "reaction removed ahead of the selected participant");
+    const updated = await point(".reaction-profile-dialog");
+    assert.ok(updated);
+    await backToList();
+    const after = await openParticipant(other);
+    assert.ok(
+      Math.abs(updated.x - after.x) < 1 && Math.abs(updated.y - after.y) < 1,
+      `live reaction and reopening should agree: ${JSON.stringify({ updated, after })}`,
+    );
+    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+    await waitFor(
+      () =>
+        evaluate(() => {
+          const view = window.visualViewport;
+          const controls = document.querySelectorAll(
+            ".reaction-profile-dialog .profile-card-controls button",
+          );
+          if (view?.scale !== 2 || controls.length !== 2) return false;
+          return [...controls].every((button) => {
+            const rect = button.getBoundingClientRect();
+            return (
+              rect.left >= view.offsetLeft &&
+              rect.top >= view.offsetTop &&
+              rect.bottom <= view.offsetTop + view.height &&
+              rect.right <= view.offsetLeft + view.width
+            );
+          });
+        }, null),
+      "Back and Close in the zoomed visual viewport",
+    );
+    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     console.log(
-      "The open profile follows its scrolled row across desktop height and compact width changes",
+      "The open profile follows the participant through resizing, live removal and zoom",
     );
     await viewport(900);
     await load("light", address.port, { menu: "topic" });

@@ -165,7 +165,7 @@ const author = () => ({
     : "Fixture author",
 });
 const end = { kind: "end" as const };
-const page = {
+const initialPage = {
   posts: [continuation, post],
   older: end,
   newer: end,
@@ -173,6 +173,24 @@ const page = {
 };
 
 function Fixture() {
+  const [page, setPage] = useState(initialPage);
+  useLayoutEffect(() => {
+    if (!params.has("profile")) return;
+    const removeReaction = () =>
+      setPage({
+        ...initialPage,
+        posts: [
+          continuation,
+          {
+            ...post,
+            reactions: post.reactions.filter((r) => r.userId !== userId),
+          },
+        ],
+      });
+    window.addEventListener("remove-own-reaction", removeReaction);
+    return () =>
+      window.removeEventListener("remove-own-reaction", removeReaction);
+  }, []);
   const [root, openThread] = useState<LocalPost>();
   const eventReader =
     useRef<ComponentProps<typeof ThreadPane>["eventReader"]["current"]>(null);

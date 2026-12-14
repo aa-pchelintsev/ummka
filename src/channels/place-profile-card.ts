@@ -1,3 +1,15 @@
+export function observeProfileViewport(measure: () => void) {
+  const view = window.visualViewport;
+  window.addEventListener("resize", measure);
+  view?.addEventListener("resize", measure);
+  view?.addEventListener("scroll", measure);
+  return () => {
+    window.removeEventListener("resize", measure);
+    view?.removeEventListener("resize", measure);
+    view?.removeEventListener("scroll", measure);
+  };
+}
+
 export function placeProfileCard(
   dialog: HTMLDialogElement,
   anchor: Pick<DOMRect, "left" | "top" | "bottom">,

@@ -29,7 +29,10 @@ import { DisplayPreferences } from "./display-preferences.ts";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import type { EmojiGridEntry } from "./emoji-grid-layout.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
-import { placeProfileCard } from "./place-profile-card.ts";
+import {
+  observeProfileViewport,
+  placeProfileCard,
+} from "./place-profile-card.ts";
 import {
   type PostReactionAccess,
   postReactionBadges,
@@ -1061,13 +1064,13 @@ function ReactionPeople({
     element.showModal();
     const size = new ResizeObserver(reflow);
     size.observe(element);
-    window.addEventListener("resize", reflow);
+    const stop = observeProfileViewport(reflow);
     account.lifetime.addEventListener("abort", revoke, { once: true });
     return () => {
       size.disconnect();
       element.close();
       register?.(null);
-      window.removeEventListener("resize", reflow);
+      stop();
       account.lifetime.removeEventListener("abort", revoke);
       queueMicrotask(() => {
         if (!element.isConnected) release();
@@ -1093,8 +1096,12 @@ function ReactionPeople({
     returnTo.current = undefined;
     participantTarget(visit)?.focus({ preventScroll: true });
   });
+  // A membership update can move the selected row even when both boxes
+  // keep their size. Measure the committed list without moving focus.
   useLayoutEffect(() => {
     reflow();
+  });
+  useLayoutEffect(() => {
     if (!profile) {
       restoreRoster();
       return;

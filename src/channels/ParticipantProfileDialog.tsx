@@ -12,7 +12,10 @@ import { guardButtonActivation } from "../controls/button-activation.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
-import { placeProfileCard } from "./place-profile-card.ts";
+import {
+  observeProfileViewport,
+  placeProfileCard,
+} from "./place-profile-card.ts";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
 import type { ReactionProfileDestination } from "./use-published-reactions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -155,7 +158,6 @@ export function ParticipantProfileDialog({
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element || isMobile) return;
-    const viewport = window.visualViewport;
     const measure = () => {
       const target = origin.isConnected
         ? origin
@@ -169,14 +171,10 @@ export function ParticipantProfileDialog({
         : undefined;
     measure();
     size?.observe(element);
-    window.addEventListener("resize", measure);
-    viewport?.addEventListener("resize", measure);
-    viewport?.addEventListener("scroll", measure);
+    const stop = observeProfileViewport(measure);
     return () => {
       size?.disconnect();
-      window.removeEventListener("resize", measure);
-      viewport?.removeEventListener("resize", measure);
-      viewport?.removeEventListener("scroll", measure);
+      stop();
       for (const property of ["width", "left", "top", "max-height"])
         element.style.removeProperty(property);
     };
