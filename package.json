@@ -45,6 +45,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@stablelib/sha256": "2.0.3",
     "@tauri-apps/api": "2.12.5",
     "entities": "9.0.0",
     "highlight.js": "11.11.2",
