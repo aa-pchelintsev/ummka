@@ -159,15 +159,12 @@ function colorsFor(
     navigation,
     selected,
     presence,
-    "selected-presence":
-      contrast(presence, selected) >= 3 ? presence : selectedText,
     notification,
     "on-navigation": navText,
     "on-topbar": white,
     "navigation-muted": mix(navText, 0.78, navigation),
     "navigation-hover": navigationHover,
     "navigation-picked": navigationPicked,
-    "on-navigation-picked": foreground(navigationPicked),
     "navigation-presence-away": navigationPresence(
       "#ddac42",
       navigationFills,
