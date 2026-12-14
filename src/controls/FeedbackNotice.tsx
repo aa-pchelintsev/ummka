@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useSyncExternalStore } from "react";
+import { type ReactNode, useSyncExternalStore } from "react";
 import "./feedback-notice.css";
 
 type VerticalSpan = { top: number; bottom: number };
@@ -252,6 +252,17 @@ function windowFeedback(document: Document) {
   };
 }
 
+export function placeFeedback(element: HTMLElement | null) {
+  if (!element) return;
+  const document = element.ownerDocument;
+  let place = layouts.get(document);
+  if (!place) {
+    place = windowFeedback(document);
+    layouts.set(document, place);
+  }
+  return place(element);
+}
+
 export function FeedbackNotice({
   children,
   label,
@@ -267,20 +278,10 @@ export function FeedbackNotice({
   role?: "status" | "alert";
   tone?: "error" | "success" | "info";
 }) {
-  const ref = useCallback((element: HTMLElement | null) => {
-    if (!element) return;
-    const document = element.ownerDocument;
-    let place = layouts.get(document);
-    if (!place) {
-      place = windowFeedback(document);
-      layouts.set(document, place);
-    }
-    return place(element);
-  }, []);
   if (label)
     return (
       <aside
-        ref={ref}
+        ref={placeFeedback}
         className="workspace-feedback"
         aria-label={label}
         data-actionable
@@ -291,7 +292,7 @@ export function FeedbackNotice({
     );
   return (
     <span
-      ref={ref}
+      ref={placeFeedback}
       className="workspace-feedback"
       data-shown={shown}
       data-feedback-error={tone === "error" || undefined}

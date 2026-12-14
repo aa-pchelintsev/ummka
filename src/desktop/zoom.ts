@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { usesCommandKey } from "../build-platform";
+import { placeFeedback } from "../controls/FeedbackNotice";
 import { type ZoomAction, zoomKey } from "./zoom-key";
 import "./zoom.css";
 
@@ -33,7 +34,8 @@ const errors = {
 // Mount inside the active modal so its Reset stays reachable on older WebKit too.
 function createNotice(host: Element) {
   const bar = document.createElement("div");
-  bar.className = "zoom-notice";
+  bar.className = "workspace-feedback zoom-notice";
+  bar.dataset.registering = "";
   const message = document.createElement("span");
   message.setAttribute("role", "status");
   const button = document.createElement("button");
@@ -47,6 +49,16 @@ function createNotice(host: Element) {
   };
   bar.append(message, button);
   host.append(bar);
+  const release = placeFeedback(bar);
+  // Let the accessibility tree see the empty live region for a frame before
+  // announcing the first result. Coalesce commands during registration.
+  let pendingText = "";
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(() => {
+      delete bar.dataset.registering;
+      message.textContent = pendingText;
+    });
+  });
   let timer: number;
   function restoreFocus() {
     if (
@@ -58,6 +70,8 @@ function createNotice(host: Element) {
   }
   function close() {
     clearTimeout(timer);
+    cancelAnimationFrame(frame);
+    release?.();
     restoreFocus();
     bar.remove();
     if (activeNotice?.bar === bar) activeNotice = undefined;
@@ -72,7 +86,8 @@ function createNotice(host: Element) {
     if (!reset) restoreFocus();
     button.hidden = !reset;
     button.textContent = reset;
-    message.textContent = text;
+    pendingText = text;
+    if (!bar.hasAttribute("data-registering")) message.textContent = text;
     timer = window.setTimeout(() => {
       bar.onmouseleave = expire;
       button.onblur = () => queueMicrotask(expire);

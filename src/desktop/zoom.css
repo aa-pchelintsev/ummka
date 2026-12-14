@@ -1,6 +1,6 @@
 .desktop-zoom,
 .desktop-zoom > div,
-.zoom-notice {
+.workspace-feedback.zoom-notice {
   display: flex;
   gap: 8px;
   align-items: center;
@@ -58,17 +58,20 @@
     min-height: 44px;
   }
 }
-.zoom-notice {
-  position: fixed;
-  z-index: 1000;
-  inset: auto 0 24px;
-  margin: auto;
-  width: fit-content;
-  max-width: calc(100vw - 48px);
+.workspace-feedback.zoom-notice {
   padding: 6px 12px;
   background: var(--canvas);
   color: var(--text);
   border: 1px solid var(--divider);
   border-radius: 12px;
   box-shadow: 0 4px 18px #0002;
+}
+.zoom-notice:not([data-feedback-covered]):not([data-registering]) {
+  pointer-events: auto;
+}
+.zoom-notice[data-registering] {
+  opacity: 0;
+}
+.zoom-notice button.appearance-reset {
+  min-height: 32px;
 }

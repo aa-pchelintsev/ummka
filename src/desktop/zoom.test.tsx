@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils";
 import { DesktopZoom } from "./DesktopZoom";
 import { changeZoom, currentZoom, startZoom } from "./zoom";
 import { onDocumentZoom, type ZoomAction } from "./zoom-key";
@@ -37,6 +38,14 @@ vi.mock("@tauri-apps/api/event", () => ({
 let session: AbortController;
 beforeEach(() => {
   session = new AbortController();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   host.mac = false;
   document.documentElement.lang = "en";
 });
@@ -46,6 +55,7 @@ afterEach(async () => {
   session.abort();
   localStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -128,7 +138,7 @@ test("rejects invalid stored zoom and never persists a failed request", async ()
   await changeZoom("zoom-in");
   expect(currentZoom()).toBe(100);
   expect(localStorage.getItem("ummka.appearance.zoom")).toBe("1500");
-  expect(screen.getByText("Could not change zoom")).toBeTruthy();
+  expect(await screen.findByText("Could not change zoom")).toBeTruthy();
   await changeZoom("zoom-in");
   expect(currentZoom()).toBe(110);
 });
@@ -139,7 +149,7 @@ test("repeat commands announce the boundary, keep Reset focused and return to th
   document.body.append(input);
   input.focus();
   await changeZoom("zoom-reset");
-  expect(screen.getByText("Zoom 100%")).toBeTruthy();
+  expect(await screen.findByText("Zoom 100%")).toBeTruthy();
   await changeZoom("zoom-in");
   const reset = screen.getByRole("button", { name: "Reset" });
   reset.focus();
@@ -163,4 +173,47 @@ test("a feedback failure cannot poison later commands", async () => {
   await expect(changeZoom("zoom-in")).rejects.toThrow("detached");
   await changeZoom("zoom-reset");
   expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1]);
+});
+
+test("registers an empty status in the active dialog before the first result", async () => {
+  await startZoom(session.signal);
+  const dialog = document.createElement("dialog");
+  dialog.open = true;
+  document.body.append(dialog);
+  await changeZoom("zoom-in");
+  const region = dialog.querySelector('[role="status"]');
+  expect(region?.textContent).toBe("");
+  await waitFor(() => expect(region?.textContent).toBe("Zoom 110%"));
+  await changeZoom("zoom-in");
+  expect(region?.textContent).toBe("Zoom 125%");
+  session.abort();
+  dialog.remove();
+});
+
+test("uses the available space above a 320 CSS pixel composer", async () => {
+  await startZoom(session.signal);
+  const root = document.documentElement;
+  vi.spyOn(root, "clientHeight", "get").mockReturnValue(632);
+  render(
+    <main className="channels-panes">
+      <div data-testid="draft" className="draft-wrap">
+        <button type="button">Preview</button>
+      </div>
+    </main>,
+  );
+  vi.spyOn(
+    screen.getByTestId("draft"),
+    "getBoundingClientRect",
+  ).mockReturnValue(new DOMRect(0, 491, 320, 141));
+  await changeZoom("zoom-in");
+  measureFeedbackSafeArea();
+  const bar = document.querySelector<HTMLElement>(".zoom-notice");
+  if (!bar) throw Error("missing notice");
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(65, 437, 190, 46),
+  );
+  await screen.findByText("Zoom 110%");
+  await waitFor(() =>
+    expect(root.style.getPropertyValue("--feedback-inset")).toBe("149px"),
+  );
 });
