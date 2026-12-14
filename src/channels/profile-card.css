@@ -163,6 +163,12 @@
 .profile-card-facts p {
   margin: 0;
 }
+.profile-card-facts:not([data-rows]) > p {
+  min-height: 1.5rem;
+}
+.profile-card-facts:not([data-rows]) > p + p {
+  margin-top: 2px;
+}
 .profile-card-last-active,
 .profile-card-email {
   display: flex;
@@ -219,6 +225,7 @@
 }
 .profile-card-email > svg {
   flex: none;
+  transform: translateY(1px);
 }
 .profile-card-email .post-code-copy-button {
   flex: none;

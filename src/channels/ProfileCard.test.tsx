@@ -33,6 +33,30 @@ test("the last activity and pending status scroll with profile actions", () => {
   expect(within(details).queryByRole("heading")).toBeNull();
 });
 
+test("bot profiles keep their activity without reserving an email row", () => {
+  const view = render(
+    <ProfileCard
+      name="Builder"
+      title="Builder"
+      language="en"
+      profile={channelProfile({
+        id: "b".repeat(26),
+        username: "build",
+        isBot: true,
+      })}
+      presence="online"
+      refreshing
+    >
+      <button type="button">Send message</button>
+    </ProfileCard>,
+  );
+  const facts = within(view.container)
+    .getByText("Online")
+    .closest(".profile-card-facts");
+  expect(facts?.hasAttribute("data-rows")).toBe(false);
+  expect(facts?.childElementCount).toBe(1);
+});
+
 test.each(["vera@example.org", undefined])(
   "the contact read keeps the same action and only exposes a confirmed address (%s)",
   (email) => {
