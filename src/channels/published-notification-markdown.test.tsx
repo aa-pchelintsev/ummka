@@ -30,6 +30,21 @@ afterEach(() => {
 
 test.each([
   [
+    "a sibling whose three-digit number changes its fence indentation",
+    "1. Parent\n   ~~~\n   sample\n100. Next @me\n       ~~~js\n     code\n     ~~~",
+    false,
+  ],
+  [
+    "a detached closer after a separate indented example",
+    "1. Parent\n  ~~~text\n  example\n\n\n    sample\n~~~\n2. Next @me",
+    false,
+  ],
+  [
+    "a complete code block after a separate indented example",
+    "1. Parent\n  ~~~text\n  example\n\n\n    sample\n~~~\n@me\n~~~",
+    true,
+  ],
+  [
     "indented quote marker on the closing line of nested code",
     "1. Parent\n  > > ~~~text\n    @me\n  >  > ~~~\n2. Next",
     true,

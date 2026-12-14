@@ -378,3 +378,29 @@ test("quoted code on the next sibling's marker line stays in that item", () => {
     },
   ]);
 });
+
+test("the WebApps accept a ten-digit start after prose", () => {
+  const message = "Plan\n1234567890. First\n1234567891. Second";
+  expect(doc(message)).toMatchObject([
+    { kind: "paragraph", children: [{ text: "Plan" }] },
+    {
+      kind: "list",
+      start: 1234567890,
+      items: [
+        { blocks: [{ children: [{ text: "First" }] }] },
+        { blocks: [{ children: [{ text: "Second" }] }] },
+      ],
+    },
+  ]);
+});
+
+test("a detached closer cannot swallow the item after indented code", () => {
+  expect(
+    doc("1. Parent\n  ~~~text\n  example\n\n\n    sample\n~~~\n2. Next"),
+  ).toMatchObject([
+    { kind: "list" },
+    { kind: "codeBlock", text: "sample\n" },
+    { kind: "paragraph" },
+    { kind: "list", start: 2 },
+  ]);
+});

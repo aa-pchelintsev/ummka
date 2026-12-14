@@ -111,7 +111,7 @@ const webAppDefinitionDestination =
 // WebApp numbered items interrupt prose even when their only content is a
 // sublist. Keep Marked's other paragraph boundaries, including HTML and fences.
 const listInterruptsParagraph =
-  /^ {0,3}(?:\d{1,9}\.[ \t]|(?:[*+-]|1\))[ \t]+[^ \t\n])/u;
+  /^ {0,3}(?:\d{1,10}\.[ \t]|(?:[*+-]|1\))[ \t]+[^ \t\n])/u;
 const paragraph = new RegExp(
   Lexer.rules.block.normal.paragraph.source.replace(
     /^ {0,3}(?:[*+-]|1[.)])[ \t]+[^ \t\n]/u.source.slice(1),
@@ -682,7 +682,7 @@ function listFence(
   const depth = quote.replaceAll(" ", "").length;
   const lines = /^([ \t]*)(\S[^\n]*)$/gmu;
   lines.lastIndex = from;
-  let sibling = false;
+  let siblingColumn: number | undefined;
   let candidate: { end: number; depth: number } | undefined;
   for (const match of source.matchAll(lines)) {
     const indent = indentationWidth(match[1]);
@@ -692,15 +692,18 @@ function listFence(
       return candidate ?? { end: match.index, depth };
     const prefix = listQuotePrefix(match[2]);
     const text = match[2].slice(prefix.length);
-    const delimiter = indent < column + 4 ? fences.exec(text)?.[1] : undefined;
+    const delimiter =
+      indent < (siblingColumn ?? column) + 4
+        ? fences.exec(text)?.[1]
+        : undefined;
     if (delimiter && prefix.replaceAll(" ", "").length <= depth) {
       // A literal bullet can occur inside code, but a complete fence in
       // the following sibling belongs to that sibling.
-      if (sibling && delimiter !== text.trim()) return candidate;
+      if (siblingColumn && delimiter !== text.trim()) return candidate;
       if (delimiter.startsWith(marker) && delimiter === text.trim()) {
         if (candidate) return;
         candidate = { end: match.index + match[0].length, depth };
-        if (!sibling && !(gap && indent < column)) return candidate;
+        if (!siblingColumn && !(gap && indent < column)) return candidate;
         continue;
       }
     }
@@ -713,7 +716,7 @@ function listFence(
         fences.test(siblingBody.slice(listQuotePrefix(siblingBody).length))
       )
         return candidate;
-      sibling = true;
+      siblingColumn = listContentIndent(item);
     }
   }
   return candidate;
@@ -723,6 +726,34 @@ function listFence(
 // requires the continuation to reach the parent's text column. Align one
 // list level at a time, leaving block parsing and task handling to Marked.
 class PublishedPostTokenizer extends PostTokenizer {
+  override fences(source: string): Tokens.Code | undefined {
+    const block = super.fences(source);
+    if (!block || block.lang) return block;
+    // Two empty lines can detach an indented example from a list fence.
+    // Its orphan closer is literal unless it opens a complete new block.
+    const previous = this.lexer.state.lastToken;
+    const list = this.lexer.tokens.at(-3);
+    if (
+      previous?.type !== "code" ||
+      previous.codeBlockStyle !== "indented" ||
+      list?.type !== "list"
+    )
+      return block;
+    const prior = lastBlock([list]);
+    if (prior?.type !== "code") return block;
+    const opener = this.rules.block.fences.exec(prior.raw)?.[1];
+    const marker = /^ {0,3}(`{3,}|~{3,})[ \t]*\n/u.exec(block.raw)?.[1];
+    const closer = /\n {0,3}(`{3,}|~{3,})[ \t]*\n?$/u;
+    if (
+      opener &&
+      marker?.startsWith(opener) &&
+      !closer.exec(prior.raw)?.[1].startsWith(opener) &&
+      !closer.exec(block.raw)?.[1].startsWith(marker)
+    )
+      return;
+    return block;
+  }
+
   override def(source: string): Tokens.Def | undefined {
     // A reference immediately after a quoted list is visible quote text.
     const { inBlockquote, lastToken } = this.lexer.state;
@@ -1069,16 +1100,34 @@ class MentionPostTokenizer extends PublishedPostTokenizer {
   }
 }
 
+// WebApp period markers can start at ten digits. Keep the existing
+// parenthesized extension and Marked's indentation and whitespace rules.
+function publishedBulletRule(rule: RegExp) {
+  return new RegExp(
+    rule.source.replace(
+      String.raw`\d{1,9}[.)]`,
+      String.raw`(?:\d{1,10}\.|\d{1,9}\))`,
+    ),
+    rule.flags,
+  );
+}
+
 function publishedListRules(tokenizer: PostTokenizer) {
   const { other } = tokenizer.rules;
-  const mixed = other.listItemRegex(String.raw`(?:[*+-]|\d{1,9}\.)`);
+  const mixed = other.listItemRegex(String.raw`(?:[*+-]|\d{1,10}\.)`);
   tokenizer.rules = {
     ...tokenizer.rules,
     // Mattermost does not start a table inside an already open paragraph.
-    block: { ...tokenizer.rules.block, paragraph },
+    block: {
+      ...tokenizer.rules.block,
+      paragraph,
+      list: publishedBulletRule(tokenizer.rules.block.list),
+    },
     other: {
       ...other,
       listInterruptsParagraph,
+      nextBulletRegex: (indent) =>
+        publishedBulletRule(other.nextBulletRegex(indent)),
       listItemRegex: (bullet) =>
         bullet.endsWith(")") ? other.listItemRegex(bullet) : mixed,
     },
