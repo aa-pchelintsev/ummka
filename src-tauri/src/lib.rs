@@ -80,7 +80,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         .manage(app_updates::PendingUpdate::default())
         .manage(desktop_status::ClosePolicy::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(zoom_menu::menu).on_menu_event(|app, event| {
+    let builder = builder.on_menu_event(|app, event| {
         zoom_menu::menu_event(app, event.id().as_ref());
         desktop_status::macos::menu_event(app, event.id().as_ref());
         app_updates::menu_event(app, event);
@@ -578,6 +578,9 @@ pub fn run() {
         .or_else(|_| std::env::var("DESKTOP_STARTUP_ID"))
         .unwrap_or_default();
     let builder = Builder::default();
+    // Only the native entry point runs on AppKit's main thread.
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(zoom_menu::menu);
     #[cfg(target_os = "linux")]
     let builder = if tauri::is_dev() {
         builder
