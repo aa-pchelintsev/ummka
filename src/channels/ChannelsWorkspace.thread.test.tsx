@@ -88,7 +88,10 @@ import {
 } from "./read-state-checks.ts";
 import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
-import { threadHistoryFixture } from "./thread-history.test-utils.ts";
+import {
+  deliveredReply,
+  threadHistoryFixture,
+} from "./thread-history.test-utils.ts";
 import * as threadInbox from "./thread-inbox.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
@@ -3298,25 +3301,6 @@ test.each([
   },
 );
 
-function deliveredReply(
-  post: Pick<LocalPost, "id" | "rootId" | "channelId" | "message" | "createAt">,
-  pendingId: string,
-): PendingPost {
-  return {
-    pendingId,
-    channelId: post.channelId,
-    rootId: post.rootId,
-    sequence: 1,
-    createdAt: post.createAt,
-    previousLogin: false,
-    attempt: 1,
-    refusal: null,
-    confirmedPostId: post.id,
-    files: [],
-    message: post.message,
-  };
-}
-
 test.each(["receipt", "outbox"] as const)(
   "brings an accepted reply into view when the %s arrives first",
   async (first) => {
@@ -3393,6 +3377,7 @@ test.each(["receipt", "outbox"] as const)(
 );
 
 test.each([
+  ["first", false],
   ["channel", false],
   ["threads", false],
   ["channel", true],
@@ -3400,14 +3385,20 @@ test.each([
 ] as const)(
   "an outgoing reply stays visible during a silent tail check from %s (earlier empty response %s)",
   async (entry, joinedOlderRead) => {
-    const account = mount(true);
-    const post = entry === "threads" ? inboxRow(account) : localRoot();
+    const first = entry === "first";
+    const account = mount(true, true, { second: first });
+    const post = first
+      ? { ...secondRoot, rootId: null, messageSource: null }
+      : entry === "threads"
+        ? inboxRow(account)
+        : localRoot();
     const prior = {
       ...reply,
       channelId: post.channelId,
       rootId: post.id,
       messageSource: null,
     };
+    const saved = first ? [] : [prior];
     const own = {
       ...prior,
       userId,
@@ -3425,13 +3416,13 @@ test.each([
     account.readThreadWindow.mockImplementation(async () => ({
       kind: "ready",
       root: post,
-      replies: complete ? [prior, own] : [prior],
+      replies: complete ? [...saved, own] : saved,
       up: { kind: "end" },
       down: complete
         ? { kind: "end" }
         : {
             kind: "pendingTail",
-            cursor: { id: prior.id, createAt: prior.createAt },
+            cursor: first ? null : { id: prior.id, createAt: prior.createAt },
           },
     }));
     account.readPendingPosts.mockImplementation(async ({ rootId }) =>
@@ -3448,7 +3439,10 @@ test.each([
         replies: complete ? [{ ...own, messageSource: undefined }] : [],
       };
     });
-    if (entry === "threads") {
+    if (first) {
+      fireEvent.click(await rowActions(post.message));
+      fireEvent.click(screen.getByRole("button", { name: "Reply in thread" }));
+    } else if (entry === "threads") {
       fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
       fireEvent.click(
         await screen.findByRole("button", { name: /Review this build/ }),
@@ -3479,7 +3473,7 @@ test.each([
     expect(
       pane.queryByText("Replies between these messages haven’t been loaded."),
     ).toBeNull();
-    expect(pane.getByText(prior.message)).toBeTruthy();
+    if (!first) expect(pane.getByText(prior.message)).toBeTruthy();
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     await act(async () => held.resolve());
     await waitFor(() =>

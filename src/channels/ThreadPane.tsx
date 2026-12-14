@@ -2664,6 +2664,7 @@ class ThreadFeed extends Component<
           </TimelineLayoutScrollOwner>
         </section>
         {(state.replies.length > 0 ||
+          this.props.outgoingTail ||
           (later &&
             lastReplyAt > 0 &&
             state.root &&

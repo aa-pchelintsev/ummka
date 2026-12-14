@@ -1,4 +1,5 @@
 import type { Mock } from "vitest";
+import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { applyReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
@@ -6,6 +7,25 @@ import type {
   ThreadWindowEdge,
 } from "../mattermost/local-history.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+
+export function deliveredReply(
+  post: Pick<LocalPost, "id" | "rootId" | "channelId" | "message" | "createAt">,
+  pendingId: string,
+): PendingPost {
+  return {
+    pendingId,
+    channelId: post.channelId,
+    rootId: post.rootId,
+    sequence: 1,
+    createdAt: post.createAt,
+    previousLogin: false,
+    attempt: 1,
+    refusal: null,
+    confirmedPostId: post.id,
+    files: [],
+    message: post.message,
+  };
+}
 
 type Cursor = Pick<LocalPost, "id" | "createAt">;
 type Span = { lo: Cursor; hi: Cursor; ids: Set<string> };
