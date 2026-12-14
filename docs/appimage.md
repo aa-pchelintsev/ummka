@@ -7,8 +7,12 @@ leaves the workspace usable. Only Restart enters the draft guard.
 
 ## F-0004 — First launch and sign-in
 
-In the [entry flow](appimage-prototype.html#entry), finish the background
-update at any step. Before a workspace opens, show the installed version and
+In the [entry flow](appimage-prototype.html#entry), activate **Finish background
+update in 2 seconds** with Enter at any step. Focus returns to the current
+step. Type in the server field or tab to another control. When the notice
+appears, check that focus and the text cursor stay where you left them.
+
+Before a workspace opens, show the installed version and
 Restart above the server or sign-in form. Keep focus in the form. Restart
 can proceed immediately because there is no workspace draft to save.
 Signing in carries the same prompt into the workspace update card. Dismissing

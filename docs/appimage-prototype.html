@@ -68,7 +68,7 @@
 </script>
 <details id="entry">
   <summary>First launch and sign-in</summary>
-  <button type="button" id="complete">Finish background update</button>
+  <button type="button" id="complete">Finish background update in 2 seconds</button>
   <div id="journey">
     <aside hidden>
       <span role="status">Ummka 1.2.0 installed</span>
@@ -101,16 +101,23 @@
   const steps = journey.querySelectorAll("section");
   const card = journey.querySelector("aside");
   const restart = document.getElementById("restart");
+  function focusStep() {
+    journey.querySelector("section:not([hidden]) :is(input, button)").focus();
+  }
   function advance(index) {
     steps[index - 1].hidden = true;
     steps[index].hidden = false;
     journey.classList.toggle("workspace", index === 2);
+    focusStep();
   }
   document.getElementById("connect").onclick = () => advance(1);
   document.getElementById("signin").onclick = () => advance(2);
   document.getElementById("complete").onclick = event => {
-    event.target.hidden = true;
-    card.hidden = false;
+    focusStep();
+    event.currentTarget.hidden = true;
+    setTimeout(() => {
+      card.hidden = false;
+    }, 2000);
   };
   const hide = document.getElementById("hide");
   hide.onclick = () => {
