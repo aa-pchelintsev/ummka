@@ -62,7 +62,7 @@ export function EntryWindow({
           height="24"
         />
       </header>
-      <main {...interactionLock} className="entry-body">
+      <main className="entry-body">
         <div className="entry-layout">
           <img
             className="entry-brand"
@@ -73,8 +73,10 @@ export function EntryWindow({
           />
           <div className="entry-pane">
             <EntryUpdateNotice />
-            {notice}
-            <div className="entry-card">{children}</div>
+            <div {...interactionLock}>
+              {notice}
+              <div className="entry-card">{children}</div>
+            </div>
           </div>
         </div>
       </main>

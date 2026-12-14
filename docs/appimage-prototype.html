@@ -112,15 +112,22 @@
     event.target.hidden = true;
     card.hidden = false;
   };
-  document.getElementById("hide").onclick = () => { card.hidden = true };
+  const hide = document.getElementById("hide");
+  hide.onclick = () => {
+    if (hide.ariaDisabled !== "true") card.hidden = true;
+  };
   restart.onclick = () => {
+    if (restart.ariaDisabled === "true") return;
     const blocked = !steps[2].hidden && document.getElementById("pending").checked;
     card.querySelector("span").textContent = blocked
       ? "Send or remove the attachments in your drafts"
       : "Restarting Ummka…";
-    restart.textContent = "Retry";
-    restart.hidden = !blocked;
-    if (!blocked) journey.inert = true;
+    restart.textContent = blocked ? "Retry" : "Restart";
+    if (!blocked) {
+      for (const step of steps) step.inert = true;
+      restart.ariaDisabled = "true";
+      hide.ariaDisabled = "true";
+    }
   };
 </script>
 </html>

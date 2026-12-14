@@ -473,7 +473,9 @@ test("first launch offers Restart when the AppImage finishes installing during s
   const install = vi
     .spyOn(updates, "installUpdate")
     .mockReturnValue(installation);
-  const restart = vi.spyOn(updates, "restartUpdate").mockResolvedValue();
+  const restart = vi
+    .spyOn(updates, "restartUpdate")
+    .mockReturnValue(new Promise<void>(() => {}));
   render(<App language="en" />);
   const field = await screen.findByRole("textbox", { name: "Server address" });
   field.focus();
@@ -485,8 +487,16 @@ test("first launch offers Restart when the AppImage finishes installing during s
   expect(screen.getByText("Ummka 1.2.0 installed")).toBeTruthy();
   expect(document.activeElement).toBe(field);
   expect(screen.getByDisplayValue("chat.example.org")).toBe(field);
+  button.focus();
   fireEvent.click(button);
   await waitFor(() => expect(restart).toHaveBeenCalledExactlyOnceWith("1.2.0"));
+  const status = screen.getByText("Restarting Ummka…");
+  expect(field.closest("[inert]")).not.toBeNull();
+  expect(status.closest('[role="status"]')).not.toBeNull();
+  expect(status.closest("[inert]")).toBeNull();
+  expect(button.closest("[inert]")).toBeNull();
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(button);
 });
 
 test("retries a failed protected-store read before offering an empty address", async () => {
