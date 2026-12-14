@@ -13,7 +13,7 @@
 <h3>Version and updates</h3>
 <p>Running version · Ummka 1.1.0</p>
 <p>Ummka checks at startup and once a day.</p>
-<details>
+<details id="settings">
   <summary>Check now</summary>
   <div class="progress">
     <p>Downloading Ummka 1.2.0…</p>
@@ -94,6 +94,7 @@
   </div>
 </details>
 <style>
+  #settings[open] ~ #entry #journey aside { display:none }
   #journey { margin:1rem auto; max-width:440px }
   #journey aside:has([role="status"]:empty) { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
   #journey [role="status"]:empty ~ button { display:none }
@@ -126,10 +127,12 @@
     complete.click();
   };
   complete.onclick = () => {
+    if (complete.hidden) return;
     focusStep();
     complete.hidden = true;
     setTimeout(() => {
-      message.textContent = "Ummka 1.2.0 installed";
+      installed.open = true;
+      message.textContent = installed.querySelector("p").textContent;
     }, 2000);
   };
   const hide = document.getElementById("hide");
