@@ -4,7 +4,7 @@
 <title>Ummka AppImage update flow</title>
 <style>
   body { color-scheme:light dark; background:Canvas; color:CanvasText; font:16px system-ui; margin:4rem auto; max-width:32rem }
-  summary, a { cursor:pointer; color:LinkText }
+  summary, button { cursor:pointer; color:LinkText }
   details { margin:1rem 0 }
   details[open] > summary { color:GrayText }
 </style>
@@ -15,7 +15,7 @@
 <details>
   <summary>Check now</summary>
   <p>Downloading Ummka 1.2.0…</p>
-  <details name="result">
+  <details name="result" id="installed">
     <summary>Download and replacement complete</summary>
     <p>Ummka 1.2.0 installed</p>
     <details>
@@ -34,12 +34,35 @@
   <details name="result">
     <summary>Download failed</summary>
     <p>Couldn’t download the update</p>
-    <a href="">Retry</a>
+    <button type="button">Retry</button>
+    <p hidden>Downloading Ummka 1.2.0…</p>
   </details>
   <details name="result">
     <summary>Replacement failed</summary>
     <p>Couldn’t install the update</p>
-    <a href="">Retry</a>
+    <details>
+      <summary>Check now while offline</summary>
+      <p>Couldn’t check for updates. Ummka 1.2.0 downloaded</p>
+    </details>
+    <button type="button">Retry</button>
+    <p hidden>Ummka 1.2.0 downloaded</p>
   </details>
 </details>
+<script>
+  const installed = document.getElementById("installed");
+  for (const retry of document.querySelectorAll("button")) {
+    retry.onclick = () => {
+      const progress = retry.nextElementSibling;
+      retry.disabled = true;
+      progress.hidden = false;
+      setTimeout(() => {
+        progress.hidden = true;
+        retry.disabled = false;
+        retry.closest("details").open = false;
+        installed.open = true;
+        installed.querySelector(":scope > details > summary").focus();
+      }, 800);
+    };
+  }
+</script>
 </html>
