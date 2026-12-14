@@ -79,8 +79,8 @@
   max-width: calc(100% - var(--gutter) + var(--pad));
   text-align: left;
   overflow-wrap: break-word;
-  /* Keep the same inset around the label as the touch target grows. */
-  --focus-offset: calc(8px - var(--pad));
+  /* 6px of space plus the 2px focus outline on either side of the label. */
+  --focus-offset: calc(6px - var(--pad));
   border-radius: calc(var(--pad) - 2px);
   -webkit-tap-highlight-color: transparent;
 }
