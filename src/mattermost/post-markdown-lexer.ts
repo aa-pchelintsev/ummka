@@ -191,6 +191,39 @@ function doubleTildeStrike(
   return { type: "del", raw, text, tokens: lexer.inlineTokens(text) };
 }
 
+// Start bare addresses only at word boundaries. Leave email and other
+// inline syntax to Marked, including its escaped and balanced destinations.
+const bareUrlStart =
+  /(?:www\d{0,3}\.|[Tt][Ee][Ll]:(?=\+?\d)|[\p{L}\d.-]+\.\p{L}{2,4}\/)/u;
+const gfm = Lexer.rules.inline.gfm;
+const postInlineRules = {
+  ...gfm,
+  // Keep Marked's mail captures and trimming of punctuation and entities.
+  // Its ASCII-only prefix would truncate an IPv6 or Unicode authority.
+  url: new RegExp(
+    gfm.url.source.replace(
+      String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
+      bareUrlStart.source + String.raw`)[^\s<]+`,
+    ),
+    "u",
+  ),
+  text: new RegExp(
+    gfm.text.source.replace(/www\./u.source, bareUrlStart.source),
+    "u",
+  ),
+  // A space within the path belongs to the URL. A quoted or parenthesized
+  // title still begins a separate field.
+  link: new RegExp(
+    gfm.link.source
+      .replace("(?!<)(?:", String.raw`(?![< ])(?: +(?=[^ \t\n"'()])|`)
+      // Mattermost accepts literal double quotes within the title.
+      .replace(
+        String.raw`[^"\\]`,
+        String.raw`[^"\\]|"(?=[^\s)]|[ \t]+[^ \t)])`,
+      ),
+  ),
+};
+
 class PostTokenizer extends Tokenizer {
   private inList = false;
   private readonly projection: PostMarkdownProjection;
@@ -1153,6 +1186,7 @@ export function lexPostMarkdown(
         block: [(source) => tokenizer.mentionBlock(source)],
       },
     });
+    tokenizer.rules.inline = postInlineRules;
     publishedListRules(tokenizer);
     return lexer.lex(message);
   }
@@ -1193,6 +1227,7 @@ export function lexPostMarkdown(
       },
     }),
   });
+  tokenizer.rules.inline = postInlineRules;
   if (projection === "channels") publishedListRules(tokenizer);
   else
     tokenizer.rules = {

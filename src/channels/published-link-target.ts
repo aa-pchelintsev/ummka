@@ -1,7 +1,7 @@
 import { decodeHTMLStrict } from "entities/decode";
 
 type PublishedLinkTarget = {
-  kind: "web" | "mail" | "sitePath" | "installationPath";
+  kind: "web" | "mail" | "phone" | "sitePath" | "installationPath";
   href: string;
 };
 
@@ -21,10 +21,15 @@ export function publishedLinkHref(
 export function publishedLinkTarget(
   source: string,
 ): PublishedLinkTarget | null {
-  const href = decodeHTMLStrict(source);
+  const decoded = decodeHTMLStrict(source);
+  const href = /^(?:[\p{L}\d-]+\.)+\p{L}{2,}(?::\d+)?(?:[/?#]|$)/u.test(decoded)
+    ? `http://${decoded}`
+    : decoded;
   if (!href || href !== href.trim() || /[\\\p{Cc}]/u.test(href)) return null;
   if (href.startsWith("/"))
     return href.startsWith("//") ? null : { kind: "sitePath", href };
+
+  if (/^tel:\+?\d+$/iu.test(href)) return { kind: "phone", href };
 
   if (/^mailto:/iu.test(href))
     return /^mailto:\//iu.test(href) ? null : { kind: "mail", href };

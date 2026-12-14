@@ -49,6 +49,12 @@ fn external_url(href: &str) -> Option<Url> {
                 return None;
             }
         }
+        "tel" => {
+            let digits = rest.strip_prefix('+').unwrap_or(rest);
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+        }
         "mailto" if !rest.starts_with('/') && valid_mail_fields(&url) => {}
         _ => return None,
     }
@@ -78,12 +84,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn passes_web_and_mail_links_to_the_system_once() {
+    fn passes_web_mail_and_phone_links_to_the_system_once() {
         for href in [
             "https://example.test/a@b?next=%2Fmail%3Fx%3Dy#fragment",
             "http://[::1]:8300/a?q=@someone",
             "mailto:reader@example.test?subject=Hello%20Bear",
             "mailto:?subject=Hello",
+            "tel:+15550101001",
+            "tel:1234",
             "mailto:reader+dev@example.test?%62ody=one%0d%0atwo&subject=note%2B1",
             "https://example.test/a%5Cb?encoded=%0D%0A#same",
         ] {
@@ -106,7 +114,15 @@ mod tests {
             "//example.test/path",
             "file:///example",
             "javascript:void(0)",
-            "tel:+1234",
+            "tel:",
+            "tel:+",
+            "tel:++123",
+            "tel://1234",
+            "tel:123;ext=456",
+            "tel:*123#",
+            "tel:123%23",
+            "tel:123?call=1",
+            "tel:123,456",
             "https:example.test",
             "https:/example.test",
             "https:////example.test",

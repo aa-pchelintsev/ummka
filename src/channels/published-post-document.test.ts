@@ -492,6 +492,46 @@ test.each([
     true,
   ],
   ["<a@example.test>", "mail", "mailto:a@example.test", "a@example.test"],
+  ["www12.docs.test", "web", "http://www12.docs.test/", "www12.docs.test"],
+  [
+    '[news](example.org "the "latest" news")',
+    "web",
+    "http://example.org/",
+    "news",
+    true,
+  ],
+  [
+    "[plan](docs.org/June  plan)",
+    "web",
+    "http://docs.org/June%20%20plan",
+    "plan",
+    true,
+  ],
+  ["team.org/notes", "web", "http://team.org/notes", "team.org/notes"],
+  ["http://[::1]:8020", "web", "http://[::1]:8020/", "http://[::1]:8020"],
+  [
+    "https://пример.рф",
+    "web",
+    "https://xn--e1afmkfd.xn--p1ai/",
+    "https://пример.рф",
+  ],
+  [
+    '[read](docs.test/June notes "Title")',
+    "web",
+    "http://docs.test/June%20notes",
+    "read",
+    true,
+  ],
+  [
+    "[read](https://docs.test/June notes)",
+    "web",
+    "https://docs.test/June%20notes",
+    "read",
+    true,
+  ],
+  ["[team](team.org)", "web", "http://team.org/", "team", true],
+  ["tel:+15550101001", "phone", "tel:+15550101001", "tel:+15550101001"],
+  ["[call](tel:1234)", "phone", "tel:1234", "call", true],
   ["www.example.test", "web", "http://www.example.test/", "www.example.test"],
   [
     "[a](HTTPS://EXAMPLE.TEST/путь%2Fu?note=&amp;amp;#x)",
@@ -520,7 +560,30 @@ test.each([
   },
 );
 
+test("recognizes bare links inside prose without taking punctuation, email or code", () => {
+  const [block] = doc(
+    "See team.org/page, www12.docs.test, or tel:+1234. Mail a@team.org or type `team.org/demo`.",
+  );
+  if (block.kind !== "paragraph") throw Error("Missing paragraph");
+  expect(
+    block.children.flatMap((node) =>
+      node.kind === "linkLabel" ? [node.target?.href] : [],
+    ),
+  ).toEqual([
+    "http://team.org/page",
+    "http://www12.docs.test/",
+    "tel:+1234",
+    "mailto:a@team.org",
+  ]);
+});
+
 test.each([
+  "tel:+",
+  "tel:1234%23",
+  "tel://1234",
+  "tel:+1234;ext=456",
+  "tel:123?call=1",
+  "tel:*123#",
   "java&#x73;cript:run",
   "data:text/plain,hi",
   "custom://room",
