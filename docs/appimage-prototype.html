@@ -70,8 +70,8 @@
   <summary>First launch and sign-in</summary>
   <button type="button" id="complete">Finish background update in 2 seconds</button>
   <div id="journey">
-    <aside hidden>
-      <span role="status">Ummka 1.2.0 installed</span>
+    <aside>
+      <span role="status"></span>
       <button type="button" id="restart">Restart</button>
       <button type="button" aria-label="Hide until the next check" id="hide">×</button>
     </aside>
@@ -91,7 +91,9 @@
 </details>
 <style>
   #journey { margin:1rem auto; max-width:440px }
-  #journey aside { padding:12px; border:1px solid GrayText; border-radius:10px; margin-bottom:12px }
+  #journey aside:has([role="status"]:empty) { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  #journey [role="status"]:empty ~ button { display:none }
+  #journey aside:has([role="status"]:not(:empty)) { padding:12px; border:1px solid GrayText; border-radius:10px; margin-bottom:12px }
   #journey section { padding:26px; border:1px solid GrayText; border-radius:18px }
   #journey section button { display:block; margin-top:1rem }
   #journey.workspace { display:flex; flex-direction:column-reverse; gap:1rem }
@@ -100,6 +102,7 @@
   const journey = document.getElementById("journey");
   const steps = journey.querySelectorAll("section");
   const card = journey.querySelector("aside");
+  const message = card.querySelector('[role="status"]');
   const restart = document.getElementById("restart");
   function focusStep() {
     journey.querySelector("section:not([hidden]) :is(input, button)").focus();
@@ -116,7 +119,7 @@
     focusStep();
     event.currentTarget.hidden = true;
     setTimeout(() => {
-      card.hidden = false;
+      message.textContent = "Ummka 1.2.0 installed";
     }, 2000);
   };
   const hide = document.getElementById("hide");
@@ -126,7 +129,7 @@
   restart.onclick = () => {
     if (restart.ariaDisabled === "true") return;
     const blocked = !steps[2].hidden && document.getElementById("pending").checked;
-    card.querySelector("span").textContent = blocked
+    message.textContent = blocked
       ? "Send or remove the attachments in your drafts"
       : "Restarting Ummka…";
     restart.textContent = blocked ? "Retry" : "Restart";
