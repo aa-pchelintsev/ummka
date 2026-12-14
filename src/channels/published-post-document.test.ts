@@ -943,3 +943,57 @@ test.each(["。", "，", "！", "」", "』", "】", "）", "］", "｝"])(
     ]);
   },
 );
+
+test.each([
+  ['"', '"'],
+  ["[", "]"],
+  ["«", "»"],
+  ["“", "”"],
+])("keeps %s around phone links as prose", (left, right) => {
+  expect(doc("Call " + left + "tel:+1234" + right)).toEqual([
+    paragraph(
+      text("Call " + left),
+      {
+        kind: "linkLabel",
+        target: { kind: "phone", href: "tel:+1234" },
+        children: [text("tel:+1234")],
+      },
+      text(right),
+    ),
+  ]);
+});
+test("keeps trailing prose quotes outside web paths", () => {
+  expect(doc("See www12.docs.test/page”")).toEqual([
+    paragraph(
+      text("See "),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "http://www12.docs.test/page" },
+        children: [text("www12.docs.test/page")],
+      },
+      text("”"),
+    ),
+  ]);
+});
+test.each(["www.info@example.org", "www12.info@example.org"])(
+  "keeps %s an email autolink",
+  (address) => {
+    expect(doc("Write <" + address + ">")).toEqual([
+      paragraph(text("Write "), {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:" + address },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+test("retains apostrophes inside the single quoted title", () => {
+  expect(doc("[read](docs.org/June notes 'John's notes')")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/June%20notes" },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});

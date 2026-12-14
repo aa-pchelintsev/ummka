@@ -199,7 +199,7 @@ const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
   autolink: new RegExp(
-    gfm.autolink.source.replace("^<(", String.raw`^<(www\d{0,3}\.[^\s<>]+|`),
+    gfm.autolink.source.replace(")>", String.raw`|www\d{0,3}\.[^\s<>]+)>`),
   ),
   // Keep Marked's mail captures and trimming of punctuation and entities.
   // Its ASCII-only prefix would truncate an IPv6 or Unicode authority.
@@ -207,12 +207,19 @@ const postInlineRules = {
     gfm.url.source.replace(
       String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
       bareUrlStart.source +
-        String.raw`)[^\s<\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]+`,
+        String.raw`)[^\s<«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]+`,
     ),
     "u",
   ),
+  // Trim a closing prose bracket, but preserve IPv6 and bracketed query values.
+  _backpedal: new RegExp(
+    gfm._backpedal.source.replace("[^?!", String.raw`\[[^\]]*\]|[^\[\]?!`),
+  ),
   text: new RegExp(
-    gfm.text.source.replace(/www\./u.source, bareUrlStart.source),
+    gfm.text.source.replace(
+      String.raw`(?<![^\s*_~(])www\.`,
+      String.raw`(?<![\p{L}\p{M}\d@])` + bareUrlStart.source,
+    ),
     "u",
   ),
   // A space before a balanced group is part of the destination.
@@ -221,7 +228,8 @@ const postInlineRules = {
     gfm.link.source
       .replace("(?!<)(?:", String.raw`(?![< ])(?: +(?=[^ \t\n"')])|`)
       .replaceAll(String.raw`\((?:\\[^ `, String.raw`\((?: |\\[^ `)
-      // Mattermost accepts literal double quotes within the title.
+      // A quote within the title is literal until the closing delimiter.
+      .replace(String.raw`[^'\\]`, String.raw`[^'\\]|'(?=[^\s)]|[ \t]+[^ \t)])`)
       .replace(
         String.raw`[^"\\]`,
         String.raw`[^"\\]|"(?=[^\s)]|[ \t]+[^ \t)])`,
