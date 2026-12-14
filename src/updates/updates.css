@@ -23,9 +23,9 @@
   box-shadow:
     0 2px 6px #0618391c,
     0 5px 16px #06183930;
-  --update-line-height: 1.35;
+  --keyboard-focus: var(--link);
   font:
-    550 13px / var(--update-line-height) -apple-system,
+    550 13px / 1.35 -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
@@ -36,98 +36,98 @@
   width: min(250px, calc(100% - 18px));
 }
 .update-card-body {
-  --update-glyph-column: 18px;
-  --update-column-gap: 4px;
-  display: grid;
-  grid-template-columns: var(--update-glyph-column) minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: var(--update-column-gap);
-  min-height: 42px;
-  padding: 3px 4px 3px 9px;
+  position: relative;
   box-sizing: border-box;
-}
-.update-card-actions {
-  display: contents;
-}
-.update-glyph {
-  --update-glyph-size: 16px;
-  position: absolute;
-  top: calc((var(--update-line-height) * 1em - var(--update-glyph-size)) / 2);
-  left: 0;
-  width: var(--update-glyph-size);
-  height: var(--update-glyph-size);
-  color: var(--link);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  padding-bottom: 4px;
+  --hit: 32px;
+  --pad: 10px;
+  --gutter: 14px;
+  --corner: 4px;
+  min-height: calc(var(--hit) + 2 * var(--corner));
 }
 .update-card-body p {
-  position: relative;
-  grid-column: 1 / 3;
-  padding-left: calc(var(--update-glyph-column) + var(--update-column-gap));
+  box-sizing: border-box;
   margin: 0;
-  min-width: 0;
+  padding: calc(var(--corner) + var(--hit) / 2 - 9px) calc(var(--hit) + 6px) 0
+    var(--gutter);
+  min-height: 36px;
+  line-height: 18px;
+  font-weight: 500;
   overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.update-card-actions {
+  display: block;
 }
 .update-card-body button {
-  padding: 0 4px;
-  min-height: 28px;
+  min-height: var(--hit);
+  min-width: var(--hit);
   border: 0;
   border-radius: 6px;
+  padding: 0;
   background: transparent;
   color: var(--link);
   font: inherit;
+  line-height: 18px;
   font-weight: 600;
   cursor: pointer;
 }
-.update-card-body button:not([aria-disabled="true"]):hover {
-  background: var(--row-hover);
+.update-card-body button:not(.update-dismiss) {
+  display: block;
+  margin-left: calc(var(--gutter) - var(--pad));
+  padding: calc(var(--pad) - 4px) var(--pad);
+  max-width: calc(100% - var(--gutter) + var(--pad));
+  text-align: left;
+  overflow-wrap: break-word;
+  /* Keep the same inset around the label as the touch target grows. */
+  --focus-offset: calc(8px - var(--pad));
+  border-radius: calc(var(--pad) - 2px);
+  -webkit-tap-highlight-color: transparent;
 }
 .update-card-body button[aria-disabled="true"] {
   color: var(--muted);
   cursor: default;
 }
 .update-card-body .update-dismiss {
-  width: 26px;
-  padding: 0;
+  position: absolute;
+  top: var(--corner);
+  right: var(--corner);
   color: var(--muted);
   font-size: 18px;
   font-weight: 400;
+  --focus-offset: calc(2px - var(--corner) - (var(--hit) - 32px) / 2);
 }
-.app-update-card {
-  --keyboard-focus: var(--link);
-  --focus-offset: -2px;
+.update-card-body .update-dismiss:not([aria-disabled="true"]):hover {
+  background: var(--row-hover);
 }
-:is([data-narrow], [data-action-below]) .update-card-body {
-  --update-glyph-column: 16px;
-  --update-column-gap: 5px;
-  grid-template-columns: var(--update-glyph-column) minmax(0, 1fr) var(
-      --update-dismiss-column,
-      26px
-    );
-  gap: 1px var(--update-column-gap);
-  padding-block: 5px;
+@media (any-pointer: coarse) {
+  .update-card-body {
+    --hit: 46px;
+    --pad: 17px;
+    --gutter: 17px;
+    --corner: 0px;
+  }
+  .update-card-body p {
+    min-height: 46px;
+  }
 }
-:is([data-narrow], [data-action-below]) .update-card-body p {
-  grid-row: 1;
+[data-reading-overlay] .update-card-body {
+  --hit: 46px;
+  --pad: 17px;
+  --gutter: 17px;
+  --corner: 0px;
 }
-:is([data-narrow], [data-action-below])
-  .update-card-body
-  button:not(.update-dismiss) {
-  grid-column: 2;
-  grid-row: 2;
-  justify-self: start;
-  margin-inline-start: -4px;
+[data-reading-overlay] .update-card-body p {
+  min-height: 32px;
 }
-:is([data-narrow], [data-action-below]) .update-card-body .update-dismiss {
-  grid-column: 3;
-  grid-row: 1;
-  align-self: start;
+[data-reading-overlay] .update-card-body .update-dismiss {
+  font-size: 20px;
 }
+[data-reading-overlay] .update-card-body button:not(.update-dismiss) {
+  max-width: calc(100% - 46px);
+}
+
 .app-update-card[data-reading-overlay] {
-  --update-dismiss-column: 46px;
   --update-safe-left: calc(8px + env(safe-area-inset-left));
   --update-safe-right: calc(8px + env(safe-area-inset-right));
   --update-safe-bottom: calc(8px + env(safe-area-inset-bottom));
@@ -159,20 +159,6 @@
   border-radius: 12px;
   box-shadow: 0 2px 8px #06183923;
 }
-[data-reading-overlay] .update-card-body {
-  --update-column-gap: 4px;
-  min-height: 46px;
-  gap: var(--update-column-gap);
-  padding: 0 2px 0 10px;
-}
-[data-reading-overlay] .update-card-body button {
-  min-height: 46px;
-  min-width: 44px;
-}
-[data-reading-overlay] .update-card-body .update-dismiss {
-  width: 46px;
-  font-size: 20px;
-}
 .update-visually-hidden {
   position: absolute;
   width: 1px;
@@ -181,14 +167,6 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.app-update-card[data-android] .update-card-body button {
-  min-width: 44px;
-  min-height: 44px;
-}
-.app-update-card[data-android] .update-card-body .update-dismiss {
-  width: 44px;
-}
-
 /* Clip a pending pane's card visually while its live region stays exposed. */
 .app-update-card[data-reading-overlay]:not([data-positioned]) {
   clip-path: inset(50%);

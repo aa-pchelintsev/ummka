@@ -51,12 +51,12 @@ const words = {
     installed: (v: string) => `Ummka ${v} установлена`,
     restart: "Перезапустить",
     install: "Установить",
-    applying: "Устанавливаем обновление…",
-    restarting: "Перезапускаем Ummka…",
+    applying: "Идёт установка…",
+    restarting: "Перезапуск…",
     moveApp:
       "Закройте Ummka, перенесите её в «Программы» через Finder и откройте снова",
     files: "Отправьте или удалите вложения из черновиков",
-    editing: "Завершите редактирование сообщения",
+    editing: "Завершите правку сообщения",
     failedDraft: "Не удалось сохранить черновик",
     failedCheck: "Не удалось проверить обновления",
     failedDownload: "Не удалось скачать обновление",
@@ -329,10 +329,6 @@ export function UpdateNotice({
         : null;
     let content: HTMLElement | null = null;
     const measure = () => {
-      card.toggleAttribute(
-        "data-narrow",
-        card.clientWidth <= (targetPlatform === "linux" ? 285 : 207),
-      );
       if (content) {
         card.style.setProperty(
           "--update-room",
@@ -453,17 +449,10 @@ export function UpdateNotice({
       data-reading-overlay={
         (!foregroundOverlay && Boolean(anchor)) || undefined
       }
-      data-action-below={
-        Boolean(anchor && notice?.action && !update.offeredVersion) || undefined
-      }
-      data-android={isAndroid || undefined}
       aria-label={notice ? w.area : undefined}
     >
       <div className="update-card-body">
         <p role="status">
-          <svg className="update-glyph" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 16v3.5h14V16" />
-          </svg>
           {notice && update.offeredVersion ? (
             <>
               {update.language === "ru" && (
