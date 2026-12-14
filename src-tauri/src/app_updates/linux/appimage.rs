@@ -57,16 +57,31 @@ pub fn install(version: String, bytes: &[u8]) -> Result<(), String> {
     image()?.replace(version, bytes).map_err(|e| e.to_string())
 }
 
-pub fn restart() -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
+pub fn prepare_restart(version: &str) -> Result<(), String> {
     let image = image()?;
-    image.check().map_err(|e| e.to_string())?;
+    if image.version.as_deref() != Some(version) {
+        return Err("installed version changed".into());
+    }
+    launcher(&image).map(|_| ())
+}
+
+fn launcher(image: &Image) -> Result<(Command, PathBuf), String> {
+    use rustix::fs::{Access, AtFlags, CWD, accessat};
     if image.version.is_none() {
         return Err("no installed update".into());
     }
-    let dir = std::env::var_os("APPDIR").ok_or("missing AppDir")?;
-    let dir = Path::new(&dir);
-    let mut command = relaunch(&image.path, dir)?;
+    image.check().map_err(|e| e.to_string())?;
+    // A group or other execute bit does not grant execution to the owner.
+    accessat(CWD, &image.path, Access::EXEC_OK, AtFlags::EACCESS).map_err(|e| e.to_string())?;
+    let dir = PathBuf::from(std::env::var_os("APPDIR").ok_or("missing AppDir")?);
+    Ok((relaunch(&image.path, &dir)?, dir))
+}
+
+pub fn restart() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let image = image()?;
+    let (mut command, appdir) = launcher(&image)?;
+    let dir = appdir.as_path();
     if !extracted(dir) {
         // The FUSE runtime keeps its mount alive with an inherited pipe.
         // Its descriptor number varies. Pass only stdio to the next runtime.
@@ -231,6 +246,11 @@ async fn signed_appimage_upgrade() {
     install(update.version, &bytes).unwrap();
     assert_eq!(installed().unwrap().as_deref(), Some("9.0.0"));
     assert!(fs::read(&path).unwrap() == bytes);
+    // Keep group and other execute bits while denying execution to the owner.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o655)).unwrap();
+    assert!(prepare_restart("9.0.0").is_err());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    prepare_restart("9.0.0").unwrap();
     super::finish(super::RESTART);
 }
 

@@ -167,8 +167,10 @@ pub async fn restart_app_update<R: Runtime>(
     app: AppHandle<R>,
     version: String,
 ) -> Result<(), String> {
-    if installed_app_update(app.clone()).await?.as_deref() != Some(&version)
-        || (!appimage::active() && !std::fs::metadata(EXECUTABLE).is_ok_and(|m| m.is_file()))
+    if appimage::active() {
+        appimage::prepare_restart(&version)?;
+    } else if installed_app_update(app.clone()).await?.as_deref() != Some(&version)
+        || !std::fs::metadata(EXECUTABLE).is_ok_and(|m| m.is_file())
     {
         return Err("installed version changed".into());
     }
