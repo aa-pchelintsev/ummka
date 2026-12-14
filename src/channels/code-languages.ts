@@ -32,11 +32,11 @@ import stylus from "highlight.js/lib/languages/stylus";
 import vbscript from "highlight.js/lib/languages/vbscript";
 import verilog from "highlight.js/lib/languages/verilog";
 import vhdl from "highlight.js/lib/languages/vhdl";
-import { common, createLowlight } from "lowlight";
+import { common, createLowlight, type LanguageFn } from "lowlight";
 
 // Additional Mattermost grammars outside the common Highlight.js distribution.
 function createLanguages() {
-  const languages = createLowlight({
+  const grammars: Record<string, LanguageFn> = {
     ...common,
     "1c": oneC,
     actionscript,
@@ -72,8 +72,8 @@ function createLanguages() {
     vbscript,
     verilog,
     vhdl,
-  });
-  languages.registerAlias({
+  };
+  const aliases: Record<string, string | string[]> = {
     "1c": "bsl",
     actionscript: "as3",
     coffeescript: "coffee-script",
@@ -91,7 +91,13 @@ function createLanguages() {
     smalltalk: "squeak",
     vbnet: "visualbasic",
     vhdl: "vhd",
-  });
+  };
+  // Lowlight's bulk registration uses Object.hasOwn, absent in Safari 14.
+  const languages = createLowlight();
+  for (const name of Object.keys(grammars))
+    languages.register(name, grammars[name]);
+  for (const name of Object.keys(aliases))
+    languages.registerAlias(name, aliases[name]);
   return languages;
 }
 
