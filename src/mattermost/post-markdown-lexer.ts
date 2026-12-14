@@ -195,10 +195,41 @@ function doubleTildeStrike(
 // inline syntax to Marked, including its escaped and balanced destinations.
 const bareUrlStart =
   /(?:www\d{0,3}\.(?![\w.+-]+@)|[\p{L}\p{M}\d.。．｡-]+[.。．｡][\p{L}\p{M}]{2,4}\/)/u;
+const bareWebStart = new RegExp("^" + bareUrlStart.source, "u");
 const schemeStart = /[a-zA-Z][a-zA-Z\d+.-]*:(?=[/\p{L}\d%+])/u;
+const fullWidthPunctuation =
+  /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
 // Only allow a complete number before prose. Never split off parameters.
-const phone =
-  /[Tt][Ee][Ll]:\+?\d+(?![\p{P}\p{S}]+\p{N})(?=$|[\s)\]«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]|[.,!?:)"'\]_*~]+(?=\s|$))/u;
+const phone = new RegExp(
+  String.raw`[Tt][Ee][Ll]:\+?\d+(?![\p{P}\p{S}]+\p{N})(?=$|[\s)\]«»“”‘’]|${fullWidthPunctuation.source}|[.,!?:)"'\]_*~]+(?=\s|$))`,
+  "u",
+);
+
+// Fullwidth punctuation ends prose links, except inside balanced groups
+// or when a Unicode dot separates host labels. Leave final trimming to Marked.
+function webCandidate(source: string) {
+  const scheme = /^https?:\/\//iu.exec(source);
+  if (!scheme && !bareWebStart.test(source)) return source;
+  let authority = true;
+  let depth = 0;
+  for (let i = scheme?.[0].length ?? 0; i < source.length; i++) {
+    const char = source[i];
+    if (/[\s<]/u.test(char)) break;
+    if (/[/?#]/u.test(char)) authority = false;
+    if (char === "(") depth++;
+    if (char === ")" && depth) depth--;
+    if (depth || !fullWidthPunctuation.test(char)) continue;
+    if (
+      authority &&
+      /[。．]/u.test(char) &&
+      /[\p{L}\p{M}\d-]/u.test(source[i + 1] ?? "")
+    )
+      continue;
+    return source.slice(0, i);
+  }
+  return source;
+}
+
 const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
@@ -220,16 +251,13 @@ const postInlineRules = {
   // punctuation inside paths, IPv6 addresses and bracketed query values.
   _backpedal: new RegExp(
     gfm._backpedal.source
-      .replaceAll(
-        ".,",
-        ".,«»“”‘’｡\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011",
-      )
+      .replaceAll(".,", ".,«»“”‘’。．｡")
       .replace("[^?!", String.raw`\[[^\[\]]*\]|[\[\]](?=[^\s<>])|[^\[\]?!`),
   ),
   // Marked tries URL before text. Consume unknown schemes whole as
   // text, including any domain after a parenthesis inside their path.
   text: new RegExp(
-    String.raw`^${schemeStart.source}(?:\[[\da-fA-F:.]+\]|[^\s<\x60*~\[])+|` +
+    String.raw`^${schemeStart.source}(?:\[[^\s\[\]\\]*\](?![\[(])|!(?!\[)|[^\s<\\\x60*~!\[])+|` +
       gfm.text.source.replace(
         String.raw`(?<![^\s*_~(])www\.`,
         String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛])(?<!\]\()(?:${schemeStart.source}|` +
@@ -273,7 +301,7 @@ class PostTokenizer extends Tokenizer {
     // A userinfo separator belongs to the whole authority, even after a
     // punctuation mark. The text rule keeps rejected schemes intact.
     if (/^(?:ftp:|xmpp:|https?:\/\/[^\s/?#<]*@)/iu.test(source)) return;
-    return super.url(source);
+    return super.url(webCandidate(source));
   }
 
   override link(source: string) {

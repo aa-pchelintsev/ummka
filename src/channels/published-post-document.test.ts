@@ -1047,6 +1047,8 @@ test.each([
   "custom://www12.example.com/team.org/page",
   "custom:team.org/page",
   "See xmpp:reader@example.org/(team.org/path)",
+  "See custom://example.org/[team.org/path]",
+  "See xmpp:reader@example.org/[team.org/path]",
   "See ftp://example.org/a（term.org/path）",
   "https://reader！:password@example.org/path",
   "custom:/example.com/(team.org/page)",
@@ -1170,3 +1172,34 @@ test("keeps balanced nested parentheses in a final title", () => {
     tokens: [{ title: "Title (draft (1))" }],
   });
 });
+
+test("preserves Markdown escapes and images beside colon-delimited prose", () => {
+  expect(doc("Task:ready\\*more")).toEqual([
+    paragraph(text("Task:ready*more")),
+  ]);
+  expect(doc("Status:ready![plan](https://example.org/plan.png)")).toEqual([
+    paragraph(text("Status:ready"), {
+      kind: "imageDescription",
+      target: { kind: "web", href: "https://example.org/plan.png" },
+      text: "plan",
+    }),
+  ]);
+});
+
+test.each(["。次へ", "！次へ", "）次へ"])(
+  "leaves %s after a URL with nested parentheses",
+  (rest) => {
+    const href = "https://example.org/area((甲，乙))/path";
+    expect(doc("See " + href + rest)).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: new URL(href).href },
+          children: [text(href)],
+        },
+        text(rest),
+      ),
+    ]);
+  },
+);
