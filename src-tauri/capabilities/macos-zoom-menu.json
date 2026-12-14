@@ -1,0 +1,8 @@
+{
+  "identifier": "macos-zoom-menu",
+  "description": "Use the local main WebView's language for the macOS zoom menu items.",
+  "local": true,
+  "webviews": ["main"],
+  "platforms": ["macOS"],
+  "permissions": ["allow-set-zoom-menu-language"]
+}

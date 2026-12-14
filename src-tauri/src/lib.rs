@@ -137,6 +137,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             window_chrome::read_desktop_window_chrome,
             #[cfg(target_os = "macos")]
             app_updates::set_update_menu,
+            #[cfg(target_os = "macos")]
+            zoom_menu::set_zoom_menu_language,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             desktop_status::sync_desktop_status,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
