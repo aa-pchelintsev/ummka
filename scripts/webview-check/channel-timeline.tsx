@@ -159,6 +159,8 @@ export async function checkChannelTimeline() {
     }
     const pane = host.querySelector<HTMLElement>(".timeline-scroll");
     if (!pane) throw Error("Missing channel timeline");
+    if (getComputedStyle(pane).isolation !== "isolate")
+      throw Error("timeline-overlay-scrollbar-stacking");
     const row = (id: number) => {
       const element = pane.querySelector<HTMLElement>(`[data-post-id="${id}"]`);
       if (!element) throw Error(`Missing timeline row ${id}`);
