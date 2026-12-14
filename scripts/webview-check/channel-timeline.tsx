@@ -197,7 +197,7 @@ export async function checkChannelTimeline() {
           deltaY: direction === "older" ? -600 : 600,
         }),
       );
-      const lead = pane.clientHeight * 1.5;
+      const lead = pane.clientHeight * 2.5;
       pane.scrollTop =
         direction === "older"
           ? lead

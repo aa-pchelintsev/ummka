@@ -20,7 +20,7 @@ export function timelinePageReach(
   const atEdge = distance <= (marker ? 0.5 : 1);
   if (!atEdge && (up ? top > bottom : bottom > top)) return;
   if (distance > height * 4) return;
-  return { atEdge, remote: distance <= height * 2 };
+  return { atEdge, remote: distance <= height * 3 };
 }
 
 // A speculative page has exactly one owner. Taking it transfers cancellation

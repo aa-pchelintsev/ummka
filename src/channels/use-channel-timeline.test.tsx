@@ -3534,7 +3534,8 @@ test.each([
 
 test.each([
   { distance: 180, manual: false, requests: 1 },
-  { distance: 300, manual: false, requests: 0 },
+  { distance: 300, manual: false, requests: 1 },
+  { distance: 301, manual: false, requests: 0 },
   { distance: 700, manual: false, requests: 0 },
   { distance: 700, manual: true, requests: 1 },
 ])(
