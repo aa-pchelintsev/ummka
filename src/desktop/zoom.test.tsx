@@ -313,3 +313,27 @@ test.each(["Enter", " "])(
     expect(fireEvent.keyDown(opener, repeat)).toBe(true);
   },
 );
+
+test("repeating Reset retries a failed write without applying the scale twice", async () => {
+  const key = "ummka.appearance.zoom";
+  localStorage.setItem(key, "110");
+  await startZoom(session.signal);
+  const write = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementationOnce(() => {
+      throw Error("storage");
+    });
+  await changeZoom("zoom-reset");
+  await screen.findByText("Could not save zoom");
+  expect(currentZoom()).toBe(100);
+  expect(localStorage.getItem(key)).toBe("110");
+  await changeZoom("zoom-reset");
+  expect(screen.getByText("Zoom 100%")).toBeTruthy();
+  expect(localStorage.getItem(key)).toBe("100");
+  expect(write).toHaveBeenCalledTimes(2);
+  session.abort();
+  session = new AbortController();
+  await startZoom(session.signal);
+  expect(currentZoom()).toBe(100);
+  expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1]);
+});

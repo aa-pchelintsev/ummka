@@ -142,22 +142,21 @@ function notice(error?: keyof typeof errors) {
 }
 
 async function apply(value: number, restore = false) {
-  if (value === percent) {
-    if (!restore) notice();
-    return;
+  if (value !== percent) {
+    try {
+      await getCurrentWebview().setZoom(value / 100);
+    } catch {
+      notice("apply");
+      return;
+    }
+    percent = value;
+    document.documentElement.style.setProperty(
+      "--desktop-zoom",
+      String(value / 100),
+    );
+    for (const listener of listeners) listener();
   }
-  try {
-    await getCurrentWebview().setZoom(value / 100);
-  } catch {
-    notice("apply");
-    return;
-  }
-  percent = value;
-  document.documentElement.style.setProperty(
-    "--desktop-zoom",
-    String(value / 100),
-  );
-  for (const listener of listeners) listener();
+  // An explicit command can retry persistence even at the current level.
   if (restore) return;
   try {
     localStorage.setItem(key, String(value));
