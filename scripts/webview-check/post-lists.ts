@@ -1,6 +1,6 @@
 // The same short indent occurs in messages authored in Mattermost Web.
 export const listSample =
-  "99. Previous\n\n    Details\n\n100. Current\n  - [x] Checked task\n  - [ ] Next task\n\nAnother list\n\n7. Parent\n   - One\n   - Two\n8. Next\n\nClosing paragraph\n\n3. Parent\n\n   - Child\n\n   After\n4. Next\n\n   - Child\n\n   ### Heading after";
+  "99. Previous\n\n    Details\n\n100. Current\n  - [x] Checked task\n  - [ ] Next task\n\nAnother list\n\n7. Parent\n   - One\n   - Two\n8. Next\n\nClosing paragraph\n\n3. Parent\n\n   - Child\n\n   After\n4. Next\n\n   - Child\n\n   ### Heading after\n\n   - Another child";
 
 export function checkPostLists(host: HTMLElement) {
   const list = host.querySelector<HTMLOListElement>(
@@ -64,6 +64,16 @@ export function checkPostLists(host: HTMLElement) {
   );
   if (!heading || getComputedStyle(heading).marginTop !== "0px")
     throw Error("Extra space returning from a sublist to a heading");
+
+  const child = heading.nextElementSibling;
+  if (
+    child?.tagName !== "UL" ||
+    Math.abs(
+      child.getBoundingClientRect().top -
+        heading.getBoundingClientRect().bottom,
+    ) > 0.5
+  )
+    throw Error("Extra space entering a sublist after a heading");
 
   // Measure the actual WebView font at the active text size.
   const marker = document.createElement("span");
