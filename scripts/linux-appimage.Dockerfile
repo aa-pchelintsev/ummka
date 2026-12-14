@@ -1,7 +1,9 @@
 FROM node:26.13.1-bookworm-slim AS node
 FROM rust:1.95.0-slim-bookworm AS rust
 
-FROM ubuntu:24.04 AS build
+FROM ubuntu:24.04 AS toolchain
+# Track Noble security updates and scan the resolved packages in check-appimage-container.
+# hadolint ignore=DL3008
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential ca-certificates file patchelf pkg-config jq perl gcc-13 cmake ninja-build curl patch mpg123 libavcodec-dev libavutil-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev zsync desktop-file-utils \
     libayatana-appindicator3-dev librsvg2-common librsvg2-dev libwebkit2gtk-4.1-dev \
@@ -17,14 +19,19 @@ ENV PATH=/usr/local/cargo/bin:$PATH
 COPY --from=rust /usr/local/cargo /usr/local/cargo
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 
+RUN install -d -o 1000 -g 1000 /ummka /out
+USER 1000:1000
+ENV CARGO_HOME=/home/ubuntu/.cargo
+
+FROM toolchain AS build
 WORKDIR /ummka
-COPY .npmrc package.json package-lock.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci
-COPY . .
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/ummka/src-tauri/target,sharing=locked \
-    --mount=type=cache,target=/ummka/.check-tools,sharing=locked \
-    sh scripts/package-linux-appimage.sh && mkdir /out && cp artifacts/ummka-linux-amd64.AppImage* /out/
+COPY --chown=1000:1000 .npmrc package.json package-lock.json ./
+RUN --mount=type=cache,target=/home/ubuntu/.npm,uid=1000,gid=1000 npm ci
+COPY --chown=1000:1000 . .
+RUN --mount=type=cache,target=/home/ubuntu/.cargo/registry,uid=1000,gid=1000 \
+    --mount=type=cache,id=ummka-target,target=/ummka/src-tauri/target,uid=1000,gid=1000,sharing=locked \
+    --mount=type=cache,id=ummka-tools,target=/ummka/.check-tools,uid=1000,gid=1000,sharing=locked \
+    sh scripts/package-linux-appimage.sh && cp artifacts/ummka-linux-amd64.AppImage* /out/
 
 FROM scratch
 COPY --from=build /out/ /

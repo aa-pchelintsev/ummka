@@ -50,6 +50,22 @@ jobs:
       - run: npm ci --omit=dev --ignore-scripts
       - run: make check-mattermost-${{ matrix.version }}
 
+  appimage-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: make check-appimage-container
+      - name: Upload the AppImage container vulnerability report
+        if: ${{ !cancelled() && hashFiles('artifacts/trivy-appimage.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: trivy-appimage
+          path: artifacts/trivy-appimage.json
+          retention-days: 7
+
   linux-appimage:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
     concurrency:
@@ -470,7 +486,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [javascript, mattermost, linux, linux-appimage, macos, android]
+    needs: [javascript, mattermost, linux, linux-appimage, appimage-container, macos, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
