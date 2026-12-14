@@ -18,7 +18,9 @@ If you use 0.1.42 or earlier, quit Ummka and install the new deb once using the 
 
 Ummka checks GitHub at startup and once a day while visible. You can also choose **Settings → Application → Check now**. Select **Download** to fetch the deb and verify its signature and version. Select **Install** and confirm in your desktop’s deb installer. Keep Ummka open until installation finishes. If you cancel, you can select **Install** again without downloading the package again.
 
-Once Linux confirms the new version, select **Restart**. Finish editing any message and send or remove draft attachments if prompted. You can still update manually with the same terminal command.
+On KDE Plasma, **Install** opens KDE Discover even if Ark normally opens deb files. If Discover is unavailable, you can install the package manually with the command above.
+
+Once Linux confirms the new version, select **Restart**. Finish editing any message and send or remove draft attachments if prompted.
 
 You can turn off update statistics in the same settings. This does not affect update checks.
 
