@@ -160,7 +160,7 @@ test("repeat commands announce the boundary, keep Reset focused and return to th
   expect(screen.getByText("Zoom 125%")).toBeTruthy();
   expect(document.activeElement).toBe(reset);
   expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1.25]);
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await changeZoom("zoom-in");
     await vi.advanceTimersByTimeAsync(2500);

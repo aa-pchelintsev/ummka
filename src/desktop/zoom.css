@@ -1,4 +1,19 @@
 .desktop-zoom,
+.zoom-notice {
+  --zoom-target: 32px;
+}
+@media (any-pointer: coarse) {
+  .desktop-zoom,
+  .zoom-notice {
+    --zoom-target: 44px;
+  }
+}
+@media (max-width: 740px) {
+  .desktop-zoom {
+    --zoom-target: 44px;
+  }
+}
+.desktop-zoom,
 .desktop-zoom > div,
 .workspace-feedback.zoom-notice {
   display: flex;
@@ -18,8 +33,8 @@
   display: grid;
   place-items: center;
   box-sizing: border-box;
-  width: 32px;
-  height: 32px;
+  width: var(--zoom-target);
+  height: var(--zoom-target);
   padding: 0;
   border-radius: 7px;
   border: 1px solid var(--divider);
@@ -49,14 +64,11 @@
 .desktop-zoom .appearance-reset {
   margin-inline-start: 4px;
 }
-@media (max-width: 740px) {
-  .desktop-zoom .zoom-step {
-    width: 44px;
-    height: 44px;
-  }
-  .desktop-zoom .appearance-reset {
-    min-height: 44px;
-  }
+.desktop-zoom button.appearance-reset,
+.zoom-notice button.appearance-reset {
+  min-width: var(--zoom-target);
+  min-height: var(--zoom-target);
+  text-align: center;
 }
 .workspace-feedback.zoom-notice {
   padding: 6px 12px;
@@ -71,7 +83,4 @@
 }
 .zoom-notice[data-registering] {
   opacity: 0;
-}
-.zoom-notice button.appearance-reset {
-  min-height: 32px;
 }
