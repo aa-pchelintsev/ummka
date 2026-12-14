@@ -107,7 +107,9 @@ let languages: ReturnType<typeof createLanguages> | undefined;
 export function highlightCode(language: string, text: string) {
   if (text.length > maxHighlightLength) return null;
   languages ??= createLanguages();
-  return languages.registered(language)
-    ? languages.highlight(language, text).children
+  // Mattermost groups C and C++ under cpp. Highlight.js has a separate C grammar.
+  const name = language.toLowerCase() === "c" ? "cpp" : language;
+  return languages.registered(name)
+    ? languages.highlight(name, text).children
     : null;
 }

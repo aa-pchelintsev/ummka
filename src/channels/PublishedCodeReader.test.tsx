@@ -602,3 +602,23 @@ test("the highlighting budget never clips a long source or its copy", async () =
   fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
   await waitFor(() => expect(write).toHaveBeenCalledWith(longer));
 });
+
+test.each(["c", "C", "cpp", "C++"])(
+  "Mattermost %s uses C++ colors and keeps the original label",
+  (language) => {
+    environment.android = false;
+    const source = "template<class T> void run(T value);";
+    const { container } = render(
+      <Workspace message={["~~~" + language, source, "~~~"].join("\n")} />,
+    );
+    const code = container.querySelector("pre code");
+    expect(code?.className).toBe(`language-${language}`);
+    expect(code?.textContent).toBe(source);
+    expect(
+      Array.from(
+        container.querySelectorAll("code .syntax-keyword"),
+        (node) => node.textContent,
+      ),
+    ).toEqual(["template", "class", "void"]);
+  },
+);
