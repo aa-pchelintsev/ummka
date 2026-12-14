@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { usesCommandKey } from "../build-platform";
 import { placeFeedback } from "../controls/FeedbackNotice";
+import { returnWindowFocus } from "../controls/use-focus-on-removal";
 import { type ZoomAction, zoomKey } from "./zoom-key";
 import "./zoom.css";
 
@@ -75,12 +76,7 @@ function createNotice(host: Element) {
     });
   });
   function restoreFocus() {
-    if (document.activeElement !== button) return;
-    if (previous instanceof HTMLElement && previous.isConnected)
-      previous.focus({ preventScroll: true });
-    // The opener can disappear when zoom switches the dialog layout.
-    if (document.activeElement === button && host instanceof HTMLDialogElement)
-      host.focus({ preventScroll: true });
+    if (document.activeElement === button) returnWindowFocus(previous, host);
   }
   function close() {
     if (closed) return;

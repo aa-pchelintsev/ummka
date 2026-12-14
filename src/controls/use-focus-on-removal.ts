@@ -12,3 +12,19 @@ export function useFocusOnRemoval(target: RefObject<HTMLElement | null>) {
     [target],
   );
 }
+
+// The original control may be hidden or gone after the window changes layout.
+export function returnWindowFocus(
+  previous: Element | null,
+  surface: Element | null,
+) {
+  if (previous instanceof HTMLElement && previous.isConnected) {
+    previous.focus({ preventScroll: true });
+    if (document.activeElement === previous) return;
+  }
+  const target =
+    surface instanceof HTMLDialogElement
+      ? surface
+      : surface?.querySelector<HTMLElement>("[data-window-focus-target]");
+  target?.focus({ preventScroll: true });
+}

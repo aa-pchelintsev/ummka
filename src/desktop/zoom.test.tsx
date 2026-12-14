@@ -363,3 +363,31 @@ test.each(["removed", "disabled"])(
     }
   },
 );
+
+test("a workspace error returns focus to navigation when zoom hides the sidebar", async () => {
+  await startZoom(session.signal);
+  render(
+    <>
+      <button type="button">Switch team</button>
+      <button type="button" data-window-focus-target>
+        Account
+      </button>
+    </>,
+  );
+  const team = screen.getByText("Switch team");
+  team.focus();
+  await changeZoom("zoom-out");
+  await screen.findByText("Zoom 90%");
+  screen.getByRole("button", { name: "Reset" }).focus();
+  team.hidden = true;
+  // JSDOM cannot model a display:none layout transition.
+  vi.spyOn(team, "focus").mockImplementation(() => {});
+  render(
+    <FeedbackNotice tone="error" role="alert">
+      Offline
+    </FeedbackNotice>,
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByText("Account")),
+  );
+});

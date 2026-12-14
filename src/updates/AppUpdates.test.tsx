@@ -59,7 +59,7 @@ function mount(saveDrafts?: SaveUpdateDrafts) {
     <AppUpdates language="ru">
       <UpdateNotice saveDrafts={saveDrafts} />
       <textarea aria-label="Черновик" />
-      <button type="button" data-update-focus-target>
+      <button type="button" data-window-focus-target>
         Профиль
       </button>
       <button

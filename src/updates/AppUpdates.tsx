@@ -17,7 +17,10 @@ import {
   usesMacOSOverlay,
 } from "../build-platform";
 import { openDialog } from "../controls/open-dialog";
-import { useFocusOnRemoval } from "../controls/use-focus-on-removal";
+import {
+  returnWindowFocus,
+  useFocusOnRemoval,
+} from "../controls/use-focus-on-removal";
 import type { EntryLanguage } from "../entry/language";
 import {
   checkUpdate,
@@ -422,12 +425,7 @@ export function UpdateNotice({
       const previous = previousFocus.current;
       previousFocus.current = null;
       if (!strip.contains(document.activeElement)) return;
-      previous?.focus({ preventScroll: true });
-      if (!previous || document.activeElement !== previous) {
-        strip.parentElement
-          ?.querySelector<HTMLElement>("[data-update-focus-target]")
-          ?.focus({ preventScroll: true });
-      }
+      returnWindowFocus(previous, strip.parentElement);
     };
   }, []);
   const close = useRef<HTMLButtonElement>(null);
