@@ -26,7 +26,9 @@
 }
 .published-post > :not(:first-child),
 .published-post blockquote > :not(:first-child),
-.published-post .post-loose-list > li > * + :not(:where(ul, ol)) {
+.media-paper .published-post .post-loose-list > li + li,
+.media-paper .published-post .post-loose-list > li > * + *,
+.published-post .post-loose-list > li > * + :not(ul):not(ol) {
   margin-block-start: 0.48em;
 }
 .published-post :is(h1, h2, h3, h4, h5, h6) {
@@ -71,7 +73,8 @@
     calc(var(--post-list-digits) + 0.8em)
   );
 }
-.published-post li > :is(ul, ol) {
+.published-post li > ul,
+.published-post li > ol {
   margin-block: 0;
 }
 .published-post .post-task {

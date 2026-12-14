@@ -269,6 +269,7 @@ export async function checkAttachmentWidth() {
     if (!children || !next)
       throw Error("Missing loose list in Markdown attachment");
     for (const [node, margin, em] of [
+      [children, "marginBlockStart", 0.48],
       [children, "marginBlockEnd", 0.8],
       [next, "marginBlockStart", 0.48],
     ] as const) {
