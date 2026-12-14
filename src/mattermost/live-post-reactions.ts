@@ -9,6 +9,15 @@ export type ReactionSnapshot = {
 };
 export type ReactionPublication = PostReactionAddress & ReactionSnapshot;
 
+export function retainNewestReaction(
+  reactions: Map<string, ReactionPublication>,
+  publication: ReactionPublication,
+) {
+  const prior = reactions.get(publication.postId);
+  if (!prior || BigInt(publication.observation) > BigInt(prior.observation))
+    reactions.set(publication.postId, publication);
+}
+
 export function applyReactionPublication(
   post: LocalPost,
   reaction: ReactionPublication,

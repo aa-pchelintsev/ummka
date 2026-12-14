@@ -3,6 +3,7 @@ import {
   applyChannelReactionPublication,
   applyReactionPublication,
   type ReactionPublication,
+  retainNewestReaction,
 } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
@@ -18,6 +19,7 @@ import {
   type PreparedConversation,
   prepareFocusedConversation,
 } from "./prepare-focused-conversation.ts";
+import { timelinePageReach, timelinePreparation } from "./timeline-paging.ts";
 import {
   readCommittedTimeline,
   readRevisitedTimeline,
@@ -38,11 +40,13 @@ import {
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
   channelPageSize,
+  type EdgeResult,
   type HistoryPageFailure,
   historyPageFailure,
   observeWorkspaceRead,
   readTimelineEdge,
   type StartedHistoryRead,
+  timelineEdgePlan,
   type WorkspaceRead,
   workspaceFailure,
 } from "./workspace-data.ts";
@@ -118,7 +122,7 @@ export type TimelineAccount = Pick<
 >;
 
 export type TimelineDirection = "older" | "newer";
-type Edge = { direction: TimelineDirection; postId: string };
+type Edge = { direction: TimelineDirection; postId: string; intent?: "scroll" };
 type Prefetch = {
   controller: AbortController;
   after?: StartedHistoryRead & { postId: string };
@@ -295,6 +299,7 @@ export function createTimelineReader(
     | {
         controller: AbortController;
         request: "channel" | "unread" | "latest" | Edge;
+        reactions?: Map<string, ReactionPublication>;
       }
     | undefined;
   let savedEndCheck: AbortController | undefined;
@@ -315,7 +320,60 @@ export function createTimelineReader(
   };
   let projection: AbortController | undefined;
   let changed = false;
+  let historyRevision = 0;
   let retryChange = false;
+
+  function startAdjacent(
+    page: LocalChannelWindow,
+    id: string,
+    collapsed: boolean,
+    direction: TimelineDirection,
+    cursor: string,
+  ) {
+    const controller = new AbortController();
+    const plan = timelineEdgePlan(id, collapsed, page, direction, cursor);
+    const result = plan
+      ? plan.readSaved(account, controller.signal)
+      : Promise.resolve(null);
+    // Keep an error for the normal edge action. Speculation has no UI.
+    const ready = result.then(
+      (value) => value !== null,
+      () => false,
+    );
+    return { direction, cursor, controller, result, ready };
+  }
+  const adjacent = timelinePreparation<ReturnType<typeof startAdjacent>>();
+  function prepareEdge(direction: TimelineDirection, cursor: string) {
+    const { page } = state;
+    const edge = page?.[direction];
+    if (
+      !page ||
+      !channelId ||
+      collapsedThreads === null ||
+      !visible ||
+      online === undefined ||
+      !state.canRetry ||
+      pending ||
+      changed ||
+      projection ||
+      edge?.kind !== "more" ||
+      edge.postId !== cursor ||
+      state.edges[direction]
+    )
+      return;
+    const read = adjacent.prepare(direction, cursor, () =>
+      startAdjacent(page, channelId, collapsedThreads, direction, cursor),
+    );
+    return read.ready.then((saved) => {
+      if (!saved || adjacent.current !== read) return;
+      // A history commit can invalidate the result between promise delivery
+      // and the scroll callback. Only this preparation permits early paging.
+      return () => {
+        if (adjacent.current === read)
+          return requestEdge({ direction, postId: cursor, intent: "scroll" });
+      };
+    });
+  }
 
   function checkSavedEnd() {
     savedEndCheck?.abort();
@@ -547,7 +605,7 @@ export function createTimelineReader(
     );
   }
 
-  async function readChanges() {
+  async function readChanges(extend?: TimelineDirection) {
     if (
       !changed ||
       needsProof ||
@@ -586,6 +644,7 @@ export function createTimelineReader(
     try {
       let read = before;
       const entry =
+        !extend &&
         read !== "latest" &&
         boundary &&
         !paged &&
@@ -622,6 +681,7 @@ export function createTimelineReader(
             read,
             operation.signal,
             state.page ?? undefined,
+            extend,
           );
       if (operation.signal.aborted || changed) return;
       if (!pane?.clientHeight) {
@@ -704,7 +764,7 @@ export function createTimelineReader(
       }
     } finally {
       if (projection === operation) projection = undefined;
-      if (changed) void readChanges();
+      if (changed) void readChanges(extend);
     }
   }
 
@@ -722,7 +782,10 @@ export function createTimelineReader(
     };
   }
 
-  function publish(next: Snapshot) {
+  function publish(
+    next: Snapshot,
+    reactions?: ReadonlyMap<string, ReactionPublication>,
+  ) {
     // A channel-only recovery replaces the channel window, even while the
     // thread pane is still reading the linked reply.
     const detached =
@@ -747,9 +810,11 @@ export function createTimelineReader(
     if (next.page && state.page && next.page !== state.page) {
       const previous = new Map(state.page.posts.map((post) => [post.id, post]));
       const incoming = next.page.posts;
-      const posts = incoming.map((post) =>
-        preserveReactions(post, previous.get(post.id)),
-      );
+      const posts = incoming.map((post) => {
+        const row = preserveReactions(post, previous.get(post.id));
+        const reaction = reactions?.get(post.id);
+        return reaction ? applyReactionPublication(row, reaction) : row;
+      });
       if (posts.some((post, index) => post !== incoming[index]))
         next = { ...next, page: { ...next.page, posts } };
     }
@@ -823,7 +888,10 @@ export function createTimelineReader(
       savedNewerEdge: !pageChanged && next.savedNewerEdge,
     };
     for (const listener of listeners) listener();
-    if (pageChanged) checkSavedEnd();
+    if (pageChanged) {
+      adjacent.cancel();
+      checkSavedEnd();
+    }
   }
 
   function applyReactions(reaction: ReactionPublication) {
@@ -885,39 +953,67 @@ export function createTimelineReader(
       online === undefined
     )
       return;
+    const preparedEdge = edge && adjacent.take(edge.direction, edge.postId);
+    adjacent.cancel();
     const resumesPrefetch = edge?.direction === "newer" && prefetchFailed;
     const after = interruptPrefetch(
       edge?.direction === "newer" ? state.page?.posts[0]?.id : undefined,
     );
     checkingSavedCounts?.abort();
     pending?.controller.abort();
+    // Paging can interrupt the SQLite projection of an unrelated live commit.
+    // Reconcile it at the current anchors when the edge read settles.
+    if (edge && projection) changed = true;
     retryChange = false;
     projection?.abort();
     const operation = new AbortController();
-    pending = { controller: operation, request: edge ?? "channel" };
+    // A claimed page can gain reactions on rows outside the mounted window.
+    const reactions = edge ? new Map<string, ReactionPublication>() : undefined;
+    pending = { controller: operation, request: edge ?? "channel", reactions };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
+    if (preparedEdge)
+      signal.addEventListener("abort", () => preparedEdge.controller.abort(), {
+        once: true,
+      });
     const before =
       edge && pane?.clientHeight ? measureTimeline(pane) : undefined;
-    let savedWasShown = false;
-    const revisit = {
-      restrict: restrictHistory,
-      async showSaved(saved: LocalChannelWindow) {
-        const eligible = (candidate: LocalChannelWindow) =>
-          !signal.aborted &&
-          !needsProof &&
-          (!edge || canShowEdge(candidate, before));
-        if (!eligible(saved)) return;
-        const page = await preparePage(saved, signal, eligible);
-        if (!eligible(page)) return;
-        const edges = { ...state.edges };
-        if (edge) delete edges[edgeKey(edge)];
-        // Once the saved page is visible, the count request no longer owns navigation.
-        pending = undefined;
-        checkingSavedCounts = operation;
-        savedWasShown = true;
-        paged = true;
-        publish({
+    // A scroll can reverse during SQLite, extent or quote reads. Check
+    // the relevant reach immediately before dispatch and publication.
+    // After a signed request the committed result only needs to preserve
+    // the visible anchors. Distance limits saved delivery and new dispatch.
+    let projectionSource: "saved" | "signed" = "saved";
+    function leftRange(source: "local" | "remote" = "local") {
+      if (
+        projectionSource === "signed" ||
+        edge?.intent !== "scroll" ||
+        !before ||
+        state.page?.gapsBefore?.includes(edge.postId)
+      )
+        return false;
+      const reach = pane?.clientHeight
+        ? timelinePageReach(pane, edge.direction)
+        : undefined;
+      return source === "remote" ? !reach?.remote : !reach;
+    }
+    // A prepared snapshot survived until the handoff. A miss starts a new
+    // SQLite read after the server response, including intervening commits.
+    let snapshotRevision = historyRevision;
+    let readCommittedEdge: (() => Promise<EdgeResult>) | undefined;
+    function canPublish(candidate: LocalChannelWindow) {
+      return (
+        !signal.aborted &&
+        (!edge || snapshotRevision === historyRevision) &&
+        !leftRange() &&
+        (!edge || canShowEdge(candidate, before))
+      );
+    }
+    function showPage(page: LocalChannelWindow) {
+      const edges = { ...state.edges };
+      if (edge) delete edges[edgeKey(edge)];
+      paged = true;
+      publish(
+        {
           ...state,
           page,
           edges,
@@ -925,7 +1021,35 @@ export function createTimelineReader(
           status: "ready",
           notice: null,
           firstInaccessiblePostTime: page.firstInaccessiblePostTime,
-        });
+        },
+        reactions,
+      );
+    }
+    let recoverEdge: TimelineDirection | undefined;
+    let savedWasShown = false;
+    const revisit = {
+      restrict: restrictHistory,
+      canRequest: () => !leftRange("remote"),
+      onProjection(
+        source: "saved" | "signed",
+        read: () => Promise<EdgeResult>,
+      ) {
+        projectionSource = source;
+        readCommittedEdge = read;
+        snapshotRevision = historyRevision;
+      },
+      async showSaved(saved: LocalChannelWindow) {
+        const eligible = (candidate: LocalChannelWindow) =>
+          !needsProof && canPublish(candidate);
+        if (!eligible(saved)) return false;
+        const page = await preparePage(saved, signal, eligible);
+        if (!eligible(page)) return false;
+        // Once the saved page is visible, the count request no longer owns navigation.
+        pending = undefined;
+        checkingSavedCounts = operation;
+        savedWasShown = true;
+        showPage(page);
+        return true;
       },
     };
     function reprojectVisiblePage() {
@@ -946,7 +1070,7 @@ export function createTimelineReader(
             [edgeKey(edge)]: { postId, status: "loading" },
           },
         });
-        const result = await readTimelineEdge(
+        let result = await readTimelineEdge(
           account,
           channelId,
           collapsedThreads,
@@ -958,22 +1082,33 @@ export function createTimelineReader(
           revisit,
           before?.anchors.filter((row) => row.published).map((row) => row.id),
           after,
+          preparedEdge?.result,
         );
-        if (signal.aborted) return;
-        if (result.status === "ready") {
-          if (resumesPrefetch) prefetchFailed = false;
-          if (reprojectVisiblePage()) return;
-          const eligible = (page: LocalChannelWindow) =>
-            canShowEdge(page, before);
-          const selected = eligible(result.page)
-            ? await preparePage(result.page, signal, eligible)
-            : null;
+        let selected: LocalChannelWindow | null = null;
+        while (result.status === "ready" || result.status === "deferred") {
           if (signal.aborted || reprojectVisiblePage()) return;
-          const edges = { ...state.edges };
-          delete edges[edgeKey(edge)];
-          if (!selected || !eligible(selected)) {
-            // SQLite already has the requested page. Reproject the current
-            // reading position instead of installing a window that evicts it.
+          if (resumesPrefetch && result.status === "ready")
+            prefetchFailed = false;
+          selected =
+            result.status === "ready" && canPublish(result.page)
+              ? await preparePage(result.page, signal, canPublish)
+              : null;
+          if (signal.aborted || reprojectVisiblePage()) return;
+          if (
+            !readCommittedEdge ||
+            snapshotRevision === historyRevision ||
+            leftRange() ||
+            !canShowEdge(result.page, before)
+          )
+            break;
+          // Preserve the requested extent across a concurrent edit. The
+          // page is already durable. Only repeat its SQLite projection.
+          snapshotRevision = historyRevision;
+          result = await readCommittedEdge();
+        }
+        if (signal.aborted) return;
+        if (result.status === "ready" || result.status === "deferred") {
+          if (!selected || !canPublish(selected)) {
             if (
               result.page.firstInaccessiblePostTime >
               page.firstInaccessiblePostTime
@@ -982,28 +1117,38 @@ export function createTimelineReader(
                 kind: "cutoff",
                 time: result.page.firstInaccessiblePostTime,
               });
-            changed = true;
+            // A reversal leaves the mounted window intact. Reproject only
+            // if we still need the edge but would evict a visible anchor.
+            if (result.page !== page && !leftRange()) changed = true;
+            const edges = { ...state.edges };
+            delete edges[edgeKey(edge)];
             publish({ ...state, edges });
             return;
           }
-          paged = true;
-          publish({
-            ...state,
-            page: selected,
-            edges,
-            latest: selected.newer.kind === "end",
-            status: "ready",
-            notice: null,
-            firstInaccessiblePostTime: selected.firstInaccessiblePostTime,
-          });
+          showPage(selected);
         } else if (result.status === "inaccessible") {
           clearPage(result.status, result.firstInaccessiblePostTime);
         } else if (result.status === "missing") {
           // A background count read may outlive its paging cursor. The
           // displayed window now follows the ordinary live reading position.
-          if (savedWasShown || page.gapsBefore?.includes(postId))
+          if (
+            savedWasShown ||
+            page.gapsBefore?.includes(postId) ||
+            before?.anchors.some((row) => row.published)
+          ) {
+            // A deleted boundary need not be the row being read. Resolve the
+            // surviving anchors with room for the already committed page.
+            if (
+              !savedWasShown &&
+              !leftRange() &&
+              !page.gapsBefore?.includes(postId)
+            )
+              recoverEdge = direction;
             changed = true;
-          else clearPage(target ? "unavailable" : "positionLost");
+            const edges = { ...state.edges };
+            delete edges[edgeKey(edge)];
+            publish({ ...state, edges });
+          } else clearPage(target ? "unavailable" : "positionLost");
         } else {
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
         }
@@ -1215,7 +1360,7 @@ export function createTimelineReader(
       if (pending?.controller === operation) {
         pending = undefined;
       }
-      if (changed) void readChanges();
+      if (changed) void readChanges(recoverEdge);
       startPrefetch();
     }
   }
@@ -1227,17 +1372,37 @@ export function createTimelineReader(
     } else {
       if (!hidePost(unavailable, access)) return;
     }
+    adjacent.cancel();
     publish({ ...state, firstInaccessiblePostTime: confirmedCutoff });
     changed = true;
     void readChanges();
   }
+  async function requestEdge(edge: Edge) {
+    const { direction, postId } = edge;
+    const boundary = state.page?.[direction];
+    if (
+      online === undefined ||
+      ((boundary?.kind !== "more" || boundary.postId !== postId) &&
+        !(
+          online &&
+          direction === "older" &&
+          state.page?.gapsBefore?.includes(postId)
+        )) ||
+      (pending && pending.request !== "channel")
+    )
+      return;
+    await read(edge);
+  }
+
   return {
     viewport,
+    prepareEdge,
     watchChanges() {
       if (!channelId || !eligible || collapsedThreads === null) return;
       return account.subscribeToChannelHistory(
         channelId,
         (source, posts, _order, _dispatch, reaction, access) => {
+          adjacent.cancel();
           for (const restriction of access ?? []) restrictHistory(restriction);
           if (posts)
             confirmedCutoff = confirmHistoryBodies(
@@ -1246,9 +1411,14 @@ export function createTimelineReader(
               confirmedCutoff,
             );
           if (reaction) {
+            if (pending?.reactions)
+              retainNewestReaction(pending.reactions, reaction);
             applyReactions(reaction);
             return;
           }
+          // A catch-up commit can touch an entering row even when none of
+          // the mounted rows need reprojection. Invalidate before filtering.
+          historyRevision++;
           if (source) {
             const ownRead = pending?.controller.signal === source;
             if (ownRead && pending?.request !== "latest") return;
@@ -1298,6 +1468,7 @@ export function createTimelineReader(
     },
     setVisible(next: boolean) {
       if (visible === next) return;
+      if (!next) adjacent.cancel();
       visible = next;
       checkSavedEnd();
       if (next) startPrefetch();
@@ -1307,6 +1478,7 @@ export function createTimelineReader(
     setOnline(next: boolean) {
       const first = online === undefined;
       if (online === next) return;
+      adjacent.cancel();
       online = next;
       if (!next) {
         checkingSavedCounts?.abort();
@@ -1358,6 +1530,7 @@ export function createTimelineReader(
       else if (next) startPrefetch();
     },
     stop() {
+      adjacent.cancel();
       online = undefined;
       interruptPrefetch();
       savedEndCheck?.abort();
@@ -1370,6 +1543,7 @@ export function createTimelineReader(
       pending = undefined;
     },
     denyAccess() {
+      adjacent.cancel();
       interruptPrefetch();
       savedEndCheck?.abort();
       changed = false;
@@ -1407,6 +1581,7 @@ export function createTimelineReader(
         pending?.request === "latest"
       )
         return null;
+      adjacent.cancel();
       const verifyOnline = online;
       interruptPrefetch();
       checkingSavedCounts?.abort();
@@ -1511,6 +1686,7 @@ export function createTimelineReader(
         !candidates.length
       )
         return false;
+      adjacent.cancel();
       interruptPrefetch();
       checkingSavedCounts?.abort();
       const operation = new AbortController();
@@ -1572,20 +1748,8 @@ export function createTimelineReader(
         startPrefetch();
       }
     },
-    async loadEdge(direction: TimelineDirection, postId: string) {
-      const boundary = state.page?.[direction];
-      if (
-        online === undefined ||
-        ((boundary?.kind !== "more" || boundary.postId !== postId) &&
-          !(
-            online &&
-            direction === "older" &&
-            state.page?.gapsBefore?.includes(postId)
-          )) ||
-        (pending && pending.request !== "channel")
-      )
-        return;
-      await read({ direction, postId });
+    loadEdge(direction: TimelineDirection, postId: string, intent?: "scroll") {
+      return requestEdge({ direction, postId, intent });
     },
   };
 }

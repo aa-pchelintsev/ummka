@@ -197,6 +197,14 @@ export async function checkChannelTimeline() {
           deltaY: direction === "older" ? -600 : 600,
         }),
       );
+      const lead = pane.clientHeight * 1.5;
+      pane.scrollTop =
+        direction === "older"
+          ? lead
+          : pane.scrollHeight - pane.clientHeight - lead;
+      pane.dispatchEvent(new Event("scroll"));
+      if (!edgeReads.at(-1)?.startsWith(`${direction}/`))
+        throw Error(`Channel waited for the ${direction} edge`);
       pane.scrollTop = end;
       pane.dispatchEvent(new Event("scroll"));
       pane.dispatchEvent(new Event("scroll"));

@@ -176,7 +176,7 @@ export type StartedHistoryRead = {
   confirmedCounts: ReadonlySet<string>;
 };
 export type RevisitedWindowObserver = {
-  showSaved: (page: LocalChannelWindow) => Promise<void>;
+  showSaved: (page: LocalChannelWindow) => Promise<boolean>;
   restrict: (access: LiveHistoryAccess) => void;
 };
 
@@ -301,25 +301,19 @@ export function eventRootIds(rows: LocalChannelWindow["posts"]) {
     .map((post) => post.id);
 }
 export type EdgeResult =
-  | { status: "ready"; page: LocalChannelWindow }
+  | { status: "ready" | "deferred"; page: LocalChannelWindow }
   | { status: "offline" | "unavailable" | "missing" | "superseded" }
   | { status: "inaccessible"; firstInaccessiblePostTime: number };
 
 // Keep part of the old screen in the new window, allowing the scroller to anchor actual rows.
-export async function readTimelineEdge(
-  connection: TimelineConnection,
+export function timelineEdgePlan(
   channelId: string,
   collapsedThreads: boolean,
   current: LocalChannelWindow,
   direction: "older" | "newer",
   edgeId: string,
-  online: boolean,
-  signal: AbortSignal,
-  observer?: RevisitedWindowObserver,
   visible: readonly string[] = [],
-  requested?: StartedHistoryRead,
-): Promise<EdgeResult> {
-  signal.throwIfAborted();
+) {
   const gapIndex =
     direction === "older" && current.gapsBefore?.includes(edgeId)
       ? current.posts.findIndex((post) => post.id === edgeId)
@@ -332,7 +326,7 @@ export async function readTimelineEdge(
       ? current.posts.at(-1)
       : current.posts[0];
   if (!boundary || (!gap && (edge.kind !== "more" || edge.postId !== edgeId)))
-    return { status: "unavailable" };
+    return;
   const scope = { channelId, collapsedThreads };
   // The pane can show more than twenty short messages. Keep the whole
   // visible span on the existing side, leaving room for at least one new post.
@@ -382,64 +376,128 @@ export async function readTimelineEdge(
       (direction === "older" ? index < page.posts.length - 1 : index > 0)
     );
   };
-  const cached = await connection.readChannelWindow(query, { signal });
+  async function readSaved(
+    connection: TimelineConnection,
+    signal: AbortSignal,
+  ) {
+    const cached = await connection.readChannelWindow(query, { signal });
+    signal.throwIfAborted();
+    return cached && advanced(cached) ? cached : null;
+  }
+  return { scope, boundary, query, advanced, anchorIndex, known, readSaved };
+}
+
+export async function readTimelineEdge(
+  connection: TimelineConnection,
+  channelId: string,
+  collapsedThreads: boolean,
+  current: LocalChannelWindow,
+  direction: "older" | "newer",
+  edgeId: string,
+  online: boolean,
+  signal: AbortSignal,
+  observer?: RevisitedWindowObserver & {
+    canRequest?: () => boolean;
+    onProjection?: (
+      source: "saved" | "signed",
+      read: () => Promise<EdgeResult>,
+    ) => void;
+  },
+  visible: readonly string[] = [],
+  requested?: StartedHistoryRead,
+  prepared?: Promise<LocalChannelWindow | null>,
+): Promise<EdgeResult> {
   signal.throwIfAborted();
-  const saved =
-    cached && advanced(cached)
+  const plan = timelineEdgePlan(
+    channelId,
+    collapsedThreads,
+    current,
+    direction,
+    edgeId,
+    visible,
+  );
+  if (!plan) return { status: "unavailable" };
+  const { scope, boundary, query, advanced, anchorIndex, known } = plan;
+  const { readSaved } = plan;
+  // A superseded local selection may need another SQLite projection. A
+  // disappearing neighbor never authorizes a new network request.
+  observer?.onProjection?.("saved", async () => {
+    const next = await readSaved(connection, signal);
+    return next ? select(next) : { status: "deferred", page: current };
+  });
+  return select(await (prepared ?? readSaved(connection, signal)));
+
+  async function select(
+    cached: LocalChannelWindow | null,
+  ): Promise<EdgeResult> {
+    signal.throwIfAborted();
+    const saved = cached
       ? await readVisitedSpan(connection, scope, cached, current, signal)
       : null;
-  // A socket notice can precede its confirmed count. Recheck the newly
-  // entered part of an event window in one ordinary channel page request.
-  let events: string[] = [];
-  if (saved) {
-    const index = anchorIndex(saved);
-    const entered =
-      direction === "older"
-        ? saved.posts.slice(index + 1)
-        : saved.posts.slice(0, index);
-    events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
-    if (!online || !events.length) return { status: "ready", page: saved };
-    await observer?.showSaved(saved);
-    signal.throwIfAborted();
-  }
-  if (!online) return { status: "offline" };
-  const request = {
-    ...scope,
-    kind: direction === "older" ? ("before" as const) : ("after" as const),
-    postId: boundary.id,
-    perPage: channelPageSize,
-  };
-  const write = saved
-    ? await refreshRevisitedHistory(
-        connection,
-        request,
-        events,
-        signal,
-        observer?.restrict,
-        requested,
-      )
-    : await (requested?.result ??
-        connection.refreshChannelHistory(request, signal));
-  signal.throwIfAborted();
-  if (!saved && write?.kind === "superseded") return { status: "superseded" };
-  if (write?.kind === "inaccessible")
-    return {
-      status: "inaccessible",
-      firstInaccessiblePostTime: write.firstInaccessiblePostTime,
+    // A socket notice can precede its confirmed count. Recheck the newly
+    // entered part of an event window in one ordinary channel page request.
+    let events: string[] = [];
+    if (saved) {
+      const index = anchorIndex(saved);
+      const entered =
+        direction === "older"
+          ? saved.posts.slice(index + 1)
+          : saved.posts.slice(0, index);
+      events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
+      if (!online || !events.length) return { status: "ready", page: saved };
+      // A count refresh belongs to the event window that actually appeared.
+      // The reader can reverse while the saved span or its quotes are loading.
+      if (observer && !(await observer.showSaved(saved)))
+        return { status: "deferred", page: saved };
+      signal.throwIfAborted();
+    }
+    if (!online) return { status: "offline" };
+    if (!saved && !requested && observer?.canRequest?.() === false)
+      return { status: "deferred", page: current };
+    const request = {
+      ...scope,
+      kind: direction === "older" ? ("before" as const) : ("after" as const),
+      postId: boundary.id,
+      perPage: channelPageSize,
     };
-  const published = await connection.readChannelWindow(query, { signal });
-  signal.throwIfAborted();
-  if (anchorIndex(published) === -1) return { status: "missing" };
-  return published && advanced(published)
-    ? {
-        status: "ready",
-        page: await readVisitedSpan(
+    const write = saved
+      ? await refreshRevisitedHistory(
           connection,
-          scope,
-          published,
-          current,
+          request,
+          events,
           signal,
-        ),
-      }
-    : { status: "unavailable" };
+          observer?.restrict,
+          requested,
+        )
+      : await (requested?.result ??
+          connection.refreshChannelHistory(request, signal));
+    signal.throwIfAborted();
+    if (!saved && write?.kind === "superseded") return { status: "superseded" };
+    if (write?.kind === "inaccessible")
+      return {
+        status: "inaccessible",
+        firstInaccessiblePostTime: write.firstInaccessiblePostTime,
+      };
+    observer?.onProjection?.("signed", readCommittedEdge);
+    return readCommittedEdge();
+  }
+
+  async function readCommittedEdge(): Promise<EdgeResult> {
+    signal.throwIfAborted();
+    const published = await connection.readChannelWindow(query, { signal });
+    signal.throwIfAborted();
+    if (anchorIndex(published) === -1) return { status: "missing" };
+    return published && advanced(published)
+      ? {
+          status: "ready",
+          page: await readVisitedSpan(
+            connection,
+            scope,
+            published,
+            current,
+            signal,
+          ),
+        }
+      : { status: "unavailable" };
+  }
 }

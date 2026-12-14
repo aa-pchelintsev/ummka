@@ -6967,6 +6967,7 @@ export function ChannelsWorkspace({
               locale={language}
               author={author}
               edgeReads={timeline.edges}
+              onPrepareEdge={timeline.prepareEdge}
               onReadEdge={timeline.loadEdge}
               address={
                 !linkPlacement &&

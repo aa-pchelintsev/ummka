@@ -11529,46 +11529,69 @@ test.each(["before", "after"] as const)(
   },
 );
 
-test("following a projected unread episode resets its divider while a later commit is still held", async () => {
-  let laterArrives = false;
-  const { account, target, deliver, pane, peer, later } = await unreadWorkspace(
-    { burst: () => laterArrives },
-  );
-  await deliver({ ...liveRoot, postId: peer.id });
-  const first = (await screen.findByText(peer.message)).closest("article");
-  expect(
-    screen
-      .getByRole("separator", { name: "Unread messages" })
-      .closest("[data-live-unread]")?.nextElementSibling,
-  ).toBe(first);
-  const read = account.readChannelWindow.getMockImplementation();
-  if (!read) throw Error("Missing local history fixture");
-  const entered = deferred<void>();
-  const release = deferred<void>();
-  account.readChannelWindow.mockImplementation(async (query) => {
-    entered.resolve();
-    await release.promise;
-    return read(query);
-  });
-  laterArrives = true;
-  const { apply, signal } = target();
-  await act(async () => apply({ kind: "reconcile" }, signal));
-  await entered.promise;
-  expect(screen.queryByText(later.message)).toBeNull();
-  pane.scrollTop = pane.scrollHeight - pane.clientHeight;
-  fireEvent.scroll(pane);
-  expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
-  // Stop reading the live end while remaining outside the older-page threshold.
-  pane.scrollTop = 120;
-  fireEvent.scroll(pane);
-  await act(async () => release.resolve());
-  const next = (await screen.findByText(later.message)).closest("article");
-  await deliver({ ...liveRoot, postId: later.id });
-  const divider = screen.getByRole("separator", { name: "Unread messages" });
-  expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(next);
-  fireEvent.click(screen.getByRole("button", { name: "New messages" }));
-  expect(document.activeElement).toBe(next);
-});
+test.each([120, 420])(
+  "following a projected unread episode resets its divider while a later commit is still held at %i px",
+  async (distance) => {
+    let laterArrives = false;
+    const { account, target, deliver, pane, peer, later, past } =
+      await unreadWorkspace({ burst: () => laterArrives });
+    await deliver({ ...liveRoot, postId: peer.id });
+    const first = (await screen.findByText(peer.message)).closest("article");
+    expect(
+      screen
+        .getByRole("separator", { name: "Unread messages" })
+        .closest("[data-live-unread]")?.nextElementSibling,
+    ).toBe(first);
+    const read = account.readChannelWindow.getMockImplementation();
+    if (!read) throw Error("Missing local history fixture");
+    const previous = await read({
+      kind: "latest",
+      channelId: general,
+      collapsedThreads: true,
+      limit: 60,
+    });
+    if (!previous) throw Error("Missing initial page");
+    const entered = deferred<void>();
+    const release = deferred<void>();
+    account.readChannelWindow.mockImplementation(async (query) => {
+      entered.resolve();
+      await release.promise;
+      // The page above can be an earlier snapshot than the live commit.
+      if (query.kind === "around" && query.older === 60)
+        return {
+          ...previous,
+          posts: [...previous.posts, past],
+          older: { kind: "end" },
+        };
+      return read(query);
+    });
+    laterArrives = true;
+    const { apply, signal } = target();
+    await act(async () => apply({ kind: "reconcile" }, signal));
+    await entered.promise;
+    expect(screen.queryByText(later.message)).toBeNull();
+    pane.scrollTop = pane.scrollHeight - pane.clientHeight;
+    fireEvent.scroll(pane);
+    expect(screen.queryByRole("button", { name: "New messages" })).toBeNull();
+    // Leave the live end both inside and outside the older page threshold.
+    const anchor = pane.querySelector<HTMLElement>("[data-post-id]");
+    if (!anchor) throw Error("Missing anchor");
+    vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, distance + 10 - pane.scrollTop, 390, 40),
+    );
+    pane.scrollTop = distance;
+    fireEvent.scroll(pane);
+    await act(async () => release.resolve());
+    const next = (await screen.findByText(later.message)).closest("article");
+    await deliver({ ...liveRoot, postId: later.id });
+    const divider = screen.getByRole("separator", { name: "Unread messages" });
+    expect(divider.closest("[data-live-unread]")?.nextElementSibling).toBe(
+      next,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "New messages" }));
+    expect(document.activeElement).toBe(next);
+  },
+);
 
 test.each(["no paging", "edge first", "jump first"] as const)(
   "an off-screen unread jump follows committed order with %s",
