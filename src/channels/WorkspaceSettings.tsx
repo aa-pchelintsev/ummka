@@ -165,8 +165,11 @@ export default function WorkspaceSettings({
   const dialog = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLElement>(null);
   const focusSection = () => panel.current?.focus({ preventScroll: true });
-  const [selected, select] = useState<Section | null>(null);
-  const active = selected ?? (compact ? null : "notifications");
+  const [active, select] = useState<Section | null>(
+    compact ? null : "notifications",
+  );
+  // Widening the section list opens Notifications. Keep it when narrowing again.
+  if (!compact && !active) select("notifications");
   const displayTimezone = workspace.displayTimezone;
   const appearance = useSyncExternalStore(
     windowAppearance.subscribe,
@@ -335,9 +338,6 @@ export default function WorkspaceSettings({
           <section
             key={active}
             ref={panel}
-            onFocusCapture={() => {
-              if (!selected) select(active);
-            }}
             tabIndex={-1}
             id={id + "-panel"}
             role={compact ? undefined : "tabpanel"}

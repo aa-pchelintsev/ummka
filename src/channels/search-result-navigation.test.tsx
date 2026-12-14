@@ -5113,8 +5113,12 @@ test.skipIf(isMobile)(
     fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
     const dialog = await screen.findByRole("dialog", { name: "Settings" });
     const close = within(dialog).getByRole("button", { name: "Close" });
+    const panel = within(dialog).getByRole("tabpanel", {
+      name: "Notifications",
+    });
     close.focus();
     resize(732);
+    expect(panel.isConnected).toBe(true);
     expect(document.activeElement).toBe(close);
     resize(805);
     expect(document.activeElement).toBe(close);
@@ -5123,6 +5127,32 @@ test.skipIf(isMobile)(
     dialog.focus();
     expect(document.activeElement).toBe(
       within(dialog).getByRole("tab", { name: "Notifications" }),
+    );
+  },
+);
+
+test.skipIf(isMobile)(
+  "compact Settings starts at the list and keeps the section opened by widening",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const resize = resizeWorkspace(732);
+    fixture();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    expect(
+      within(dialog).getByRole("button", { name: "Notifications" }),
+    ).toBeTruthy();
+    resize(805);
+    const panel = within(dialog).getByRole("tabpanel", {
+      name: "Notifications",
+    });
+    resize(732);
+    expect(panel.isConnected).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Back" }));
+    expect(within(dialog).getByRole("button", { name: "Notifications" })).toBe(
+      document.activeElement,
     );
   },
 );
