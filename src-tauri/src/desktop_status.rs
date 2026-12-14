@@ -42,10 +42,6 @@ pub(crate) fn hide_on_close<R: Runtime>(window: &tauri::Window<R>) -> bool {
     if !policy.background.load(Ordering::Acquire) {
         return false;
     }
-    #[cfg(target_os = "linux")]
-    if !window.state::<Panel>().available() {
-        return false;
-    }
     #[cfg(target_os = "macos")]
     if window.is_fullscreen().unwrap_or(false) {
         if policy.hide_after_fullscreen.swap(true, Ordering::AcqRel) {
@@ -57,6 +53,11 @@ pub(crate) fn hide_on_close<R: Runtime>(window: &tauri::Window<R>) -> bool {
         policy.hide_after_fullscreen.store(false, Ordering::Release);
         return false;
     }
+    #[cfg(target_os = "linux")]
+    {
+        window.state::<Panel>().available() && window.gtk_window().map(linux::hide).is_ok()
+    }
+    #[cfg(target_os = "macos")]
     window.hide().is_ok()
 }
 
@@ -93,7 +94,7 @@ pub(crate) fn present<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(target_os = "linux")]
         if let Ok(native) = window.gtk_window() {
-            crate::linux_launch::present(&native, "");
+            linux::present_from_tray(&native);
         }
         #[cfg(target_os = "macos")]
         {

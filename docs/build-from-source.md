@@ -17,7 +17,7 @@ The Linux image reader builds libheif 1.23.7 from the pinned release archive wit
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
-sudo apt-get install jq patch gcc-13 g++ cmake ninja-build libavcodec-dev libavutil-dev dpkg-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
+sudo apt-get install jq patch gcc-13 g++ cmake ninja-build libavcodec-dev libavutil-dev dpkg-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox marco mate-settings-daemon-common x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring
 make check-linux
 ```
 
