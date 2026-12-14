@@ -842,7 +842,7 @@ async function checkMobileCode(
           "rotate-code"),
   );
   if (
-    !trigger ||
+    trigger?.querySelector(".syntax-keyword")?.textContent !== "const" ||
     !within(host).getAllByRole("button", { name: "Open code: 1 line" }).length
   )
     throw Error("Missing mobile code trigger");
@@ -861,6 +861,7 @@ async function checkMobileCode(
   if (
     document.activeElement !== region ||
     region.querySelector("pre code")?.textContent !== longCode ||
+    region.querySelector(".syntax-keyword")?.textContent !== "const" ||
     panel.getByText("Ada · # Formatting") === null
   )
     throw Error("Wrong full code or initial reading focus");
@@ -1273,12 +1274,15 @@ export async function checkChannelFormatting(
           throw Error("Wrong desktop code keyboard targets");
         const code = pre.closest<HTMLElement>(".post-code-desktop");
         if (!code) throw Error("Missing desktop code copy");
-        const source = pre.querySelector("code")?.firstChild;
-        if (!source) throw Error("Missing desktop code source");
+        const source = pre.querySelector("code");
+        if (
+          source?.querySelector(".syntax-keyword")?.textContent !== "const" ||
+          !source.lastChild
+        )
+          throw Error("Missing highlighted desktop code");
         pre.scrollLeft = pre.scrollWidth;
         const end = document.createRange();
-        end.setStart(source, longCode.length - 3);
-        end.setEnd(source, longCode.length);
+        end.selectNodeContents(source.lastChild);
         const text = end.getBoundingClientRect();
         const button = within(code).getByRole("button", { name: "Copy code" });
         if (

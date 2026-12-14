@@ -1034,3 +1034,22 @@ test.each([
     });
   },
 );
+
+test("a card owns the text fragments inside highlighted code for disclosure", () => {
+  const source = "const count = 3;";
+  const { container } = render(
+    <PublishedPostCards
+      cards={[{ text: ["~~~ts", source, "~~~"].join("\n"), fields: [] }]}
+      locale={locale}
+      authorName={authorName}
+    />,
+  );
+  const nodes = container.querySelectorAll(
+    "pre code [data-card-text-fragment]",
+  );
+  expect(Array.from(nodes, (node) => node.textContent).join("")).toBe(source);
+  expect(
+    container.querySelector(".syntax-value [data-card-text-fragment]")
+      ?.textContent,
+  ).toBe("3");
+});
