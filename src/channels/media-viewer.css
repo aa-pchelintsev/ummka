@@ -296,11 +296,8 @@
   margin-block-start: 0;
 }
 .media-paper .published-post :is(ul, ol) {
+  --post-list-indent: 1.4em;
   margin: 0.4em 0 0.8em;
-  padding-inline-start: 1.4em;
-}
-.media-paper .published-post ol {
-  padding-inline-start: max(1.4em, calc(var(--post-list-digits) + 0.8em));
 }
 .media-paper pre {
   margin: 0;

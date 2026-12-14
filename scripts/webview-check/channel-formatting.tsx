@@ -16,6 +16,7 @@ import {
 import { useWorkspaceBack } from "../../src/channels/use-workspace-back.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
+import { checkPostLists, listSample } from "./post-lists.ts";
 
 const longCode = `  const summary = "${"a".repeat(320)}";`;
 const extraCell = "wide".repeat(70);
@@ -23,7 +24,7 @@ const lastRow = isAndroid ? 78 : 6;
 const bodies = [
   "# `Notes`\n\n## Decisions\n\nRead **bold**, *emphasis* and ~~old~~.",
   "> A quote\n>\n> > Another quote",
-  "3. Third\n   - [x] Checked task\n   - [ ] Next task",
+  listSample,
   `~~~ts\n${longCode}\n~~~`,
   "See [notes](https://example.test/notes) and ![A diagram](https://example.test/image).",
   "First line  \nSecond line\n\n---",
@@ -1200,6 +1201,7 @@ export async function checkChannelFormatting(
         0.48 * Number.parseFloat(getComputedStyle(secondHeading).fontSize);
       if (Math.abs(gap - expectedGap) > 1)
         throw Error("Published Markdown headings lost their block spacing");
+      checkPostLists(host);
       const task = host.querySelector<HTMLInputElement>(
         ".published-post input",
       );
