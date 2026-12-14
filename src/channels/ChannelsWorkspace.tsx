@@ -5607,6 +5607,7 @@ export function ChannelsWorkspace({
     <div
       ref={host}
       className="workspace-window"
+      data-width-class={widthClass}
       onFocusCapture={retainResultControl}
       onClickCapture={(event) => {
         if (
