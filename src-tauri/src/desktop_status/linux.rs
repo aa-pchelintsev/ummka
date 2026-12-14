@@ -1,5 +1,5 @@
 use super::{Mark, Status, activate, pixels, present};
-use gtk::{gio, glib};
+use gtk::{gio, glib, prelude::*};
 use ksni::{Handle, Icon, MenuItem, OfflineReason, ToolTip, Tray, TrayMethods, menu::StandardItem};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +11,6 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
     use gtk::{
         gdk::{ModifierType, keys::constants},
         glib::Propagation,
-        prelude::*,
     };
     let app = main.app_handle().clone();
     main.gtk_window()?.connect_key_press_event(move |_, event| {
@@ -30,6 +29,34 @@ pub(crate) fn shortcuts<R: Runtime>(main: &tauri::WebviewWindow<R>) -> tauri::Re
         Propagation::Stop
     });
     Ok(())
+}
+
+pub(super) fn hide(native: gtk::ApplicationWindow) {
+    let position = native
+        .window()
+        .filter(|w| native.is_visible() && w.is::<gdkx11::X11Window>())
+        .map(|_| native.position());
+    native.hide();
+    if let Some((x, y)) = position {
+        // GTK resets placement on unmap. Set the position for the next map
+        // after hiding so every way of reopening the window uses it.
+        native.move_(x, y);
+    }
+}
+
+pub(super) fn present_from_tray(window: &gtk::ApplicationWindow) {
+    if let Some(x11) = window
+        .window()
+        .and_then(|w| w.downcast::<gdkx11::X11Window>().ok())
+    {
+        // The panel click arrives over D-Bus. GTK's last input time can
+        // predate activity in another app. Refresh it for both map and focus.
+        let time = gdkx11::functions::x11_get_server_time(&x11);
+        x11.set_user_time(time);
+        window.present_with_time(time);
+    } else {
+        window.present();
+    }
 }
 
 pub(crate) struct Panel {
@@ -133,8 +160,9 @@ impl<R: Runtime> Tray for Indicator<R> {
                 && window.is_visible().unwrap_or(false)
                 && !window.is_minimized().unwrap_or(true)
                 && app.state::<Panel>().available()
+                && let Ok(native) = window.gtk_window()
             {
-                let _ = window.hide();
+                hide(native);
             } else {
                 present(app);
             }
@@ -166,9 +194,11 @@ fn availability<R: Runtime>(app: &AppHandle<R>, online: bool) {
     let _ = app.emit_to("main", "ummka-status-available", online);
     if !online
         && let Some(main) = app.get_webview_window("main")
-        && matches!(main.is_visible(), Ok(false))
+        && let Ok(native) = main.gtk_window()
+        && !native.is_visible()
     {
-        present(app);
+        // Losing the host is not a request from the user to take focus.
+        native.present();
     }
 }
 

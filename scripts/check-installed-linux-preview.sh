@@ -6,7 +6,13 @@ profile_id=${1:-io.github.muxx.ummka.dev}
 fixture=$(mktemp -d)
 cleanup() {
     for pid in ${tray_pid:-} ${panel_pid:-} ${standalone_pid:-} ${closing_pid:-} ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
+        # WebKit can flush origin data after its parent exits. Capture its
+        # PIDs before reparenting. The gio launcher also runs outside this shell.
+        children=$(ps --ppid "$pid" -o pid= | xargs)
         kill "$pid" 2>/dev/null || true
+        timeout 15 sh -s -- "$pid${children:+ $children}" <<'WAIT'
+while ps -p "$1" -o stat= | grep -q '^[^Z]'; do sleep .1; done
+WAIT
     done
     rm -rf "$fixture"
 }
@@ -32,8 +38,8 @@ desktop-file-validate "$launcher"
 grep -Fx "Exec=/usr/bin/ummka %u" "$launcher"
 grep -Fx StartupNotify=true "$launcher"
 test -s /usr/share/icons/hicolor/128x128/apps/ummka.png
-# A real window manager handles iconification and focus in the private X11 session.
-openbox --sm-disable >"$fixture/openbox.log" 2>&1 &
+# Marco enforces X11 focus timestamps even for an already mapped window.
+marco --sm-disable >"$fixture/marco.log" 2>&1 &
 wm_pid=$!
 timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"; do sleep .1; done'
 # xdotool --sync exits on BadWindow if a window disappears during its tree walk.
@@ -188,10 +194,43 @@ wait_hidden() {
 until xwininfo -id "$1" | grep -q 'Map State: IsUnMapped'; do sleep .1; done
 WAIT
 }
+tray_position() {
+    xdotool getwindowgeometry --shell "$tray_window" | grep -E '^(X|Y)='
+}
+# Under Marco, GTK publishes the last input time on a separate X11 window.
+time_window() {
+    xprop -id "$1" _NET_WM_USER_TIME_WINDOW | awk '/window id #/ {print $NF}'
+}
+activate_from_peer() {
+    timeout 15 xdotool windowactivate --sync "$peer"
+    wait_active "$peer"
+    # Wait until GTK has processed the peer key, not just the XTEST request.
+    input=$(timeout 15 sh -es -- "$(time_window "$peer")" <<'WAIT'
+stamp() {
+    xprop -id "$1" _NET_WM_USER_TIME | awk '/CARDINAL/ {print $NF}'
+}
+previous=$(stamp "$1")
+xdotool key Shift_L
+until current=$(stamp "$1") && [ -n "$current" ] && [ "$current" != "$previous" ]; do sleep .05; done
+echo "$current"
+WAIT
+)
+    gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
+    wait_visible
+    active=$(xprop -id "$(time_window "$tray_window")" _NET_WM_USER_TIME | awk '/CARDINAL/ {print $NF}')
+    # X11 timestamps wrap every 2^32 milliseconds.
+    test -n "$active"
+    test "$(((active - input) & 4294967295))" -lt 2147483648
+    test "$(tray_position)" = "$position"
+}
+timeout 15 xdotool windowsize --sync "$tray_window" 800 600
+timeout 15 xdotool windowmove --sync "$tray_window" 260 160
+position=$(tray_position)
 xdotool key alt+F4
 wait_hidden
-gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
-wait_active "$tray_window"
+activate_from_peer
+activate_from_peer
+echo "The panel restored the hidden and covered window in place."
 xdotool key ctrl+w
 wait_hidden
 # Mint can lose the last host without releasing the watcher bus name.

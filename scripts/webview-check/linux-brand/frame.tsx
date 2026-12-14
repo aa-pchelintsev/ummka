@@ -5,6 +5,7 @@ import { ChannelsFrame } from "../../../src/channels/ChannelsFrame.tsx";
 import { PublishedPostBody } from "../../../src/channels/PublishedPostBody.tsx";
 import { checkPostLists, listSample } from "../post-lists.ts";
 import { checkScrollbarColors } from "../scrollbar-colors.ts";
+import { checkSingleThreadHeader } from "../single-thread-header.tsx";
 
 async function check() {
   const host = document.getElementById("root");
@@ -36,6 +37,7 @@ async function check() {
   );
   checkScrollbarColors(host);
   checkPostLists(host);
+  await checkSingleThreadHeader();
   const bear = host.querySelector<HTMLImageElement>(".channels-brand-mark");
   const lockup = host.querySelector<HTMLImageElement>(".channels-linux-lockup");
   if (!bear || !lockup) throw Error("Missing Linux brand images");
