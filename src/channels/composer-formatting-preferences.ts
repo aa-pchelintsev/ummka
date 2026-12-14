@@ -145,15 +145,14 @@ export function observeComposerFormatting(account: Account) {
       return;
 
     if (formattingIsSaving(attempt)) {
-      if (online)
-        publish(key, {
-          hidden,
-          attempt: {
-            ...attempt,
-            source,
-            queued: attempt.queued === undefined ? !attempt.hidden : undefined,
-          },
-        });
+      publish(key, {
+        hidden,
+        attempt: {
+          ...attempt,
+          source,
+          queued: attempt.queued === undefined ? !attempt.hidden : undefined,
+        },
+      });
       return;
     }
     const change = { hidden: !hidden, source };
@@ -170,6 +169,20 @@ export function observeComposerFormatting(account: Account) {
     if (!attempt) return;
     const { source, queued } = attempt;
     if (queued !== undefined && queued !== hidden) {
+      if (!navigator.onLine) {
+        // The first write is confirmed. Keep the latest choice editable until
+        // reconnect, then compare it with the most recent account snapshot.
+        publish(key, { hidden, attempt: { ...attempt, kind: "slow" } });
+        window.addEventListener(
+          "online",
+          () => {
+            const current = preferences[key].hidden;
+            if (current !== null) settle(key, current);
+          },
+          { once: true, signal },
+        );
+        return;
+      }
       void save(key, { source, hidden: queued }, hidden);
     } else if (
       attempt.kind === "checking" &&

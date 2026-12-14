@@ -449,3 +449,68 @@ test.each([true, false])(
     expect(document.activeElement).toBe(field);
   },
 );
+
+test.each(["lost", "confirmed", "reversed again"])(
+  "a pending choice can be reversed offline with the first receipt %s",
+  async (receipt) => {
+    let saved = false;
+    const { account } = fixture({
+      readFormatting: async () => ({
+        formattingBarHidden: { ...base.formattingBarHidden, post: saved },
+      }),
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a, ui } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+    const writes = account.updateFormattingBarPreference;
+    let finish!: () => void;
+    writes
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () => {
+              if (receipt === "lost") return reject(new TypeError("lost"));
+              saved = true;
+              resolve("confirmed");
+            };
+          }),
+      )
+      .mockImplementationOnce(async (_key, hidden) => {
+        saved = hidden;
+        return "confirmed" as const;
+      });
+    fireEvent.click(a());
+    const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      fireEvent(window, new Event("offline"));
+      fireEvent.click(a());
+      expect(a().getAttribute("aria-expanded")).toBe("true");
+      await act(async () => finish());
+      expect(a().getAttribute("aria-expanded")).toBe("true");
+      if (receipt === "reversed again") {
+        fireEvent.click(a());
+        expect(a().getAttribute("aria-expanded")).toBe("false");
+      }
+      expect(writes).toHaveBeenCalledTimes(1);
+    } finally {
+      network.mockRestore();
+      fireEvent(window, new Event("online"));
+    }
+    if (receipt === "lost") {
+      expect(writes).toHaveBeenCalledTimes(1);
+      account.refreshComposerPreferences.mockResolvedValueOnce({
+        formattingBarHidden: { ...base.formattingBarHidden, post: true },
+      });
+      fireEvent.click(await ui.findByRole("button", { name: "Check" }));
+    }
+    await waitFor(() => expect(a().hasAttribute("aria-busy")).toBe(false));
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(
+      receipt === "reversed again" ? [true] : [true, false],
+    );
+    expect(a().getAttribute("aria-expanded")).toBe(
+      String(receipt !== "reversed again"),
+    );
+  },
+);
