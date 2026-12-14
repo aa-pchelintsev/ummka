@@ -134,7 +134,11 @@ We support the current stable macOS release and the three preceding generations.
 
 Android keeps `minSdk` at 24. The installed [WebView provider](https://developer.android.com/about/versions/nougat/android-7.0#webview) supplies the rendering engine. Android 7 can use Chrome 51 or a compatible standalone provider. The Android native HTTP fixture exercises API 36.
 
-Check initial render and the interaction that opens each browser-provided form control on both platforms. Include JavaScript options used by shared utilities such as timezone formatters. Expose supplemental choice labels through `aria-label` or `aria-describedby` and verify the accessible name or description. When the engine presents a text field, show an example in the format it accepts.
+Run the following checks on both minimum supported engines, Sonoma’s Safari 17.0 WKWebView and Android 7’s Chrome 51 WebView.
+
+- Verify initial rendering and the interaction that opens each browser-provided form control. When the engine presents a text field, show an example in the format it accepts.
+- Expose supplemental choice labels through `aria-label` or `aria-describedby` and verify the accessible name or description.
+- Exercise the JavaScript options used by shared utilities such as timezone formatters.
 
 Verify the production CSS after minification. Check enabled, disabled and keyboard-focus states, first-read captions, dots and page action spacing. Use units supported by both WebViews and check spacing during requests on the oldest available engine.
 
