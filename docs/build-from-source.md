@@ -139,8 +139,9 @@ Run the following checks on both minimum supported engines, Sonoma’s Safari 17
 - Verify initial rendering and the interaction that opens each browser-provided form control. When the engine presents a text field, show an example in the format it accepts.
 - Expose supplemental choice labels through `aria-label` or `aria-describedby` and verify the accessible name or description.
 - Exercise the JavaScript options used by shared utilities such as timezone formatters.
-
-Verify the production CSS after minification. Check enabled, disabled and keyboard-focus states, first-read captions, dots and page action spacing. Use units supported by both WebViews and check spacing during requests on the oldest available engine.
+- Verify the production CSS after minification. Use selectors supported by both WebViews for enabled, disabled and keyboard-focus states.
+- Use layout primitives available at both engine floors to center first-read captions, paint their dots and reserve space for page actions.
+- For spacing that must stay stable during a request, use units supported at the WebView floor and check the transition on the oldest available engine.
 
 ### Desktop updater signing key
 
