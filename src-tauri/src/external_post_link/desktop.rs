@@ -27,8 +27,18 @@ fn receiver(dir: &Path) -> PathBuf {
     )
     .unwrap();
     assert!(
-        std::process::Command::new("swiftc")
-            .args(["src/external_post_link/Receiver.swift", "-o"])
+        std::process::Command::new("xcrun")
+            .args([
+                "clang",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-fobjc-arc",
+                "-framework",
+                "AppKit",
+                "src/external_post_link/Receiver.m",
+                "-o"
+            ])
             .arg(contents.join("MacOS/Receiver"))
             .status()
             .unwrap()
@@ -44,7 +54,10 @@ fn receiver(dir: &Path) -> PathBuf {
     fs::write(
         &path,
         r#"#!/bin/sh
-printf '%s\n' "$@" >> "${0%/*}/receipt"
+set -eu
+dir=${0%/*}
+printf '%s\n' "$@" > "$dir/pending"
+mv "$dir/pending" "$dir/receipt"
 "#,
     )
     .unwrap();

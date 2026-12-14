@@ -997,3 +997,50 @@ test("retains apostrophes inside the single quoted title", () => {
     }),
   ]);
 });
+
+test.each(["www.info@example.org", "www12.info@example.org"])(
+  "keeps bare %s an email autolink",
+  (address) => {
+    expect(doc("Write " + address)).toEqual([
+      paragraph(text("Write "), {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:" + address },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+test.each(["alpha[beta", "alpha]beta"])(
+  "preserves internal brackets in %s",
+  (path) => {
+    const href = "https://example.test/" + path;
+    expect(doc(href)).toEqual([
+      paragraph({
+        kind: "linkLabel",
+        target: { kind: "web", href },
+        children: [text(href)],
+      }),
+    ]);
+  },
+);
+test.each([
+  "custom://example.com/team.org/page",
+  "custom://www12.example.com/team.org/page",
+  "custom:team.org/page",
+])("does not promote part of %s to HTTP", (source) => {
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+test.each([
+  ["June '24/report", "June%20'24/report"],
+  ['June "notes"/July', "June%20%22notes%22/July"],
+  ["June (notes)", "June%20(notes)"],
+])("preserves %s without a final quoted title", (path, encoded) => {
+  expect(doc("[read](docs.org/" + path + ")")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/" + encoded },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});

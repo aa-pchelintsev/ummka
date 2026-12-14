@@ -194,7 +194,7 @@ function doubleTildeStrike(
 // Start bare addresses only at word boundaries. Leave email and other
 // inline syntax to Marked, including its escaped and balanced destinations.
 const bareUrlStart =
-  /(?:www\d{0,3}\.|[Tt][Ee][Ll]:(?=\+?\d)|[\p{L}\p{M}\d.-]+\.[\p{L}\p{M}]{2,4}\/)/u;
+  /(?:www\d{0,3}\.(?![\w.+-]+@)|[Tt][Ee][Ll]:(?=\+?\d)|[\p{L}\p{M}\d.-]+\.[\p{L}\p{M}]{2,4}\/)/u;
 const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
@@ -213,12 +213,15 @@ const postInlineRules = {
   ),
   // Trim a closing prose bracket, but preserve IPv6 and bracketed query values.
   _backpedal: new RegExp(
-    gfm._backpedal.source.replace("[^?!", String.raw`\[[^\]]*\]|[^\[\]?!`),
+    gfm._backpedal.source.replace(
+      "[^?!",
+      String.raw`\[[^\[\]]*\]|[\[\]](?=[^\s<>])|[^\[\]?!`,
+    ),
   ),
   text: new RegExp(
     gfm.text.source.replace(
       String.raw`(?<![^\s*_~(])www\.`,
-      String.raw`(?<![\p{L}\p{M}\d@])` + bareUrlStart.source,
+      String.raw`(?<![^\s*_~(\[{"'«“‘「『【])` + bareUrlStart.source,
     ),
     "u",
   ),
@@ -226,7 +229,11 @@ const postInlineRules = {
   // Quoted titles still begin a separate field.
   link: new RegExp(
     gfm.link.source
-      .replace("(?!<)(?:", String.raw`(?![< ])(?: +(?=[^ \t\n"')])|`)
+      .replace("(?!<)(?:", String.raw`(?![< ])(?: +(?=[^ \t\n)])|`)
+      // Prefer a complete quoted title, otherwise spaces and quotes belong
+      // to the path. Mattermost does not use a parenthesized title.
+      .replace(String.raw`+|(?=\))`, String.raw`+?|(?=\))`)
+      .replace(String.raw`|\((?:\\[\s\S]|[^)\\])*\)`, "")
       .replaceAll(String.raw`\((?:\\[^ `, String.raw`\((?: |\\[^ `)
       // A quote within the title is literal until the closing delimiter.
       .replace(String.raw`[^'\\]`, String.raw`[^'\\]|'(?=[^\s)]|[ \t]+[^ \t)])`)

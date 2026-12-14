@@ -74,6 +74,7 @@ check-scripts: .check-tools/installed
 	.check-tools/shellcheck scripts/*.sh vendor/libheif/build.sh
 
 check-macos: check-scripts check-macos-fullscreen-pointer .check-tools/macos-notification-filter .check-tools/macos-notification-presentation
+	xcrun clang --analyze -Xanalyzer -analyzer-output=text -fobjc-arc -Wall -Wextra -Werror src-tauri/src/external_post_link/Receiver.m
 	.check-tools/macos-notification-presentation
 	.check-tools/macos-notification-filter
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/desktop src/App.routing.test.tsx src/channels/search-result-navigation.test.tsx
