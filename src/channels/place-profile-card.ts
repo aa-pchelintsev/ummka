@@ -1,4 +1,7 @@
-export function placeProfileCard(dialog: HTMLDialogElement, anchor: DOMRect) {
+export function placeProfileCard(
+  dialog: HTMLDialogElement,
+  anchor: Pick<DOMRect, "left" | "top" | "bottom">,
+) {
   const view = window.visualViewport;
   const viewportLeft = view?.offsetLeft ?? 0;
   const viewportTop = view?.offsetTop ?? 0;

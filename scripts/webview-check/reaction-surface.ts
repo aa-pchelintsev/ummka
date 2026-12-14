@@ -920,6 +920,62 @@ try {
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await viewport(1000);
+    await load("light", address.port, { profile: "reader" });
+    const sourceBadge = badge(channel, "eyes");
+    const originalBadge = await waitFor(
+      () => point(sourceBadge),
+      "participant badge",
+    );
+    await evaluate(
+      (selector) =>
+        document.querySelector(selector)?.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "F10",
+            shiftKey: true,
+            bubbles: true,
+          }),
+        ),
+      sourceBadge,
+    );
+    const openParticipant = async () => {
+      await waitFor(() => point("[data-reactor]"), "participant row");
+      await evaluate(
+        () => document.querySelector<HTMLElement>("[data-reactor]")?.click(),
+        null,
+      );
+      return waitFor(
+        () => point(".reaction-profile-dialog[data-profile-anchor]"),
+        "anchored participant profile",
+      );
+    };
+    const originalCard = await openParticipant();
+    await viewport(800);
+    await waitFor(async () => {
+      const badge = await point(sourceBadge);
+      return badge && badge.x !== originalBadge.x;
+    }, "resized badge");
+    const moved = await waitFor(async () => {
+      const card = await point(".reaction-profile-dialog");
+      return card && card.x !== originalCard.x ? card : null;
+    }, "profile following the resized roster");
+    await evaluate(
+      () =>
+        document
+          .querySelector<HTMLElement>(
+            '.reaction-profile-dialog button[aria-label="Back"]',
+          )
+          ?.click(),
+      null,
+    );
+    const reopened = await openParticipant();
+    assert.ok(
+      Math.abs(moved.x - reopened.x) < 1,
+      "resizing and reopening must use the same participant anchor",
+    );
+    console.log(
+      "The open profile follows the reaction badge across a desktop resize",
+    );
     await viewport(900);
     await load("light", address.port, { menu: "topic" });
     await waitFor(() => point(".conversation-heading-topic"), "channel topic");

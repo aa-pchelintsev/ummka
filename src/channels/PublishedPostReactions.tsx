@@ -944,6 +944,22 @@ function ReactionPalette({
   );
 }
 
+function rosterPosition(badge: DOMRect, size: DOMRect) {
+  const width = Math.min(size.width, window.innerWidth - 16);
+  const height = Math.min(size.height, window.innerHeight - 16);
+  const above = badge.top > height + 16;
+  return {
+    left: Math.max(8, Math.min(badge.left, window.innerWidth - width - 8)),
+    top: Math.max(
+      8,
+      Math.min(
+        above ? badge.top - height - 6 : badge.bottom + 6,
+        window.innerHeight - height - 8,
+      ),
+    ),
+  };
+}
+
 function ReactionPeople({
   scope,
   post,
@@ -965,7 +981,8 @@ function ReactionPeople({
   const selectedTab = useRef<HTMLButtonElement>(null);
   const pressedInDialog = useRef(false);
   const returnTo = useRef<{
-    rect: DOMRect;
+    roster: DOMRect;
+    row: DOMRect;
     id: string;
     name: string | undefined;
     index: number;
@@ -1020,8 +1037,20 @@ function ReactionPeople({
   const reflow = useEffectEvent(() => {
     const element = dialog.current;
     if (!element) return;
-    if (profile && !isMobile && returnTo.current) {
-      placeProfileCard(element, returnTo.current.rect);
+    const bounds = (
+      anchor.isConnected ? anchor : (findSource() ?? anchor)
+    ).getBoundingClientRect();
+    const visit = returnTo.current;
+    if (profile && !isMobile && visit) {
+      // The profile replaces the roster. Preserve the selected row's offset
+      // within it, but follow the live badge as the workspace resizes.
+      const { roster, row } = visit;
+      const { left, top } = rosterPosition(bounds, roster);
+      placeProfileCard(element, {
+        left: left + row.left - roster.left,
+        top: top + row.top - roster.top,
+        bottom: top + row.bottom - roster.top,
+      });
       return;
     }
     element.style.removeProperty("width");
@@ -1031,14 +1060,9 @@ function ReactionPeople({
       element.style.removeProperty("top");
       return;
     }
-    const bounds = (
-      anchor.isConnected ? anchor : (findSource() ?? anchor)
-    ).getBoundingClientRect();
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    const above = bounds.top > height + 16;
-    element.style.left = `${Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8))}px`;
-    element.style.top = `${Math.max(8, Math.min(above ? bounds.top - height - 6 : bounds.bottom + 6, window.innerHeight - height - 8))}px`;
+    const position = rosterPosition(bounds, element.getBoundingClientRect());
+    element.style.left = `${position.left}px`;
+    element.style.top = `${position.top}px`;
   });
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -1096,9 +1120,10 @@ function ReactionPeople({
     else setProfile(undefined);
   }
   function showProfile(id: string, index: number, source: HTMLElement) {
-    if (authors.isDenied(id)) return;
+    if (!dialog.current || authors.isDenied(id)) return;
     returnTo.current = {
-      rect: source.getBoundingClientRect(),
+      roster: dialog.current.getBoundingClientRect(),
+      row: source.getBoundingClientRect(),
       id,
       index,
       name,

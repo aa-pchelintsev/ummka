@@ -25,6 +25,7 @@ import {
 } from "../../src/channels/use-published-reactions.ts";
 import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
 import { observeTextTooltips } from "../../src/controls/text-tooltip.ts";
+import { channelProfile } from "../../src/mattermost/channel-profiles.ts";
 import type { LocalPost } from "../../src/mattermost/local-history.ts";
 import { sidebarPreferences } from "../../src/mattermost/workspace-preferences.ts";
 import "../../src/appearance/base.css";
@@ -113,6 +114,8 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
   retireDeliveredPosts: async () => 0,
   readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
   refreshSavedProfiles: async () => [],
+  refreshVisiblePerson: async (id) =>
+    channelProfile({ id, username: "reader" }),
   completeThreadHistory: async () => {},
   readThreadWindow: async () => ({
     kind: "ready",
@@ -180,7 +183,10 @@ function Fixture() {
       remove: "allowed",
       uniqueLimit: 50,
     }),
-    participant: () => undefined,
+    participant: () =>
+      params.has("profile")
+        ? { name: "Fixture reader", username: "reader" }
+        : undefined,
     profileDestination: {
       format: "username",
       directory: { status: "loading", value: null },

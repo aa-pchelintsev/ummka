@@ -98,6 +98,8 @@ export function ProfileCard({
           hourCycle,
         }).format(lastActivityAt)
       : undefined;
+  const activity = lastSeen || presence;
+  const factCount = Number(Boolean(activity)) + Number(Boolean(timeZone));
   const email = name && profile?.cardDetails?.email;
   const waiting =
     refreshing && name && !profile?.isBot && !profile?.cardDetails;
@@ -155,9 +157,9 @@ export function ProfileCard({
         {profile?.isBot && showDescription}
         {note && !waiting && <p role="status">{note}</p>}
         {children}
-        {(presence || lastSeen || timeZone || email || waiting) && (
-          <div className="profile-card-facts">
-            {(lastSeen || presence) && (
+        {(activity || timeZone || email || waiting) && (
+          <div className="profile-card-facts" data-rows={factCount}>
+            {activity && (
               <p className="profile-card-last-active">
                 {lastSeen ? (
                   <span>

@@ -39,6 +39,7 @@ test.each(["vera@example.org", undefined])(
         username="vera"
         language="en"
         presence="online"
+        timeZone="UTC"
         lastActiveTime
         refreshing={pending}
         profile={
@@ -58,10 +59,13 @@ test.each(["vera@example.org", undefined])(
       name: "Message Vera",
     });
     button.focus();
+    const facts = view.container.querySelector(".profile-card-facts");
+    expect(facts?.getAttribute("data-rows")).toBe("2");
     expect(view.container.querySelector(".profile-card-pending")).toBeTruthy();
     expect(view.container.querySelector(".profile-card-email")).toBeNull();
     view.rerender(renderCard(false));
     expect(document.activeElement).toBe(button);
+    expect(facts?.getAttribute("data-rows")).toBe("2");
     expect(view.container.querySelector(".profile-card-pending")).toBeNull();
     expect(
       view.container.querySelector(".profile-card-email bdi")?.textContent,

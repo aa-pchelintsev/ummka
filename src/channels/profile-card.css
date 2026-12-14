@@ -153,12 +153,10 @@
   font-size: 0.84rem;
   line-height: 1.48;
 }
-.profile-card-facts:has(.profile-card-last-active, .profile-card-local-time) {
+.profile-card-facts[data-rows="1"] {
   min-height: calc(9px + var(--email-height) + var(--fact-step));
 }
-.profile-card-facts:has(.profile-card-last-active):has(
-  .profile-card-local-time
-) {
+.profile-card-facts[data-rows="2"] {
   min-height: calc(9px + var(--email-height) + 2 * var(--fact-step));
 }
 .profile-card-facts p {
