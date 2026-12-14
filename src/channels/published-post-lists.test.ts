@@ -241,3 +241,39 @@ test("a grandchild at the outer text column stays with its preceding sibling", (
     },
   ]);
 });
+
+test.each([
+  "- Example\n      ~~~text\n      sample",
+  "9. First\n       ~~~text\n       sample",
+  "9.     ~~~text\n       sample",
+  "9. First\n   ~~~text\n   sample",
+])("two blank lines before a new sibling end %j", (source) => {
+  expect(doc(`${source}\n\n\n- Outside`)).toMatchObject([
+    { kind: "list", items: [{}] },
+    { kind: "list", start: null, items: [{}] },
+  ]);
+});
+
+test.each(["\n", "\n\n"])(
+  "outdented bullets retain the list boundary at %j",
+  (gap) => {
+    const message = `9. Parent\n    - Child\n - Bravo${gap} 7. Charlie\n10. End`;
+    const bullet = { kind: "list", start: null, items: [{}] };
+    const following =
+      gap.length === 2
+        ? [bullet, { kind: "list", start: 7, items: [{}] }]
+        : [{ ...bullet, items: [{}, {}] }];
+    expect(doc(message)).toMatchObject([
+      {
+        kind: "list",
+        start: 9,
+        items: [
+          {
+            blocks: [{ kind: "paragraph" }, bullet, ...following],
+          },
+          {},
+        ],
+      },
+    ]);
+  },
+);

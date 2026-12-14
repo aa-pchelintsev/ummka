@@ -30,6 +30,11 @@ afterEach(() => {
 
 test.each([
   [
+    "visible mention after an outdented closing fence",
+    "1. Item\n  ~~~text\n  example\n~~~\n@me",
+    false,
+  ],
+  [
     "a reference inside fenced code indented four spaces",
     "10. Notes\n    ~~~\n    [r]: /tasks/@me\n    ~~~\n11. Next",
     true,
