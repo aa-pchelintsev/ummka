@@ -3,7 +3,8 @@
 set -eu
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
-export UMMKA_OLD_IMAGE="${1:?original AppImage}"
+UMMKA_OLD_IMAGE=$(realpath -e -- "${1:?original AppImage}")
+export UMMKA_OLD_IMAGE
 export UMMKA_TEST_IMAGE="$fixture/update.AppImage"
 export UMMKA_TEST_KEY="$fixture/key.pub"
 cp "${2:?new AppImage}" "$UMMKA_TEST_IMAGE"
