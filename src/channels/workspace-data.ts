@@ -398,7 +398,10 @@ export async function readTimelineEdge(
   signal: AbortSignal,
   observer?: RevisitedWindowObserver & {
     canRequest?: () => boolean;
-    onProjection?: (read: () => Promise<EdgeResult>) => void;
+    onProjection?: (
+      source: "saved" | "signed",
+      read: () => Promise<EdgeResult>,
+    ) => void;
   },
   visible: readonly string[] = [],
   requested?: StartedHistoryRead,
@@ -418,7 +421,7 @@ export async function readTimelineEdge(
   const { readSaved } = plan;
   // A superseded local selection may need another SQLite projection. A
   // disappearing neighbor never authorizes a new network request.
-  observer?.onProjection?.(async () => {
+  observer?.onProjection?.("saved", async () => {
     const next = await readSaved(connection, signal);
     return next ? select(next) : { status: "deferred", page: current };
   });
@@ -475,7 +478,7 @@ export async function readTimelineEdge(
         status: "inaccessible",
         firstInaccessiblePostTime: write.firstInaccessiblePostTime,
       };
-    observer?.onProjection?.(readCommittedEdge);
+    observer?.onProjection?.("signed", readCommittedEdge);
     return readCommittedEdge();
   }
 

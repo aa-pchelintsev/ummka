@@ -99,9 +99,11 @@ export async function readCommittedTimeline(
       (previous && present >= 0 ? previous.posts.length - present - 1 : 0) +
       (extend === "older" ? channelPageSize : 0);
     const capacity = localHistoryWindowLimit - 1;
-    // Keep both sides of the mounted window before allocating space to arrivals.
-    const olderToKeep = Math.min(mountedOlder, Math.max(0, capacity - visible));
+    // Recovery reserves the requested side after the visible rows. The
+    // extent pass can then restore the rest of the previously mounted span.
     const forward = Math.max(visible, present) + incoming;
+    const reserve = extend === "newer" ? forward : visible;
+    const olderToKeep = Math.min(mountedOlder, Math.max(0, capacity - reserve));
     const newer = Math.min(capacity - olderToKeep, Math.max(half, forward));
     const page = await account.readChannelWindow(
       {

@@ -980,8 +980,12 @@ export function createTimelineReader(
       edge && pane?.clientHeight ? measureTimeline(pane) : undefined;
     // A scroll can reverse during SQLite, extent or quote reads. Check
     // the relevant reach immediately before dispatch and publication.
+    // After a signed request the committed result only needs to preserve
+    // the visible anchors. Distance limits saved delivery and new dispatch.
+    let projectionSource: "saved" | "signed" = "saved";
     function leftRange(source: "local" | "remote" = "local") {
       if (
+        projectionSource === "signed" ||
         edge?.intent !== "scroll" ||
         !before ||
         state.page?.gapsBefore?.includes(edge.postId)
@@ -1026,7 +1030,11 @@ export function createTimelineReader(
     const revisit = {
       restrict: restrictHistory,
       canRequest: () => !leftRange("remote"),
-      onProjection(read: () => Promise<EdgeResult>) {
+      onProjection(
+        source: "saved" | "signed",
+        read: () => Promise<EdgeResult>,
+      ) {
+        projectionSource = source;
         readCommittedEdge = read;
         snapshotRevision = historyRevision;
       },
