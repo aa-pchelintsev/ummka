@@ -164,14 +164,13 @@ pub fn finish(code: i32) -> ! {
     use std::os::unix::process::CommandExt;
     if code == RESTART {
         // Release the profile window first. Never replay a launch URL or the deleted binary path.
-        let launcher = if appimage::active() {
-            appimage::launcher()
+        let error = if appimage::active() {
+            match appimage::restart() {
+                Ok(()) => std::process::exit(0),
+                Err(error) => error,
+            }
         } else {
-            Ok(Command::new(EXECUTABLE))
-        };
-        let error = match launcher {
-            Ok(mut command) => command.exec().to_string(),
-            Err(error) => error,
+            Command::new(EXECUTABLE).exec().to_string()
         };
         eprintln!("Cannot restart Ummka: {error}");
         std::process::exit(1);

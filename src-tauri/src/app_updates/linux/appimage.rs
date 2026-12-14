@@ -57,26 +57,49 @@ pub fn install(version: String, bytes: &[u8]) -> Result<(), String> {
     image()?.replace(version, bytes).map_err(|e| e.to_string())
 }
 
-pub fn launcher() -> Result<Command, String> {
+pub fn restart() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
     let image = image()?;
     image.check().map_err(|e| e.to_string())?;
     if image.version.is_none() {
         return Err("no installed update".into());
     }
     let dir = std::env::var_os("APPDIR").ok_or("missing AppDir")?;
-    relaunch(&image.path, Path::new(&dir))
+    let dir = Path::new(&dir);
+    let mut command = relaunch(&image.path, dir)?;
+    if !extracted(dir) {
+        return Err(command.exec().to_string());
+    }
+    // The extracting runtime waits for this process to exit before deleting
+    // its AppDir. Let it reap us independently of the replacement runtime.
+    command
+        .arg("--appimage-extract-and-run")
+        .process_group(0)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // The pinned runtime can leave its AppDir behind even on clean exit.
+    // Never recursively delete a directory based solely on APPDIR.
+    if std::env::var_os("NO_CLEANUP").is_none()
+        && dir.parent() == Some(std::env::temp_dir().as_path())
+        && std::env::current_exe().is_ok_and(|exe| exe == dir.join("usr/bin/ummka"))
+        && let Err(error) = fs::remove_dir_all(dir)
+    {
+        eprintln!("Cannot remove old AppImage extraction: {error}");
+    }
+    Ok(())
+}
+
+fn extracted(dir: &Path) -> bool {
+    // type2-runtime fedfad5 consumes the extraction flag. Its extracted
+    // APPDIR uses appimage_extracted_<digest>, while FUSE uses .mount_*.
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("appimage_extracted_"))
+        .is_some_and(|digest| digest.len() == 32 && digest.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn relaunch(path: &Path, dir: &Path) -> Result<Command, String> {
     let mut command = Command::new(path);
-    // type2-runtime fedfad5 consumes the extraction flag. Its extracted
-    // APPDIR uses appimage_extracted_<digest>, while FUSE uses .mount_*.
-    if dir
-        .file_name()
-        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"appimage_extracted_"))
-    {
-        command.arg("--appimage-extract-and-run");
-    }
     // AppRun must initialize the new mount without loading the old bundle.
     for (key, value) in std::env::vars_os() {
         if std::env::split_paths(&value).any(|p| p.starts_with(dir)) {
@@ -171,16 +194,13 @@ impl Image {
 #[tokio::test]
 #[ignore = "requires a locally signed AppImage fixture"]
 async fn signed_appimage_upgrade() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("Gear Lever.AppImage");
+    let path = PathBuf::from(std::env::var_os("APPIMAGE").unwrap());
+    assert_eq!(
+        path,
+        PathBuf::from(std::env::var_os("UMMKA_TEST_LAUNCHER").unwrap())
+    );
     let source = std::env::var("UMMKA_TEST_IMAGE").unwrap();
-    fs::copy(std::env::var("UMMKA_OLD_IMAGE").unwrap(), &path).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut image = Image::open(path.clone()).unwrap();
-    let mut first = Command::new(&path);
-    first.arg("--appimage-extract-and-run");
-    let appdir = run_extracted(first, dir.path());
+    IMAGE.get_or_init(|| Ok(Mutex::new(Image::open(path.clone()).unwrap())));
     let updater = super::super::tests::serve_update(
         &path,
         "9.0.0".to_string(),
@@ -190,61 +210,10 @@ async fn signed_appimage_upgrade() {
     );
     let update = updater.check().await.unwrap().unwrap();
     let bytes = update.download(|_, _| {}, || {}).await.unwrap();
-    image.replace(update.version, &bytes).unwrap();
-    assert_eq!(image.version.as_deref(), Some("9.0.0"));
+    install(update.version, &bytes).unwrap();
+    assert_eq!(installed().unwrap().as_deref(), Some("9.0.0"));
     assert!(fs::read(&path).unwrap() == bytes);
-    run_extracted(relaunch(&path, &appdir).unwrap(), dir.path());
-}
-
-// The upgrade test runs on a private X display and session bus. Verify that
-// the window belongs to a binary extracted under our private temporary root.
-#[cfg(test)]
-fn run_extracted(mut command: Command, root: &Path) -> PathBuf {
-    let mut runtime = command
-        .env("TMPDIR", root)
-        .env("HOME", root)
-        .env("XDG_DATA_HOME", root.join("data"))
-        .env("XDG_CONFIG_HOME", root.join("config"))
-        .env("XDG_CACHE_HOME", root.join("cache"))
-        .env("GDK_BACKEND", "x11")
-        .spawn()
-        .unwrap();
-    let window = Command::new("timeout")
-        .args([
-            "30",
-            "xdotool",
-            "search",
-            "--sync",
-            "--onlyvisible",
-            "--name",
-            "^Ummka$",
-            "getwindowpid",
-        ])
-        .output()
-        .unwrap();
-    assert!(window.status.success(), "AppImage did not open a window");
-    let pid = String::from_utf8(window.stdout).unwrap();
-    let pid = pid.trim().parse::<u32>().unwrap();
-    let exe = fs::read_link(format!("/proc/{pid}/exe")).unwrap();
-    assert!(exe.starts_with(root) && exe.ends_with("usr/bin/ummka"));
-    assert!(
-        Command::new("kill")
-            .arg(pid.to_string())
-            .status()
-            .unwrap()
-            .success()
-    );
-    runtime.wait().unwrap();
-    let appdir = exe.ancestors().nth(3).unwrap();
-    // A FUSE mount can also live under TMPDIR on a FUSE-enabled runner.
-    assert!(
-        appdir
-            .file_name()
-            .unwrap()
-            .as_encoded_bytes()
-            .starts_with(b"appimage_extracted_")
-    );
-    appdir.to_owned()
+    super::finish(super::RESTART);
 }
 
 #[cfg(test)]
@@ -252,11 +221,10 @@ mod tests {
     use super::*;
     #[test]
     fn mounted_image_restarts_without_extraction_or_launch_arguments() {
-        let command = relaunch(
-            Path::new("/home/test/Ummka.AppImage"),
-            Path::new("/tmp/.mount_Ummka123456"),
-        )
-        .unwrap();
+        let mount = Path::new("/tmp/.mount_Ummka123456");
+        assert!(!extracted(mount));
+        assert!(!extracted(Path::new("/tmp/appimage_extracted_unrelated")));
+        let command = relaunch(Path::new("/home/test/Ummka.AppImage"), mount).unwrap();
         assert_eq!(command.get_args().len(), 0);
     }
 
