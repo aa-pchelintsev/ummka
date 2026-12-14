@@ -56,7 +56,11 @@ config=$(jq -c --arg id "$id" --argjson links "$links" '
       appimage:{bundleMediaFramework:true,files:.bundle.linux.deb.files}
     }}} + (if $links then {plugins:{"deep-link":{desktop:{schemes:["ummka"]}}}} else {} end)
 ' src-tauri/tauri.linux.conf.json)
-export UPDATE_INFORMATION='gh-releases-zsync|muxx|ummka|latest|ummka-linux-amd64.AppImage.zsync'
+# Never let a helper replace a preview with a production release.
+unset UPDATE_INFORMATION
+if [ "$links" = true ] && [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+    export UPDATE_INFORMATION='gh-releases-zsync|muxx|ummka|latest|ummka-linux-amd64.AppImage.zsync'
+fi
 npm run tauri -- build --ci --bundles appimage --config "$config" -- --locked
 mkdir -p artifacts
 image=ummka-linux-amd64.AppImage
@@ -66,7 +70,8 @@ cd artifacts
 # .upd_info are populated by appimagetool in this pinned ELF layout.
 cmp -n $((0xe3900)) "$LDAI_RUNTIME_FILE" "$image"
 cmp -i $((0xe3d10)) -n "$(($(stat -c %s "$LDAI_RUNTIME_FILE") - 0xe3d10))" "$LDAI_RUNTIME_FILE" "$image"
-test "$(./"$image" --appimage-updateinformation)" = "$UPDATE_INFORMATION"
+metadata=$(./"$image" --appimage-updateinformation)
+test "$metadata" = "${UPDATE_INFORMATION:-}"
 zsyncmake -u "$image" "$image"
 ./"$image" --appimage-extract >/dev/null
 cd squashfs-root
