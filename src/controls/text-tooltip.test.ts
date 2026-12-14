@@ -427,3 +427,58 @@ test("keeps tall content reachable in a short window without moving source focus
   trigger.dispatchEvent(new Event("scroll"));
   expect(tip.hidden).toBe(true);
 });
+
+test.each([
+  { x: 180, edge: "right", left: "190px", top: "66px", y: 80 },
+  { x: 980, edge: "left", left: "780px", top: "444px", y: 470 },
+])(
+  "places a full-height divider hint to the $edge and hides it on press",
+  ({ x, edge, left, top, y }) => {
+    vi.stubGlobal("visualViewport", {
+      offsetLeft: 0,
+      offsetTop: 0,
+      width: 1180,
+      height: 480,
+    });
+    const grip = button(
+      "Drag to resize. Double-click to reset.",
+      new DOMRect(x, 46, 10, 434),
+    );
+    grip.dataset.tooltipPlacement = "side";
+    pointer(grip, "pointerover", undefined, "mouse", { clientY: 165 });
+    pointer(grip, "pointermove", undefined, "mouse", { clientY: y });
+    vi.advanceTimersByTime(500);
+    expect(tip.hidden).toBe(false);
+    expect(content.style.maxHeight).toBe("464px");
+    expect(tip.style.left).toBe(left);
+    expect(tip.style.top).toBe(top);
+    expect(
+      edge === "right" ? tip.style.paddingLeft : tip.style.paddingRight,
+    ).toBe("6px");
+    pointer(grip, "pointermove", undefined, "mouse", { clientY: 230 });
+    expect(tip.style.top).toBe(top);
+    pointer(grip, "pointerdown");
+    expect(tip.hidden).toBe(true);
+    pointer(grip, "pointerover");
+    vi.advanceTimersByTime(500);
+    expect(tip.hidden).toBe(true);
+  },
+);
+
+test("places the divider hint by the middle of the focused divider", () => {
+  const grip = button("Drag to resize", new DOMRect(80, 46, 10, 302));
+  grip.dataset.tooltipPlacement = "side";
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  grip.focus();
+  expect(tip.hidden).toBe(false);
+  expect(tip.style.top).toBe("183px");
+  const escapePress = new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  grip.dispatchEvent(escapePress);
+  expect(escapePress.defaultPrevented).toBe(true);
+  expect(tip.hidden).toBe(true);
+  expect(document.activeElement).toBe(grip);
+});
