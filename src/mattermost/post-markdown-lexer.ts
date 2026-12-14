@@ -196,13 +196,9 @@ function doubleTildeStrike(
 const bareUrlStart =
   /(?:www\d{0,3}\.(?![\w.+-]+@)|[\p{L}\p{M}\d.。．｡-]+[.。．｡][\p{L}\p{M}]{2,4}\/)/u;
 const schemeStart = /[a-zA-Z][a-zA-Z\d+.-]*:(?=[/\p{L}\d%+])/u;
-// The WebApp keeps punctuation inside balanced groups. A Unicode dot
-// between labels is also a valid host separator.
-const webTail =
-  /(?:\((?:[^\s()<>]|\([^\s()<>]*\))*\)|[。．｡](?=[\p{L}\p{M}\d-])|[^\s<(\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011｡])+/u;
 // Only allow a complete number before prose. Never split off parameters.
 const phone =
-  /[Tt][Ee][Ll]:\+?\d+(?=$|[\s«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]|[.,!?:)"'\]_*~]+(?=\s|$))/u;
+  /[Tt][Ee][Ll]:\+?\d+(?=$|[\s)\]«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]|[.,!?:)"'\]_*~]+(?=\s|$))/u;
 const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
@@ -214,17 +210,22 @@ const postInlineRules = {
     "^" +
       phone.source +
       "|" +
-      gfm.url.source.replace(
-        String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
-        bareUrlStart.source + ")" + webTail.source,
-      ),
+      gfm.url.source
+        .replace("|[fF][tT][pP]", "")
+        .replace(
+          String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
+          bareUrlStart.source + String.raw`)[^\s<]+`,
+        ),
     "u",
   ),
   // Treat Unicode quotes and dots like their ASCII equivalents. Keep
   // punctuation inside paths, IPv6 addresses and bracketed query values.
   _backpedal: new RegExp(
     gfm._backpedal.source
-      .replaceAll(".,", ".,«»“”‘’。．｡")
+      .replaceAll(
+        ".,",
+        ".,«»“”‘’｡\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011",
+      )
       .replace("[^?!", String.raw`\[[^\[\]]*\]|[\[\]](?=[^\s<>])|[^\[\]?!`),
   ),
   // Marked tries URL before text. Consume unknown schemes whole as
@@ -247,13 +248,11 @@ const postInlineRules = {
       // Prefer a complete quoted title, otherwise spaces and quotes belong
       // to the path. Mattermost does not use a parenthesized title.
       .replace(String.raw`+|(?=\))`, String.raw`+?|(?=\))`)
-      .replace(String.raw`|\((?:\\[\s\S]|[^)\\])*\)`, "")
       .replaceAll(String.raw`\((?:\\[^ `, String.raw`\((?: |\\[^ `)
-      // A quote within the title is literal until the closing delimiter.
-      .replace(String.raw`[^'\\]`, String.raw`[^'\\]|'(?=[^\s)]|[ \t]+[^ \t)])`)
+      // Mattermost accepts either quote at each edge of the title.
       .replace(
-        String.raw`[^"\\]`,
-        String.raw`[^"\\]|"(?=[^\s)]|[ \t]+[^ \t)])`,
+        /\("\(\?:.*$/u,
+        String.raw`(["'](?:\\[\s\S]|[^"'\\()]|\([^()]*\)|["'](?![ \t\n]*\)))*["']))?[ \t\n]*\)`,
       ),
   ),
 };
@@ -270,6 +269,13 @@ class PostTokenizer extends Tokenizer {
     super();
     this.projection = projection;
     this.startsChannelMention = startsChannelMention;
+  }
+
+  override url(source: string): Tokens.Link | undefined {
+    // A userinfo separator belongs to the whole authority, even after a
+    // punctuation mark. The text rule keeps rejected schemes intact.
+    if (/^https?:\/\/[^\s/?#<]*@/iu.test(source)) return;
+    return super.url(source);
   }
 
   override link(source: string) {
@@ -739,6 +745,7 @@ export function lexPostHeading(message: string) {
   };
   tokenizer.rules.inline = {
     ...tokenizer.rules.inline,
+    link: postInlineRules.link,
     text: headingInlineRules.text,
   };
   return lexer.lex(message);

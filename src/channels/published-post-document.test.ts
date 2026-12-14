@@ -897,27 +897,28 @@ test("links only whole authored hashtags at visible text boundaries", () => {
   ]);
 });
 
-test.each(["कंपनी.भारत/समाचार", "www12.example.xn--p1ai/path"])(
-  "opens international domains under a label and in prose: %s",
-  (address) => {
-    const href = new URL("http://" + address).href;
-    expect(doc(`[site](${address})`)).toEqual([
-      paragraph({
-        kind: "linkLabel",
-        target: { kind: "web", href },
-        showAddress: true,
-        children: [text("site")],
-      }),
-    ]);
-    expect(doc(`See ${address}`)).toEqual([
-      paragraph(text("See "), {
-        kind: "linkLabel",
-        target: { kind: "web", href },
-        children: [text(address)],
-      }),
-    ]);
-  },
-);
+test.each([
+  "www12.✪df.ws/1234",
+  "कंपनी.भारत/समाचार",
+  "www12.example.xn--p1ai/path",
+])("opens international domains under a label and in prose: %s", (address) => {
+  const href = new URL("http://" + address).href;
+  expect(doc(`[site](${address})`)).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      showAddress: true,
+      children: [text("site")],
+    }),
+  ]);
+  expect(doc(`See ${address}`)).toEqual([
+    paragraph(text("See "), {
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      children: [text(address)],
+    }),
+  ]);
+});
 test("keeps spaces inside balanced paths and separates a final title", () => {
   expect(doc('[read](docs.org/(June notes) "title")')).toEqual([
     paragraph({
@@ -959,6 +960,7 @@ test.each([
   ["[", "]"],
   ["«", "»"],
   ["（", "）。"],
+  ["(", "),then"],
   ["：", "。"],
   ["“", "”"],
 ])("keeps %s around phone links as prose", (left, right) => {
@@ -974,19 +976,22 @@ test.each([
     ),
   ]);
 });
-test("keeps trailing prose quotes outside web paths", () => {
-  expect(doc("See www12.docs.test/page”")).toEqual([
-    paragraph(
-      text("See "),
-      {
-        kind: "linkLabel",
-        target: { kind: "web", href: "http://www12.docs.test/page" },
-        children: [text("www12.docs.test/page")],
-      },
-      text("”"),
-    ),
-  ]);
-});
+test.each(["”", "！", "】", "，", "。"])(
+  "keeps trailing %s outside web paths",
+  (mark) => {
+    expect(doc("See www12.docs.test/page" + mark)).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: "http://www12.docs.test/page" },
+          children: [text("www12.docs.test/page")],
+        },
+        text(mark),
+      ),
+    ]);
+  },
+);
 test.each(["www.info@example.org", "www12.info@example.org"])(
   "keeps %s an email autolink",
   (address) => {
@@ -1041,6 +1046,8 @@ test.each([
   "See custom://example.com/(team.org/page)",
   "custom://www12.example.com/team.org/page",
   "custom:team.org/page",
+  "See ftp://example.org/a（term.org/path）",
+  "https://reader！:password@example.org/path",
   "custom:/example.com/(team.org/page)",
   "custom:example.com/(team.org/page)",
   "See custom:/foo(team.org/page)",
@@ -1067,6 +1074,10 @@ test.each([
   [
     "https://example.test/area(甲，乙)/next",
     "https://example.test/area(%E7%94%B2%EF%BC%8C%E4%B9%99)/next",
+  ],
+  [
+    "https://example.test/area((a(b)))/next",
+    "https://example.test/area((a(b)))/next",
   ],
   ["https://example。org/path", "https://example.org/path"],
   ["https://example．org/path", "https://example.org/path"],
@@ -1098,3 +1109,28 @@ test.each([
 ])("does not split a phone prefix out of %s", (source) => {
   expect(doc(source)).toEqual([paragraph(text(source))]);
 });
+
+test("allows a symbol in a numbered www autolink", () => {
+  expect(doc("<www12.✪df.ws/1234>")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://www12.xn--df-oiy.ws/1234" },
+      children: [text("www12.✪df.ws/1234")],
+    }),
+  ]);
+});
+
+test.each(["", " 'title\"", " \"title'"])(
+  "shares spaced destinations and quoted titles with headings %s",
+  (title) => {
+    const source = `[plan](docs.org/June notes${title})`;
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/June%20notes" },
+      showAddress: true,
+      children: [text("plan")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+  },
+);

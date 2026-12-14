@@ -22,12 +22,11 @@ export function publishedLinkTarget(
   source: string,
 ): PublishedLinkTarget | null {
   const decoded = decodeHTMLStrict(source);
-  const href =
-    /^(?:\[[\da-fA-F:.]+\]|(?:[\p{L}\p{M}\d-]+[.。．｡])+[\p{L}\p{M}][\p{L}\p{M}\d-]+)(?::\d+)?(?:[/?#]|$)/u.test(
-      decoded,
-    )
-      ? `http://${decoded}`
-      : decoded;
+  // Recognize the shape of an authority here. URL owns host validation
+  // and IDNA conversion, including symbols outside Unicode letter classes.
+  const bareHost =
+    /^(?:\[[\da-fA-F:.]+\]|[^\s/:@?#]+[.。．｡][^\s/:@?#]+)(?::\d+)?(?:[/?#]|$)/u;
+  const href = bareHost.test(decoded) ? `http://${decoded}` : decoded;
   if (!href || href !== href.trim() || /[\\\p{Cc}]/u.test(href)) return null;
   if (href.startsWith("/"))
     return href.startsWith("//") ? null : { kind: "sitePath", href };
