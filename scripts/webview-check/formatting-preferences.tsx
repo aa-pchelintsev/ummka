@@ -63,6 +63,13 @@ async function toggle(field: HTMLTextAreaElement, expanded: boolean) {
   flushSync(() => fireEvent.input(field, { target: { value: draftText } }));
   field.setSelectionRange(2, 9, "backward");
   click(format);
+  check(
+    format.getAttribute("aria-expanded") === String(!expanded) &&
+      Boolean(
+        controls(field).ui.queryByRole("group", { name: "Formatting" }),
+      ) === !expanded,
+    "The panel must toggle before the server responds.",
+  );
   await panel(field, !expanded);
   check(
     field.value === draftText &&

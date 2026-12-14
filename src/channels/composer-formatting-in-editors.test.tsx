@@ -124,9 +124,13 @@ test("a channel editor and its published root edit share post, while a right-pan
   fireEvent.click(editing.a());
   expect(document.activeElement).toBe(editing.a());
   expect(normal.a().getAttribute("aria-busy")).toBe("true");
-  expect(normal.a().getAttribute("aria-expanded")).toBe("true");
+  expect(normal.a().getAttribute("aria-expanded")).toBe("false");
   expect(editing.a().getAttribute("aria-busy")).toBe("true");
+  expect(editing.a().getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(normal.a());
+  expect(editing.a().getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(editing.a());
+  expect(normal.a().getAttribute("aria-expanded")).toBe("false");
   expect(account.updateFormattingBarPreference).toHaveBeenCalledExactlyOnceWith(
     "post",
     true,
@@ -184,6 +188,7 @@ test("a channel editor and its published root edit share post, while a right-pan
     new TypeError("no acknowledgment"),
   );
   fireEvent.click(inline.a());
+  expect(inline.a().getAttribute("aria-expanded")).toBe("true");
   const check = await inline.ui.findByRole("button", { name: "Check" });
   expect(account.updateFormattingBarPreference).toHaveBeenNthCalledWith(
     3,
@@ -368,3 +373,36 @@ test.each([false, true])(
     expect(account.refreshJoinedTeams).toHaveBeenCalledTimes(3);
   },
 );
+
+test("a second click reverses the panel immediately and saves only after the first receipt", async () => {
+  const { account } = fixture({ readFormatting: async () => base });
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const { a, ui } = controls(field);
+  await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+  const writes = account.updateFormattingBarPreference;
+  let done!: (value: "confirmed") => void;
+  writes
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          done = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  fireEvent.click(a());
+  expect(ui.queryByRole("group", { name: "Formatting" })).toBeNull();
+  fireEvent.click(a());
+  expect(ui.getByRole("group", { name: "Formatting" })).toBeTruthy();
+  expect(writes).toHaveBeenCalledTimes(1);
+  await act(async () => done("confirmed"));
+  expect(writes.mock.calls.map(([key, hidden]) => [key, hidden])).toEqual([
+    ["post", true],
+    ["post", false],
+  ]);
+  expect(a().getAttribute("aria-expanded")).toBe("false");
+  expect(a().hasAttribute("aria-busy")).toBe(false);
+});

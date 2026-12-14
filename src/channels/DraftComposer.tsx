@@ -230,7 +230,7 @@ function OpeningDraft({
   online,
   formattingKey = rootId ? "comment" : "post",
 }: FieldProps & { rootId?: string; channelId: string }) {
-  const { snapshot: formatting } = useComposerFormatting(formattingKey);
+  const formatting = useComposerFormatting(formattingKey);
   const files = useSyncExternalStore(
     attachments?.subscribe ?? ignoreFileUpdates,
     attachments?.snapshot ?? noFiles,

@@ -42,12 +42,10 @@ export function formattingNeedsRead(attempt: Attempt | null) {
   return attempt?.kind === "unknown" || attempt?.kind === "unreachable";
 }
 
-export function formattingIsBusy(attempt: Attempt | null) {
-  return (
-    attempt?.kind === "saving" ||
-    attempt?.kind === "slow" ||
-    attempt?.kind === "checking"
-  );
+export function formattingIsSaving(
+  attempt: Attempt | null,
+): attempt is Attempt & { kind: "saving" | "slow" } {
+  return attempt?.kind === "saving" || attempt?.kind === "slow";
 }
 
 const keys: readonly FormattingBarContext[] = ["post", "comment", "edit"];
@@ -130,32 +128,48 @@ export function observeComposerFormatting(account: Account) {
   });
   void reload();
 
-  async function toggle(
-    key: FormattingBarContext,
-    source: symbol,
-    online: boolean,
-  ) {
+  function toggle(key: FormattingBarContext, source: symbol, online: boolean) {
     const { hidden, attempt } = preferences[key];
     if (
       signal.aborted ||
       hidden === null ||
-      formattingIsBusy(attempt) ||
+      attempt?.kind === "checking" ||
       formattingNeedsRead(attempt)
     )
       return;
 
+    if (formattingIsSaving(attempt)) {
+      if (online)
+        publish(key, {
+          hidden,
+          attempt: { ...attempt, source, hidden: !attempt.hidden },
+        });
+      return;
+    }
     const change = { hidden: !hidden, source };
+    if (!online) {
+      publish(key, { hidden, attempt: { ...change, kind: "offline" } });
+      return;
+    }
+    return save(key, change, hidden);
+  }
+
+  async function save(
+    key: FormattingBarContext,
+    change: Pick<Attempt, "hidden" | "source">,
+    confirmed: boolean,
+  ) {
     const show = (kind: AttemptKind) =>
       publish(key, {
         hidden: preferences[key].hidden,
         attempt: { ...change, kind },
       });
-    if (!online) {
-      show("offline");
-      return;
-    }
-    show("saving");
-    const slow = setTimeout(() => show("slow"), 1000);
+    publish(key, { hidden: confirmed, attempt: { ...change, kind: "saving" } });
+    const slow = setTimeout(() => {
+      const { hidden, attempt } = preferences[key];
+      if (attempt?.kind === "saving")
+        publish(key, { hidden, attempt: { ...attempt, kind: "slow" } });
+    }, 1000);
     const cancelSlow = () => clearTimeout(slow);
     signal.addEventListener("abort", cancelSlow, { once: true });
     const version = readVersion;
@@ -163,10 +177,23 @@ export function observeComposerFormatting(account: Account) {
       await account.updateFormattingBarPreference(key, change.hidden, signal);
       cancelSlow();
       await acceptReceipt(key, change.hidden, version, (current) => {
+        // The visible choice may have changed several times during this write.
+        const latest = preferences[key].attempt;
+        if (
+          latest &&
+          latest.hidden !== change.hidden &&
+          latest.hidden !== current
+        ) {
+          void save(key, latest, current);
+          return;
+        }
         publish(key, {
           hidden: current,
           attempt: null,
-          announcement: { source, hidden: current },
+          announcement: {
+            source: latest?.source ?? change.source,
+            hidden: current,
+          },
         });
       });
     } catch (error) {
