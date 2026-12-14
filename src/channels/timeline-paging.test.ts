@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { timelinePageReach } from "./timeline-paging.ts";
 
 test.each(["older", "newer", "up", "down"] as const)(
-  "%s keeps four screens for local pages and two for remote pages",
+  "%s keeps four screens for local pages and three for remote pages",
   (side) => {
     const pane = document.createElement("section");
     const up = side === "older" || side === "up";
@@ -29,8 +29,8 @@ test.each(["older", "newer", "up", "down"] as const)(
     }
     expect(reach(801)).toBeUndefined();
     expect(reach(800)?.remote).toBe(false);
-    expect(reach(401)?.remote).toBe(false);
-    expect(reach(400)?.remote).toBe(true);
+    expect(reach(601)?.remote).toBe(false);
+    expect(reach(600)?.remote).toBe(true);
     expect(reach(0)?.atEdge).toBe(true);
     pane.scrollTop = up ? 1500 : 500;
     if (marker)

@@ -2421,10 +2421,10 @@ test("a scrollbar drag continues through a live post edit", () => {
     clientHeight: { value: 200 },
     scrollHeight: { value: 1800 },
   });
-  pane.scrollTop = 500;
+  setTimelineScrollTop(pane, 700);
   fireEvent.scroll(pane);
   fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
-  pane.scrollTop = 450;
+  pane.scrollTop = 650;
   fireEvent.scroll(pane);
   rerender(view("After edit"));
   fireEvent.scroll(pane);
@@ -2512,7 +2512,7 @@ test("a held scrollbar can page again after the first page restores its position
     clientHeight: { value: 200 },
     scrollHeight: { value: 1200 },
   });
-  pane.scrollTop = 500;
+  setTimelineScrollTop(pane, 500);
   fireEvent.scroll(pane);
   fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
   pane.scrollTop = 80;
@@ -2993,14 +2993,14 @@ test.each(["older", "newer"] as const)(
     expect(apply).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
     prepare.mockResolvedValueOnce(apply);
-    await act(async () => move(600));
+    await act(async () => move(610));
     expect(apply).toHaveBeenCalledTimes(1);
     expect(read).not.toHaveBeenCalled();
   },
 );
 
 test.each(["older", "newer"] as const)(
-  "a %s server page starts two screens ahead and stays idle after an anchor correction",
+  "the %s server page starts three screens ahead and stays idle after an anchor correction",
   (side) => {
     const history = page(post("last", 20), post("first", 10));
     history[side] = { kind: "more", postId: "cursor" };
@@ -3016,10 +3016,10 @@ test.each(["older", "newer"] as const)(
     const top = (distance: number) =>
       side === "older" ? distance : 2000 - distance;
     setTimelineScrollTop(pane, top(1000));
-    pane.scrollTop = top(450);
+    pane.scrollTop = top(601);
     fireEvent.scroll(pane);
     expect(read).not.toHaveBeenCalled();
-    pane.scrollTop = top(390);
+    pane.scrollTop = top(600);
     fireEvent.scroll(pane);
     expect(read).toHaveBeenCalledExactlyOnceWith(side, "cursor", "scroll");
     view.rerender(
