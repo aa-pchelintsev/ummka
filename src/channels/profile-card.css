@@ -223,7 +223,7 @@
 }
 .profile-card-email > svg {
   flex: none;
-  translate: 0 1px;
+  transform: translateY(1px);
 }
 .profile-card-email .post-code-copy-button {
   flex: none;
