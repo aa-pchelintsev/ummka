@@ -19,7 +19,8 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
-import { PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as scrollRange from "./timeline-scroll-range.ts";
 
 const observers = new Set<(visible: boolean) => void>();
@@ -1067,3 +1068,70 @@ test.each(["card", "viewer"])(
     expect(screen.queryByRole("dialog")).toBeNull();
   },
 );
+
+test("inline illustration and linked thumbnail share a signed read and keep their destinations separate", async () => {
+  const markdown = "https://images.test/weekly.png";
+  const message = `![Weekly](${markdown} =360 "Summary")\n\n[![Report](${markdown} =75x40)](https://reports.test/weekly)`;
+  const readImage = vi
+    .fn()
+    .mockResolvedValue({ ...sample(1), sourceWidth: 1200, sourceHeight: 640 });
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const open = vi.fn();
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+        <MediaPreferences
+          value={{ scope: "demo", collapsed: false, linkPreviews: true }}
+        >
+          <PublishedPostBody
+            message={message}
+            imagePost={post}
+            locale="en"
+            authorName="Build"
+          />
+        </MediaPreferences>
+      </PublishedLinkNavigation>
+    </CardImageConnection>,
+  );
+  expect(readImage).not.toHaveBeenCalled();
+  show(true);
+  const button = await screen.findByRole("button", {
+    name: /Open image.*Weekly/i,
+  });
+  expect(button.getAttribute("data-tooltip")).toBe("Summary");
+  const link = screen.getByRole("link", { name: "Report" });
+  expect(link.querySelector("button")).toBeNull();
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledWith("https://reports.test/weekly", link);
+  expect(connection.openCardImageView).toHaveBeenCalledTimes(1);
+  expect(readImage).toHaveBeenCalledTimes(2);
+  expect(readImage.mock.calls[0][0].role.markdown).toBe(markdown);
+  if (!isMobile) {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Weekly" }));
+    expect(button.isConnected).toBe(false);
+    expect(JSON.stringify(localStorage)).not.toContain(markdown);
+    fireEvent.click(screen.getByRole("button", { name: "Expand Weekly" }));
+  }
+});
+test("an absent signed image keeps its description and never loads the remote URL", async () => {
+  const message = "![Roadmap](https://images.test/hidden.png)";
+  const readImage = vi.fn().mockResolvedValue(null);
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedPostBody
+        message={message}
+        imagePost={post}
+        locale="en"
+        authorName="Build"
+      />
+    </CardImageConnection>,
+  );
+  show(true);
+  expect(await screen.findByText("Roadmap")).toBeTruthy();
+  expect(document.querySelector("img")).toBeNull();
+});

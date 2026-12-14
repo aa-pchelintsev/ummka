@@ -116,3 +116,24 @@
 .published-card-image[data-state="loading"] button:not(:focus) {
   display: none;
 }
+
+.published-card-image[data-markdown-image] {
+  display: inline-grid;
+  vertical-align: middle;
+  margin-block-start: 0;
+}
+.published-card-image[data-markdown-image] > img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+span.post-image-disclosure {
+  display: inline-grid;
+  vertical-align: middle;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: start;
+}
+span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
+  position: static;
+}

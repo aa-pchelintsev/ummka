@@ -17,6 +17,14 @@ import { textEmoticons } from "./post-emoticons.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 type Destination = ReturnType<typeof publishedLinkTarget>;
+export type InlineIllustration = {
+  markdown: string;
+  width?: number;
+  height?: number;
+  title?: string;
+  linked?: boolean;
+};
+
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
   | {
@@ -28,7 +36,12 @@ export type PublishedInline =
     }
   | { kind: "hashtag"; text: string; mail?: string }
   | { kind: "mention"; handle: string; text: string }
-  | { kind: "imageDescription"; text: string; target: Destination }
+  | {
+      kind: "imageDescription";
+      text: string;
+      target: Destination;
+      illustration?: InlineIllustration;
+    }
   | {
       kind: "linkLabel";
       children: PublishedInline[];
@@ -456,6 +469,11 @@ function renderProse(
 }
 
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
+function imageDimension(value?: string) {
+  const size = Number(value);
+  return size > 0 && Number.isSafeInteger(size) ? size : undefined;
+}
+
 function inline(
   tokens: Token[],
   channelMentions?: PostChannelMentions,
@@ -595,13 +613,28 @@ function inline(
           });
         }
         break;
-      case "image":
+      case "image": {
+        const size = / =(\d+|(?=x\d))(?:x(\d+))?$/u.exec(token.href);
+        const address = token.href.slice(0, size?.index);
+        const target = publishedLinkTarget(address);
+        const illustration =
+          target?.kind === "web" || target?.kind === "sitePath"
+            ? {
+                markdown: decodeHTMLStrict(address),
+                width: imageDimension(size?.[1]),
+                height: imageDimension(size?.[2]),
+                title: token.title ? decodeHTMLStrict(token.title) : undefined,
+                linked: linked || undefined,
+              }
+            : undefined;
         nodes.push({
           kind: "imageDescription",
-          target: linked ? null : publishedLinkTarget(token.href),
+          illustration,
+          target: linked ? null : target,
           text: publishedInlineText(inline(token.tokens, undefined, true)),
         });
         break;
+      }
       case "checkbox":
         // Its list item already owns the task marker.
         break;

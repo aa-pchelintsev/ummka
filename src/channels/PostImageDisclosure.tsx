@@ -27,6 +27,7 @@ export function PostImageDisclosure({
   addressed,
   eligible = true,
   retain = false,
+  inline = false,
   children,
 }: {
   postId: string;
@@ -36,6 +37,7 @@ export function PostImageDisclosure({
   addressed?: boolean;
   eligible?: boolean;
   retain?: boolean;
+  inline?: boolean;
   children: ReactNode;
 }) {
   const { scope, collapsed } = useContext(MediaPreferences);
@@ -62,8 +64,9 @@ export function PostImageDisclosure({
       : expanded
         ? "Collapse"
         : "Expand";
+  const Wrapper = inline ? "span" : "div";
   return (
-    <div
+    <Wrapper
       className={eligible ? "post-image-disclosure" : undefined}
       style={eligible ? undefined : { display: "contents" }}
     >
@@ -101,7 +104,7 @@ export function PostImageDisclosure({
       ) : (
         visible && children
       )}
-    </div>
+    </Wrapper>
   );
 }
 
