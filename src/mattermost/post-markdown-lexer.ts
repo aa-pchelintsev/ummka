@@ -662,6 +662,10 @@ export function lexPostHeading(message: string) {
   return lexer.lex(message);
 }
 
+function listQuotePrefix(line: string) {
+  return /^(?:> ?)*/u.exec(line)?.[0] ?? "";
+}
+
 // Only a matching closer within the item allows the fence to own outdented
 // lines. An unindented paragraph after a blank starts a separate block.
 function listFence(
@@ -669,23 +673,41 @@ function listFence(
   from: number,
   body: string,
   column: number,
+  base: number,
   fences: RegExp,
 ) {
-  const quote = /^(?:> ?)*/u.exec(body)?.[0] ?? "";
+  const quote = listQuotePrefix(body);
   const marker = fences.exec(body.slice(quote.length))?.[1];
   if (!marker) return;
   const depth = quote.replaceAll(" ", "").length;
-  const boundary = /^([ \t]*)((?:> ?)*)(`{3,}|~{3,})[ \t]*$|^\S/gmu;
+  const boundary = /^([ \t]*)((?:> ?)*)(`{3,}|~{3,})[ \t]*$|^([ \t]*)\S/gmu;
   boundary.lastIndex = from;
+  let sibling = false;
+  let candidate: { end: number; depth: number } | undefined;
   for (const match of source.matchAll(boundary)) {
+    const indent = indentationWidth(match[1] ?? match[4]);
+    const gap = indent < column && source.endsWith("\n\n", match.index);
     if (
       match[3]?.startsWith(marker) &&
       match[2].replaceAll(" ", "").length === depth &&
-      indentationWidth(match[1]) < column + 4
-    )
-      return { end: match.index + match[0].length, depth };
-    if (!match[1] && source.endsWith("\n\n", match.index)) return;
+      indent < column + 4
+    ) {
+      // A literal bullet can occur inside code, but a complete fence in
+      // the following sibling belongs to that sibling.
+      if (candidate) return;
+      candidate = { end: match.index + match[0].length, depth };
+      if (!sibling && !gap) return candidate;
+    } else if (gap) {
+      return candidate;
+    } else if (
+      indent === base &&
+      webAppListBullet.test(source.slice(match.index))
+    ) {
+      if (candidate) return candidate;
+      sibling = true;
+    }
   }
+  return candidate;
 }
 
 // The WebApps compare the indentation with the parent marker. Marked
@@ -715,7 +737,7 @@ class PublishedPostTokenizer extends PostTokenizer {
     const itemFence = (item: RegExpExecArray, from: number) => {
       const body = item[2] ?? "";
       if (indentationWidth(body, item[1].length) <= 4)
-        return listFence(source, from, body.trimStart(), column, fences);
+        return listFence(source, from, body.trimStart(), column, base, fences);
     };
     let offset = first[0].length;
     let literal = itemFence(first, offset);
@@ -750,12 +772,18 @@ class PublishedPostTokenizer extends PostTokenizer {
         continuation = true;
         const body = line.slice(content);
         if (!inFence && indent < column + 4)
-          literal = listFence(source, next, body, column, fences);
+          literal = listFence(source, next, body, column, base, fences);
         // Keep lazy quoted code lines inside the quote when Marked strips
         // the list indent. Only the original source is exposed to callers.
         const missingQuote =
-          inFence && literal?.depth && !body.startsWith(">")
-            ? "> ".repeat(literal.depth)
+          inFence && literal?.depth
+            ? "> ".repeat(
+                Math.max(
+                  0,
+                  literal.depth -
+                    listQuotePrefix(body).replaceAll(" ", "").length,
+                ),
+              )
             : "";
         if (indent < column || missingQuote) {
           const at = offset + Math.min(content, column);

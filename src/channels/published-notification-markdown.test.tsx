@@ -30,6 +30,26 @@ afterEach(() => {
 
 test.each([
   [
+    "a separate code block after a blank line and unclosed list code",
+    "1. Parent\n   ~~~\n   sample\n\n~~~\n@me\n~~~",
+    true,
+  ],
+  [
+    "code owned by the next numbered sibling",
+    "1. Parent\n   ~~~\n   sample\n2. Next\n   ~~~\n   @me\n   ~~~",
+    true,
+  ],
+  [
+    "partially quoted code two levels deep in a list",
+    "1. Parent\n  > > ~~~text\n  > @me\n  > > ~~~\n2. Next",
+    true,
+  ],
+  [
+    "a separate code block after short-indented text",
+    "1. Parent\n   ~~~\n   sample\n\n  Aside\n\n~~~\n@me\n~~~",
+    true,
+  ],
+  [
     "a separate code block after unindented prose and an open list fence",
     "1. Parent\n   ~~~\n   sample\n\n@me\n\n~~~\nseparate\n~~~",
     false,
