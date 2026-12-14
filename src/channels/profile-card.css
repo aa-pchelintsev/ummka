@@ -319,6 +319,8 @@
   display: none;
 }
 [data-profile-tiny] .profile-card-body {
+  --heading-height: 1.25rem;
+  scroll-padding-block-start: var(--heading-height);
   display: block;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -328,6 +330,7 @@
   display: contents;
 }
 [data-profile-tiny] .profile-card-identity h3 {
+  line-height: var(--heading-height);
   position: sticky;
   top: 0;
   z-index: 1;

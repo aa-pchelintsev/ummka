@@ -1196,6 +1196,57 @@ try {
           }, scale),
         `Back, Close and name at ${width} × ${height} and ${scale}× zoom`,
       );
+      if (scale === 4) {
+        await evaluate(
+          () =>
+            document
+              .querySelector<HTMLElement>(
+                '.reaction-profile-dialog button[aria-label="Close"]',
+              )
+              ?.focus(),
+          null,
+        );
+        for (const [selector, reverse] of [
+          [".reaction-profile-message", false],
+          [addressSelector, false],
+          [".profile-card-email button", false],
+          [addressSelector, true],
+          [".reaction-profile-message", true],
+        ] as const) {
+          await key("Tab", reverse);
+          await painted();
+          const bounds = await evaluate((selector) => {
+            const focus = document.activeElement;
+            const name = document
+              .querySelector(".profile-card-identity h3")
+              ?.getBoundingClientRect();
+            const body = document
+              .querySelector(".profile-card-body")
+              ?.getBoundingClientRect();
+            if (!focus?.matches(selector) || !name || !body) return null;
+            const item = focus.getBoundingClientRect();
+            return {
+              top: item.top,
+              bottom: item.bottom,
+              heading: name.bottom,
+              edge: body.bottom,
+            };
+          }, selector);
+          assert.ok(bounds, `Focus should move to ${selector}`);
+          // A multiline action can be taller than the available scrollport.
+          const visible =
+            Math.min(bounds.bottom, bounds.edge) -
+            Math.max(bounds.top, bounds.heading);
+          const available = Math.min(
+            bounds.bottom - bounds.top,
+            bounds.edge - bounds.heading,
+          );
+          assert.ok(
+            visible >= available - 1,
+            `${selector} behind the sticky name: ${JSON.stringify(bounds)}`,
+          );
+        }
+      }
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }
     await viewport(1000, 790);
