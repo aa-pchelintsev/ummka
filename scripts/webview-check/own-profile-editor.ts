@@ -150,13 +150,9 @@ export async function checkOwnProfileEditor(
   const click = (node: HTMLElement) => flushSync(() => fireEvent.click(node));
   const enter = (node: HTMLInputElement, value: string) =>
     flushSync(() => fireEvent.input(node, { target: { value } }));
-  click(avatar);
-  click(await ui.findByRole("button", { name: "My profile" }));
-  const card = async () =>
-    within(await ui.findByRole("dialog", { name: "My profile" }));
-  checkMobileHeading(await card());
   const openEditor = async () => {
-    click((await card()).getByRole("button", { name: "Edit profile" }));
+    click(avatar);
+    click(await ui.findByRole("button", { name: "My profile" }));
     const dialog = await ui.findByRole<HTMLDialogElement>("dialog", {
       name: "Edit profile",
     });
@@ -178,17 +174,13 @@ export async function checkOwnProfileEditor(
   const submit = first.form.getByRole("button", { name: "Save" });
   click(submit);
   click(submit);
-  await (await card()).findByText("Profile saved");
-  await waitFor(async () => {
-    if (
-      document.activeElement !==
-      (await card()).getByRole("button", { name: "Edit profile" })
-    )
-      throw Error(
-        "The profile card did not regain focus after the confirmed write",
-      );
+  await ui.findByText("Profile saved", {
+    selector: '.workspace-feedback[data-shown="true"] span',
   });
-
+  await waitFor(() => {
+    if (document.activeElement !== avatar)
+      throw Error("Saving the profile did not restore avatar focus");
+  });
   const second = await openEditor();
   if (second.field("Nickname").value !== "Trail")
     throw Error("The profile reopened without its signed nickname");
@@ -217,8 +209,9 @@ export async function checkOwnProfileEditor(
     },
     { onTimeout: (error) => error },
   );
-  await (await card()).findByText("Irina Lake");
   const third = await openEditor();
+  if (third.field("Last name").value !== "Lake")
+    throw Error("Lost the verified last name");
   const last = third.field("Last name");
   if (third.field("Position").value !== "")
     throw Error("The explicit clear was lost on profile reopen");
@@ -286,7 +279,6 @@ export async function checkOwnProfileEditor(
   click(
     (await discardPrompt()).getByRole("button", { name: "Discard changes" }),
   );
-  click((await card()).getByRole("button", { name: "Back" }));
   const mine = await ui.findByRole("button", { name: "My profile" });
   if (document.activeElement !== mine)
     throw Error("Back did not restore the account's profile action");
@@ -392,9 +384,7 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
       throw Error("Status emoji should sit on the toolbar before the avatar");
   });
   click(avatar);
-  await ui.findByRole("button", { name: /On duty/u });
-  click(ui.getByRole("button", { name: "My profile" }));
-  click(await ui.findByRole("button", { name: "Edit custom status" }));
+  click(await ui.findByRole("button", { name: /On duty/u }));
   const again = within(
     await ui.findByRole("dialog", { name: "Custom status" }),
   );
@@ -404,24 +394,20 @@ export async function checkCustomStatusEditor(host: HTMLElement, port: string) {
   });
   click(clear);
   click(again.getByRole("button", { name: "Back" }));
-  const card = within(await ui.findByRole("dialog", { name: "My profile" }));
-  const setStatus = await card.findByRole("button", {
+  const toast = { selector: '.workspace-feedback[data-shown="true"] span' };
+  const setStatus = await ui.findByRole("button", {
     name: "Set a custom status",
   });
   if (document.activeElement !== setStatus)
-    throw Error("The confirmed clear moved focus away from the card action");
-  const toast = { selector: '.workspace-feedback[data-shown="true"] span' };
+    throw Error("Back lost focus on the status action");
   if (ui.queryByText("Status cleared", toast))
-    throw Error("The workspace started the notice while the card was open");
-  click(card.getByRole("button", { name: "Close" }));
-  await ui.findByText("Status cleared", toast);
-  click(avatar);
-  await ui.findByRole("button", { name: "Set a custom status" });
+    throw Error("Notice started while the menu was open");
   click(
     within(await ui.findByRole("dialog")).getByRole("button", {
       name: "Close account menu",
     }),
   );
+  await ui.findByText("Status cleared", toast);
   await nativeInput(port, "custom-status-finish");
 }
 

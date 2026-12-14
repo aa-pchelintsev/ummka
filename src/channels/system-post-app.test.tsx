@@ -7223,6 +7223,7 @@ test("the reading action restores the reply and exact duplicate link, with both 
   fireEvent.click(accountOpener);
   const overlay = within(screen.getByRole("dialog"));
   fireEvent.click(overlay.getByRole("button", { name: "My profile" }));
+  expect(screen.getByRole("dialog", { name: "Edit profile" })).toBeTruthy();
   const reads = account.readPostAnchor.mock.calls.length;
   if (isMobile) {
     pressBack();
@@ -7237,7 +7238,7 @@ test("the reading action restores the reply and exact duplicate link, with both 
     pressBack();
   }
   await waitFor(() => {
-    expect(screen.queryByRole("dialog", { name: "My profile" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
     expect(document.activeElement?.textContent).toMatch(/My profile/);
   });
   pressBack();

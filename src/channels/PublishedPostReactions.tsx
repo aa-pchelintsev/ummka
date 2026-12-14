@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { isMobile } from "../build-platform.ts";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
@@ -28,6 +29,7 @@ import { DisplayPreferences } from "./display-preferences.ts";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import type { EmojiGridEntry } from "./emoji-grid-layout.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { placeProfileCard } from "./place-profile-card.ts";
 import {
   type PostReactionAccess,
   postReactionBadges,
@@ -963,6 +965,7 @@ function ReactionPeople({
   const selectedTab = useRef<HTMLButtonElement>(null);
   const pressedInDialog = useRef(false);
   const returnTo = useRef<{
+    rect: DOMRect;
     id: string;
     name: string | undefined;
     index: number;
@@ -1017,6 +1020,12 @@ function ReactionPeople({
   const reflow = useEffectEvent(() => {
     const element = dialog.current;
     if (!element) return;
+    if (profile && !isMobile && returnTo.current) {
+      placeProfileCard(element, returnTo.current.rect);
+      return;
+    }
+    element.style.removeProperty("width");
+    element.style.removeProperty("max-height");
     if (profile || prefersActionSheet()) {
       element.style.removeProperty("left");
       element.style.removeProperty("top");
@@ -1086,9 +1095,10 @@ function ReactionPeople({
     if (!profile || !names.length) close();
     else setProfile(undefined);
   }
-  function showProfile(id: string, index: number) {
+  function showProfile(id: string, index: number, source: HTMLElement) {
     if (authors.isDenied(id)) return;
     returnTo.current = {
+      rect: source.getBoundingClientRect(),
       id,
       index,
       name,
@@ -1114,6 +1124,7 @@ function ReactionPeople({
   return createPortal(
     <WindowDialog
       presentation={profile ? "task" : "actions"}
+      data-profile-anchor={(Boolean(profile) && !isMobile) || undefined}
       ref={dialog}
       className={
         profile
@@ -1260,7 +1271,9 @@ function ReactionPeople({
                       type="button"
                       data-reactor={id}
                       aria-label={username ? `${name} @${username}` : name}
-                      onClick={() => showProfile(id, index)}
+                      onClick={(event) =>
+                        showProfile(id, index, event.currentTarget)
+                      }
                     >
                       <span className="timeline-avatar" aria-hidden="true">
                         <ProfileAvatar profile={profile}>

@@ -34,7 +34,7 @@ const labels = {
   ru: {
     bot: "Бот",
     guest: "Гость",
-    admin: "Сис. администратор",
+    admin: "Сис. админ.",
     copyEmail: "Скопировать почту",
     copied: "Почта скопирована",
     failed: "Не удалось скопировать почту",
@@ -57,7 +57,7 @@ export function ProfileCard({
   readerZone,
   className,
   body,
-  statusAction,
+  refreshing,
   children,
 }: {
   name?: string;
@@ -74,7 +74,7 @@ export function ProfileCard({
   readerZone?: string;
   className?: string;
   body?: Ref<HTMLDivElement>;
-  statusAction?: ReactNode;
+  refreshing?: boolean;
   children: ReactNode;
 }) {
   const text = labels[language];
@@ -98,6 +98,12 @@ export function ProfileCard({
           hourCycle,
         }).format(lastActivityAt)
       : undefined;
+  const email = name && profile?.cardDetails?.email;
+  const waiting =
+    refreshing && name && !profile?.isBot && !profile?.cardDetails;
+  const showDescription = description?.trim() && (
+    <p className="profile-card-description">{description}</p>
+  );
   return (
     <div
       className={
@@ -107,11 +113,6 @@ export function ProfileCard({
     >
       <div className="profile-card-identity">
         <AvatarPortrait className="profile-card-portrait" presence={presence}>
-          {presence && (
-            <span className="profile-card-clock-description">
-              {workspaceCopy[language].presence[presence]}
-            </span>
-          )}
           <span
             className="timeline-avatar profile-card-avatar"
             aria-hidden="true"
@@ -141,56 +142,60 @@ export function ProfileCard({
           {username && (
             <p className="profile-card-username" title={`@${username}`}>
               <bdi>@{username}</bdi>
+              {name && profile?.cardDetails?.systemAdmin && (
+                <span className="profile-card-role">{text.admin}</span>
+              )}
             </p>
           )}
         </div>
       </div>
       <div className="profile-card-details">
-        {statusAction ? (
-          <div className="own-status-card">
-            {name && (
-              <CustomStatusDetail person={profile} language={language} />
-            )}
-            {statusAction}
-          </div>
-        ) : (
-          name && <CustomStatusDetail person={profile} language={language} />
-        )}
-        {lastActiveTime && (
-          <p className="profile-card-last-active">
-            {lastSeen && (
-              <>
-                {text.lastSeen}{" "}
-                <time dateTime={new Date(lastActivityAt ?? 0).toISOString()}>
-                  {lastSeen}
-                </time>
-              </>
-            )}
-          </p>
-        )}
-        {note && <p role="status">{note}</p>}
-        {name && profile?.cardDetails?.systemAdmin && (
-          <p className="profile-card-role">{text.admin}</p>
-        )}
-        {name && profile?.cardDetails?.email && (
-          <ProfileEmail
-            key={profile.cardDetails.email}
-            buttonRef={retainFocus}
-            address={profile.cardDetails.email}
-            language={language}
-          />
-        )}
-        {description?.trim() && (
-          <p className="profile-card-description">{description}</p>
-        )}
-        {timeZone && (
-          <ProfileLocalTime
-            language={language}
-            timeZone={timeZone}
-            readerZone={readerZone}
-          />
-        )}
+        {!profile?.isBot && showDescription}
+        {name && <CustomStatusDetail person={profile} language={language} />}
+        {profile?.isBot && showDescription}
+        {note && !waiting && <p role="status">{note}</p>}
         {children}
+        {(presence || lastSeen || timeZone || email || waiting) && (
+          <div className="profile-card-facts">
+            {(lastSeen || presence) && (
+              <p className="profile-card-last-active">
+                {lastSeen ? (
+                  <span>
+                    {text.lastSeen}{" "}
+                    <time
+                      dateTime={new Date(lastActivityAt ?? 0).toISOString()}
+                    >
+                      {lastSeen}
+                    </time>
+                  </span>
+                ) : (
+                  presence && workspaceCopy[language].presence[presence]
+                )}
+              </p>
+            )}
+            {timeZone && (
+              <ProfileLocalTime
+                language={language}
+                timeZone={timeZone}
+                readerZone={readerZone}
+              />
+            )}
+            {waiting ? (
+              <span className="profile-card-pending" role="status">
+                {note}
+              </span>
+            ) : (
+              email && (
+                <ProfileEmail
+                  key={email}
+                  buttonRef={retainFocus}
+                  address={email}
+                  language={language}
+                />
+              )
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -227,6 +232,18 @@ function ProfileEmail({
   }
   return (
     <div className="profile-card-email">
+      <svg
+        aria-hidden="true"
+        width="14"
+        height="14"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      >
+        <rect x="1.5" y="4" width="17" height="12" rx="2" />
+        <path d="m2 5 8 6 8-6" />
+      </svg>
       <bdi>{address}</bdi>
       {allowed && (
         <button

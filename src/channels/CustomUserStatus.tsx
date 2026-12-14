@@ -236,13 +236,15 @@ export function CustomStatusName({
 export function CustomStatusDetail({
   person,
   language,
+  heading,
 }: {
   person?: StatusPerson;
   language: EntryLanguage;
+  heading?: string;
 }) {
   const status = useCustomUserStatus(person, language);
   if (!status) return null;
-  return (
+  const detail = (
     <div className="custom-user-status-detail">
       <span
         className="custom-user-status-emoji"
@@ -262,5 +264,13 @@ export function CustomStatusDetail({
         </div>
       )}
     </div>
+  );
+  return heading ? (
+    <section>
+      <h3>{heading}</h3>
+      {detail}
+    </section>
+  ) : (
+    detail
   );
 }

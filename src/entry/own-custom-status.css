@@ -119,18 +119,6 @@
 .own-status-fields > small {
   line-height: 1.45;
 }
-.own-status-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-.own-status-card .custom-user-status-detail {
-  flex: 1;
-  min-width: 0;
-}
-.own-status-card .text-action {
-  flex: none;
-}
 
 .own-status-editor.modal-layout {
   overflow: visible;

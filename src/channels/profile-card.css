@@ -25,24 +25,14 @@
   --profile-inset: 20px;
   display: grid;
   min-block-size: 0;
-  gap: 14px;
-  padding: var(--profile-inset);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.profile-card-details {
-  display: contents;
-}
-.profile-card-dialog .profile-card-body {
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  padding: 0;
   overflow: clip;
 }
 .profile-card-dialog .profile-card-details {
   display: grid;
-  gap: 14px;
+  align-content: start;
+  gap: 12px;
   padding: 14px var(--profile-inset) var(--profile-inset);
   min-block-size: 0;
   overflow-y: auto;
@@ -57,6 +47,7 @@
   gap: 14px;
 }
 .profile-card-identity > div {
+  flex: 1;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
@@ -98,6 +89,7 @@
   line-height: 1.48;
 }
 .profile-card-description {
+  font-size: 0.88rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.45;
@@ -106,7 +98,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 5px;
+  gap: 0 6px;
   color: var(--muted);
   font-size: 0.84rem;
 }
@@ -145,27 +137,89 @@
 .profile-card-portrait .profile-card-avatar {
   display: grid;
 }
-.profile-card-last-active {
-  min-block-size: 1lh;
-}
-.profile-card-role {
+/* Keep the action and the anchored edge still while the exact read
+   fills in email, role and last activity. Distribute unused space across
+   the visible facts when the server omits the address. */
+.profile-card-facts {
+  box-sizing: border-box;
+  --email-height: 28px;
+  --fact-step: calc(1.5rem + 2px);
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
   color: var(--muted);
   font-size: 0.84rem;
+  line-height: 1.48;
 }
+.profile-card-facts:has(.profile-card-last-active, .profile-card-local-time) {
+  min-height: calc(9px + var(--email-height) + var(--fact-step));
+}
+.profile-card-facts:has(.profile-card-last-active):has(
+  .profile-card-local-time
+) {
+  min-height: calc(9px + var(--email-height) + 2 * var(--fact-step));
+}
+.profile-card-facts p {
+  margin: 0;
+}
+.profile-card-last-active,
 .profile-card-email {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
-.profile-card-email .post-code-copy-button {
+.profile-card-last-active::before {
+  content: "";
+  flex: 0 0 14px;
+  height: 7px;
+  background: radial-gradient(circle, currentColor 3px, transparent 3.5px);
+}
+.profile-card-role {
+  flex: none;
+  font-size: 0.75rem;
+}
+.profile-card-role::before {
+  content: "· ";
+}
+.profile-card-email,
+.profile-card-pending {
+  min-height: var(--email-height);
+}
+.profile-card-pending {
+  display: flex;
+  align-items: center;
+}
+.profile-card-pending:empty::after {
+  content: "";
+  width: 54%;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--divider);
+}
+.profile-card-email bdi {
+  color: var(--text);
+}
+.profile-card-email > svg {
   flex: none;
 }
+.profile-card-email .post-code-copy-button {
+  flex: none;
+  position: relative;
+  inline-size: var(--email-height);
+  block-size: var(--email-height);
+}
+.profile-card-email .post-code-copy-button svg {
+  translate: 0 1px;
+}
 @media (pointer: coarse) {
-  .profile-card-email .post-code-copy-button {
-    inline-size: 44px;
-    block-size: 44px;
+  .profile-card-email .post-code-copy-button::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
   }
 }
 .profile-card-controls {
@@ -204,6 +258,11 @@
   overflow: hidden;
 }
 .profile-card-dialog .profile-card-username {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.profile-card-dialog .profile-card-username bdi {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -12,6 +12,7 @@ import { guardButtonActivation } from "../controls/button-activation.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
+import { placeProfileCard } from "./place-profile-card.ts";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
 import type { ReactionProfileDestination } from "./use-published-reactions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -32,7 +33,7 @@ type ProfileTriggerSource = {
   key: string;
   element: RefObject<HTMLElement | null>;
   fallback?: RefObject<HTMLElement | null>;
-  anchored?: boolean;
+  requiresOnline?: boolean;
 };
 
 export function useProfileTrigger(
@@ -66,7 +67,7 @@ export function useProfileTrigger(
     denied,
   );
   const canOpen =
-    scope && id && !sourceDenied && (!source?.anchored || scope.online);
+    scope && id && !sourceDenied && (!source?.requiresOnline || scope.online);
   const retainSource = inScope && !canOpen;
   // The confirmed profile can vanish from its trigger before the dialog closes.
   const active = inScope && opening.origin ? opening : undefined;
@@ -111,32 +112,6 @@ const labels = {
   ru: { profile: "Профиль", close: "Закрыть" },
 };
 
-function placeCard(dialog: HTMLDialogElement, origin: HTMLElement) {
-  const view = window.visualViewport;
-  const viewportLeft = view?.offsetLeft ?? 0;
-  const viewportTop = view?.offsetTop ?? 0;
-  const viewportWidth = view?.width ?? window.innerWidth;
-  const viewportHeight = view?.height ?? window.innerHeight;
-  const anchor = origin.getBoundingClientRect();
-  const gap = 8;
-  const leftBound = viewportLeft + gap;
-  const rightBound = viewportLeft + viewportWidth - gap;
-  const topBound = viewportTop + gap;
-  const bottomBound = viewportTop + viewportHeight - gap;
-  const width = Math.max(0, Math.min(328, rightBound - leftBound));
-  dialog.style.width = `${width}px`;
-  dialog.style.left = `${Math.max(leftBound, Math.min(anchor.left, rightBound - width))}px`;
-  dialog.style.maxHeight = `min(72dvh, 620px, ${Math.max(0, bottomBound - topBound)}px)`;
-  const height = dialog.getBoundingClientRect().height;
-  const belowTop = anchor.bottom + gap;
-  const aboveBottom = anchor.top - gap;
-  const below = bottomBound - belowTop;
-  const above = aboveBottom - topBound;
-  const top =
-    height <= below || below >= above ? belowTop : aboveBottom - height;
-  dialog.style.top = `${Math.max(topBound, Math.min(top, bottomBound - height))}px`;
-}
-
 export function ParticipantProfileDialog({
   origin,
   returnControl,
@@ -160,9 +135,6 @@ export function ParticipantProfileDialog({
   const register = scope.dialog;
   const sourceRef = source?.element;
   const fallback = source?.fallback;
-  const trackAnchor = source?.anchored === true && !isMobile;
-  const [wide, setWide] = useState(() => window.innerWidth > 740);
-  const anchor = trackAnchor && wide;
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
@@ -181,21 +153,15 @@ export function ParticipantProfileDialog({
     };
   }, [origin, register, sourceRef, fallback, returnControl]);
   useLayoutEffect(() => {
-    if (!trackAnchor) return;
-    function resize() {
-      setWide(window.innerWidth > 740);
-    }
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, [trackAnchor]);
-  useLayoutEffect(() => {
     const element = dialog.current;
-    if (!element || !anchor) return;
+    if (!element || isMobile) return;
     const viewport = window.visualViewport;
     const measure = () => {
-      const target =
-        sourceRef?.current ?? (origin.isConnected ? origin : fallback?.current);
-      if (target?.isConnected) placeCard(element, target);
+      const target = origin.isConnected
+        ? origin
+        : (returnControl?.() ?? sourceRef?.current ?? fallback?.current);
+      if (target?.isConnected)
+        placeProfileCard(element, target.getBoundingClientRect());
     };
     const size =
       typeof ResizeObserver !== "undefined"
@@ -214,7 +180,7 @@ export function ParticipantProfileDialog({
       for (const property of ["width", "left", "top", "max-height"])
         element.style.removeProperty(property);
     };
-  }, [origin, anchor, sourceRef, fallback]);
+  }, [origin, returnControl, sourceRef, fallback]);
 
   function dismiss() {
     restore.current = true;
@@ -226,7 +192,7 @@ export function ParticipantProfileDialog({
       presentation="task"
       ref={dialog}
       className="directory-join-dialog profile-card-dialog reaction-profile-dialog"
-      data-profile-anchor={anchor || undefined}
+      data-profile-anchor={!isMobile || undefined}
       aria-label={text.profile}
       onCancel={(event) => {
         event.preventDefault();
