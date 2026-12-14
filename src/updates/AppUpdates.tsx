@@ -600,6 +600,20 @@ function UpdateProvider({
       setPhase("ready");
     }
   }, []);
+  const downloadOffer = useCallback(
+    async (version: string) => {
+      setPhase("downloading");
+      try {
+        if (!downloaded.current) await downloadUpdate(version);
+        downloaded.current = true;
+        if (appImage.current) await installLinux(version);
+        else setPhase("ready");
+      } catch {
+        setPhase(downloaded.current ? "failedInstall" : "failedDownload");
+      }
+    },
+    [installLinux],
+  );
   const check = useCallback(
     async (source: CheckSource) => {
       const manual = source !== "automatic";
@@ -647,14 +661,7 @@ function UpdateProvider({
         setVersionOffered(result?.version ?? "");
         appImage.current = linux && !!result?.appImage;
         if (appImage.current && result) {
-          setPhase("downloading");
-          try {
-            if (!result.downloaded) await downloadUpdate(result.version);
-            downloaded.current = true;
-            await installLinux(result.version);
-          } catch {
-            setPhase(downloaded.current ? "failedInstall" : "failedDownload");
-          }
+          await downloadOffer(result.version);
           showResult(pendingCheck.current);
           return;
         }
@@ -683,7 +690,7 @@ function UpdateProvider({
         setRefreshing(false);
       }
     },
-    [installLinux, linux, restartVersion],
+    [downloadOffer, linux, restartVersion],
   );
   useEffect(() => {
     if (!linux) return;
@@ -718,13 +725,8 @@ function UpdateProvider({
   const download = async () => {
     if (!versionOffered || busy.current) return;
     busy.current = true;
-    setPhase("downloading");
     try {
-      await downloadUpdate(versionOffered);
-      downloaded.current = true;
-      setPhase("ready");
-    } catch {
-      setPhase("failedDownload");
+      await downloadOffer(versionOffered);
     } finally {
       busy.current = false;
     }
@@ -824,19 +826,22 @@ function UpdateProvider({
         return {
           text: w.failedCheck,
           action: w.retry,
-          run: () => void check(surface),
+          run:
+            appImage.current && versionOffered
+              ? download
+              : () => void check(surface),
         };
       case "failedDownload":
         return {
           text: w.failedDownload,
           action: w.retry,
-          run: appImage.current ? () => void check(surface) : download,
+          run: download,
         };
       case "missingDownload":
         return {
           text: w.missingDownload,
           action: w.download,
-          run: appImage.current ? () => void check(surface) : download,
+          run: download,
         };
       case "failedInstall":
         return {

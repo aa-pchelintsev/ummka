@@ -185,30 +185,45 @@ test.each([false, true])(
   },
 );
 
-test("Check now retries a failed AppImage download without a DEB handoff", async () => {
-  let available = false;
-  let downloads = 0;
-  let installed = false;
-  const version = "1.3.0";
-  vi.mocked(invoke).mockImplementation(async (cmd) => {
-    if (cmd === "installed_app_update") return installed ? version : null;
-    if (cmd === "check_app_update") {
-      return available ? { version, downloaded: false, appImage: true } : null;
-    }
-    if (cmd === "download_app_update" && ++downloads === 1) {
-      throw Error("invalid signature");
-    }
-    if (cmd === "install_app_update") installed = true;
-  });
-  mount(undefined, true);
-  await screen.findByText(/Установлена Ummka/);
-  available = true;
-  await click("Проверить сейчас");
-  await screen.findByText("Не удалось скачать обновление");
-  expect(calls("install_app_update")).toHaveLength(0);
-  await click("Повторить");
-  await screen.findByText("Ummka 1.3.0 установлена");
-  expect(calls("download_app_update")).toHaveLength(2);
-  expect(calls("install_app_update")).toHaveLength(1);
-  expect(calls("restart_app_update")).toHaveLength(0);
-});
+test.each(["retry", "offline check", "new offer"])(
+  "AppImage recovers from an interrupted download with %s",
+  async (action) => {
+    let downloads = 0;
+    let installed = false;
+    const initial = "1.3.0";
+    const version = action === "new offer" ? "1.4.0" : initial;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return installed ? version : null;
+      if (cmd === "check_app_update") {
+        if (downloads && action !== "new offer")
+          throw Error("manifest offline");
+        return {
+          version: downloads ? version : initial,
+          downloaded: false,
+          appImage: true,
+        };
+      }
+      if (cmd === "download_app_update" && ++downloads === 1) {
+        throw Error("interrupted");
+      }
+      if (cmd === "install_app_update") installed = true;
+    });
+    mount(undefined, true);
+    await screen.findByText("Не удалось скачать обновление");
+    expect(calls("install_app_update")).toHaveLength(0);
+    if (action !== "retry") await click("Проверить сейчас");
+    if (action === "offline check")
+      await screen.findByText("Не удалось проверить обновления");
+    if (action !== "new offer") await click("Повторить");
+    await screen.findByText(`Ummka ${version} установлена`);
+    expect(calls("check_app_update")).toHaveLength(action === "retry" ? 1 : 2);
+    expect(calls("download_app_update")).toEqual([
+      ["download_app_update", { version: initial }],
+      ["download_app_update", { version }],
+    ]);
+    expect(calls("install_app_update")).toEqual([
+      ["install_app_update", { version }],
+    ]);
+    expect(calls("restart_app_update")).toHaveLength(0);
+  },
+);
