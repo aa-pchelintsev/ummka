@@ -16,8 +16,6 @@ gcc-13 "$@" "$native/LinuxImage.c" "$native/LinuxPictures.c" "$native/LinuxPng.c
     "$native/LinuxJpeg.c" "$native/LinuxGif.c" "$native/LinuxExif.c" "$native/LinuxWebp.c" \
     "$native/WebpFrame.c" -lpng -lgif -ljpeg -lexif -llcms2 -lwebpdemux -lwebp -lm -lseccomp \
     -o "$stage/ummka-image-reader"
-gcc-13 "$@" -I"$build/install/include" "$native/LinuxImage.c" "$native/LinuxHeif.c" \
-    -L"$build/install/lib" -Wl,-rpath,\$ORIGIN -lheif -lavutil -llcms2 -lm -lseccomp -o "$stage/ummka-heif-reader"
 # Replace the complete generated bundle only after both workers build successfully.
 rm -rf "$dest"
 mv "$stage" "$dest"

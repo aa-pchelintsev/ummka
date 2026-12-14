@@ -95,6 +95,8 @@ jobs:
           gtk_test=$(cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --target "$(rustc --print host-tuple)" --no-run --message-format=json |
             jq -er 'select(.reason == "compiler-artifact" and .target.name == "ummka_lib" and .profile.test) | .executable')
           sh scripts/check-minimal-linux-preview.sh "$gtk_test" "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
+      - name: Open an oriented HEIC in the installed application on Ubuntu 26.04
+        run: sh scripts/check-minimal-linux-preview.sh --heic "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
       - name: Record the draft gallery at both window widths
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
