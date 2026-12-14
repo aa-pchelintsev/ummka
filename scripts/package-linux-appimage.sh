@@ -14,6 +14,12 @@ sh scripts/contract/download-verified.sh "$tools/linuxdeploy-plugin-appimage.App
     https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage \
     31e9f25d8f6169cd27cf443facf36232f95a47dd890b007adcda375cacc1b098
 chmod +x "$tools/AppRun-x86_64" "$tools"/*.AppImage
+# AppImage/type2-runtime fedfad51acc2860b2916a1eef32ba4a500ff31ef.
+# Without this override appimagetool downloads a new runtime during assembly.
+export LDAI_RUNTIME_FILE="$tools/runtime-x86_64"
+sh scripts/contract/download-verified.sh "$LDAI_RUNTIME_FILE" \
+    https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 \
+    617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
 sh scripts/build-linux-resources.sh
 version=$(jq -er .version package.json)
 if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
@@ -56,6 +62,10 @@ mkdir -p artifacts
 image=ummka-linux-amd64.AppImage
 cp src-tauri/target/release/bundle/appimage/*.AppImage "artifacts/$image"
 cd artifacts
+# Verify the embedded runtime before executing it. Only .digest_md5 and
+# .upd_info are populated by appimagetool in this pinned ELF layout.
+cmp -n $((0xe3900)) "$LDAI_RUNTIME_FILE" "$image"
+cmp -i $((0xe3d10)) -n "$(($(stat -c %s "$LDAI_RUNTIME_FILE") - 0xe3d10))" "$LDAI_RUNTIME_FILE" "$image"
 test "$(./"$image" --appimage-updateinformation)" = "$UPDATE_INFORMATION"
 zsyncmake -u "$image" "$image"
 ./"$image" --appimage-extract >/dev/null
