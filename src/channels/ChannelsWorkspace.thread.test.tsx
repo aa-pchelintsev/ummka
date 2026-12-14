@@ -3298,6 +3298,25 @@ test.each([
   },
 );
 
+function deliveredReply(
+  post: Pick<LocalPost, "id" | "rootId" | "channelId" | "message" | "createAt">,
+  pendingId: string,
+): PendingPost {
+  return {
+    pendingId,
+    channelId: post.channelId,
+    rootId: post.rootId,
+    sequence: 1,
+    createdAt: post.createAt,
+    previousLogin: false,
+    attempt: 1,
+    refusal: null,
+    confirmedPostId: post.id,
+    files: [],
+    message: post.message,
+  };
+}
+
 test.each(["receipt", "outbox"] as const)(
   "brings an accepted reply into view when the %s arrives first",
   async (first) => {
@@ -3309,19 +3328,7 @@ test.each(["receipt", "outbox"] as const)(
       createAt: reply.createAt + 1,
       message: "Own answer after reading older replies",
     };
-    const pending: PendingPost = {
-      pendingId: "local-accepted-thread-reply",
-      channelId: general,
-      rootId: root.id,
-      sequence: 1,
-      createdAt: own.createAt,
-      previousLogin: false,
-      attempt: 1,
-      refusal: null,
-      confirmedPostId: own.id,
-      files: [],
-      message: own.message,
-    };
+    const pending = deliveredReply(own, "local-accepted-thread-reply");
     const completion = deferred<{
       kind: "accepted";
       post: typeof own;
@@ -3408,19 +3415,7 @@ test.each([
       createAt: prior.createAt + 1,
       message: "My delivered reply",
     };
-    const pending: PendingPost = {
-      pendingId: "local-stable-tail",
-      channelId: post.channelId,
-      rootId: post.id,
-      sequence: 1,
-      createdAt: own.createAt,
-      previousLogin: false,
-      attempt: 1,
-      refusal: null,
-      confirmedPostId: own.id,
-      files: [],
-      message: own.message,
-    };
+    const pending = deliveredReply(own, "local-stable-tail");
     account.readFollowedThreads.mockResolvedValue({
       items: [{ ...inboxItem(post), unreadReplies: 0 }],
       nextBefore: null,
@@ -3468,6 +3463,18 @@ test.each([
     const ownRow = (await pane.findByText(own.message)).closest("article");
     expect(ownRow).toBeTruthy();
     await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    const feed = pane.getByRole("region", { name: "Replies" });
+    const jump = () =>
+      pane.queryByRole("button", { name: "Jump to latest reply" });
+    Object.defineProperties(feed, {
+      clientHeight: { value: 300 },
+      scrollHeight: { value: 800 },
+    });
+    for (const distance of [0, 180, 179]) {
+      feed.scrollTop = 500 - distance;
+      fireEvent.scroll(feed);
+      expect(!!jump()).toBe(distance === 180);
+    }
     expect(pane.queryByText("Loading replies…")).toBeNull();
     expect(
       pane.queryByText("Replies between these messages haven’t been loaded."),
@@ -3507,19 +3514,10 @@ test.each([0, 86400000])(
       updateAt: 400 + dayOffset,
       message: "Own canonical reply",
     };
-    const pending: PendingPost = {
-      pendingId: "local-own-reply",
-      channelId: general,
-      rootId: root.id,
-      sequence: 1,
-      createdAt: 300 + dayOffset,
-      previousLogin: false,
-      attempt: 1,
-      refusal: null,
-      confirmedPostId: canonical.id,
-      files: [],
-      message: "Own local reply",
-    };
+    const pending = deliveredReply(
+      { ...canonical, createAt: 300 + dayOffset, message: "Own local reply" },
+      "local-own-reply",
+    );
     connection.readPendingPosts.mockImplementation(async ({ rootId }) =>
       rootId === root.id ? [pending] : [],
     );
@@ -3557,6 +3555,9 @@ test.each([0, 86400000])(
     const boundary = within(pane).getByRole("button", {
       name: /between these messages.*Show replies/,
     });
+    expect(
+      within(pane).getByRole("button", { name: "Jump to latest reply" }),
+    ).toBeTruthy();
     expect(
       first.compareDocumentPosition(boundary) &
         Node.DOCUMENT_POSITION_FOLLOWING,

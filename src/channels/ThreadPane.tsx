@@ -1255,6 +1255,9 @@ function ThreadContent({
     accepted: acceptedReply,
     sessionIssue,
   });
+  // Only inline sends can be the visible end. A reply after a real gap
+  // lives in afterGap, so the jump stays available there.
+  const outgoingState = outgoing.messages.at(-1)?.outgoing?.state.kind;
   const liveRows =
     own && !deletedRoot
       ? retainPostRows(outgoing.messages, own.readings, {
@@ -1445,6 +1448,9 @@ function ThreadContent({
           }
           openingPreview={openingPreview}
           membershipAt={lastReplyAt}
+          outgoingTail={
+            outgoingState === "sending" || outgoingState === "delivered"
+          }
           timeZone={time.timeZone}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
@@ -1914,6 +1920,7 @@ type FeedProps = {
   onEnd?: (id: string) => void;
   openingPreview?: number;
   membershipAt?: number;
+  outgoingTail: boolean;
   messages: readonly TimelineMessage[];
   timeZone?: string;
   state: WindowState;
@@ -2570,6 +2577,7 @@ class ThreadFeed extends Component<
     const { state, online, locale } = this.props;
     const pending = this.state.jump === "loading";
     const lastReplyAt = this.lastReplyAt;
+    const inlineSend = this.props.outgoingTail && this.state.jump === "idle";
     const later =
       !isLatestThreadWindow(state, lastReplyAt) &&
       (state.down.status !== "restricted" ||
@@ -2666,7 +2674,7 @@ class ThreadFeed extends Component<
               mode={online ? "latestReply" : "savedReply"}
               jump={this.jumpToLatest}
               pending={pending}
-              onlyAway={!later && !pending}
+              onlyAway={(!later && !pending) || inlineSend}
               buttonRef={this.jumpButton}
             />
           )}
