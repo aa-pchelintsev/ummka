@@ -3453,9 +3453,14 @@ test("automatic paging rechecks distance after taking a pending preparation", as
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
-test.each(["older", "newer"] as const)(
-  "losing the %s paging boundary retains the visible post and newly committed extent",
-  async (direction) => {
+test.each([
+  { direction: "older", edit: false },
+  { direction: "older", edit: true },
+  { direction: "newer", edit: false },
+  { direction: "newer", edit: true },
+] as const)(
+  "losing the $direction paging boundary retains the visible post and committed extent (edit: $edit)",
+  async ({ direction, edit }) => {
     const native = account();
     const rows = Array.from({ length: 60 }, (_, i) => ({
       ...root,
@@ -3477,7 +3482,11 @@ test.each(["older", "newer"] as const)(
     const held = deferred<LocalChannelWindow>();
     const started = deferred<void>();
     const remaining = rows.filter((row) => row.id !== boundary.id);
-    const expected = older ? [...remaining, old] : [newer, ...remaining];
+    const extra = [post("x"), post("y")];
+    const expected = older
+      ? [...remaining, old, ...extra]
+      : [...extra, newer, ...remaining];
+    let editing = edit;
     native.refreshChannelHistory.mockClear();
     native.readChannelWindow
       .mockResolvedValueOnce(initial)
@@ -3488,9 +3497,20 @@ test.each(["older", "newer"] as const)(
       .mockImplementation(async (query) => {
         if (query.kind !== "around" || query.postId !== anchor.id) return null;
         const size = 1 + (older ? query.older : query.newer);
-        return page(
+        const result = page(
           ...(older ? expected.slice(0, size) : expected.slice(-size)),
         );
+        if (editing) {
+          editing = false;
+          const edited = {
+            ...anchor,
+            message: "Edit during reanchoring",
+            updateAt: 200,
+          };
+          expected[expected.indexOf(anchor)] = edited;
+          native.notify(channelId, undefined, [{ ...edited, kind: "save" }]);
+        }
+        return result;
       });
     await act(async () => {
       const loading = reader.loadEdge(direction, neighbor.id);
@@ -3498,12 +3518,60 @@ test.each(["older", "newer"] as const)(
       native.notify(channelId, undefined, [
         { kind: "remove", id: boundary.id, channelId },
       ]);
-      held.resolve(page(...(older ? [...rows, old] : [newer, ...rows])));
+      held.resolve(
+        page(
+          ...(older ? [...rows, old, ...extra] : [...extra, newer, ...rows]),
+        ),
+      );
       await loading;
     });
     expect(view.result.current.status).toBe("ready");
     expect(view.result.current.page?.posts).toEqual(expected);
     expect(view.result.current.edges).toEqual({});
     expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  },
+);
+
+test.each([
+  { distance: 180, manual: false, requests: 1 },
+  { distance: 300, manual: false, requests: 0 },
+  { distance: 700, manual: false, requests: 0 },
+  { distance: 700, manual: true, requests: 1 },
+])(
+  "a local miss checks the server range at dispatch ($distance px, manual: $manual)",
+  async ({ distance, manual, requests }) => {
+    const native = account();
+    const initial = page(root);
+    native.readChannelWindow.mockResolvedValue(initial);
+    const view = open(native, { visible: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    const reader = view.result.current;
+    const pane = viewport([root.id], false, 1000);
+    reader.viewport.current = pane;
+    pane.scrollTop = 300;
+    const held = deferred<LocalChannelWindow>();
+    const expanded = page(root, old);
+    native.readChannelWindow
+      .mockClear()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValue(expanded);
+    native.refreshChannelHistory.mockClear();
+    const preparing = reader.prepareEdge("older", old.id);
+    pane.scrollTop = 180;
+    await act(async () => {
+      const loading = reader.loadEdge(
+        "older",
+        old.id,
+        manual ? undefined : "scroll",
+      );
+      pane.scrollTop = distance;
+      held.resolve(initial);
+      await loading;
+    });
+    expect(await preparing).toBeUndefined();
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(requests);
+    expect(native.readChannelWindow).toHaveBeenCalledTimes(1 + requests);
+    expect(view.result.current.page).toBe(requests ? expanded : initial);
+    expect(view.result.current.edges).toEqual({});
   },
 );

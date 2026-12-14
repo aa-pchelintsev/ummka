@@ -764,7 +764,7 @@ export function createTimelineReader(
       }
     } finally {
       if (projection === operation) projection = undefined;
-      if (changed) void readChanges();
+      if (changed) void readChanges(extend);
     }
   }
 
@@ -978,15 +978,19 @@ export function createTimelineReader(
       });
     const before =
       edge && pane?.clientHeight ? measureTimeline(pane) : undefined;
-    // Extent and quote reads can outlive a reversal even when the visible
-    // anchors fit both windows. Only early delivery depends on local reach.
-    function leftRange() {
-      return (
-        edge?.intent === "scroll" &&
-        !state.page?.gapsBefore?.includes(edge.postId) &&
-        before &&
-        (!pane?.clientHeight || !timelinePageReach(pane, edge.direction))
-      );
+    // A scroll can reverse during SQLite, extent or quote reads. Check
+    // the relevant reach immediately before dispatch and publication.
+    function leftRange(source: "local" | "remote" = "local") {
+      if (
+        edge?.intent !== "scroll" ||
+        !before ||
+        state.page?.gapsBefore?.includes(edge.postId)
+      )
+        return false;
+      const reach = pane?.clientHeight
+        ? timelinePageReach(pane, edge.direction)
+        : undefined;
+      return source === "remote" ? !reach?.remote : !reach;
     }
     // A prepared snapshot survived until the handoff. A miss starts a new
     // SQLite read after the server response, including intervening commits.
@@ -1021,6 +1025,7 @@ export function createTimelineReader(
     let savedWasShown = false;
     const revisit = {
       restrict: restrictHistory,
+      canRequest: () => !leftRange("remote"),
       onProjection(read: () => Promise<EdgeResult>) {
         readCommittedEdge = read;
         snapshotRevision = historyRevision;
@@ -1106,7 +1111,7 @@ export function createTimelineReader(
               });
             // A reversal leaves the mounted window intact. Reproject only
             // if we still need the edge but would evict a visible anchor.
-            if (!leftRange()) changed = true;
+            if (result.page !== page && !leftRange()) changed = true;
             const edges = { ...state.edges };
             delete edges[edgeKey(edge)];
             publish({ ...state, edges });

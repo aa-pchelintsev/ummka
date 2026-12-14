@@ -397,6 +397,7 @@ export async function readTimelineEdge(
   online: boolean,
   signal: AbortSignal,
   observer?: RevisitedWindowObserver & {
+    canRequest?: () => boolean;
     onProjection?: (read: () => Promise<EdgeResult>) => void;
   },
   visible: readonly string[] = [],
@@ -448,6 +449,8 @@ export async function readTimelineEdge(
       signal.throwIfAborted();
     }
     if (!online) return { status: "offline" };
+    if (!saved && !requested && observer?.canRequest?.() === false)
+      return { status: "deferred", page: current };
     const request = {
       ...scope,
       kind: direction === "older" ? ("before" as const) : ("after" as const),
