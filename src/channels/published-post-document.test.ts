@@ -1046,6 +1046,7 @@ test.each([
   "See custom://example.com/(team.org/page)",
   "custom://www12.example.com/team.org/page",
   "custom:team.org/page",
+  "See xmpp:reader@example.org/(team.org/path)",
   "See ftp://example.org/a（term.org/path）",
   "https://reader！:password@example.org/path",
   "custom:/example.com/(team.org/page)",
@@ -1134,3 +1135,38 @@ test.each(["", " 'title\"", " \"title'"])(
     expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
   },
 );
+
+test.each(["tel:+1234)456", "tel:+1234（456）", "tel:+1234］７"])(
+  "keeps digits on both sides of punctuation inert in %s",
+  (source) => {
+    expect(doc("Call " + source)).toEqual([paragraph(text("Call " + source))]);
+  },
+);
+test("keeps Markdown after a colon in prose", () => {
+  expect(doc("Task:run`npm`")).toEqual([
+    paragraph(text("Task:run"), { kind: "code", text: "npm" }),
+  ]);
+  expect(doc("Status:ready[plan](https://example.org)")).toEqual([
+    paragraph(text("Status:ready"), {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.org/" },
+      showAddress: true,
+      children: [text("plan")],
+    }),
+  ]);
+});
+
+test("keeps balanced nested parentheses in a final title", () => {
+  const source = '[read](https://example.org/a "Title (draft (1))")';
+  const link = {
+    kind: "linkLabel",
+    target: { kind: "web", href: "https://example.org/a" },
+    showAddress: true,
+    children: [text("read")],
+  };
+  expect(doc(source)).toEqual([paragraph(link)]);
+  expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+  expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+    tokens: [{ title: "Title (draft (1))" }],
+  });
+});

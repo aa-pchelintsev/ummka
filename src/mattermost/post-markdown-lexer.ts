@@ -198,7 +198,7 @@ const bareUrlStart =
 const schemeStart = /[a-zA-Z][a-zA-Z\d+.-]*:(?=[/\p{L}\d%+])/u;
 // Only allow a complete number before prose. Never split off parameters.
 const phone =
-  /[Tt][Ee][Ll]:\+?\d+(?=$|[\s)\]«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]|[.,!?:)"'\]_*~]+(?=\s|$))/u;
+  /[Tt][Ee][Ll]:\+?\d+(?![\p{P}\p{S}]+\p{N})(?=$|[\s)\]«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]|[.,!?:)"'\]_*~]+(?=\s|$))/u;
 const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
@@ -210,12 +210,10 @@ const postInlineRules = {
     "^" +
       phone.source +
       "|" +
-      gfm.url.source
-        .replace("|[fF][tT][pP]", "")
-        .replace(
-          String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
-          bareUrlStart.source + String.raw`)[^\s<]+`,
-        ),
+      gfm.url.source.replace(
+        String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
+        bareUrlStart.source + String.raw`)[^\s<]+`,
+      ),
     "u",
   ),
   // Treat Unicode quotes and dots like their ASCII equivalents. Keep
@@ -231,7 +229,7 @@ const postInlineRules = {
   // Marked tries URL before text. Consume unknown schemes whole as
   // text, including any domain after a parenthesis inside their path.
   text: new RegExp(
-    String.raw`^${schemeStart.source}[^\s<]+|` +
+    String.raw`^${schemeStart.source}(?:\[[\da-fA-F:.]+\]|[^\s<\x60*~\[])+|` +
       gfm.text.source.replace(
         String.raw`(?<![^\s*_~(])www\.`,
         String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛])(?<!\]\()(?:${schemeStart.source}|` +
@@ -252,7 +250,7 @@ const postInlineRules = {
       // Mattermost accepts either quote at each edge of the title.
       .replace(
         /\("\(\?:.*$/u,
-        String.raw`(["'](?:\\[\s\S]|[^"'\\()]|\([^()]*\)|["'](?![ \t\n]*\)))*["']))?[ \t\n]*\)`,
+        String.raw`(["'](?:\\[\s\S]|[^"'\\()]|\((?:[^()]|\([^()]*\))*\)|["'](?![ \t\n]*\)))*["']))?[ \t\n]*\)`,
       ),
   ),
 };
@@ -274,7 +272,7 @@ class PostTokenizer extends Tokenizer {
   override url(source: string): Tokens.Link | undefined {
     // A userinfo separator belongs to the whole authority, even after a
     // punctuation mark. The text rule keeps rejected schemes intact.
-    if (/^https?:\/\/[^\s/?#<]*@/iu.test(source)) return;
+    if (/^(?:ftp:|xmpp:|https?:\/\/[^\s/?#<]*@)/iu.test(source)) return;
     return super.url(source);
   }
 
