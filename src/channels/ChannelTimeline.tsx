@@ -148,7 +148,7 @@ export type TimelineProps = {
   onPrepareEdge?: (
     direction: TimelineDirection,
     postId: string,
-  ) => Promise<boolean> | undefined;
+  ) => Promise<(() => void) | undefined> | undefined;
   onReadEdge?: (direction: TimelineDirection, postId: string) => void;
   messages?: readonly TimelineMessage[];
   renderOutgoing?: (post: OutgoingRow) => ReactNode;
@@ -250,10 +250,9 @@ class TimelineScroller extends Component<ScrollProps> {
     pane: HTMLElement,
     direction: TimelineDirection,
     inputTarget?: Node,
-    saved = false,
   ) {
     const reach = timelinePageReach(pane, direction);
-    const near = inputTarget ? reach?.atEdge : saved ? !!reach : reach?.remote;
+    const near = inputTarget ? reach?.atEdge : reach?.remote;
     if (edgeLoading(this.props.edgeReads)) return;
     const duplicate = (side: TimelineDirection, id: string) =>
       !inputTarget &&
@@ -290,7 +289,6 @@ class TimelineScroller extends Component<ScrollProps> {
         this.lastScrollEdge = undefined;
       if (
         !inputTarget &&
-        !saved &&
         !near &&
         edge?.kind === "more" &&
         !this.props.edgeReads[direction] &&
@@ -300,14 +298,16 @@ class TimelineScroller extends Component<ScrollProps> {
         if (ready && reach) {
           const stillHere = trackTimelineReader(pane);
           const page = this.props.page;
-          void ready.then((local) => {
+          void ready.then((apply) => {
             if (
-              local &&
+              apply &&
               this.pane.current === pane &&
               page === this.props.page &&
-              stillHere()
+              stillHere() &&
+              !edgeLoading(this.props.edgeReads) &&
+              timelinePageReach(pane, direction)
             )
-              this.requestNearEdge(pane, direction, undefined, true);
+              apply();
           });
         }
       }

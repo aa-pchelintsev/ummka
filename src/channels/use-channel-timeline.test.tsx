@@ -3043,8 +3043,8 @@ test.each(["older", "newer"] as const)(
       held.resolve(next);
       await loading;
     });
-    expect(await first).toBe(false);
-    expect(await second).toBe(false);
+    expect(await first).toBeUndefined();
+    expect(await second).toBeUndefined();
     expect(view.result.current.page).toBe(next);
     expect(native.readChannelWindow).toHaveBeenCalledTimes(1);
     expect(native.refreshChannelHistory).not.toHaveBeenCalled();
@@ -3078,9 +3078,9 @@ test("reversing, leaving the channel or losing access cancels unpublished SQLite
   expect(c?.aborted).toBe(true);
   held.resolve(page(root, old));
   expect(await Promise.all([first, second, third])).toEqual([
-    false,
-    false,
-    false,
+    undefined,
+    undefined,
+    undefined,
   ]);
   expect(view.result.current.page).toBeNull();
 });
@@ -3092,7 +3092,7 @@ test("a prepared miss joins the background after request only when paging reache
   const view = open(native, { visit, visible: true });
   await waitFor(() => expect(requests()).toEqual([posts[1].id]));
   const reader = view.result.current;
-  expect(await reader.prepareEdge("newer", posts[2].id)).toBe(false);
+  expect(await reader.prepareEdge("newer", posts[2].id)).toBeUndefined();
   expect(reader.edges).toEqual({});
   const count = native.readChannelWindow.mock.calls.length;
   await act(async () => {
@@ -3103,4 +3103,45 @@ test("a prepared miss joins the background after request only when paging reache
   });
   expect(requests()).toEqual([posts[1].id]);
   expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+});
+
+test("an invalidated saved neighbor cannot start remote paging from the local range", async () => {
+  const native = account();
+  const initial = page(root);
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, { visible: true });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  native.readChannelWindow.mockClear().mockResolvedValueOnce(page(root, old));
+  native.refreshChannelHistory.mockClear();
+  const reader = view.result.current;
+  const apply = await reader.prepareEdge("older", old.id);
+  if (!apply) throw Error("Missing prepared neighbor");
+  act(() =>
+    native.notify(channelId, undefined, [
+      { kind: "remove", id: old.id, channelId },
+    ]),
+  );
+  expect(view.result.current.page).toBe(initial);
+  await act(async () => apply());
+  expect(native.readChannelWindow).toHaveBeenCalledTimes(1);
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  expect(view.result.current.edges).toEqual({});
+});
+
+test("applying a prepared channel page claims only its own SQLite read", async () => {
+  const native = account();
+  const initial = page(root);
+  const expanded = page(root, old);
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, { visible: true });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  native.readChannelWindow.mockClear().mockResolvedValueOnce(expanded);
+  native.refreshChannelHistory.mockClear();
+  const apply = await view.result.current.prepareEdge("older", old.id);
+  if (!apply) throw Error("Missing prepared neighbor");
+  await act(async () => apply());
+  await act(async () => apply());
+  expect(view.result.current.page).toBe(expanded);
+  expect(native.readChannelWindow).toHaveBeenCalledTimes(1);
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });

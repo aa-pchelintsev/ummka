@@ -360,7 +360,14 @@ export function createTimelineReader(
     const read = adjacent.prepare(direction, cursor, () =>
       startAdjacent(page, channelId, collapsedThreads, direction, cursor),
     );
-    return read.ready.then((saved) => saved && adjacent.current === read);
+    return read.ready.then((saved) => {
+      if (!saved || adjacent.current !== read) return;
+      // A history commit can invalidate the result between promise delivery
+      // and the scroll callback. Only this preparation permits early paging.
+      return () => {
+        if (adjacent.current === read) return loadEdge(direction, cursor);
+      };
+    });
   }
 
   function checkSavedEnd() {
@@ -1291,6 +1298,22 @@ export function createTimelineReader(
     changed = true;
     void readChanges();
   }
+  async function loadEdge(direction: TimelineDirection, postId: string) {
+    const boundary = state.page?.[direction];
+    if (
+      online === undefined ||
+      ((boundary?.kind !== "more" || boundary.postId !== postId) &&
+        !(
+          online &&
+          direction === "older" &&
+          state.page?.gapsBefore?.includes(postId)
+        )) ||
+      (pending && pending.request !== "channel")
+    )
+      return;
+    await read({ direction, postId });
+  }
+
   return {
     viewport,
     prepareEdge,
@@ -1640,20 +1663,6 @@ export function createTimelineReader(
         startPrefetch();
       }
     },
-    async loadEdge(direction: TimelineDirection, postId: string) {
-      const boundary = state.page?.[direction];
-      if (
-        online === undefined ||
-        ((boundary?.kind !== "more" || boundary.postId !== postId) &&
-          !(
-            online &&
-            direction === "older" &&
-            state.page?.gapsBefore?.includes(postId)
-          )) ||
-        (pending && pending.request !== "channel")
-      )
-        return;
-      await read({ direction, postId });
-    },
+    loadEdge,
   };
 }

@@ -2949,7 +2949,8 @@ test.each(["older", "newer"] as const)(
     const history = page(post("last", 20), post("first", 10));
     history[side] = { kind: "more", postId: "cursor" };
     const read = vi.fn();
-    const prepare = vi.fn<() => Promise<boolean>>();
+    const apply = vi.fn();
+    const prepare = vi.fn<() => Promise<typeof apply | undefined>>();
     render(
       <ChannelTimeline
         {...base}
@@ -2972,27 +2973,28 @@ test.each(["older", "newer"] as const)(
     setTimelineScrollTop(pane, top(1500));
     fireEvent.scroll(pane);
     expect(prepare).not.toHaveBeenCalled();
-    prepare.mockResolvedValueOnce(true);
+    prepare.mockResolvedValueOnce(apply);
     move(1300);
     expect(prepare).toHaveBeenCalledExactlyOnceWith(side, "cursor");
-    prepare.mockResolvedValueOnce(false);
+    prepare.mockResolvedValueOnce(undefined);
     await act(async () => move(750));
+    expect(apply).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
-    let complete!: (ready: boolean) => void;
+    let complete!: (ready: typeof apply) => void;
     prepare.mockReturnValueOnce(
-      new Promise<boolean>((resolve) => {
+      new Promise<typeof apply>((resolve) => {
         complete = resolve;
       }),
     );
     move(670);
     move(720);
-    await act(async () => complete(true));
+    await act(async () => complete(apply));
+    expect(apply).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
-    prepare.mockResolvedValueOnce(true);
+    prepare.mockResolvedValueOnce(apply);
     await act(async () => move(600));
-    expect(read).toHaveBeenCalledExactlyOnceWith(side, "cursor");
-    move(360);
-    expect(read).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
   },
 );
 
