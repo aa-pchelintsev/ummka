@@ -7,6 +7,7 @@
   summary, button { cursor:pointer; color:LinkText }
   details { margin:1rem 0 }
   details[open] > summary { color:GrayText }
+  details:has(> details[name="result"][open]) > .progress { display:none }
 </style>
 <h2>Application</h2>
 <h3>Version and updates</h3>
@@ -14,7 +15,7 @@
 <p>Ummka checks at startup and once a day.</p>
 <details>
   <summary>Check now</summary>
-  <p>Downloading Ummka 1.2.0…</p>
+  <p class="progress">Downloading Ummka 1.2.0…</p>
   <details name="result" id="installed">
     <summary>Download and replacement complete</summary>
     <p>Ummka 1.2.0 installed</p>
