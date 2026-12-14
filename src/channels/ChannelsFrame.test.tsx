@@ -867,9 +867,10 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
       screen.getByRole("button", { name: "Back to threads" }),
     );
     await userEvent.tab();
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "# General" }),
-    );
+    const channel = screen.getByRole("button", { name: "# General" });
+    expect(document.activeElement).toBe(channel);
+    expect(channel.dataset.tooltip).toBe("# General");
+    expect(channel.dataset.tooltipOverflow).toBe("");
     expect(
       screen.queryByRole("button", { name: "Restore narrow panel" }),
     ).toBeNull();

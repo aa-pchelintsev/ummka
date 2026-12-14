@@ -1016,6 +1016,8 @@ export function ChannelsFrame({
                         <button
                           className="message-metadata-link"
                           type="button"
+                          data-tooltip={thread.subtitle}
+                          data-tooltip-overflow=""
                           onClick={(event) =>
                             thread.openChannel?.(event.currentTarget)
                           }
