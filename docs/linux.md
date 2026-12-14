@@ -1,6 +1,6 @@
 # Install Ummka on Linux
 
-Use the [x86-64 Debian package](https://github.com/muxx/ummka/releases/latest/download/ummka-linux-amd64.deb) on Ubuntu 24.04 or Linux Mint 22 Cinnamon or 22.3 MATE. Apply system updates first, including WebKitGTK. The package is for Intel and AMD PCs. This release does not include an ARM build.
+Use the [x86-64 Debian package](https://github.com/muxx/ummka/releases/latest/download/ummka-linux-amd64.deb) on Ubuntu 24.04 or 26.04, Linux Mint 22 Cinnamon, or Linux Mint 22.3 MATE. Apply system updates first, including WebKitGTK. The package is for Intel and AMD PCs. This release does not include an ARM build.
 
 ## Install or update
 

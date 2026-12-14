@@ -14,10 +14,5 @@ sh scripts/contract/download-verified.sh "$cache/$archive" \
 source_files="$dest/libheif-source"
 mkdir "$source_files"
 cp "$cache/$archive" vendor/libheif/build.sh vendor/libheif/rgb-profile.patch "$source_files/"
-sh "$source_files/build.sh" "$build"
-gcc-13 -std=c11 -O0 -fanalyzer -Wall -Wextra -Wconversion -Werror -I"$build/install/include" \
-    scripts/check-linux-heif-codecs.c -L"$build/install/lib" -Wl,-rpath,"$build/install/lib" \
-    -lheif -o "$build/check-codecs"
-"$build/check-codecs"
-cp -L "$build/install/lib/libheif.so.1" "$dest/libheif.so.1"
+sh scripts/compile-linux-heif.sh "$source_files" "$build" "$dest"
 cp "$build/libheif-$version/COPYING" "$source_files/"
