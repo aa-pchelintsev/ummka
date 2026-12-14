@@ -1,6 +1,8 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelsFrame } from "../../../src/channels/ChannelsFrame.tsx";
+import { PublishedPostBody } from "../../../src/channels/PublishedPostBody.tsx";
+import { checkPostLists, listSample } from "../post-lists.ts";
 import { checkScrollbarColors } from "../scrollbar-colors.ts";
 
 async function check() {
@@ -27,11 +29,12 @@ async function check() {
         onAccount={noop}
         navigation={null}
       >
-        General
+        <PublishedPostBody message={listSample} locale="en" authorName="Alex" />
       </ChannelsFrame>,
     ),
   );
   checkScrollbarColors(host);
+  checkPostLists(host);
   const bear = host.querySelector<HTMLImageElement>(".channels-brand-mark");
   const lockup = host.querySelector<HTMLImageElement>(".channels-linux-lockup");
   if (!bear || !lockup) throw Error("Missing Linux brand images");

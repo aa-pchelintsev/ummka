@@ -1,0 +1,159 @@
+import { expect, test } from "vitest";
+import { lexPostMarkdown } from "../mattermost/post-markdown-lexer.ts";
+import { publishedPostDocument } from "./published-post-document.ts";
+
+const doc = (message: string) => publishedPostDocument({ message });
+
+test("keeps all twelve ordinals when short sublists interrupt the sequence", () => {
+  const message = Array.from({ length: 12 }, (_, i) => {
+    const n = i + 1;
+    const indent = " ".repeat(String(n).length + 1);
+    const children = [4, 5, 10].includes(n)
+      ? `\n${indent}- First\n${indent}- Second`
+      : "";
+    return `${n}. Item ${n}${children}`;
+  }).join("\n");
+  const blocks = doc(message);
+  expect(blocks).toHaveLength(1);
+  const [list] = blocks;
+  if (list.kind !== "list") throw Error("Missing list");
+  expect(list.start).toBe(1);
+  expect(list.items).toHaveLength(12);
+  for (const n of [4, 5, 10]) {
+    expect(list.items[n - 1].blocks).toMatchObject([
+      { kind: "paragraph" },
+      { kind: "list", start: null, items: [{}, {}] },
+    ]);
+  }
+  expect(lexPostMarkdown(message)[0].raw).toBe(message);
+});
+
+test.each([" ", "  ", "   ", "    ", "\t"])(
+  "keeps numbered children at %j indent",
+  (indent) => {
+    expect(
+      doc(`9. Plan\n${indent}3. First\n${indent}4. Second\n10. Done`),
+    ).toMatchObject([
+      {
+        kind: "list",
+        start: 9,
+        items: [
+          {
+            blocks: [
+              { kind: "paragraph" },
+              { kind: "list", start: 3, items: [{}, {}] },
+            ],
+          },
+          { blocks: [{ kind: "paragraph" }] },
+        ],
+      },
+    ]);
+  },
+);
+
+test("starts a list after prose and returns to prose after a simple item", () => {
+  expect(doc("Plan\n9. First\n1. Second\nTotal")).toMatchObject([
+    { kind: "paragraph" },
+    { kind: "list", start: 9, items: [{}, {}] },
+    { kind: "paragraph", children: [{ text: "Total" }] },
+  ]);
+});
+
+test("groups mixed bullets and keeps nested tasks and quotes in their own items", () => {
+  expect(
+    doc("* Alpha\n- Beta\n  + [x] Done\n  - [ ] Later\n+ Gamma"),
+  ).toMatchObject([
+    {
+      kind: "list",
+      start: null,
+      items: [
+        {},
+        {
+          blocks: [
+            {},
+            {
+              kind: "list",
+              items: [{ taskMarker: "[x]" }, { taskMarker: "[ ]" }],
+            },
+          ],
+        },
+        {},
+      ],
+    },
+  ]);
+  expect(doc("1. Notes\n  > Quoted\n2. End")).toMatchObject([
+    { kind: "list", items: [{ blocks: [{}, { kind: "quote" }] }, {}] },
+  ]);
+});
+
+test("keeps nested code literal, including list-like lines, and leaves the following block intact", () => {
+  expect(
+    doc("10. Notes\n  ~~~txt\n  - one\n  1. two\n  ~~~\n11. End\n\nAfter"),
+  ).toMatchObject([
+    {
+      kind: "list",
+      items: [
+        { blocks: [{}, { kind: "codeBlock", text: "- one\n1. two" }] },
+        {},
+      ],
+    },
+    { kind: "paragraph", children: [{ text: "After" }] },
+  ]);
+});
+
+test("a quoted parent retains its children without swallowing the next line", () => {
+  expect(doc("> 1. Alpha\n>   - Child\n> 2. Beta\n\nEnd")).toMatchObject([
+    {
+      kind: "quote",
+      blocks: [
+        { kind: "list", items: [{ blocks: [{}, { kind: "list" }] }, {}] },
+      ],
+    },
+    { kind: "paragraph" },
+  ]);
+});
+
+test("nested items keep their original source through blank lines and stop before a new block", () => {
+  const message =
+    "9. Plan\n  - First\n    + Deep\n  - Last\n\n10. Done\n   - Second\n\n# Next";
+  const [list] = lexPostMarkdown(message);
+  if (list.type !== "list") throw Error("Missing list");
+  expect(list.raw).toBe(message.split("\n\n#")[0]);
+  expect(list.items.map((item: { raw: string }) => item.raw).join("")).toBe(
+    list.raw,
+  );
+  expect(doc(message)).toMatchObject([
+    {
+      kind: "list",
+      items: [
+        {
+          blocks: [
+            {},
+            { kind: "list", items: [{ blocks: [{}, { kind: "list" }] }, {}] },
+          ],
+        },
+        {},
+      ],
+    },
+    { kind: "heading" },
+  ]);
+});
+
+test("supports mixed markers at one level and leaves separate parenthesized lists alone", () => {
+  expect(doc("0. First\n- Second\n+ Third\n\n1) Next")).toMatchObject([
+    { kind: "list", start: 0, items: [{}, {}, {}] },
+    { kind: "list", start: 1, items: [{}] },
+  ]);
+});
+
+test("one tab under a three-digit number still introduces a sublist", () => {
+  expect(
+    doc("100. Parent\n\n\t- First\n\t- Second\n\n101. Next"),
+  ).toMatchObject([
+    {
+      kind: "list",
+      start: 100,
+      items: [{ blocks: [{}, { kind: "list", items: [{}, {}] }] }, {}],
+    },
+  ]);
+});

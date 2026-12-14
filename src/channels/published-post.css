@@ -62,8 +62,15 @@
   color: var(--muted);
 }
 .published-post :is(ol, ul) {
+  --post-list-indent: 1.45em;
   margin-block: 0.2em;
-  padding-inline-start: 1.45em;
+  padding-inline-start: var(--post-list-indent);
+}
+.published-post ol {
+  padding-inline-start: max(
+    var(--post-list-indent),
+    calc(var(--post-list-digits) + 0.8em)
+  );
 }
 .published-post li :is(ul, ol) {
   margin-block: 0.18em;

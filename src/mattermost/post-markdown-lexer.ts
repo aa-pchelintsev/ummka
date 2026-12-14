@@ -108,18 +108,30 @@ const webAppQuoteLine = /^ *>[^\n]+/u;
 const webAppDefinitionLabel = /^ *\[/u;
 const webAppDefinitionDestination =
   /^\]: *<?(?:\w*?:(?:\/\/)?|\/|#)[^\s>]+>?(?: +["(][^\n]+[")])? *(?:\n+|$)/u;
-// The pinned WebApps recognize numbered list boundaries from any value.
-const paragraph = Lexer.rules.block.normal.paragraph;
-function listContentIndent(item: RegExpExecArray) {
-  const marker = item[1].length;
-  const body = item[2];
-  if (!body?.trim()) return marker + 1;
+// WebApp lists can interrupt prose at any ordinal. Keep the remaining
+// paragraph lookaheads (including the HTML and fence boundaries) from Marked.
+const paragraph = new RegExp(
+  Lexer.rules.block.normal.paragraph.source.replace(
+    "1[.)]",
+    String.raw`(?:\d{1,9}\.|1\))`,
+  ),
+);
+
+function indentationWidth(body: string, marker = 0) {
   let spaces = 0;
   for (const character of body) {
     if (character === " ") spaces++;
     else if (character === "\t") spaces += 4 - ((marker + spaces) % 4);
     else break;
   }
+  return spaces;
+}
+
+function listContentIndent(item: RegExpExecArray) {
+  const marker = item[1].length;
+  const body = item[2];
+  if (!body?.trim()) return marker + 1;
+  const spaces = indentationWidth(body, marker);
   return marker + (spaces > 4 ? 1 : spaces);
 }
 
@@ -648,7 +660,89 @@ export function lexPostHeading(message: string) {
   return lexer.lex(message);
 }
 
-class MentionPostTokenizer extends PostTokenizer {
+// The WebApps compare the indentation with the parent marker. Marked
+// requires the continuation to reach the parent's text column. Align one
+// list level at a time, leaving block parsing and task handling to Marked.
+class PublishedPostTokenizer extends PostTokenizer {
+  override def(source: string): Tokens.Def | undefined {
+    // A reference immediately after a quoted list is visible quote text.
+    const { inBlockquote, lastToken } = this.lexer.state;
+    if (inBlockquote && lastToken?.type === "list") return;
+    return super.def(source);
+  }
+
+  override list(source: string): Tokens.List | undefined {
+    const { list, hr } = this.rules.block;
+    const first = list.exec(source);
+    if (!first) return;
+    if (first[1].endsWith(")")) return super.list(source);
+    const base = first[1].search(/\S/u);
+    const padding: { at: number; width: number }[] = [];
+    let column = listContentIndent(first);
+    let offset = first[0].length;
+    let aligned = "";
+    let unchanged = 0;
+    let continuation = false;
+    while (offset < source.length) {
+      const rest = source.slice(offset);
+      const end = rest.indexOf("\n");
+      const line = end < 0 ? rest : rest.slice(0, end);
+      const content = line.search(/[^ \t]/u);
+      const indent = indentationWidth(line);
+      if (content < 0) continuation = false;
+      else if (indent > base) {
+        continuation = true;
+        if (indent < column) {
+          // Pad after tabs so they still expand from their original column.
+          const at = offset + content;
+          const width = column - indent;
+          padding.push({ at, width });
+          aligned += source.slice(unchanged, at) + " ".repeat(width);
+          unchanged = at;
+        }
+      } else {
+        if (indent < base || hr.test(rest)) break;
+        const sibling = list.exec(rest);
+        if (sibling) {
+          if (sibling[1].endsWith(")")) break;
+          column = listContentIndent(sibling);
+          continuation = false;
+        } else {
+          // A simple item ends at the first unindented line. Multiline
+          // items can have lazy continuations, e.g. inside quoted code.
+          if (
+            !continuation ||
+            this.rules.block.heading.test(rest) ||
+            this.rules.block.blockquote.test(rest) ||
+            this.rules.block.fences.test(rest)
+          )
+            break;
+        }
+      }
+      offset += line.length + (end < 0 ? 0 : 1);
+    }
+    const input = aligned + source.slice(unchanged, offset);
+    const parsed = super.list(input);
+    if (!parsed || !aligned) return parsed;
+
+    // The outer lexer advances by raw.length. Restore the authored lines
+    // even if Marked stopped before the end of the candidate list.
+    let cursor = 0;
+    let next = 0;
+    for (const item of parsed.items) {
+      const start = cursor;
+      cursor += item.raw.length;
+      while (next < padding.length && padding[next].at < cursor) {
+        cursor -= padding[next++].width;
+      }
+      item.raw = source.slice(start, cursor);
+    }
+    parsed.raw = source.slice(0, cursor);
+    return parsed;
+  }
+}
+
+class MentionPostTokenizer extends PublishedPostTokenizer {
   private insideQuote = false;
 
   override html(): undefined {
@@ -841,6 +935,20 @@ class MentionPostTokenizer extends PostTokenizer {
   }
 }
 
+function publishedListRules(tokenizer: PublishedPostTokenizer) {
+  const { other } = tokenizer.rules;
+  const mixed = other.listItemRegex(String.raw`(?:[*+-]|\d{1,9}\.)`);
+  tokenizer.rules = {
+    ...tokenizer.rules,
+    other: {
+      ...other,
+      listInterruptsParagraph: /^ {0,3}(?:[*+-]|\d{1,9}\.|1\))[ \t]+[^ \t\n]/u,
+      listItemRegex: (bullet) =>
+        bullet.endsWith(")") ? other.listItemRegex(bullet) : mixed,
+    },
+  };
+}
+
 export function lexPostMarkdown(
   message: string,
   projection: PostMarkdownProjection | "mention" = "channels",
@@ -851,7 +959,7 @@ export function lexPostMarkdown(
 ) {
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
-    return Lexer.lex(message, {
+    const lexer = new Lexer({
       gfm: true,
       tokenizer,
       extensions: {
@@ -860,8 +968,13 @@ export function lexPostMarkdown(
         block: [(source) => tokenizer.mentionBlock(source)],
       },
     });
+    publishedListRules(tokenizer);
+    return lexer.lex(message);
   }
-  const tokenizer = new PostTokenizer(projection, channelMention?.starts);
+  const tokenizer =
+    projection === "channels"
+      ? new PublishedPostTokenizer(projection, channelMention?.starts)
+      : new PostTokenizer(projection, channelMention?.starts);
   const lexer = new Lexer({
     gfm: true,
     tokenizer,
@@ -895,6 +1008,7 @@ export function lexPostMarkdown(
       },
     }),
   });
+  if (projection === "channels") publishedListRules(tokenizer);
   // Mattermost does not start a table inside an already open paragraph.
   tokenizer.rules = {
     ...tokenizer.rules,

@@ -419,9 +419,9 @@ test.each([
     true,
   ],
   [
-    "indented code following an ordered marker inside prose",
+    "visible continuation of a list starting at two after prose",
     "Release notes\n2. Follow-up\n\n    @me",
-    false,
+    true,
   ],
   [
     "visible mention after an ordered marker and indented code",

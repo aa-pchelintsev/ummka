@@ -20,6 +20,17 @@ afterEach(() => {
 });
 
 test.each([
+  [
+    "short indented code under a numbered item",
+    "10. Notes\n  ~~~text\n  @me\n  ~~~",
+    true,
+  ],
+  ["short indented task with a mention", "4. Notes\n  - [x] @me", false],
+  [
+    "numbered list immediately following prose",
+    "Release notes\n2. Follow-up\n\n    @me",
+    false,
+  ],
   ["ordered-list code", "1) Notes\n    ~~~text\n    @me\n    ~~~", true],
   [
     "ordered-list continuation",
