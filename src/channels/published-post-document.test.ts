@@ -1275,7 +1275,7 @@ test("keeps a second link separate from a quoted path segment", () => {
   });
 });
 
-test.each(["title [x](y)", "](a)", "(')"])(
+test.each(["before ) [after]", "title [x](y)", "](a)", "(')"])(
   "allows literal Markdown in the title %s",
   (title) => {
     const source = '[read](https://example.test/a "' + title + '")';
@@ -1333,4 +1333,28 @@ test("retains underscore delimiters after a colon", () => {
       children: [text("bold")],
     }),
   ]);
+});
+
+test.each([
+  ["Call ", "; then send a message"],
+  ["予約、", "。"],
+  ["連絡，", "。"],
+])("matches complete phone links between %s and %s", (before, after) => {
+  const href = "tel:+1234";
+  const source = before + href + after;
+  const parts = [
+    text(before),
+    {
+      kind: "linkLabel",
+      target: { kind: "phone", href },
+      children: [text(href)],
+    },
+    text(after),
+  ];
+  expect(doc(source)).toEqual([paragraph(...parts)]);
+  expect(publishedHeadingDocument(source)).toEqual(parts);
+});
+test("does not send a prefix of a phone number with parameters from a heading", () => {
+  const source = "Call tel:+1234;ext=456";
+  expect(publishedHeadingDocument(source)).toEqual([text(source)]);
 });

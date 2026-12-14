@@ -201,7 +201,7 @@ const fullWidthPunctuation =
   /[\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]/u;
 // Only allow a complete number before prose. Never split off parameters.
 const phone = new RegExp(
-  String.raw`[Tt][Ee][Ll]:\+?\d+(?![\p{P}\p{S}]+\p{N})(?=$|[\s)\]«»“”‘’]|${fullWidthPunctuation.source}|[.,!?:)"'\]_*~]+(?=\s|$))`,
+  String.raw`[Tt][Ee][Ll]:\+?\d+(?![\p{P}\p{S}]+\p{N})(?=$|[\s)\]«»“”‘’]|${fullWidthPunctuation.source}|[.,!?:;)"'\]_*~]+(?=\s|$))`,
   "u",
 );
 
@@ -271,7 +271,7 @@ const postInlineRules = {
     String.raw`^${schemeStart.source}(?:\[(?![^\s\[\]\\]*\][(\[])|!(?!\[)|[^\s<\\\x60*~_!\[])+|` +
       gfm.text.source.replace(
         String.raw`(?<![^\s*_~(])www\.`,
-        String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛])(?<!\]\()(?:${schemeStart.source}|` +
+        String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛、，,])(?<!\]\()(?:${schemeStart.source}|` +
           bareUrlStart.source +
           ")",
       ),
@@ -289,7 +289,7 @@ const postInlineRules = {
       // Mattermost accepts either quote at each edge of the title.
       .replace(
         /\("\(\?:.*$/u,
-        String.raw`(["'](?:[^"')]|[)](?!\s*!?\[)|["'](?![ \t\n]*\)(?!["']\))))*["']))?[ \t\n]*\)`,
+        String.raw`(["'](?:[^"')]|[)](?!\s*!?\[[^\]\n]*\]\()|["'](?![ \t\n]*\)(?!["']\))))*["']))?[ \t\n]*\)`,
       ),
   ),
 };
