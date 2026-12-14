@@ -707,6 +707,44 @@ test("My profile opens the editor directly and Back restores the menu item", asy
   expect(f.write).not.toHaveBeenCalled();
 });
 
+test("the account menu reads status on entry and confirms each write without opening the profile", async () => {
+  const f = fixture({ customStatuses: true });
+  const current = {
+    duration: "",
+    status: { emoji: "headphones", text: "", expiresAt: null },
+  } as const;
+  f.connection.readOwnCustomStatus = vi
+    .fn<Connection["readOwnCustomStatus"]>()
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce(null);
+  f.connection.readRecentCustomStatuses = vi
+    .fn()
+    .mockResolvedValue([{ emoji: "headphones", text: "", duration: "" }]);
+  f.connection.writeOwnCustomStatus = vi.fn().mockResolvedValue(undefined);
+  for (const action of ["Save", "Clear status"]) {
+    click("Account");
+    click("Set a custom status");
+    if (action === "Save") {
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Emoji only, headphones, No expiry",
+        }),
+      );
+    } else {
+      await screen.findByRole("button", {
+        name: "Emoji: headphones. Choose another",
+      });
+    }
+    click(action);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(f.read).not.toHaveBeenCalled();
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(4);
+  expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
+});
+
 test("a lost status write is verified without sending it again, including an emoji-only preset", async () => {
   const f = fixture({ customStatuses: true });
   f.connection.readOwnCustomStatus = vi
