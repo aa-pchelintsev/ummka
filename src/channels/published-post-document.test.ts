@@ -1048,6 +1048,8 @@ test.each([
   "custom:team.org/page",
   "See xmpp:reader@example.org/(team.org/path)",
   "See custom://example.org/[team.org/path]",
+  "See custom://example.org/[[team.org/path]]",
+  "See xmpp:reader@example.org/[[team.org/path]]",
   "See xmpp:reader@example.org/[team.org/path]",
   "See ftp://example.org/a（term.org/path）",
   "https://reader！:password@example.org/path",
@@ -1203,3 +1205,72 @@ test.each(["。次へ", "！次へ", "）次へ"])(
     ]);
   },
 );
+
+test.each([
+  "https://example.org/?x=[a[b]c]",
+  "https://e.test/a[甲，乙]/next",
+  "https://www12。✪df.ws/1234",
+  "https://www12．✪df.ws/1234",
+])("preserves %s within surrounding prose", (href) => {
+  expect(doc("See [" + href + "], now")).toEqual([
+    paragraph(
+      text("See ["),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL(href).href },
+        children: [text(href)],
+      },
+      text("], now"),
+    ),
+  ]);
+});
+test("preserves a domain in ordinary prose brackets", () => {
+  expect(doc("See [team.org/path]")).toEqual([
+    paragraph(
+      text("See ["),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "http://team.org/path" },
+        children: [text("team.org/path")],
+      },
+      text("]"),
+    ),
+  ]);
+});
+test.each(["Title ) note", "Title ( note", "title\\"])(
+  "keeps literal characters in quoted title %s",
+  (title) => {
+    const source = '[read](https://example.test/a "' + title + '")';
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.test/a" },
+      showAddress: true,
+      children: [text("read")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+    expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+      tokens: [{ title }],
+    });
+  },
+);
+test("uses the WebApp depth limit for spaced destinations", () => {
+  const source = "[read](docs.org/June notes (((draft))))";
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+
+test("keeps a second link separate from a quoted path segment", () => {
+  const [block] = doc(
+    '[one](docs.org/June "notes"/day) [two](docs.org/foo "title")',
+  );
+  expect(block).toMatchObject({
+    children: [
+      {
+        kind: "linkLabel",
+        target: { href: "http://docs.org/June%20%22notes%22/day" },
+      },
+      text(" "),
+      { kind: "linkLabel", target: { href: "http://docs.org/foo" } },
+    ],
+  });
+});

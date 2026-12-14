@@ -211,20 +211,22 @@ function webCandidate(source: string) {
   const scheme = /^https?:\/\//iu.exec(source);
   if (!scheme && !bareWebStart.test(source)) return source;
   let authority = true;
-  let depth = 0;
+  let parentheses = 0;
+  let brackets = 0;
   for (let i = scheme?.[0].length ?? 0; i < source.length; i++) {
     const char = source[i];
     if (/[\s<]/u.test(char)) break;
     if (/[/?#]/u.test(char)) authority = false;
-    if (char === "(") depth++;
-    if (char === ")" && depth) depth--;
-    if (depth || !fullWidthPunctuation.test(char)) continue;
-    if (
-      authority &&
-      /[。．]/u.test(char) &&
-      /[\p{L}\p{M}\d-]/u.test(source[i + 1] ?? "")
-    )
-      continue;
+    if (char === "(") parentheses++;
+    if (char === ")" && parentheses) parentheses--;
+    if (char === "[") brackets++;
+    if (char === "]") {
+      if (brackets) brackets--;
+      else if (!source[i + 1] || /[\s<>?!.,:;'"”»)]/u.test(source[i + 1]))
+        return source.slice(0, i);
+    }
+    if (parentheses || brackets || !fullWidthPunctuation.test(char)) continue;
+    if (authority && /[。．]/u.test(char)) continue;
     return source.slice(0, i);
   }
   return source;
@@ -250,14 +252,12 @@ const postInlineRules = {
   // Treat Unicode quotes and dots like their ASCII equivalents. Keep
   // punctuation inside paths, IPv6 addresses and bracketed query values.
   _backpedal: new RegExp(
-    gfm._backpedal.source
-      .replaceAll(".,", ".,«»“”‘’。．｡")
-      .replace("[^?!", String.raw`\[[^\[\]]*\]|[\[\]](?=[^\s<>])|[^\[\]?!`),
+    gfm._backpedal.source.replaceAll(".,", ".,«»“”‘’。．｡"),
   ),
   // Marked tries URL before text. Consume unknown schemes whole as
   // text, including any domain after a parenthesis inside their path.
   text: new RegExp(
-    String.raw`^${schemeStart.source}(?:\[[^\s\[\]\\]*\](?![\[(])|!(?!\[)|[^\s<\\\x60*~!\[])+|` +
+    String.raw`^${schemeStart.source}(?:\[(?![^\s\[\]\\]*\][(\[])|!(?!\[)|[^\s<\\\x60*~!\[])+|` +
       gfm.text.source.replace(
         String.raw`(?<![^\s*_~(])www\.`,
         String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛])(?<!\]\()(?:${schemeStart.source}|` +
@@ -278,7 +278,7 @@ const postInlineRules = {
       // Mattermost accepts either quote at each edge of the title.
       .replace(
         /\("\(\?:.*$/u,
-        String.raw`(["'](?:\\[\s\S]|[^"'\\()]|\((?:[^()]|\([^()]*\))*\)|["'](?![ \t\n]*\)))*["']))?[ \t\n]*\)`,
+        String.raw`(["'](?:[^"'\]]|\](?!\()|["'](?![ \t\n]*\)))*["']))?[ \t\n]*\)`,
       ),
   ),
 };
@@ -311,7 +311,7 @@ class PostTokenizer extends Tokenizer {
     if (link?.href.includes(" ")) {
       let depth = 0;
       for (const char of link.href) {
-        if (char === "(") depth++;
+        if (char === "(" && ++depth > 2) return;
         if (char === ")" && --depth < 0) return;
       }
       if (depth !== 0) return;
