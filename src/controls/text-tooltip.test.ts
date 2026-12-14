@@ -473,12 +473,15 @@ test("repositions the hint after a keyboard resize without moving focus", async 
   expect(tip.hidden).toBe(false);
   expect(tip.style.top).toBe("183px");
   expect(tip.style.left).toBe("90px");
+  pointer(grip, "pointerover", undefined, "mouse", { clientY: 215 });
   vi.mocked(grip.getBoundingClientRect).mockReturnValue(
     new DOMRect(96, 46, 10, 302),
   );
   grip.setAttribute("aria-valuenow", "260");
   await Promise.resolve();
   expect(tip.style.left).toBe("106px");
+  expect(tip.style.top).toBe("183px");
+  expect(tip.getAttribute("data-tooltip-trigger")).toBe("keyboard");
   const escapePress = new KeyboardEvent("keydown", {
     key: "Escape",
     bubbles: true,

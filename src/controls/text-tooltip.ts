@@ -212,8 +212,10 @@ export function observeTextTooltips(target: Window) {
     target.clearTimeout(leaving);
     const trigger = immediate ? "keyboard" : "mouse";
     if (next && next === source) {
-      const moveToFocus =
-        immediate && !keyboard() && next.dataset.tooltipPlacement === "side";
+      const side = next.dataset.tooltipPlacement === "side";
+      const focused = keyboard();
+      if (side && focused && !immediate) return;
+      const moveToFocus = side && immediate && !focused;
       tip.setAttribute(triggerAttribute, trigger);
       if (immediate && (!shown() || moveToFocus)) {
         target.clearTimeout(pending);
