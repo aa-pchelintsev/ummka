@@ -5,6 +5,11 @@ Startup and daily checks use the same flow as Settings → Application → Check
 Reuse the existing progress, retry and installed cards. A background check
 leaves the workspace usable. Only Restart enters the draft guard.
 
+In the [interactive flow](appimage-prototype.html), choose **Check now** and
+**Close Settings during update**. When replacement finishes, show Restart
+in the workspace. Reopening Application shows the same result inline.
+Restart checks workspace drafts from either location.
+
 ## F-0004 — First launch and sign-in
 
 In the [entry flow](appimage-prototype.html#entry), activate **Finish background

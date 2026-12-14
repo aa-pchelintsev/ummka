@@ -145,6 +145,44 @@ test("after cancellation Check now preserves a verified deb offline and finds ne
   expect(screen.queryByText("Установить")).toBeNull();
 });
 
+test("closing Application during replacement hands Restart to the workspace", async () => {
+  const version = "1.2.0";
+  let available = false;
+  let finish!: () => void;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update" && available)
+      return { version, downloaded: false, appImage: true };
+    if (cmd === "install_app_update")
+      return new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    return null;
+  });
+  const save = vi.fn<SaveUpdateDrafts>().mockResolvedValue("files");
+  const app = (show: boolean) => (
+    <AppUpdates language="en">
+      <UpdateNotice saveDrafts={save} />
+      {show && <UpdateSettings language="en" saveDrafts={save} />}
+    </AppUpdates>
+  );
+  const view = render(app(true));
+  await screen.findByText(/is up to date/);
+  available = true;
+  await click("Check now");
+  await waitFor(() => expect(calls("install_app_update")).toHaveLength(1));
+  view.rerender(app(false));
+  finish();
+  await screen.findByText("Ummka 1.2.0 installed");
+  view.rerender(app(true));
+  expect(screen.getAllByRole("button", { name: "Restart" })).toHaveLength(1);
+  view.rerender(app(false));
+  await click("Restart");
+  await screen.findByText("Send or remove the attachments in your drafts");
+  expect(save).toHaveBeenCalledOnce();
+  expect(calls("restart_app_update")).toHaveLength(0);
+  expect(calls("install_app_update")).toHaveLength(1);
+});
+
 test("the entry restart prompt carries into the workspace and checks drafts there", async () => {
   const version = "1.2.0";
   vi.mocked(invoke).mockImplementation(async (cmd) => {

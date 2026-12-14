@@ -15,7 +15,10 @@
 <p>Ummka checks at startup and once a day.</p>
 <details>
   <summary>Check now</summary>
-  <p class="progress">Downloading Ummka 1.2.0…</p>
+  <div class="progress">
+    <p>Downloading Ummka 1.2.0…</p>
+    <button type="button" id="leave">Close Settings during update</button>
+  </div>
   <details name="result" id="installed">
     <summary>Download and replacement complete</summary>
     <p>Ummka 1.2.0 installed</p>
@@ -109,16 +112,22 @@
     journey.querySelector("section:not([hidden]) :is(input, button)").focus();
   }
   function advance(index) {
-    steps[index - 1].hidden = true;
-    steps[index].hidden = false;
+    steps.forEach((step, i) => { step.hidden = i !== index });
     journey.classList.toggle("workspace", index === 2);
     focusStep();
   }
   document.getElementById("connect").onclick = () => advance(1);
   document.getElementById("signin").onclick = () => advance(2);
-  document.getElementById("complete").onclick = event => {
+  const complete = document.getElementById("complete");
+  document.getElementById("leave").onclick = event => {
+    event.currentTarget.closest("details").open = false;
+    document.getElementById("entry").open = true;
+    advance(2);
+    complete.click();
+  };
+  complete.onclick = () => {
     focusStep();
-    event.currentTarget.hidden = true;
+    complete.hidden = true;
     setTimeout(() => {
       message.textContent = "Ummka 1.2.0 installed";
     }, 2000);

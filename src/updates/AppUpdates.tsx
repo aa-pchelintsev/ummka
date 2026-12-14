@@ -137,6 +137,7 @@ const Updates = createContext<{
   dismiss: () => void;
   notice: Notice | null;
   settingsNotice: Notice | null;
+  settingsRef: (section: HTMLElement | null) => void;
   appImageInstalled: boolean;
   refreshing: boolean;
   installing: boolean;
@@ -158,7 +159,10 @@ export function UpdateSettings({
   const checkButton = useRef<HTMLButtonElement>(null);
   const actionRef = useFocusOnRemoval(checkButton);
   return (
-    <section className="settings-group settings-updates">
+    <section
+      ref={update?.settingsRef}
+      className="settings-group settings-updates"
+    >
       <h3>{ru ? "Версия и обновления" : "Version and updates"}</h3>
       <p>
         {targetPlatform === "linux"
@@ -561,7 +565,8 @@ function UpdateProvider({
   }
   const [versionOffered, setVersionOffered] = useState("");
   const [phase, setPhase] = useState<Phase | null>("checking");
-  const [cardSource, setCardSource] = useState<"card" | "automatic" | null>(
+  const [cardSource, setCardSource] = useState<CheckSource | null>(null);
+  const [settingsSection, setSettingsSection] = useState<HTMLElement | null>(
     null,
   );
   const [refreshing, setRefreshing] = useState(false);
@@ -631,16 +636,14 @@ function UpdateProvider({
     async (source: CheckSource) => {
       const manual = source !== "automatic";
       function showResult(origin: CheckSource | null) {
-        setCardSource(
-          dismissed.current || origin === "settings" ? null : origin,
-        );
+        setCardSource(dismissed.current ? null : origin);
       }
       if (manual) {
         if (pendingCheck.current) {
           pendingCheck.current = source;
           setPhase("checking");
         }
-        dismissed.current = source === "settings";
+        dismissed.current = false;
         showResult(source);
       }
       if (busy.current) return;
@@ -869,7 +872,13 @@ function UpdateProvider({
     }
   }
   const settingsNotice = notice("settings");
-  const currentNotice = cardSource ? notice("card") : null;
+  const appImageInstalled = appImage.current && Boolean(restartVersion);
+  // An installed AppImage needs a Restart action even if Application closed
+  // while the download or replacement was in progress.
+  const showCard = appImageInstalled
+    ? !settingsSection
+    : cardSource !== "settings";
+  const currentNotice = cardSource && showCard ? notice("card") : null;
   if (currentNotice && refreshing) currentNotice.run = undefined;
   return (
     <Updates.Provider
@@ -879,14 +888,15 @@ function UpdateProvider({
         check,
         runInSettings(action, saveDrafts) {
           dismissed.current = true;
-          setCardSource(null);
+          setCardSource("settings");
           action(saveDrafts);
         },
         dismiss,
         installing,
         notice: currentNotice,
         settingsNotice,
-        appImageInstalled: appImage.current && Boolean(restartVersion),
+        settingsRef: setSettingsSection,
+        appImageInstalled,
         refreshing,
         foreground: cardSource === "card",
         offeredVersion:
