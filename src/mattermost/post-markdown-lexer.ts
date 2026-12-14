@@ -674,7 +674,7 @@ function listFence(
   body: string,
   column: number,
   base: number,
-  fences: RegExp,
+  { fences, list }: { fences: RegExp; list: RegExp },
 ) {
   const quote = listQuotePrefix(body);
   const marker = fences.exec(body.slice(quote.length))?.[1];
@@ -705,8 +705,9 @@ function listFence(
       }
     }
     if (gap && indent === 0) return candidate ?? { end: match.index, depth };
-    if (indent === base && webAppListBullet.test(match[0])) {
-      const siblingBody = match[0].replace(webAppListBullet, "");
+    const item = indent === base && list.exec(match[0]);
+    if (item) {
+      const siblingBody = item[2]?.trimStart() ?? "";
       if (candidate || fences.test(siblingBody)) return candidate;
       sibling = true;
     }
@@ -725,21 +726,35 @@ class PublishedPostTokenizer extends PostTokenizer {
     return super.def(source);
   }
 
-  protected endsAtDefinition(
-    _source: string,
-    _offset: number,
-    _line: string,
-    indent: number,
-    column: number,
-  ) {
-    return indent < column || indent >= 4;
+  // The WebApps recognize a setext heading before trying a list. Marked
+  // excludes marker-shaped lines from its own setext rule.
+  override lheading(source: string): Tokens.Heading | undefined {
+    if (this.rules.block.list.test(source)) {
+      const match = notificationBlockRules.lheading.exec(source);
+      if (match) {
+        const [raw, text, underline] = match;
+        return {
+          type: "heading",
+          raw,
+          text,
+          depth: underline[0] === "=" ? 1 : 2,
+          tokens: this.lexer.inline(text),
+        };
+      }
+    }
+    return super.lheading(source);
+  }
+
+  protected endsAtDefinition(_source: string, _offset: number, _line: string) {
+    return false;
   }
 
   override list(source: string): Tokens.List | undefined {
-    const { list, hr, fences } = this.rules.block;
+    const { list, hr } = this.rules.block;
     const first = list.exec(source);
     if (!first) return;
     if (first[1].endsWith(")")) return super.list(source);
+    if (notificationBlockRules.lheading.test(source)) return;
     const base = first[1].search(/\S/u);
     // When the WebApp splits an item at an unindented bullet, the original
     // indent still governs where the list span ends at the next blank line.
@@ -751,7 +766,14 @@ class PublishedPostTokenizer extends PostTokenizer {
     const itemFence = (item: RegExpExecArray, from: number) => {
       const body = item[2] ?? "";
       if (indentationWidth(body, item[1].length) <= 4)
-        return listFence(source, from, body.trimStart(), column, base, fences);
+        return listFence(
+          source,
+          from,
+          body.trimStart(),
+          column,
+          base,
+          this.rules.block,
+        );
     };
     let offset = first[0].length;
     let literal = itemFence(first, offset);
@@ -773,7 +795,9 @@ class PublishedPostTokenizer extends PostTokenizer {
           (indent <= base || indent >= 4 || bullet)) ||
           (outdented && indent === 0 && source.endsWith("\n\n", offset)) ||
           (notificationDefinitionRule.test(line) &&
-            this.endsAtDefinition(source, offset, line, indent, column)) ||
+            (indent < column ||
+              indent >= 4 ||
+              this.endsAtDefinition(source, offset, line))) ||
           (indent < column &&
             (bullet?.[1].endsWith(")") ||
               hr.test(rest) ||
@@ -794,7 +818,14 @@ class PublishedPostTokenizer extends PostTokenizer {
           indent >= column;
         const body = line.slice(content);
         if (!inFence && indent < column + 4)
-          literal = listFence(source, next, body, column, base, fences);
+          literal = listFence(
+            source,
+            next,
+            body,
+            column,
+            base,
+            this.rules.block,
+          );
         // Keep lazy quoted code lines inside the quote when Marked strips
         // the list indent. Only the original source is exposed to callers.
         const missingQuote =
@@ -939,11 +970,8 @@ class MentionPostTokenizer extends PublishedPostTokenizer {
     source: string,
     offset: number,
     line: string,
-    indent: number,
-    column: number,
   ) {
-    if (this.insideQuote)
-      return super.endsAtDefinition(source, offset, line, indent, column);
+    if (this.insideQuote) return false;
     // Fenced lines have already been excluded by the shared list scan.
     // An authored table row or indented code can also look like a definition.
     const last = lastBlock(

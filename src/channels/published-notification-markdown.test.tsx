@@ -30,6 +30,26 @@ afterEach(() => {
 
 test.each([
   [
+    "reference-shaped code after an ordered item",
+    "1. Parent\n    [r]: /x/@me",
+    true,
+  ],
+  [
+    "an indented bullet directly below a setext heading",
+    "1. Parent\n  ==\n    - @me",
+    true,
+  ],
+  [
+    "a sibling with a tab delimiter",
+    "1. Parent\n   ~~~\n   sample\n2.\tNext @me\n   ~~~js\n   code\n   ~~~",
+    false,
+  ],
+  [
+    "a parenthesized sibling",
+    "1. Parent\n   ~~~\n   sample\n2) Next @me\n   ~~~js\n   code\n   ~~~",
+    false,
+  ],
+  [
     "a short equals underline before code",
     "1.    Parent\n  ===\n\n    @me",
     true,

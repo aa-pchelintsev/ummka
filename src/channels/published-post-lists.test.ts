@@ -327,3 +327,13 @@ test("a sibling can open its own code fence on the marker line", () => {
     },
   ]);
 });
+
+test.each(["==", "---"])(
+  "a setext underline %s binds before the list marker",
+  (underline) => {
+    expect(doc(`1. Parent\n  ${underline}\n    - Example`)).toMatchObject([
+      { kind: "heading", children: [{ text: "1. Parent" }] },
+      { kind: "codeBlock", text: "- Example" },
+    ]);
+  },
+);
