@@ -396,7 +396,7 @@ export async function readTimelineEdge(
   edgeId: string,
   online: boolean,
   signal: AbortSignal,
-  observer?: RevisitedWindowObserver,
+  observer?: RevisitedWindowObserver & { beforePublishedRead?: () => void },
   visible: readonly string[] = [],
   requested?: StartedHistoryRead,
   prepared?: Promise<LocalChannelWindow | null>,
@@ -459,6 +459,7 @@ export async function readTimelineEdge(
       status: "inaccessible",
       firstInaccessiblePostTime: write.firstInaccessiblePostTime,
     };
+  observer?.beforePublishedRead?.();
   const published = await connection.readChannelWindow(query, { signal });
   signal.throwIfAborted();
   if (anchorIndex(published) === -1) return { status: "missing" };

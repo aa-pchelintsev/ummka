@@ -3311,3 +3311,59 @@ test.each(["remove", "edit", "reconcile"] as const)(
     expect(view.result.current.page?.posts).toEqual(current.posts);
   },
 );
+
+test.each([true, false])(
+  "a signed page read after a live edit advances the mounted cursor (prepared miss: %s)",
+  async (prepare) => {
+    const native = account();
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      ...root,
+      id: String(i).padStart(26, "0"),
+      createAt: 100 - i,
+    }));
+    const anchor = rows[0];
+    const boundary = rows[59];
+    const initial = page(...rows);
+    native.readChannelWindow.mockResolvedValue(initial);
+    const view = open(native, { visible: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    const reader = view.result.current;
+    const pane = viewport([anchor.id], false, 1000);
+    pane.scrollTop = 180;
+    reader.viewport.current = pane;
+    const signed = deferred<{ kind: "applied" }>();
+    native.refreshChannelHistory
+      .mockClear()
+      .mockReturnValueOnce(signed.promise);
+    const edited = { ...anchor, message: "After edit", updateAt: 200 };
+    const combined = [edited, ...rows.slice(1), old];
+    native.readChannelWindow
+      .mockResolvedValueOnce(initial)
+      .mockImplementation(async (query) => {
+        if (query.kind !== "around") throw Error("Unexpected read");
+        const size =
+          query.postId === boundary.id ? combined.length : query.older + 1;
+        return size >= combined.length
+          ? { ...page(...combined), older: { kind: "end" } }
+          : page(...combined.slice(0, size));
+      });
+    if (prepare)
+      expect(await reader.prepareEdge("older", old.id)).toBeUndefined();
+    let loading: Promise<void>;
+    act(() => {
+      loading = reader.loadEdge("older", old.id);
+    });
+    await waitFor(() =>
+      expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
+    );
+    await act(async () => {
+      native.notify(channelId, undefined, [{ ...edited, kind: "save" }]);
+      signed.resolve({ kind: "applied" });
+      await loading;
+    });
+    expect(view.result.current.page?.posts[0]).toEqual(edited);
+    expect(view.result.current.page?.older.kind).toBe("end");
+    expect(view.result.current.page?.posts.at(-1)).toEqual(old);
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  },
+);

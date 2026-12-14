@@ -319,6 +319,7 @@ export function createTimelineReader(
   };
   let projection: AbortController | undefined;
   let changed = false;
+  let historyRevision = 0;
   let retryChange = false;
 
   function startAdjacent(
@@ -983,12 +984,13 @@ export function createTimelineReader(
         (!pane?.clientHeight || !timelinePageReach(pane, edge.direction))
       );
     }
+    // A prepared snapshot survived until the handoff. A miss starts a new
+    // SQLite read after the server response, including intervening commits.
+    let snapshotRevision = historyRevision;
     function canPublish(candidate: LocalChannelWindow) {
-      // A commit cancels speculation. Once the foreground has taken the
-      // snapshot, let the queued projection read the committed window first.
       return (
         !signal.aborted &&
-        !(preparedEdge && changed) &&
+        (!edge || snapshotRevision === historyRevision) &&
         !leftRange() &&
         (!edge || canShowEdge(candidate, before))
       );
@@ -1013,6 +1015,9 @@ export function createTimelineReader(
     let savedWasShown = false;
     const revisit = {
       restrict: restrictHistory,
+      beforePublishedRead() {
+        snapshotRevision = historyRevision;
+      },
       async showSaved(saved: LocalChannelWindow) {
         const eligible = (candidate: LocalChannelWindow) =>
           !needsProof && canPublish(candidate);
@@ -1377,6 +1382,7 @@ export function createTimelineReader(
             )
               return;
           }
+          historyRevision++;
           // The phone keeps the timeline mounted underneath the thread. A fresh
           // reading position needs visible geometry, but SQLite has already
           // removed these rows and they must not appear when Back reveals it.
