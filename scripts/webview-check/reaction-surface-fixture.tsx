@@ -137,7 +137,10 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
   refreshVisiblePerson: async (id) => {
     if (revealEmail) await revealEmail;
     return {
-      ...channelProfile({ id, username: "reader" }),
+      ...channelProfile({
+        id,
+        username: id === "0".repeat(26) ? "selected" : "reader",
+      }),
       cardDetails: {
         systemAdmin: false,
         showLastActive: false,
@@ -202,17 +205,21 @@ function Fixture() {
   const [page, setPage] = useState(initialPage);
   useLayoutEffect(() => {
     if (!params.has("profile")) return;
-    const removeReaction = () =>
-      setPage({
-        ...initialPage,
-        posts: [
-          continuation,
-          {
-            ...post,
-            reactions: post.reactions.filter((r) => r.userId !== userId),
-          },
-        ],
-      });
+    const removeReaction = (event: Event) => {
+      const removed = event instanceof CustomEvent ? event.detail : userId;
+      setPage((current) => ({
+        ...current,
+        posts: current.posts.map((item) =>
+          item.id === post.id
+            ? {
+                ...item,
+                reactions:
+                  item.reactions?.filter((r) => r.userId !== removed) ?? [],
+              }
+            : item,
+        ),
+      }));
+    };
     const edit = () =>
       setPage((current) => ({
         ...current,
@@ -228,10 +235,10 @@ function Fixture() {
         ),
       }));
     window.addEventListener("edit-following-message", edit);
-    window.addEventListener("remove-own-reaction", removeReaction);
+    window.addEventListener("remove-reaction", removeReaction);
     return () => {
       window.removeEventListener("edit-following-message", edit);
-      window.removeEventListener("remove-own-reaction", removeReaction);
+      window.removeEventListener("remove-reaction", removeReaction);
     };
   }, []);
   const [root, openThread] = useState<LocalPost>();

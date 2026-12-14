@@ -1008,7 +1008,7 @@ try {
     const before = await point(hiddenRow);
     assert.ok(before);
     await evaluate(
-      () => window.dispatchEvent(new Event("remove-own-reaction")),
+      () => window.dispatchEvent(new Event("remove-reaction")),
       null,
     );
     await waitFor(async () => {
@@ -1023,7 +1023,58 @@ try {
       Math.abs(updated.x - after.x) < 1 && Math.abs(updated.y - after.y) < 1,
       `live reaction and reopening should agree: ${JSON.stringify({ updated, after })}`,
     );
+    const next = await evaluate((selector) => {
+      const list = [
+        ...document.querySelectorAll<HTMLElement>("[data-reactor]"),
+      ];
+      return list[list.findIndex((item) => item.matches(selector)) + 1]?.dataset
+        .reactor;
+    }, hiddenRow);
+    assert.ok(next);
+    await evaluate(
+      () =>
+        window.dispatchEvent(
+          new CustomEvent("remove-reaction", { detail: "0".repeat(26) }),
+        ),
+      null,
+    );
+    await waitFor(
+      async () => !(await point(hiddenRow)),
+      "selected reaction disappeared",
+    );
+    await viewport(800, 790, true);
+    await painted();
+    const placement = await evaluate((selector) => {
+      const badge = document.querySelector(selector)?.getBoundingClientRect();
+      const card = document
+        .querySelector(".reaction-profile-dialog")
+        ?.getBoundingClientRect();
+      const handle = document.querySelector(
+        ".profile-card-username bdi",
+      )?.textContent;
+      return (
+        badge &&
+        card && {
+          handle,
+          left: card.left - badge.left,
+          gap: badge.top - card.bottom,
+        }
+      );
+    }, sourceBadge);
+    assert.equal(placement?.handle, "@selected");
+    assert.ok(
+      Math.abs(placement.left) < 1 && Math.abs(placement.gap - 4) < 1,
+      `removed participant stays at the badge: ${JSON.stringify(placement)}`,
+    );
     await backToList();
+    await waitFor(
+      () =>
+        evaluate(
+          (id) => document.activeElement?.getAttribute("data-reactor") === id,
+          next,
+        ),
+      "Back focuses the neighboring participant",
+    );
     for (const [width, scale] of [
       [400, 2.5],
       [1000, 1],

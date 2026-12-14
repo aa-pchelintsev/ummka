@@ -1037,11 +1037,11 @@ function ReactionPeople({
     const roster = hiddenRoster.current;
     const visit = returnTo.current;
     if (profile && roster && visit) {
-      // The list remains measurable across changes to the viewport, row
-      // heights and live membership. Use the same scrolled row as Back.
+      // A replacement row can receive focus on Back, but it belongs to
+      // someone else. Keep the original profile next to the badge instead.
       placeRoster(roster, bounds);
-      const row = participantTarget(visit);
-      placeProfileCard(element, (row ?? roster).getBoundingClientRect());
+      const row = participantTarget(visit, "anchor");
+      placeProfileCard(element, row?.getBoundingClientRect() ?? bounds);
       return;
     }
     element.removeAttribute("data-profile-compact");
@@ -1080,24 +1080,26 @@ function ReactionPeople({
       });
     };
   }, [account, anchor, register]);
-  function participantTarget(visit: typeof returnTo.current) {
-    if (!visit || visit.name !== name) return selectedTab.current;
+  function participantTarget(
+    visit: typeof returnTo.current,
+    purpose: "anchor" | "focus",
+  ) {
+    if (!visit || visit.name !== name)
+      return purpose === "focus" ? selectedTab.current : null;
     const list = scroll.current;
     if (!list) return null;
     list.scrollTop = visit.scroll;
     const rows = Array.from(
       list.querySelectorAll<HTMLElement>("[data-reactor]"),
     );
-    return (
-      rows.find((row) => row.dataset.reactor === visit.id) ??
-      rows[Math.min(visit.index, rows.length - 1)] ??
-      selectedTab.current
-    );
+    const selected = rows.find((row) => row.dataset.reactor === visit.id);
+    if (selected || purpose === "anchor") return selected;
+    return rows[Math.min(visit.index, rows.length - 1)] ?? selectedTab.current;
   }
   const restoreRoster = useEffectEvent(() => {
     const visit = returnTo.current;
     returnTo.current = undefined;
-    participantTarget(visit)?.focus({ preventScroll: true });
+    participantTarget(visit, "focus")?.focus({ preventScroll: true });
   });
   // A membership update can move the selected row even when both boxes
   // keep their size. Measure the committed list without moving focus.
