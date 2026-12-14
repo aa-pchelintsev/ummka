@@ -44,7 +44,7 @@ export function useComposerFormatting(formattingKey: FormattingBarContext) {
     () => preferences?.snapshot(formattingKey) ?? unknownFormatting,
   );
   const hidden = formattingIsSaving(snapshot.attempt)
-    ? snapshot.attempt.hidden
+    ? (snapshot.attempt.queued ?? snapshot.attempt.hidden)
     : snapshot.hidden;
   return { preferences, snapshot, hidden };
 }

@@ -25,7 +25,13 @@ type AttemptKind =
   | "unreachable"
   | "previous";
 
-type Attempt = { kind: AttemptKind; hidden: boolean; source: symbol };
+type Attempt = {
+  kind: AttemptKind;
+  source: symbol;
+  /** Value sent to Mattermost. Only a different, later choice needs another write. */
+  hidden: boolean;
+  queued?: boolean;
+};
 
 export type FormattingPreference = {
   hidden: boolean | null;
@@ -142,7 +148,11 @@ export function observeComposerFormatting(account: Account) {
       if (online)
         publish(key, {
           hidden,
-          attempt: { ...attempt, source, hidden: !attempt.hidden },
+          attempt: {
+            ...attempt,
+            source,
+            queued: attempt.queued === undefined ? !attempt.hidden : undefined,
+          },
         });
       return;
     }
@@ -154,48 +164,43 @@ export function observeComposerFormatting(account: Account) {
     return save(key, change, hidden);
   }
 
+  // Both a receipt and an explicit Check can confirm the in-flight write.
+  function settle(key: FormattingBarContext, hidden: boolean) {
+    const { attempt } = preferences[key];
+    if (!attempt) return;
+    const { source, queued } = attempt;
+    if (queued !== undefined && queued !== hidden) {
+      void save(key, { source, hidden: queued }, hidden);
+    } else if (
+      attempt.kind === "checking" &&
+      hidden !== (queued ?? attempt.hidden)
+    ) {
+      publish(key, { hidden, attempt: { ...attempt, kind: "previous" } });
+    } else {
+      publish(key, { hidden, attempt: null, announcement: { source, hidden } });
+    }
+  }
+
   async function save(
     key: FormattingBarContext,
     change: Pick<Attempt, "hidden" | "source">,
     confirmed: boolean,
   ) {
-    const show = (kind: AttemptKind) =>
-      publish(key, {
-        hidden: preferences[key].hidden,
-        attempt: { ...change, kind },
-      });
-    publish(key, { hidden: confirmed, attempt: { ...change, kind: "saving" } });
-    const slow = setTimeout(() => {
+    const show = (kind: AttemptKind) => {
       const { hidden, attempt } = preferences[key];
-      if (attempt?.kind === "saving")
-        publish(key, { hidden, attempt: { ...attempt, kind: "slow" } });
-    }, 1000);
+      if (attempt) publish(key, { hidden, attempt: { ...attempt, kind } });
+    };
+    publish(key, { hidden: confirmed, attempt: { ...change, kind: "saving" } });
+    const slow = setTimeout(() => show("slow"), 1000);
     const cancelSlow = () => clearTimeout(slow);
     signal.addEventListener("abort", cancelSlow, { once: true });
     const version = readVersion;
     try {
       await account.updateFormattingBarPreference(key, change.hidden, signal);
       cancelSlow();
-      await acceptReceipt(key, change.hidden, version, (current) => {
-        // The visible choice may have changed several times during this write.
-        const latest = preferences[key].attempt;
-        if (
-          latest &&
-          latest.hidden !== change.hidden &&
-          latest.hidden !== current
-        ) {
-          void save(key, latest, current);
-          return;
-        }
-        publish(key, {
-          hidden: current,
-          attempt: null,
-          announcement: {
-            source: latest?.source ?? change.source,
-            hidden: current,
-          },
-        });
-      });
+      await acceptReceipt(key, change.hidden, version, (current) =>
+        settle(key, current),
+      );
     } catch (error) {
       cancelSlow();
       if (signal.aborted) return;
@@ -243,17 +248,7 @@ export function observeComposerFormatting(account: Account) {
         if (confirmed !== null) {
           await acceptReceipt(key, confirmed, version, (hidden) => {
             restoreFocus();
-            if (hidden === attempt.hidden)
-              publish(key, {
-                hidden,
-                attempt: null,
-                announcement: { source, hidden },
-              });
-            else
-              publish(key, {
-                hidden,
-                attempt: { ...attempt, source, kind: "previous" },
-              });
+            settle(key, hidden);
           });
           return;
         }

@@ -406,3 +406,46 @@ test("a second click reverses the panel immediately and saves only after the fir
   expect(a().getAttribute("aria-expanded")).toBe("false");
   expect(a().hasAttribute("aria-busy")).toBe(false);
 });
+
+test.each([true, false])(
+  "Check preserves a later click when a lost write was applied: %s",
+  async (applied) => {
+    const { account } = fixture({ readFormatting: async () => base });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a, ui } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+    const writes = account.updateFormattingBarPreference;
+    let loseResponse!: (error: Error) => void;
+    writes
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            loseResponse = reject;
+          }),
+      )
+      .mockResolvedValueOnce("confirmed");
+    fireEvent.click(a());
+    fireEvent.click(a());
+    expect(a().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => loseResponse(new TypeError("response lost")));
+    const check = await ui.findByRole("button", { name: "Check" });
+    expect(writes).toHaveBeenCalledTimes(1);
+    account.refreshComposerPreferences
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce({
+        formattingBarHidden: { ...base.formattingBarHidden, post: applied },
+      });
+    fireEvent.click(check);
+    await ui.findByText("Couldn't check: no connection", { selector: "p" });
+    expect(writes).toHaveBeenCalledTimes(1);
+    fireEvent.click(check);
+    await waitFor(() => expect(check.isConnected).toBe(false));
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(
+      applied ? [true, false] : [true],
+    );
+    expect(a().getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(field);
+  },
+);
