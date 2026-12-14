@@ -89,6 +89,10 @@ body {
   width: min(100%, 440px);
   min-width: 0;
 }
+.entry-pane > .app-update-card {
+  position: static;
+  margin-bottom: 12px;
+}
 .entry-card {
   box-sizing: border-box;
   padding: 28px 26px 26px;

@@ -51,7 +51,7 @@
 </details>
 <script>
   const installed = document.getElementById("installed");
-  for (const retry of document.querySelectorAll("button")) {
+  for (const retry of document.querySelectorAll('details[name="result"] button')) {
     retry.onclick = () => {
       const progress = retry.nextElementSibling;
       retry.disabled = true;
@@ -65,5 +65,62 @@
       }, 800);
     };
   }
+</script>
+<details id="entry">
+  <summary>First launch and sign-in</summary>
+  <button type="button" id="complete">Finish background update</button>
+  <div id="journey">
+    <aside hidden>
+      <span role="status">Ummka 1.2.0 installed</span>
+      <button type="button" id="restart">Restart</button>
+      <button type="button" aria-label="Hide until the next check" id="hide">×</button>
+    </aside>
+    <section>
+      <label>Server address <input value="chat.example.org"></label>
+      <button type="button" id="connect">Connect</button>
+    </section>
+    <section hidden>
+      <h3>Sign in to chat.example.org</h3>
+      <button type="button" id="signin">Sign in</button>
+    </section>
+    <section hidden>
+      <h3>Workspace · Town Square</h3>
+      <label><input type="checkbox" id="pending"> Pending attachments</label>
+    </section>
+  </div>
+</details>
+<style>
+  #journey { margin:1rem auto; max-width:440px }
+  #journey aside { padding:12px; border:1px solid GrayText; border-radius:10px; margin-bottom:12px }
+  #journey section { padding:26px; border:1px solid GrayText; border-radius:18px }
+  #journey section button { display:block; margin-top:1rem }
+  #journey.workspace { display:flex; flex-direction:column-reverse; gap:1rem }
+</style>
+<script>
+  const journey = document.getElementById("journey");
+  const steps = journey.querySelectorAll("section");
+  const card = journey.querySelector("aside");
+  const restart = document.getElementById("restart");
+  function advance(index) {
+    steps[index - 1].hidden = true;
+    steps[index].hidden = false;
+    journey.classList.toggle("workspace", index === 2);
+  }
+  document.getElementById("connect").onclick = () => advance(1);
+  document.getElementById("signin").onclick = () => advance(2);
+  document.getElementById("complete").onclick = event => {
+    event.target.hidden = true;
+    card.hidden = false;
+  };
+  document.getElementById("hide").onclick = () => { card.hidden = true };
+  restart.onclick = () => {
+    const blocked = !steps[2].hidden && document.getElementById("pending").checked;
+    card.querySelector("span").textContent = blocked
+      ? "Send or remove the attachments in your drafts"
+      : "Restarting Ummka…";
+    restart.textContent = "Retry";
+    restart.hidden = !blocked;
+    if (!blocked) journey.inert = true;
+  };
 </script>
 </html>

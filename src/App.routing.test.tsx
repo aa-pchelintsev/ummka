@@ -11,6 +11,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../vendor/mattermost/index.js";
 import { App } from "./App";
+import * as platform from "./build-platform";
 import { isAndroid, isMobile, targetPlatform } from "./build-platform";
 import { emptyNavigationDrafts } from "./channels/navigation-drafts.test-utils.ts";
 import * as privateSystem from "./channels/PrivateSystemMessages.tsx";
@@ -39,6 +40,7 @@ import { outgoingRowState } from "./mattermost/outgoing-row-state.ts";
 import { presentPasswordSignIn } from "./mattermost/password-sign-in";
 import { watchSystemChannelsLinks } from "./mattermost/system-channels-links";
 import type { SidebarSelectionReceipt } from "./mattermost/team-sidebar.ts";
+import * as updates from "./updates/client";
 
 vi.mock("./mattermost/desktop-notifications.ts", () => ({
   desktopNotifications: () => ({
@@ -450,6 +452,42 @@ test.skipIf(targetPlatform !== "linux")(
     expect(launch).toHaveBeenCalledTimes(2);
   },
 );
+
+test("first launch offers Restart when the AppImage finishes installing during sign-in", async () => {
+  vi.spyOn(platform, "targetPlatform", "get").mockReturnValue("linux");
+  vi.spyOn(platform, "usesMacOSOverlay", "get").mockReturnValue(false);
+  vi.spyOn(platform, "isAndroid", "get").mockReturnValue(false);
+  vi.spyOn(platform, "updatesFromGitHub", "get").mockReturnValue(true);
+  launch.mockResolvedValue({ status: "first_launch" });
+  vi.spyOn(updates, "installedUpdate").mockResolvedValue(null);
+  vi.spyOn(updates, "checkUpdate").mockResolvedValue({
+    version: "1.2.0",
+    downloaded: false,
+    appImage: true,
+  });
+  vi.spyOn(updates, "downloadUpdate").mockResolvedValue(undefined);
+  let finish!: () => void;
+  const installation = new Promise<"installer">((resolve) => {
+    finish = () => resolve("installer");
+  });
+  const install = vi
+    .spyOn(updates, "installUpdate")
+    .mockReturnValue(installation);
+  const restart = vi.spyOn(updates, "restartUpdate").mockResolvedValue();
+  render(<App language="en" />);
+  const field = await screen.findByRole("textbox", { name: "Server address" });
+  field.focus();
+  fireEvent.change(field, { target: { value: "chat.example.org" } });
+  await waitFor(() => expect(install).toHaveBeenCalledWith("1.2.0"));
+  expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
+  finish();
+  const button = await screen.findByRole("button", { name: "Restart" });
+  expect(screen.getByText("Ummka 1.2.0 installed")).toBeTruthy();
+  expect(document.activeElement).toBe(field);
+  expect(screen.getByDisplayValue("chat.example.org")).toBe(field);
+  fireEvent.click(button);
+  await waitFor(() => expect(restart).toHaveBeenCalledExactlyOnceWith("1.2.0"));
+});
 
 test("retries a failed protected-store read before offering an empty address", async () => {
   launch

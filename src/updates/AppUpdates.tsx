@@ -132,6 +132,7 @@ const Updates = createContext<{
   dismiss: () => void;
   notice: Notice | null;
   settingsNotice: Notice | null;
+  appImageInstalled: boolean;
   refreshing: boolean;
   installing: boolean;
   foreground: boolean;
@@ -262,6 +263,11 @@ export function useUpdateInteractionLock() {
       }
     : {};
 }
+export function EntryUpdateNotice() {
+  const update = useContext(Updates);
+  return update?.appImageInstalled && update.notice ? <UpdateNotice /> : null;
+}
+
 export function UpdateNotice({
   searchLayout,
   saveDrafts,
@@ -871,6 +877,7 @@ function UpdateProvider({
         installing,
         notice: currentNotice,
         settingsNotice,
+        appImageInstalled: appImage.current && Boolean(restartVersion),
         refreshing,
         foreground: cardSource === "card",
         offeredVersion:

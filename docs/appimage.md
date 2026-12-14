@@ -5,6 +5,16 @@ Startup and daily checks use the same flow as Settings → Application → Check
 Reuse the existing progress, retry and installed cards. A background check
 leaves the workspace usable. Only Restart enters the draft guard.
 
+## F-0004 — First launch and sign-in
+
+In the [entry flow](appimage-prototype.html#entry), finish the background
+update at any step. Before a workspace opens, show the installed version and
+Restart above the server or sign-in form. Keep focus in the form. Restart
+can proceed immediately because there is no workspace draft to save.
+Signing in carries the same prompt into the workspace update card. Dismissing
+it keeps it hidden across the transition. In the workspace, Restart saves
+drafts first and waits for pending attachments to be sent or removed.
+
 Mattermost Desktop v6.2.6 builds AppImages in
 [electron-builder.ts](https://github.com/mattermost/desktop/blob/v6.2.6/electron-builder.ts).
 Its [notifier](https://github.com/mattermost/desktop/blob/v6.2.6/src/main/updateNotifier.ts)

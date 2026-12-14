@@ -9,6 +9,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import {
   AppUpdates,
+  EntryUpdateNotice,
   type SaveUpdateDrafts,
   UpdateNotice,
   UpdateSettings,
@@ -142,6 +143,32 @@ test("after cancellation Check now preserves a verified deb offline and finds ne
   await click("Проверить сейчас");
   await screen.findByText("Доступна Ummka 2.0.0");
   expect(screen.queryByText("Установить")).toBeNull();
+});
+
+test("the entry restart prompt carries into the workspace and checks drafts there", async () => {
+  const version = "1.2.0";
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update")
+      return { version, downloaded: false, appImage: true };
+    return null;
+  });
+  const save = vi.fn<SaveUpdateDrafts>().mockResolvedValue("files");
+  const { rerender } = render(
+    <AppUpdates language="en">
+      <EntryUpdateNotice />
+    </AppUpdates>,
+  );
+  await screen.findByRole("button", { name: "Restart" });
+  rerender(
+    <AppUpdates language="en">
+      <UpdateNotice saveDrafts={save} />
+    </AppUpdates>,
+  );
+  await click("Restart");
+  await screen.findByText("Send or remove the attachments in your drafts");
+  expect(save).toHaveBeenCalledOnce();
+  expect(calls("check_app_update")).toHaveLength(1);
+  expect(calls("restart_app_update")).toHaveLength(0);
 });
 
 test.each([false, true])(
