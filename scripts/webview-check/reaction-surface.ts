@@ -188,14 +188,16 @@ try {
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...data });
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...data });
   };
-  const pixels = async (positions: Point[]) => {
-    await evaluate(
+  const painted = () =>
+    evaluate(
       () =>
         new Promise<void>((ready) => {
           requestAnimationFrame(() => requestAnimationFrame(() => ready()));
         }),
       null,
     );
+  const pixels = async (positions: Point[]) => {
+    await painted();
     const { data } = await cdp<{ data: string }>("Page.captureScreenshot", {
       format: "png",
       fromSurface: true,
@@ -951,6 +953,11 @@ try {
         (selector) => document.querySelector<HTMLElement>(selector)?.click(),
         target,
       );
+      await waitFor(
+        () => point(".profile-card-username"),
+        "participant identity",
+      );
+      await painted();
       return waitFor(
         () => point(".reaction-profile-dialog[data-profile-anchor]"),
         "anchored participant profile",
@@ -979,6 +986,7 @@ try {
         const badge = await point(sourceBadge);
         return badge && badge.x !== originalBadge.x;
       }, "resized badge");
+      await painted();
       const moved = await waitFor(async () => {
         const card = await point(".reaction-profile-dialog");
         return card && card.x !== originalCard.x ? card : null;
@@ -1015,30 +1023,81 @@ try {
       Math.abs(updated.x - after.x) < 1 && Math.abs(updated.y - after.y) < 1,
       `live reaction and reopening should agree: ${JSON.stringify({ updated, after })}`,
     );
-    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+    await backToList();
+    const lower = await evaluate(() => {
+      const row = document.querySelectorAll<HTMLElement>(
+        "dialog[open] [data-reactor]",
+      )[6];
+      return 'dialog[open] [data-reactor="' + row.dataset.reactor + '"]';
+    }, null);
+    await openParticipant(lower);
     await waitFor(
-      () =>
-        evaluate(() => {
-          const view = window.visualViewport;
-          const controls = document.querySelectorAll(
-            ".reaction-profile-dialog .profile-card-controls button",
-          );
-          if (view?.scale !== 2 || controls.length !== 2) return false;
-          return [...controls].every((button) => {
-            const rect = button.getBoundingClientRect();
-            return (
-              rect.left >= view.offsetLeft &&
-              rect.top >= view.offsetTop &&
-              rect.bottom <= view.offsetTop + view.height &&
-              rect.right <= view.offsetLeft + view.width
-            );
-          });
-        }, null),
-      "Back and Close in the zoomed visual viewport",
+      () => point(".reaction-profile-message"),
+      "profile without email",
     );
-    await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    await backToList();
+    await evaluate(() => window.dispatchEvent(new Event("hold-contact")), null);
+    await openParticipant(lower);
+    const geometry = () =>
+      Promise.all([
+        point(".reaction-profile-dialog"),
+        point(".profile-card-identity h3"),
+        point(".reaction-profile-message"),
+      ]);
+    const loading = await geometry();
+    assert.ok(loading.every(Boolean));
+    await evaluate(() => window.dispatchEvent(new Event("show-contact")), null);
+    await waitFor(() => point(".profile-card-email"), "newly visible address");
+    await painted();
+    assert.deepEqual(
+      await geometry(),
+      loading,
+      "revealing a previously hidden email keeps the heading and action still",
+    );
+    for (const [width, height, scale] of [
+      [1000, 790, 2],
+      [400, 450, 2],
+      [400, 450, 4],
+    ]) {
+      await viewport(width, height, true);
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: scale });
+      await waitFor(
+        () =>
+          evaluate((scale) => {
+            const view = window.visualViewport;
+            const buttons = document.querySelectorAll(
+              ".reaction-profile-dialog .profile-card-controls button",
+            );
+            const heading = document
+              .querySelector(".profile-card-identity h3")
+              ?.getBoundingClientRect();
+            if (
+              view?.scale !== scale ||
+              buttons.length !== 2 ||
+              !heading ||
+              heading.width < 40 ||
+              heading.height < 1 ||
+              heading.top < view.offsetTop ||
+              heading.bottom > view.offsetTop + view.height
+            )
+              return false;
+            return [...buttons].every((button) => {
+              const rect = button.getBoundingClientRect();
+              return (
+                (rect.bottom <= heading.top || rect.left >= heading.right) &&
+                rect.left >= view.offsetLeft &&
+                rect.top >= view.offsetTop &&
+                rect.bottom <= view.offsetTop + view.height &&
+                rect.right <= view.offsetLeft + view.width
+              );
+            });
+          }, scale),
+        `Back, Close and name at ${width} × ${height} and ${scale}× zoom`,
+      );
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    }
     console.log(
-      "The open profile follows the participant through resizing, live removal and zoom",
+      "The open profile follows the participant through resizing, live removal, a new address and zoom",
     );
     await viewport(900);
     await load("light", address.port, { menu: "topic" });

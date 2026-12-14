@@ -103,6 +103,14 @@ const continuation: LocalPost = {
 const noChange = () => {};
 // Only account data is synthetic. Opening the reply uses the production
 // ChannelTimeline control and ThreadPane loading and rendering path.
+let revealEmail: Promise<void> | undefined;
+if (params.has("profile")) {
+  window.addEventListener("hold-contact", () => {
+    revealEmail = new Promise((resolve) => {
+      window.addEventListener("show-contact", () => resolve(), { once: true });
+    });
+  });
+}
 const fixtureAccount: Partial<WorkspaceConnection> = {
   rid: 42,
   lifetime: new AbortController().signal,
@@ -122,8 +130,17 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
   retireDeliveredPosts: async () => 0,
   readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
   refreshSavedProfiles: async () => [],
-  refreshVisiblePerson: async (id) =>
-    channelProfile({ id, username: "reader" }),
+  refreshVisiblePerson: async (id) => {
+    if (revealEmail) await revealEmail;
+    return {
+      ...channelProfile({ id, username: "reader" }),
+      cardDetails: {
+        systemAdmin: false,
+        showLastActive: false,
+        email: revealEmail ? "reader@example.org" : undefined,
+      },
+    };
+  },
   completeThreadHistory: async () => {},
   readThreadWindow: async () => ({
     kind: "ready",

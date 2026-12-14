@@ -101,8 +101,7 @@ export function ProfileCard({
   const activity = lastSeen || presence;
   const factCount = Number(Boolean(activity)) + Number(Boolean(timeZone));
   const email = name && profile?.cardDetails?.email;
-  const waiting =
-    refreshing && name && !profile?.isBot && !profile?.cardDetails;
+  const waiting = refreshing && name && !profile?.isBot && !email;
   const showDescription = description?.trim() && (
     <p className="profile-card-description">{description}</p>
   );
