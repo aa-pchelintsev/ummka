@@ -73,6 +73,8 @@ static NSRunningApplication *launch(NSURL *bundle) {
 }
 
 static void quit(NSRunningApplication *app) {
+    // Accessibility can expose the first window before AppKit finishes launching.
+    wait_for(@"AppKit to finish launching", ^BOOL{ return app.finishedLaunching; });
     require([app terminate], @"Could not request Quit");
     wait_for(@"Ummka to quit", ^BOOL{ return app.terminated; });
 }

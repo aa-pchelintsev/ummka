@@ -453,8 +453,10 @@ export async function launchWebview(
       .filter(Boolean)
       .join("; ");
   let output = "";
+  let logSince: string | undefined;
+  let diagnostic = "";
   const timedOut = (cause?: unknown) =>
-    Error(`Android WebView check timed out ${progress()}.\n${output}`, {
+    Error(`Android WebView check timed out ${progress()}.\n${diagnostic}`, {
       cause,
     });
   while (true) {
@@ -468,6 +470,9 @@ export async function launchWebview(
         `--pid=${pid}`,
         "-v",
         "threadtime",
+        // Keep the last timestamp inclusive so receipts in the same
+        // millisecond are still read. Repeated stage names get no new budget.
+        ...(logSince ? ["-t", logSince] : []),
         "-s",
         "RustStdoutStderr:I",
         "AndroidRuntime:E",
@@ -484,6 +489,12 @@ export async function launchWebview(
         throw timedOut(error);
       throw error;
     }
+    const lastRecord = Array.from(
+      output.matchAll(/^(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) +\d+ +\d+ /gmu),
+    ).at(-1)?.[1];
+    if (output && !diagnostic.endsWith(output))
+      diagnostic = `${diagnostic}${output}`.slice(-64_000);
+    logSince = lastRecord ?? logSince;
     // Chromium's native fatal log can precede both the Android exception and our result marker.
     assert.doesNotMatch(output, /FATAL EXCEPTION|\[[^\]\r\n]*\bFATAL:/u);
     const now = elapsedMillis();
