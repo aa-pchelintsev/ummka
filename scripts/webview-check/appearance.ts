@@ -5,7 +5,7 @@ import { auroraColors } from "../../src/appearance/palette";
 import { isDesktop, usesCommandKey } from "../../src/build-platform";
 import { changeZoom, startZoom } from "../../src/desktop/zoom";
 
-export async function checkAppearance() {
+export function checkAppearance() {
   const phase = sessionStorage.getItem("appearance-check");
   if (phase === "done") return false;
   const controller = startAppearance(window);
@@ -26,32 +26,6 @@ export async function checkAppearance() {
         (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       ) {
         throw Error("appearance-system");
-      }
-      if (isDesktop) {
-        const session = new AbortController();
-        const width = window.innerWidth;
-        await startZoom(session.signal);
-        try {
-          window.dispatchEvent(
-            new KeyboardEvent("keydown", {
-              key: "=",
-              metaKey: usesCommandKey,
-              ctrlKey: !usesCommandKey,
-              cancelable: true,
-            }),
-          );
-          await waitFor(() => {
-            if (Math.abs(window.innerWidth - width / 1.1) > 1)
-              throw Error("appearance-zoom-in");
-          });
-          await changeZoom("zoom-reset");
-          await waitFor(() => {
-            if (window.innerWidth !== width)
-              throw Error("appearance-zoom-reset");
-          });
-        } finally {
-          session.abort();
-        }
       }
       sessionStorage.setItem("appearance-check", "done");
       return false;
@@ -90,5 +64,32 @@ export async function checkAppearance() {
     return true;
   } finally {
     controller.dispose();
+  }
+}
+
+export async function checkDesktopZoom() {
+  if (!isDesktop) return;
+  const session = new AbortController();
+  const width = window.innerWidth;
+  await startZoom(session.signal);
+  try {
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "=",
+        metaKey: usesCommandKey,
+        ctrlKey: !usesCommandKey,
+        cancelable: true,
+      }),
+    );
+    await waitFor(() => {
+      if (Math.abs(window.innerWidth - width / 1.1) > 1)
+        throw Error("appearance-zoom-in");
+    });
+    await changeZoom("zoom-reset");
+    await waitFor(() => {
+      if (window.innerWidth !== width) throw Error("appearance-zoom-reset");
+    });
+  } finally {
+    session.abort();
   }
 }
