@@ -1227,13 +1227,13 @@ test("an old cached row cannot reopen a refused focused destination on retry or 
   expect(view.result.current.page).toBe(initial);
 });
 
-function viewport(ids: string[], atBottom = false) {
+function viewport(ids: string[], atBottom = false, scrollHeight = 400) {
   const pane = document.createElement("section");
   Object.defineProperties(pane, {
-    scrollHeight: { value: 400 },
+    scrollHeight: { value: scrollHeight },
     clientHeight: { value: 100 },
   });
-  pane.scrollTop = atBottom ? 300 : 80;
+  pane.scrollTop = atBottom ? scrollHeight - 100 : 80;
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
   for (const [index, id] of ids.entries()) {
     const row = document.createElement("article");
@@ -3146,17 +3146,28 @@ test("applying a prepared channel page claims only its own SQLite read", async (
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
 
-test.each([true, false])(
-  "a prepared system event refreshes its count only after publication (reversed: %s)",
-  async (reversed) => {
+test.each([
+  { action: "continue", show: true, system: true },
+  { action: "lose anchor", show: false, system: true },
+  { action: "reverse", show: false, system: true },
+  { action: "reverse", show: false, system: false },
+  { action: "manual", show: true, system: true },
+])(
+  "a prepared page respects the current range after reading extents ($action, system: $system)",
+  async ({ action, show, system }) => {
     const native = account();
     const initial = page(root, old);
-    const saved = end({ ...newer, type: "system_add_to_channel" }, root);
+    const saved = end(
+      system ? { ...newer, type: "system_add_to_channel" } : newer,
+      root,
+    );
     native.readChannelWindow.mockResolvedValue(initial);
     const view = open(native, { visible: true });
     await waitFor(() => expect(view.result.current.status).toBe("ready"));
     const reader = view.result.current;
-    reader.viewport.current = viewport([root.id]);
+    const pane = viewport([root.id], false, 1000);
+    pane.scrollTop = 600;
+    reader.viewport.current = pane;
     native.refreshChannelHistory
       .mockClear()
       .mockImplementation(async (_request, _signal, confirm) => {
@@ -3171,25 +3182,31 @@ test.each([true, false])(
     if (!apply) throw Error("Missing prepared event");
     let loading: Promise<void> | undefined;
     act(() => {
-      loading = apply();
+      loading =
+        action === "manual" ? reader.loadEdge("newer", newer.id) : apply();
     });
     await waitFor(() =>
       expect(native.readChannelWindow.mock.calls.at(-1)?.[0].kind).toBe(
         "aroundFirst",
       ),
     );
-    if (reversed) reader.viewport.current = viewport([old.id]);
-    else native.readChannelWindow.mockResolvedValue(saved);
+    if (action === "lose anchor")
+      reader.viewport.current = viewport([old.id], true);
+    if (action === "reverse" || action === "manual") pane.scrollTop = 200;
+    if (show) native.readChannelWindow.mockResolvedValue(saved);
+    const reads = native.readChannelWindow.mock.calls.length;
     await act(async () => {
       extent.resolve(null);
       await loading;
     });
     expect(native.refreshChannelHistory).toHaveBeenCalledTimes(
-      reversed ? 0 : 1,
+      show && system ? 1 : 0,
     );
+    if (action === "reverse")
+      expect(native.readChannelWindow).toHaveBeenCalledTimes(reads);
     expect(view.result.current.edges).toEqual({});
     expect(view.result.current.page?.posts).toEqual(
-      reversed ? initial.posts : saved.posts,
+      show ? saved.posts : initial.posts,
     );
   },
 );

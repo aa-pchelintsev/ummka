@@ -19,7 +19,7 @@ import {
   type PreparedConversation,
   prepareFocusedConversation,
 } from "./prepare-focused-conversation.ts";
-import { timelinePreparation } from "./timeline-paging.ts";
+import { timelinePageReach, timelinePreparation } from "./timeline-paging.ts";
 import {
   readCommittedTimeline,
   readRevisitedTimeline,
@@ -121,7 +121,7 @@ export type TimelineAccount = Pick<
 >;
 
 export type TimelineDirection = "older" | "newer";
-type Edge = { direction: TimelineDirection; postId: string };
+type Edge = { direction: TimelineDirection; postId: string; early?: true };
 type Prefetch = {
   controller: AbortController;
   after?: StartedHistoryRead & { postId: string };
@@ -367,7 +367,8 @@ export function createTimelineReader(
       // A history commit can invalidate the result between promise delivery
       // and the scroll callback. Only this preparation permits early paging.
       return () => {
-        if (adjacent.current === read) return loadEdge(direction, cursor);
+        if (adjacent.current === read)
+          return requestEdge({ direction, postId: cursor, early: true });
       };
     });
   }
@@ -973,6 +974,15 @@ export function createTimelineReader(
       });
     const before =
       edge && pane?.clientHeight ? measureTimeline(pane) : undefined;
+    // Extent and quote reads can outlive a reversal even when the visible
+    // anchors fit both windows. Only early delivery depends on local reach.
+    function leftRange() {
+      return (
+        edge?.early &&
+        before &&
+        (!pane?.clientHeight || !timelinePageReach(pane, edge.direction))
+      );
+    }
     function showPage(page: LocalChannelWindow) {
       const edges = { ...state.edges };
       if (edge) delete edges[edgeKey(edge)];
@@ -997,6 +1007,7 @@ export function createTimelineReader(
         const eligible = (candidate: LocalChannelWindow) =>
           !signal.aborted &&
           !needsProof &&
+          !leftRange() &&
           (!edge || canShowEdge(candidate, before));
         if (!eligible(saved)) return false;
         const page = await preparePage(saved, signal, eligible);
@@ -1047,15 +1058,13 @@ export function createTimelineReader(
             prefetchFailed = false;
           if (reprojectVisiblePage()) return;
           const eligible = (page: LocalChannelWindow) =>
-            canShowEdge(page, before);
+            !leftRange() && canShowEdge(page, before);
           const selected =
             result.status === "ready" && eligible(result.page)
               ? await preparePage(result.page, signal, eligible)
               : null;
           if (signal.aborted || reprojectVisiblePage()) return;
           if (!selected || !eligible(selected)) {
-            // SQLite already has the requested page. Reproject the current
-            // reading position instead of installing a window that evicts it.
             if (
               result.page.firstInaccessiblePostTime >
               page.firstInaccessiblePostTime
@@ -1064,7 +1073,9 @@ export function createTimelineReader(
                 kind: "cutoff",
                 time: result.page.firstInaccessiblePostTime,
               });
-            changed = true;
+            // A reversal leaves the mounted window intact. Reproject only
+            // if we still need the edge but would evict a visible anchor.
+            if (!leftRange()) changed = true;
             const edges = { ...state.edges };
             delete edges[edgeKey(edge)];
             publish({ ...state, edges });
@@ -1307,7 +1318,8 @@ export function createTimelineReader(
     changed = true;
     void readChanges();
   }
-  async function loadEdge(direction: TimelineDirection, postId: string) {
+  async function requestEdge(edge: Edge) {
+    const { direction, postId } = edge;
     const boundary = state.page?.[direction];
     if (
       online === undefined ||
@@ -1320,7 +1332,7 @@ export function createTimelineReader(
       (pending && pending.request !== "channel")
     )
       return;
-    await read({ direction, postId });
+    await read(edge);
   }
 
   return {
@@ -1674,6 +1686,8 @@ export function createTimelineReader(
         startPrefetch();
       }
     },
-    loadEdge,
+    loadEdge(direction: TimelineDirection, postId: string) {
+      return requestEdge({ direction, postId });
+    },
   };
 }
