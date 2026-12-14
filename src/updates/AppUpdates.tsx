@@ -52,7 +52,7 @@ const words = {
     restart: "Перезапустить",
     install: "Установить",
     applying: "Идёт установка…",
-    restarting: "Перезапуск…",
+    restarting: "Запуск…",
     moveApp:
       "Закройте Ummka, перенесите её в «Программы» через Finder и откройте снова",
     files: "Отправьте или удалите вложения из черновиков",
@@ -476,7 +476,7 @@ export function UpdateNotice({
                 aria-disabled={!notice.run || undefined}
                 onClick={() => notice.run?.(saveDrafts)}
               >
-                {notice.action}
+                <span>{notice.action}</span>
               </button>
             )}
             <button

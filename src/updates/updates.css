@@ -40,7 +40,6 @@
   box-sizing: border-box;
   padding-bottom: 4px;
   --hit: 32px;
-  --pad: 10px;
   --gutter: 14px;
   --corner: 4px;
   min-height: calc(var(--hit) + 2 * var(--corner));
@@ -48,8 +47,8 @@
 .update-card-body p {
   box-sizing: border-box;
   margin: 0;
-  padding: calc(var(--corner) + var(--hit) / 2 - 9px) calc(var(--hit) + 6px) 0
-    var(--gutter);
+  padding: calc(var(--corner) + var(--hit) / 2 - 9px)
+    calc(var(--hit) + var(--corner)) 0 var(--gutter);
   min-height: 36px;
   line-height: 18px;
   font-weight: 500;
@@ -74,15 +73,16 @@
 }
 .update-card-body button:not(.update-dismiss) {
   display: block;
-  margin-left: calc(var(--gutter) - var(--pad));
-  padding: calc(var(--pad) - 4px) var(--pad);
-  max-width: calc(100% - var(--gutter) + var(--pad));
+  padding: 0 calc(var(--gutter) - 6px);
+  max-width: 100%;
   text-align: left;
   overflow-wrap: break-word;
-  /* 6px of space plus the 2px focus outline on either side of the label. */
-  --focus-offset: calc(6px - var(--pad));
-  border-radius: calc(var(--pad) - 2px);
   -webkit-tap-highlight-color: transparent;
+}
+.update-card-body button > span {
+  display: block;
+  padding: 3px 6px;
+  border-radius: 4px;
 }
 .update-card-body button[aria-disabled="true"] {
   color: var(--muted);
@@ -100,11 +100,18 @@
 .update-card-body .update-dismiss:not([aria-disabled="true"]):hover {
   background: var(--row-hover);
 }
+:root[data-keyboard-navigation]
+  .update-card-body
+  button:not(.update-dismiss):focus-visible {
+  outline: none;
+}
+:root[data-keyboard-navigation] .update-card-body button:focus-visible > span {
+  outline: 2px solid var(--keyboard-focus);
+}
 @media (any-pointer: coarse) {
   .update-card-body {
     --hit: 46px;
-    --pad: 17px;
-    --gutter: 17px;
+    --gutter: 12px;
     --corner: 0px;
   }
   .update-card-body p {
@@ -113,7 +120,6 @@
 }
 [data-reading-overlay] .update-card-body {
   --hit: 46px;
-  --pad: 17px;
   --gutter: 17px;
   --corner: 0px;
 }
