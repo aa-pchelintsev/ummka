@@ -5,6 +5,7 @@ import { isAndroid, targetPlatform } from "../build-platform";
 import { captureUpdateCheck, type UpdateCheckMode } from "./telemetry";
 
 export type Offer = {
+  appImage?: boolean;
   version: string;
   downloaded: boolean;
   readOnlyVolume?: boolean;

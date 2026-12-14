@@ -1,3 +1,4 @@
+pub mod appimage;
 use super::PendingUpdate;
 use gtk::gio::{self, prelude::*};
 use semver::Version;
@@ -20,6 +21,9 @@ fn newer_version(status: &str, running: &Version) -> Option<String> {
 
 #[tauri::command]
 pub async fn installed_app_update<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+    if appimage::active() {
+        return appimage::installed();
+    }
     if same_file::is_same_file("/proc/self/exe", EXECUTABLE).map_err(|e| e.to_string())? {
         return Ok(None);
     }
@@ -108,7 +112,7 @@ pub async fn install_app_update<R: Runtime>(
     if installed_app_update(app.clone()).await?.is_some() {
         return Ok(());
     }
-    let slot = pending.candidate.lock().await;
+    let mut slot = pending.candidate.lock().await;
     let candidate = slot
         .as_ref()
         .filter(|c| c.update.version == version)
@@ -118,7 +122,10 @@ pub async fn install_app_update<R: Runtime>(
         .as_ref()
         .ok_or("download the update first")?
         .clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        if appimage::active() {
+            return appimage::install(version, &bytes);
+        }
         // XDG_DOWNLOAD_DIR may be unset, removed or outside the snap's accessible home.
         let home = dirs::home_dir().ok_or("no home directory")?;
         let path = app
@@ -132,7 +139,11 @@ pub async fn install_app_update<R: Runtime>(
             .map_err(|e| e.to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if result.is_ok() && appimage::active() {
+        *slot = None;
+    }
+    result
 }
 
 #[tauri::command]
@@ -141,7 +152,7 @@ pub async fn restart_app_update<R: Runtime>(
     version: String,
 ) -> Result<(), String> {
     if installed_app_update(app.clone()).await?.as_deref() != Some(&version)
-        || !std::fs::metadata(EXECUTABLE).is_ok_and(|m| m.is_file())
+        || (!appimage::active() && !std::fs::metadata(EXECUTABLE).is_ok_and(|m| m.is_file()))
     {
         return Err("installed version changed".into());
     }
@@ -153,7 +164,15 @@ pub fn finish(code: i32) -> ! {
     use std::os::unix::process::CommandExt;
     if code == RESTART {
         // Release the profile window first. Never replay a launch URL or the deleted binary path.
-        let error = Command::new(EXECUTABLE).exec();
+        let launcher = if appimage::active() {
+            appimage::launcher()
+        } else {
+            Ok(Command::new(EXECUTABLE))
+        };
+        let error = match launcher {
+            Ok(mut command) => command.exec().to_string(),
+            Err(error) => error,
+        };
         eprintln!("Cannot restart Ummka: {error}");
         std::process::exit(1);
     }

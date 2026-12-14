@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ummka AppImage update flow</title>
+<style>
+  body { color-scheme:light dark; background:Canvas; color:CanvasText; font:16px system-ui; margin:4rem auto; max-width:32rem }
+  summary, a { cursor:pointer; color:LinkText }
+  details { margin:1rem 0 }
+  details[open] > summary { color:GrayText }
+</style>
+<h2>Application</h2>
+<h3>Version and updates</h3>
+<p>Running version · Ummka 1.1.0</p>
+<p>Ummka checks at startup and once a day.</p>
+<details>
+  <summary>Check now</summary>
+  <p>Downloading Ummka 1.2.0…</p>
+  <details name="result">
+    <summary>Download and replacement complete</summary>
+    <p>Ummka 1.2.0 installed</p>
+    <details>
+      <summary>Restart</summary>
+      <details name="draft">
+        <summary>Draft ready</summary>
+        <p>Restarting Ummka…</p>
+      </details>
+      <details name="draft">
+        <summary>Pending attachments</summary>
+        <p>Send or remove the attachments in your drafts</p>
+        <details><summary>Retry after removing attachments</summary><p>Restarting Ummka…</p></details>
+      </details>
+    </details>
+  </details>
+  <details name="result">
+    <summary>Download failed</summary>
+    <p>Couldn’t download the update</p>
+    <a href="">Retry</a>
+  </details>
+  <details name="result">
+    <summary>Replacement failed</summary>
+    <p>Couldn’t install the update</p>
+    <a href="">Retry</a>
+  </details>
+</details>
+</html>

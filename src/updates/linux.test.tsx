@@ -143,3 +143,55 @@ test("after cancellation Check now preserves a verified deb offline and finds ne
   await screen.findByText("Доступна Ummka 2.0.0");
   expect(screen.queryByText("Установить")).toBeNull();
 });
+
+test("AppImage updates automatically, retries replacement and waits for restart", async () => {
+  let downloaded = false;
+  let attempts = 0;
+  const version = "1.2.0";
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return attempts > 1 ? version : null;
+    if (cmd === "check_app_update")
+      return { version, downloaded, appImage: true };
+    if (cmd === "download_app_update") downloaded = true;
+    if (cmd === "install_app_update" && ++attempts === 1)
+      throw Error("read only");
+  });
+  const save = vi.fn<SaveUpdateDrafts>().mockResolvedValue("ready");
+  mount(save, true);
+  await click("Повторить");
+  await screen.findByText("Ummka 1.2.0 установлена");
+  expect(calls("download_app_update")).toHaveLength(1);
+  expect(calls("restart_app_update")).toHaveLength(0);
+  expect(save).not.toHaveBeenCalled();
+  await click("Перезапустить");
+  await waitFor(() => expect(calls("restart_app_update")).toHaveLength(1));
+  expect(save).toHaveBeenCalledOnce();
+});
+
+test("Check now retries a failed AppImage download without a DEB handoff", async () => {
+  let available = false;
+  let downloads = 0;
+  let installed = false;
+  const version = "1.3.0";
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "installed_app_update") return installed ? version : null;
+    if (cmd === "check_app_update") {
+      return available ? { version, downloaded: false, appImage: true } : null;
+    }
+    if (cmd === "download_app_update" && ++downloads === 1) {
+      throw Error("invalid signature");
+    }
+    if (cmd === "install_app_update") installed = true;
+  });
+  mount(undefined, true);
+  await screen.findByText(/Установлена Ummka/);
+  available = true;
+  await click("Проверить сейчас");
+  await screen.findByText("Не удалось скачать обновление");
+  expect(calls("install_app_update")).toHaveLength(0);
+  await click("Повторить");
+  await screen.findByText("Ummka 1.3.0 установлена");
+  expect(calls("download_app_update")).toHaveLength(2);
+  expect(calls("install_app_update")).toHaveLength(1);
+  expect(calls("restart_app_update")).toHaveLength(0);
+});

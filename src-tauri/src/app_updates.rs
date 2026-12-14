@@ -30,7 +30,7 @@ pub struct PendingUpdate {
 
 struct Candidate {
     update: Update,
-    archive: Option<Vec<u8>>,
+    archive: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 #[derive(serde::Serialize)]
@@ -39,6 +39,8 @@ pub struct Offer {
     version: String,
     downloaded: bool,
     read_only_volume: bool,
+    #[cfg(target_os = "linux")]
+    app_image: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -88,8 +90,14 @@ pub async fn check_app_update<R: Runtime>(
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<Offer>, String> {
     let mut slot = pending.candidate.lock().await;
-    let update = app
-        .updater_builder()
+    let builder = app.updater_builder();
+    #[cfg(target_os = "linux")]
+    let builder = builder.target(if linux::appimage::active() {
+        linux::appimage::TARGET
+    } else {
+        "linux-x86_64"
+    });
+    let update = builder
         .configure_client(|client| {
             client
                 .connect_timeout(Duration::from_secs(15))
@@ -119,6 +127,8 @@ pub async fn check_app_update<R: Runtime>(
         downloaded: candidate.archive.is_some(),
         #[cfg(target_os = "linux")]
         read_only_volume: false,
+        #[cfg(target_os = "linux")]
+        app_image: linux::appimage::active(),
         #[cfg(target_os = "macos")]
         read_only_volume: read_only_volume(&executable).map_err(|e| e.to_string())?,
     }))
@@ -143,20 +153,24 @@ pub async fn download_app_update(
         .filter(|c| c.update.version == version)
         .ok_or("update changed")?;
     #[cfg(target_os = "linux")]
+    let asset = if linux::appimage::active() {
+        linux::appimage::ASSET
+    } else {
+        "ummka-linux-amd64.deb"
+    };
+    #[cfg(target_os = "linux")]
     if candidate.update.download_url.as_str()
-        != format!(
-            "https://github.com/muxx/ummka/releases/download/v{version}/ummka-linux-amd64.deb"
-        )
+        != format!("https://github.com/muxx/ummka/releases/download/v{version}/{asset}")
     {
         return Err("unexpected Linux package URL".into());
     }
-    candidate.archive = Some(
+    candidate.archive = Some(std::sync::Arc::new(
         candidate
             .update
             .download(|_, _| {}, || {})
             .await
             .map_err(|e| e.to_string())?,
-    );
+    ));
     Ok(())
 }
 
@@ -183,7 +197,7 @@ pub async fn install_app_update<R: Runtime>(
         .ok_or("update changed")?;
     let archive = update.archive.as_ref().ok_or("download the update first")?;
     let mut launcher = prepare_relaunch(std::process::id(), bundle).map_err(|e| e.to_string())?;
-    if let Err(error) = update.update.install(archive) {
+    if let Err(error) = update.update.install(archive.as_slice()) {
         drop(launcher.stdin.take());
         let _ = launcher.wait();
         return Err(error.to_string());

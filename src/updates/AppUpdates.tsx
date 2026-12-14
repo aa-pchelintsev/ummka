@@ -554,6 +554,7 @@ function UpdateProvider({
   const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
   const downloaded = useRef(false);
+  const appImage = useRef(false);
   const pendingCheck = useRef<CheckSource | null>(null);
   const dismissed = useRef(false);
   const last = useRef(0);
@@ -635,6 +636,21 @@ function UpdateProvider({
         const result = await checkUpdate(manual ? "manual" : "automatic");
         downloaded.current = result?.downloaded ?? false;
         setVersionOffered(result?.version ?? "");
+        appImage.current = linux && !!result?.appImage;
+        if (appImage.current && result) {
+          setPhase("downloading");
+          try {
+            if (!result.downloaded) await downloadUpdate(result.version);
+            downloaded.current = true;
+            await installUpdate(result.version);
+            setRestartVersion(result.version);
+            setPhase("installed");
+          } catch {
+            setPhase(downloaded.current ? "failedInstall" : "failedDownload");
+          }
+          showResult(pendingCheck.current);
+          return;
+        }
         if (result?.readOnlyVolume) setPhase("moveApp");
         else
           setPhase(
@@ -792,7 +808,7 @@ function UpdateProvider({
       case "permission":
         return { text: w.permission, action: w.settings, run: install };
       case "failedCheck":
-        if (linux && downloaded.current) {
+        if (linux && !appImage.current && downloaded.current) {
           return {
             text: `${w.failedCheck}. ${w.ready(versionOffered)}`,
             action: w.install,
@@ -805,11 +821,26 @@ function UpdateProvider({
           run: () => void check(surface),
         };
       case "failedDownload":
-        return { text: w.failedDownload, action: w.retry, run: download };
+        return {
+          text: w.failedDownload,
+          action: w.retry,
+          run: appImage.current ? () => void check(surface) : download,
+        };
       case "missingDownload":
-        return { text: w.missingDownload, action: w.download, run: download };
+        return {
+          text: w.missingDownload,
+          action: w.download,
+          run: appImage.current ? () => void check(surface) : download,
+        };
       case "failedInstall":
-        return { text: w.failedInstall, action: w.retry, run: install };
+        return {
+          text: w.failedInstall,
+          action: w.retry,
+          run:
+            appImage.current && !restartVersion
+              ? () => void check(surface)
+              : install,
+        };
       default:
         return { text: w[phase] };
     }
