@@ -591,6 +591,15 @@ function UpdateProvider({
     setPhase("installed");
     if (!dismissed.current) setCardSource("automatic");
   }, [linux, restartVersion]);
+  const installLinux = useCallback(async (version: string) => {
+    await installUpdate(version);
+    if (appImage.current) {
+      setRestartVersion(version);
+      setPhase("installed");
+    } else {
+      setPhase("ready");
+    }
+  }, []);
   const check = useCallback(
     async (source: CheckSource) => {
       const manual = source !== "automatic";
@@ -642,9 +651,7 @@ function UpdateProvider({
           try {
             if (!result.downloaded) await downloadUpdate(result.version);
             downloaded.current = true;
-            await installUpdate(result.version);
-            setRestartVersion(result.version);
-            setPhase("installed");
+            await installLinux(result.version);
           } catch {
             setPhase(downloaded.current ? "failedInstall" : "failedDownload");
           }
@@ -676,7 +683,7 @@ function UpdateProvider({
         setRefreshing(false);
       }
     },
-    [linux, restartVersion],
+    [installLinux, linux, restartVersion],
   );
   useEffect(() => {
     if (!linux) return;
@@ -728,13 +735,12 @@ function UpdateProvider({
     if (linux && !restartVersion) {
       setPhase("opening");
       try {
-        await installUpdate(versionOffered);
-        setPhase("ready");
+        await installLinux(versionOffered);
       } catch {
         setPhase("failedInstall");
       } finally {
         busy.current = false;
-        void refreshInstalled();
+        if (!appImage.current) void refreshInstalled();
       }
       return;
     }
@@ -836,10 +842,7 @@ function UpdateProvider({
         return {
           text: w.failedInstall,
           action: w.retry,
-          run:
-            appImage.current && !restartVersion
-              ? () => void check(surface)
-              : install,
+          run: install,
         };
       default:
         return { text: w[phase] };

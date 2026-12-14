@@ -144,22 +144,30 @@ test("after cancellation Check now preserves a verified deb offline and finds ne
   expect(screen.queryByText("Установить")).toBeNull();
 });
 
-test("AppImage updates automatically, retries replacement and waits for restart", async () => {
+test("AppImage retries verified replacement offline and waits for restart", async () => {
   let downloaded = false;
   let attempts = 0;
   const version = "1.2.0";
   vi.mocked(invoke).mockImplementation(async (cmd) => {
     if (cmd === "installed_app_update") return attempts > 1 ? version : null;
-    if (cmd === "check_app_update")
+    if (cmd === "check_app_update") {
+      if (attempts) throw Error("offline");
       return { version, downloaded, appImage: true };
+    }
     if (cmd === "download_app_update") downloaded = true;
     if (cmd === "install_app_update" && ++attempts === 1)
       throw Error("read only");
   });
   const save = vi.fn<SaveUpdateDrafts>().mockResolvedValue("ready");
   mount(save, true);
+  await screen.findByText("Не удалось установить обновление");
   await click("Повторить");
   await screen.findByText("Ummka 1.2.0 установлена");
+  expect(calls("check_app_update")).toHaveLength(1);
+  expect(calls("install_app_update")).toEqual([
+    ["install_app_update", { version }],
+    ["install_app_update", { version }],
+  ]);
   expect(calls("download_app_update")).toHaveLength(1);
   expect(calls("restart_app_update")).toHaveLength(0);
   expect(save).not.toHaveBeenCalled();
