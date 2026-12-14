@@ -5102,6 +5102,25 @@ test.skipIf(isMobile)(
   },
 );
 
+test.skipIf(isMobile)(
+  "zoom preserves the Settings close button's focus",
+  async () => {
+    vi.stubGlobal("matchMedia", () =>
+      Object.assign(new EventTarget(), { matches: false }),
+    );
+    const resize = resizeWorkspace(805);
+    fixture();
+    fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    const dialog = await screen.findByRole("dialog", { name: "Settings" });
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    close.focus();
+    resize(732);
+    expect(document.activeElement).toBe(close);
+    resize(805);
+    expect(document.activeElement).toBe(close);
+  },
+);
+
 test.skipIf(!isAndroid)(
   "rotating the phone preserves the leave alert and both levels of system Back",
   async () => {

@@ -160,7 +160,16 @@ test("repeat commands announce the boundary, keep Reset focused and return to th
   expect(screen.getByText("Zoom 125%")).toBeTruthy();
   expect(document.activeElement).toBe(reset);
   expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1.25]);
-  await changeZoom("zoom-reset");
+  vi.useFakeTimers();
+  try {
+    await changeZoom("zoom-in");
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(document.activeElement).toBe(reset);
+    await changeZoom("zoom-reset");
+    expect(screen.getByText("Zoom 100%")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
   expect(document.activeElement).toBe(input);
   expect(screen.queryByRole("button")).toBeNull();
   input.remove();
@@ -241,13 +250,38 @@ test("a covered zoom action leaves the tab order and restores focus", async () =
   const second = render(error);
   await waitFor(() => expect(document.activeElement).toBe(input));
   second.unmount();
+  await waitFor(() => expect(reset.isConnected).toBe(false));
   await changeZoom("zoom-in");
-  await waitFor(() => expect(reset.disabled).toBe(false));
-  const bar = reset.parentElement;
+  await screen.findByText("Zoom 125%");
+  const next = screen.getByText<HTMLButtonElement>("Reset");
+  expect(next.disabled).toBe(false);
+  const bar = next.parentElement;
   if (!bar) throw Error("missing notice");
   vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 190, 46),
   );
   fireEvent.scroll(document);
-  await waitFor(() => expect(reset.disabled).toBe(true));
+  await waitFor(() => expect(next.disabled).toBe(true));
+});
+
+test("a waiting zoom result gets its full display interval after the error clears", async () => {
+  await startZoom(session.signal);
+  vi.useFakeTimers();
+  try {
+    const error = render(
+      <FeedbackNotice tone="error" role="alert">
+        Offline
+      </FeedbackNotice>,
+    );
+    await changeZoom("zoom-in");
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(screen.getByText("Zoom 110%")).toBeTruthy();
+    error.unmount();
+    await vi.advanceTimersByTimeAsync(2399);
+    expect(screen.getByText<HTMLButtonElement>("Reset").disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(screen.queryByText("Zoom 110%")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });

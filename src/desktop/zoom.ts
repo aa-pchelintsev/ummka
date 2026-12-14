@@ -1,10 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { usesCommandKey } from "../build-platform";
-import {
-  placeFeedback,
-  watchBriefVisibility,
-} from "../controls/FeedbackNotice";
+import { placeFeedback } from "../controls/FeedbackNotice";
 import { type ZoomAction, zoomKey } from "./zoom-key";
 import "./zoom.css";
 
@@ -52,12 +49,20 @@ function createNotice(host: Element) {
   };
   bar.append(message, button);
   host.append(bar);
-  const release = placeFeedback(bar);
+  let timer: number;
+  let closed = false;
   let visible = false;
-  const stop = watchBriefVisibility(bar, (shown) => {
+  button.disabled = true;
+  const release = placeFeedback(bar, (state) => {
+    if (state === "retired") {
+      queueMicrotask(close);
+      return;
+    }
+    const shown = state === "visible";
+    if (visible === shown) return;
     visible = shown;
     if (!shown) restoreFocus();
-    button.disabled = !shown || bar.hasAttribute("data-registering");
+    schedule();
   });
   // Let the accessibility tree see the empty live region for a frame before
   // announcing the first result. Coalesce commands during registration.
@@ -65,11 +70,10 @@ function createNotice(host: Element) {
   let frame = requestAnimationFrame(() => {
     frame = requestAnimationFrame(() => {
       delete bar.dataset.registering;
-      button.disabled = !visible;
       message.textContent = pendingText;
+      schedule();
     });
   });
-  let timer: number;
   function restoreFocus() {
     if (
       document.activeElement === button &&
@@ -79,26 +83,32 @@ function createNotice(host: Element) {
       previous.focus({ preventScroll: true });
   }
   function close() {
+    if (closed) return;
+    closed = true;
     clearTimeout(timer);
     cancelAnimationFrame(frame);
-    stop();
     release?.();
     restoreFocus();
     bar.remove();
     if (activeNotice?.bar === bar) activeNotice = undefined;
   }
   function expire() {
-    if (!bar.matches(":hover, :focus-within")) close();
+    if (visible && !bar.matches(":hover, :focus-within")) close();
   }
   function update(text: string, reset: string | null) {
-    clearTimeout(timer);
-    bar.onmouseleave = null;
-    button.onblur = null;
+    schedule();
     if (!reset) restoreFocus();
     button.hidden = !reset;
     button.textContent = reset;
     pendingText = text;
     if (!bar.hasAttribute("data-registering")) message.textContent = text;
+  }
+  function schedule() {
+    clearTimeout(timer);
+    bar.onmouseleave = null;
+    button.onblur = null;
+    button.disabled = !visible || bar.hasAttribute("data-registering");
+    if (button.disabled) return;
     timer = window.setTimeout(() => {
       bar.onmouseleave = expire;
       button.onblur = () => queueMicrotask(expire);

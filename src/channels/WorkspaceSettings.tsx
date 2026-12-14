@@ -219,8 +219,11 @@ export default function WorkspaceSettings({
       button?.focus({ preventScroll: true });
     };
   }, [opener, returnFocus]);
+  const previousCompact = useRef(compact);
   useLayoutEffect(() => {
-    if (panel.current?.contains(document.activeElement)) return;
+    const resized = previousCompact.current !== compact;
+    previousCompact.current = compact;
+    if (resized && dialog.current?.contains(document.activeElement)) return;
     if (compact && active) backButton.current?.focus();
     else
       nav.current
