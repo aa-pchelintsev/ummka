@@ -259,15 +259,13 @@ export function observeComposerFormatting(account: Account) {
       else if (result.kind === "unconfirmed") show("unknown");
       else if (result.refusal.status === 403) show("forbidden");
       else {
-        // Never repeat the rejected value. A later, distinct click still owns
-        // its choice if an account publication changed the rollback state.
+        // Only a later click can trigger another write after a refusal.
         await acceptReceipt(
           key,
           preferences[key].hidden ?? confirmed,
           version,
           (current) => {
-            const latest = preferences[key].attempt;
-            if (latest?.queued !== undefined && latest.queued !== change.hidden)
+            if (preferences[key].attempt?.queued !== undefined)
               settle(key, current);
             else show("refused");
           },

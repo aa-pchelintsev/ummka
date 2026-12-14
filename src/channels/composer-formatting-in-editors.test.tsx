@@ -539,12 +539,17 @@ test.each([
 );
 
 test.each([
-  { status: 400, changed: true, expected: [true, false] },
-  { status: 400, changed: false, expected: [true] },
-  { status: 403, changed: true, expected: [true] },
+  { status: 400, clicks: 1, changed: false, expected: [true] },
+  { status: 400, clicks: 2, changed: true, expected: [true, false] },
+  { status: 400, clicks: 3, changed: false, expected: [true, true] },
+  { status: 400, clicks: 3, changed: true, expected: [true] },
+  { status: 401, clicks: 3, changed: false, expected: [true] },
+  { status: 403, clicks: 3, changed: false, expected: [true] },
+  { status: 400, clicks: 2, changed: false, expected: [true] },
+  { status: 403, clicks: 2, changed: true, expected: [true] },
 ])(
-  "a $status refusal only rolls back the failed write (account changed: $changed)",
-  async ({ status, changed, expected }) => {
+  "a $status refusal only rolls back the failed write after $clicks clicks (account changed: $changed)",
+  async ({ status, clicks, changed, expected }) => {
     let saved = false;
     const { account, publishWorkspacePreferences } = fixture({
       readFormatting: async () => ({
@@ -574,8 +579,8 @@ test.each([
       saved = true;
       await act(async () => publishWorkspacePreferences());
     }
-    fireEvent.click(a());
-    expect(a().getAttribute("aria-expanded")).toBe("true");
+    for (let i = 1; i < clicks; i++) fireEvent.click(a());
+    expect(a().getAttribute("aria-expanded")).toBe(String(clicks % 2 === 0));
     await act(async () =>
       refuse(
         new ResponseError(
