@@ -50,6 +50,8 @@ const words = {
     install: "Установить",
     applying: "Устанавливаем обновление…",
     restarting: "Перезапускаем Ummka…",
+    failedRestart: "Не удалось перезапустить Ummka",
+    retryRestart: "Перезапустить ещё раз",
     moveApp:
       "Закройте Ummka, перенесите её в «Программы» через Finder и откройте снова",
     files: "Отправьте или удалите вложения из черновиков",
@@ -78,6 +80,8 @@ const words = {
     install: "Install",
     applying: "Installing update…",
     restarting: "Restarting Ummka…",
+    failedRestart: "Couldn’t restart Ummka",
+    retryRestart: "Retry restart",
     moveApp: "Quit Ummka, move it to Applications in Finder, then reopen it",
     files: "Send or remove the attachments in your drafts",
     editing: "Finish editing the message",
@@ -109,6 +113,7 @@ type Phase =
   | "failedDownload"
   | "missingDownload"
   | "failedInstall"
+  | "failedRestart"
   | "permission";
 export type SaveUpdateDrafts = () => Promise<"editing" | "files" | "ready">;
 type CheckSource = "card" | "settings" | "automatic";
@@ -778,7 +783,7 @@ function UpdateProvider({
         else if (status !== "restarting") setPhase(status);
       }
     } catch {
-      setPhase("failedInstall");
+      setPhase(linux ? "failedRestart" : "failedInstall");
     } finally {
       busy.current = false;
     }
@@ -849,6 +854,8 @@ function UpdateProvider({
           action: w.download,
           run: download,
         };
+      case "failedRestart":
+        return { text: w.failedRestart, action: w.retryRestart, run: install };
       case "failedInstall":
         return {
           text: w.failedInstall,

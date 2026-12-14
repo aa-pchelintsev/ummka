@@ -171,6 +171,27 @@ test("the entry restart prompt carries into the workspace and checks drafts ther
   expect(calls("restart_app_update")).toHaveLength(0);
 });
 
+test("retrying a rejected AppImage restart checks workspace drafts again", async () => {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update")
+      return { version: "1.2.0", downloaded: false, appImage: true };
+    if (cmd === "restart_app_update") throw Error("AppImage moved");
+    return null;
+  });
+  const save = vi
+    .fn<SaveUpdateDrafts>()
+    .mockResolvedValueOnce("ready")
+    .mockResolvedValue("editing");
+  mount(save, true);
+  await click("Перезапустить");
+  await screen.findByText("Не удалось перезапустить Ummka");
+  await click("Перезапустить ещё раз");
+  await screen.findByText("Завершите редактирование сообщения");
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(calls("restart_app_update")).toHaveLength(1);
+  expect(calls("install_app_update")).toHaveLength(1);
+});
+
 test.each([false, true])(
   "AppImage retries verified replacement offline (failed manual check %s)",
   async (checkAgain) => {

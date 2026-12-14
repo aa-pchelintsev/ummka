@@ -475,6 +475,7 @@ test("first launch offers Restart when the AppImage finishes installing during s
     .mockReturnValue(installation);
   const restart = vi
     .spyOn(updates, "restartUpdate")
+    .mockRejectedValueOnce(new Error("AppImage moved"))
     .mockReturnValue(new Promise<void>(() => {}));
   render(<App language="en" />);
   const field = await screen.findByRole("textbox", { name: "Server address" });
@@ -490,6 +491,15 @@ test("first launch offers Restart when the AppImage finishes installing during s
   button.focus();
   fireEvent.click(button);
   await waitFor(() => expect(restart).toHaveBeenCalledExactlyOnceWith("1.2.0"));
+  await screen.findByText("Couldn’t restart Ummka");
+  expect(field.closest("[inert]")).toBeNull();
+  const retry = screen.getByRole("button", { name: "Retry restart" });
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  await waitFor(() => expect(restart).toHaveBeenCalledTimes(2));
+  expect(restart).toHaveBeenLastCalledWith("1.2.0");
+  expect(updates.downloadUpdate).toHaveBeenCalledOnce();
+  expect(install).toHaveBeenCalledOnce();
   const status = screen.getByText("Restarting Ummka…");
   expect(field.closest("[inert]")).not.toBeNull();
   expect(status.closest('[role="status"]')).not.toBeNull();

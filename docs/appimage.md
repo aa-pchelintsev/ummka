@@ -19,6 +19,11 @@ Signing in carries the same prompt into the workspace update card. Dismissing
 it keeps it hidden across the transition. In the workspace, Restart saves
 drafts first and waits for pending attachments to be sent or removed.
 
+Select **Fail the next restart** to simulate a rejected restart after
+installation. Show **Couldn’t restart Ummka** and unlock the form.
+**Retry restart** runs the draft guard again in a workspace and requests
+the same installed version without downloading or installing it again.
+
 Mattermost Desktop v6.2.6 builds AppImages in
 [electron-builder.ts](https://github.com/mattermost/desktop/blob/v6.2.6/electron-builder.ts).
 Its [notifier](https://github.com/mattermost/desktop/blob/v6.2.6/src/main/updateNotifier.ts)

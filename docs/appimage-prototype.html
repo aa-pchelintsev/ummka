@@ -69,6 +69,7 @@
 <details id="entry">
   <summary>First launch and sign-in</summary>
   <button type="button" id="complete">Finish background update in 2 seconds</button>
+  <label><input id="fail-restart" type="checkbox"> Fail the next restart</label>
   <div id="journey">
     <aside>
       <span role="status"></span>
@@ -126,6 +127,11 @@
   hide.onclick = () => {
     if (hide.ariaDisabled !== "true") card.hidden = true;
   };
+  const failRestart = document.getElementById("fail-restart");
+  function lockRestart(locked) {
+    for (const step of steps) step.inert = locked;
+    restart.ariaDisabled = hide.ariaDisabled = String(locked);
+  }
   restart.onclick = () => {
     if (restart.ariaDisabled === "true") return;
     const blocked = !steps[2].hidden && document.getElementById("pending").checked;
@@ -133,10 +139,15 @@
       ? "Send or remove the attachments in your drafts"
       : "Restarting Ummka…";
     restart.textContent = blocked ? "Retry" : "Restart";
-    if (!blocked) {
-      for (const step of steps) step.inert = true;
-      restart.ariaDisabled = "true";
-      hide.ariaDisabled = "true";
+    if (blocked) return;
+    lockRestart(true);
+    if (failRestart.checked) {
+      failRestart.checked = false;
+      setTimeout(() => {
+        message.textContent = "Couldn’t restart Ummka";
+        restart.textContent = "Retry restart";
+        lockRestart(false);
+      }, 600);
     }
   };
 </script>
