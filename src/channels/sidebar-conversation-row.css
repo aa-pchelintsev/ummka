@@ -52,20 +52,16 @@
 .sidebar-conversation-row:hover .sidebar-conversation-row__initial {
   --presence-edge: var(--navigation-hover);
 }
-.sidebar-conversation-row[data-picked] .sidebar-conversation-row__initial {
-  --presence: var(--on-navigation-picked);
-  --presence-away: var(--on-navigation-picked);
-  --presence-dnd: var(--on-navigation-picked);
-  --presence-edge: var(--navigation-picked);
-  --presence-outline: var(--on-navigation-picked);
+.sidebar-conversation-row[data-picked] .sidebar-conversation-row__initial,
+.sidebar-conversation-row[aria-current="page"]
+  .sidebar-conversation-row__initial {
+  --presence-edge: var(--navigation);
+  /* Keep the center hollow even when selection and online share a color. */
+  --presence-ring-border: var(--navigation);
+  --presence-ring-shadow: inset 0 0 0 1px var(--presence-outline);
 }
 .sidebar-conversation-row[aria-current="page"]
   .sidebar-conversation-row__initial {
-  --presence: var(--selected-presence);
-  --presence-away: var(--on-selected);
-  --presence-dnd: var(--on-selected);
-  --presence-edge: var(--selected);
-  --presence-outline: var(--on-selected);
   background: color-mix(in srgb, currentColor 10%, transparent);
   color: inherit;
 }

@@ -63,7 +63,11 @@
 .avatar-portrait[data-presence="invisible"]::after,
 .avatar-portrait[data-presence="ooo"]::after {
   background: var(--presence-edge, var(--topbar));
-  border-color: var(--presence-outline, var(--on-topbar));
+  border-color: var(
+    --presence-ring-border,
+    var(--presence-outline, var(--on-topbar))
+  );
+  box-shadow: var(--presence-ring-shadow, none);
 }
 .avatar-portrait[data-presence="ooo"]::after {
   border-radius: 2px;
