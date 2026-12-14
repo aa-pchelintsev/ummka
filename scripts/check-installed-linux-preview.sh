@@ -6,7 +6,13 @@ profile_id=${1:-io.github.muxx.ummka.dev}
 fixture=$(mktemp -d)
 cleanup() {
     for pid in ${tray_pid:-} ${panel_pid:-} ${standalone_pid:-} ${closing_pid:-} ${contender_pid:-} ${peer_pid:-} ${main_pid:-} ${wm_pid:-}; do
+        # WebKit can flush origin data after its parent exits. Capture its
+        # PIDs before reparenting. The gio launcher also runs outside this shell.
+        children=$(ps --ppid "$pid" -o pid= | xargs)
         kill "$pid" 2>/dev/null || true
+        timeout 15 sh -s -- "$pid${children:+ $children}" <<'WAIT'
+while ps -p "$1" -o stat= | grep -q '^[^Z]'; do sleep .1; done
+WAIT
     done
     rm -rf "$fixture"
 }
