@@ -30,6 +30,21 @@ afterEach(() => {
 
 test.each([
   [
+    "outdented closer after two blank lines in list code",
+    "1. Item\n  ~~~text\n  example\n\n\n~~~\n@me",
+    false,
+  ],
+  [
+    "outdented backticks inside a tilde fence",
+    "1. Item\n  ~~~text\n  example\n```\n  ~~~\n@me",
+    false,
+  ],
+  [
+    "outdented heading inside a backtick fence",
+    "1. Item\n  ```text\n# @me\n  ```",
+    true,
+  ],
+  [
     "visible mention after an outdented closing fence",
     "1. Item\n  ~~~text\n  example\n~~~\n@me",
     false,

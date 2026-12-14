@@ -702,28 +702,32 @@ class PublishedPostTokenizer extends PostTokenizer {
       const line = end < 0 ? rest : rest.slice(0, end);
       const content = line.search(/[^ \t]/u);
       const indent = indentationWidth(line);
-      const body = line.slice(content);
-      // A fence can start or close up to three spaces into the item's
-      // content. Four extra spaces are literal indented code.
-      const marker = indent < column + 4 ? fences.exec(body)?.[1] : undefined;
-      const closesFence =
-        fence && marker?.startsWith(fence) && marker === body.trimEnd();
+      const bullet = list.exec(line);
+      // A sibling starts a new item even after an unfinished code block.
+      // All other lines of an open fence, including its closer, are literal.
+      const inFence = fence && !(indent === base && bullet);
       if (
-        (source.endsWith("\n\n\n", offset) && (!fence || indent <= base)) ||
-        (outdented && indent === 0 && source.endsWith("\n\n", offset)) ||
-        (!fence && indent >= 4 && notificationDefinitionRule.test(line))
+        !inFence &&
+        (source.endsWith("\n\n\n", offset) ||
+          (outdented && indent === 0 && source.endsWith("\n\n", offset)) ||
+          (indent >= 4 && notificationDefinitionRule.test(line)) ||
+          (indent < column && bullet?.[1].endsWith(")")))
       )
         break;
       if (content < 0) continuation = false;
       // Only equal indents are siblings. Once a nested item has a
       // continuation, its next bullet can reach column zero on outdent.
       else if (
-        closesFence ||
-        (indent !== base && (indent > 0 || (continuation && list.test(rest))))
+        inFence ||
+        (indent !== base && (indent > 0 || (continuation && bullet)))
       ) {
         continuation = true;
-        if (closesFence) fence = undefined;
-        else if (!fence) fence = marker;
+        const body = line.slice(content);
+        // Four spaces past the text column are literal indented code.
+        const marker = indent < column + 4 ? fences.exec(body)?.[1] : undefined;
+        if (!fence) fence = marker;
+        else if (marker?.startsWith(fence) && marker === body.trimEnd())
+          fence = undefined;
         if (indent < column) {
           // Pad after tabs so they still expand from their original column.
           const at = offset + content;
@@ -734,11 +738,9 @@ class PublishedPostTokenizer extends PostTokenizer {
         }
       } else {
         if (indent < base || hr.test(rest)) break;
-        const sibling = list.exec(rest);
-        if (sibling) {
-          if (sibling[1].endsWith(")")) break;
-          column = listContentIndent(sibling);
-          fence = openingFence(sibling);
+        if (bullet) {
+          column = listContentIndent(bullet);
+          fence = openingFence(bullet);
           continuation = false;
         } else {
           // A simple item ends at the first unindented line. Multiline

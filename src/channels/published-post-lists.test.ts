@@ -277,3 +277,10 @@ test.each(["\n", "\n\n"])(
     ]);
   },
 );
+
+test("short-indented parenthesized markers keep their own start number", () => {
+  expect(doc("9. Parent\n  2) Child\n  3) Next")).toMatchObject([
+    { kind: "list", start: 9, items: [{}] },
+    { kind: "list", start: 2, items: [{}, {}] },
+  ]);
+});
