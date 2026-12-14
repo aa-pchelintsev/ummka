@@ -704,9 +704,10 @@ function listFence(
         continue;
       }
     }
-    if (gap && indent === 0) return candidate;
+    if (gap && indent === 0) return candidate ?? { end: match.index, depth };
     if (indent === base && webAppListBullet.test(match[0])) {
-      if (candidate) return candidate;
+      const siblingBody = match[0].replace(webAppListBullet, "");
+      if (candidate || fences.test(siblingBody)) return candidate;
       sibling = true;
     }
   }
@@ -722,6 +723,16 @@ class PublishedPostTokenizer extends PostTokenizer {
     const { inBlockquote, lastToken } = this.lexer.state;
     if (inBlockquote && lastToken?.type === "list") return;
     return super.def(source);
+  }
+
+  protected endsAtDefinition(
+    _source: string,
+    _offset: number,
+    _line: string,
+    indent: number,
+    column: number,
+  ) {
+    return indent < column || indent >= 4;
   }
 
   override list(source: string): Tokens.List | undefined {
@@ -761,9 +772,12 @@ class PublishedPostTokenizer extends PostTokenizer {
         ((source.endsWith("\n\n\n", offset) &&
           (indent <= base || indent >= 4 || bullet)) ||
           (outdented && indent === 0 && source.endsWith("\n\n", offset)) ||
-          ((indent < column || indent >= 4) &&
-            notificationDefinitionRule.test(line)) ||
-          (indent < column && (bullet?.[1].endsWith(")") || hr.test(rest))))
+          (notificationDefinitionRule.test(line) &&
+            this.endsAtDefinition(source, offset, line, indent, column)) ||
+          (indent < column &&
+            (bullet?.[1].endsWith(")") ||
+              hr.test(rest) ||
+              /^ {0,3}(?:=+|-+)[ \t]*$/u.test(line))))
       )
         break;
       if (content < 0) continuation = false;
@@ -773,7 +787,11 @@ class PublishedPostTokenizer extends PostTokenizer {
         inFence ||
         (indent !== base && (indent > 0 || (continuation && bullet)))
       ) {
-        continuation = true;
+        continuation =
+          !!inFence ||
+          !!bullet ||
+          webAppListBullet.test(line) ||
+          indent >= column;
         const body = line.slice(content);
         if (!inFence && indent < column + 4)
           literal = listFence(source, next, body, column, base, fences);
@@ -789,9 +807,13 @@ class PublishedPostTokenizer extends PostTokenizer {
                 ),
               )
             : "";
-        if (indent < column || missingQuote) {
+        const webIndent = line
+          .slice(0, content)
+          .replaceAll("\t", "    ").length;
+        const extra = Math.max(column, webIndent) - indent;
+        if (extra || missingQuote) {
           const at = offset + Math.min(content, column);
-          const pad = " ".repeat(Math.max(column - indent, 0)) + missingQuote;
+          const pad = " ".repeat(extra) + missingQuote;
           padding.push({ at, width: pad.length });
           aligned += source.slice(unchanged, at) + pad;
           unchanged = at;
@@ -913,31 +935,25 @@ class MentionPostTokenizer extends PublishedPostTokenizer {
     return this.withParagraph(text.replace(/\n+$/u, ""));
   }
 
-  override list(source: string): Tokens.List | undefined {
-    if (this.insideQuote) return super.list(source);
-    if (!this.rules.block.list.test(source)) return;
-    // The pinned span bounds the search for standalone definitions. Give
-    // the shared tokenizer the full input so it can see matching fences.
-    const raw = notificationBlockRules.listSpan.exec(source)?.[0];
-    if (!raw) return;
-    for (const { index, 0: newlines } of raw.matchAll(/\n+/gu)) {
-      const end = index + newlines.length;
-      const line = source.slice(end).split("\n", 1)[0];
-      if (!notificationDefinitionRule.test(line)) continue;
-      // Only a standalone definition ends the list. The published block
-      // lexer resolves an ambiguous line in a nested table or code block.
-      const last = lastBlock(
-        lexPostMarkdown(source.slice(0, end + line.length)),
-      );
-      if (
-        (last?.type === "code" ||
-          (last?.type === "table" && line.includes("|"))) &&
-        last.raw.trimEnd().endsWith(line.trim())
-      )
-        continue;
-      return super.list(source.slice(0, end));
-    }
-    return super.list(source);
+  protected override endsAtDefinition(
+    source: string,
+    offset: number,
+    line: string,
+    indent: number,
+    column: number,
+  ) {
+    if (this.insideQuote)
+      return super.endsAtDefinition(source, offset, line, indent, column);
+    // Fenced lines have already been excluded by the shared list scan.
+    // An authored table row or indented code can also look like a definition.
+    const last = lastBlock(
+      lexPostMarkdown(source.slice(0, offset + line.length)),
+    );
+    return !(
+      (last?.type === "code" ||
+        (last?.type === "table" && line.includes("|"))) &&
+      last.raw.trimEnd().endsWith(line.trim())
+    );
   }
 
   override text(source: string): Tokens.Text | undefined {
@@ -1023,7 +1039,7 @@ class MentionPostTokenizer extends PublishedPostTokenizer {
   }
 }
 
-function publishedListRules(tokenizer: PublishedPostTokenizer) {
+function publishedListRules(tokenizer: PostTokenizer) {
   const { other } = tokenizer.rules;
   const mixed = other.listItemRegex(String.raw`(?:[*+-]|\d{1,9}\.)`);
   tokenizer.rules = {

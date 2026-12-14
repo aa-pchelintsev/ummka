@@ -302,3 +302,28 @@ test("a short-indented definition still resolves a reference before the list", (
     { kind: "list", items: [{ blocks: [{ children: [{ text: "Parent" }] }] }] },
   ]);
 });
+
+test("a space followed by a tab matches five spaces in the WebApps", () => {
+  const message = "10. Parent\n     - First\n \t- Second\n11. Next";
+  expect(doc(message)).toMatchObject([
+    {
+      kind: "list",
+      items: [{ blocks: [{}, { kind: "list", items: [{}, {}] }] }, {}],
+    },
+  ]);
+  expect(lexPostMarkdown(message)[0].raw).toBe(message);
+});
+
+test("a sibling can open its own code fence on the marker line", () => {
+  expect(
+    doc("1. Parent\n   ~~~\n   sample\n2. ~~~js\n   example\n   ~~~"),
+  ).toMatchObject([
+    {
+      kind: "list",
+      items: [
+        {},
+        { blocks: [{ kind: "codeBlock", language: "js", text: "example" }] },
+      ],
+    },
+  ]);
+});

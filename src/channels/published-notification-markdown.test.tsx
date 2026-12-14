@@ -30,6 +30,26 @@ afterEach(() => {
 
 test.each([
   [
+    "a short equals underline before code",
+    "1.    Parent\n  ===\n\n    @me",
+    true,
+  ],
+  [
+    "prose after an unmatched fence and a short line",
+    "1. Parent\n   ~~~\n  sample\n@me",
+    false,
+  ],
+  [
+    "an unindented line of unfinished code before a blank",
+    "1. Parent\n ~~~js\n@me\n\n~~~js\n2. Next",
+    true,
+  ],
+  [
+    "a reference inside a fence with an outdented closer",
+    "1. Item\n  ~~~text\n  example\n  [r]: /tasks\n  @me\n~~~",
+    true,
+  ],
+  [
     "indented code after two blank lines and an open list fence",
     "1. Parent\n ~~~text\n sample\n\n\n    ~~~\n    @me",
     true,
