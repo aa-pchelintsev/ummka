@@ -154,6 +154,10 @@
   font-size: 0.84rem;
   line-height: 1.48;
 }
+.profile-card-facts:not([data-rows]) {
+  grid-auto-rows: minmax(1.5rem, auto);
+  row-gap: 2px;
+}
 .profile-card-facts[data-rows="1"] {
   min-height: calc(9px + var(--email-height) + var(--fact-step));
 }
@@ -219,6 +223,7 @@
 }
 .profile-card-email > svg {
   flex: none;
+  translate: 0 1px;
 }
 .profile-card-email .post-code-copy-button {
   flex: none;
