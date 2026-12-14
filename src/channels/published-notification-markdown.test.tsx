@@ -30,6 +30,26 @@ afterEach(() => {
 
 test.each([
   [
+    "a matching closer beyond a heading-like line and blank inside code",
+    "10. Test\n ~~~txt\n example\n# Title\n @me\n\n~~~\nok",
+    true,
+  ],
+  [
+    "a literal unindented bullet inside matching fences",
+    "1. Item\n  ~~~text\n- @me\n  ~~~",
+    true,
+  ],
+  [
+    "visible text after an unclosed fence in a list",
+    "1. Parent\n   ~~~\n   sample\n\n@me",
+    false,
+  ],
+  [
+    "indented code after a short-indented separator",
+    "1. Parent\n  ---\n    @me",
+    true,
+  ],
+  [
     "outdented closer after two blank lines in list code",
     "1. Item\n  ~~~text\n  example\n\n\n~~~\n@me",
     false,

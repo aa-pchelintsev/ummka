@@ -284,3 +284,21 @@ test("short-indented parenthesized markers keep their own start number", () => {
     { kind: "list", start: 2, items: [{}, {}] },
   ]);
 });
+
+test("a short-indented definition still resolves a reference before the list", () => {
+  expect(
+    doc("[Read][r]\n\n1.    Parent\n  [r]: https://example.test/guide"),
+  ).toMatchObject([
+    {
+      kind: "paragraph",
+      children: [
+        {
+          kind: "linkLabel",
+          target: { href: "https://example.test/guide" },
+          children: [{ text: "Read" }],
+        },
+      ],
+    },
+    { kind: "list", items: [{ blocks: [{ children: [{ text: "Parent" }] }] }] },
+  ]);
+});

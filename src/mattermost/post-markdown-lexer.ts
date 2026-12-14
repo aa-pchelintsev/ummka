@@ -685,14 +685,31 @@ class PublishedPostTokenizer extends PostTokenizer {
     const outdented =
       base === 0 && previous?.type === "list" && previous.raw.startsWith(" ");
     const padding: { at: number; width: number }[] = [];
-    const openingFence = (item: RegExpExecArray) => {
-      const body = item[2] ?? "";
-      if (indentationWidth(body, item[1].length) <= 4)
-        return fences.exec(body.trimStart())?.[1];
-    };
     let column = listContentIndent(first);
-    let fence = openingFence(first);
+    // Only a matching closer allows literal lines to cross a list boundary.
+    // Marked still parses unmatched fences within the usual item extent.
+    const fenceEnd = (body: string, from: number) => {
+      const marker = fences.exec(body)?.[1];
+      if (!marker) return 0;
+      const closing = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/gmu;
+      closing.lastIndex = from;
+      for (const match of source.matchAll(closing)) {
+        if (
+          match[2].startsWith(marker) &&
+          indentationWidth(match[1]) < column + 4
+        )
+          return match.index + match[0].length;
+      }
+      return 0;
+    };
+    const itemFenceEnd = (item: RegExpExecArray, from: number) => {
+      const body = item[2] ?? "";
+      return indentationWidth(body, item[1].length) <= 4
+        ? fenceEnd(body.trimStart(), from)
+        : 0;
+    };
     let offset = first[0].length;
+    let literalEnd = itemFenceEnd(first, offset);
     let aligned = "";
     let unchanged = 0;
     let continuation = false;
@@ -703,15 +720,15 @@ class PublishedPostTokenizer extends PostTokenizer {
       const content = line.search(/[^ \t]/u);
       const indent = indentationWidth(line);
       const bullet = list.exec(line);
-      // A sibling starts a new item even after an unfinished code block.
-      // All other lines of an open fence, including its closer, are literal.
-      const inFence = fence && !(indent === base && bullet);
+      const inFence = offset < literalEnd;
+      const next = offset + line.length + (end < 0 ? 0 : 1);
       if (
         !inFence &&
         (source.endsWith("\n\n\n", offset) ||
           (outdented && indent === 0 && source.endsWith("\n\n", offset)) ||
-          (indent >= 4 && notificationDefinitionRule.test(line)) ||
-          (indent < column && bullet?.[1].endsWith(")")))
+          ((indent < column || indent >= 4) &&
+            notificationDefinitionRule.test(line)) ||
+          (indent < column && (bullet?.[1].endsWith(")") || hr.test(rest))))
       )
         break;
       if (content < 0) continuation = false;
@@ -722,12 +739,8 @@ class PublishedPostTokenizer extends PostTokenizer {
         (indent !== base && (indent > 0 || (continuation && bullet)))
       ) {
         continuation = true;
-        const body = line.slice(content);
-        // Four spaces past the text column are literal indented code.
-        const marker = indent < column + 4 ? fences.exec(body)?.[1] : undefined;
-        if (!fence) fence = marker;
-        else if (marker?.startsWith(fence) && marker === body.trimEnd())
-          fence = undefined;
+        if (!inFence && indent < column + 4)
+          literalEnd = fenceEnd(line.slice(content), next);
         if (indent < column) {
           // Pad after tabs so they still expand from their original column.
           const at = offset + content;
@@ -737,10 +750,10 @@ class PublishedPostTokenizer extends PostTokenizer {
           unchanged = at;
         }
       } else {
-        if (indent < base || hr.test(rest)) break;
+        if (indent < base) break;
         if (bullet) {
           column = listContentIndent(bullet);
-          fence = openingFence(bullet);
+          literalEnd = itemFenceEnd(bullet, next);
           continuation = false;
         } else {
           // A simple item ends at the first unindented line. Multiline
@@ -754,7 +767,7 @@ class PublishedPostTokenizer extends PostTokenizer {
             break;
         }
       }
-      offset += line.length + (end < 0 ? 0 : 1);
+      offset = next;
     }
     const input = aligned + source.slice(unchanged, offset);
     const parsed = super.list(input);
@@ -856,17 +869,10 @@ class MentionPostTokenizer extends PublishedPostTokenizer {
   override list(source: string): Tokens.List | undefined {
     if (this.insideQuote) return super.list(source);
     if (!this.rules.block.list.test(source)) return;
-    let raw = notificationBlockRules.listSpan.exec(source)?.[0];
+    // The pinned span bounds the search for standalone definitions. Give
+    // the shared tokenizer the full input so it can see matching fences.
+    const raw = notificationBlockRules.listSpan.exec(source)?.[0];
     if (!raw) return;
-    if (raw.length < source.length && raw.endsWith("\n\n")) {
-      // The legacy list boundary can fall on a blank line inside a fence.
-      const last = lastBlock(lexPostMarkdown(raw.trimEnd()));
-      if (last?.type === "code" && !(last as Tokens.Code).codeBlockStyle) {
-        const [published] = lexPostMarkdown(source);
-        if (published?.type === "list" && published.raw.length > raw.length)
-          raw = published.raw;
-      }
-    }
     for (const { index, 0: newlines } of raw.matchAll(/\n+/gu)) {
       const end = index + newlines.length;
       const line = source.slice(end).split("\n", 1)[0];
@@ -884,7 +890,7 @@ class MentionPostTokenizer extends PublishedPostTokenizer {
         continue;
       return super.list(source.slice(0, end));
     }
-    return super.list(raw);
+    return super.list(source);
   }
 
   override text(source: string): Tokens.Text | undefined {
