@@ -15,19 +15,20 @@
 }
 .composer-drop-column > svg {
   box-sizing: content-box;
-  width: 64px;
-  height: 64px;
-  padding: 24px;
-  background: color-mix(in srgb, var(--accent) 84%, transparent);
+  width: 32px;
+  height: 32px;
+  padding: 16px;
+  opacity: 0.86;
+  background: var(--accent);
   color: var(--on-accent);
-  border: 2px solid color-mix(in srgb, var(--canvas) 75%, transparent);
+  border: 2px solid var(--canvas);
   border-radius: 50%;
 }
 @container (width < 320px) or (height < 240px) {
   .composer-drop-column > svg {
-    width: 44px;
-    height: 44px;
-    padding: 18px;
+    width: 24px;
+    height: 24px;
+    padding: 12px;
   }
 }
 @container (height < 120px) {
@@ -46,6 +47,7 @@
     border-color: Highlight;
   }
   .composer-drop-column > svg {
+    opacity: 1;
     background: Highlight;
     color: HighlightText;
     forced-color-adjust: none;
