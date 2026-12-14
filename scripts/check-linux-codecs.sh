@@ -26,9 +26,20 @@ done
 
 # Exercise the installed worker with the extra provider still in place.
 apt-get install -y --no-install-recommends --no-remove /tmp/ummka.deb
-/usr/lib/Ummka/image/ummka-heif-reader 12 12 original </tmp/photo.heic >/tmp/frame
+reader=/usr/lib/Ummka/image/ummka-heif-reader
+env -i "$reader" 12 12 original </tmp/photo.heic >/tmp/frame
 # Five 32-bit fields (source size, HEIF format, output size) followed by 6 × 12 RGBA pixels.
 test "$(od -An -tu4 -w20 -N20 /tmp/frame | xargs)" = "24 48 6 6 12"
 test "$(wc -c </tmp/frame)" -eq 308
+# Both SONAME pairs can exist after an upgrade. The other ABI must not be loaded,
+# even if its libraries are present but unusable.
+lib=/usr/lib/x86_64-linux-gnu
+case "$codec" in
+    libavcodec60) touch "$lib/libavcodec.so.62" "$lib/libavutil.so.60" ;;
+    libavcodec62) touch "$lib/libavcodec.so.60" "$lib/libavutil.so.58" ;;
+    *) echo "Unexpected codec package: $codec" >&2; exit 1 ;;
+esac
+env -i "$reader" 12 12 original </tmp/photo.heic >/tmp/mixed
+cmp /tmp/frame /tmp/mixed
 CHECK
 done
