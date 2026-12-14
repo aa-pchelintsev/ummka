@@ -108,7 +108,7 @@ test.each([
                 side === "up"
                   ? 0
                   : pane.scrollHeight -
-                    (queuedReversal ? 4000 : queuedGap ? 2300 : 0);
+                    (queuedReversal ? 4000 : queuedGap ? 1800 : 0);
               return new DOMRect(0, y - pane.scrollTop, 400, 0);
             });
           }
@@ -433,15 +433,15 @@ test.each([
         }
         if (queuedGap) {
           await pane.findByText("Pending after the saved page");
-          // The marker is 200px away, while the feed extends another 2300px.
-          feed.scrollTop = 4100;
+          // The marker at 6200 is 1501 px below the viewport, then 1500 px.
+          feed.scrollTop = 4199;
           fireEvent.scroll(feed);
           await act(async () => {});
           expect(account.readThreadPage).toHaveBeenCalledTimes(before);
         }
         if (stationary) await act(async () => marker("up")?.());
         else {
-          const near = remoteUp ? 950 : queuedGap ? 5000 : 6550;
+          const near = remoteUp ? 950 : queuedGap ? 4200 : 6550;
           if (layoutFirst) {
             const layout =
               feed.parentElement && layouts.get(feed.parentElement);
@@ -471,7 +471,7 @@ test.each([
           feed.querySelector(`[data-thread-edge="${direction}"][data-loading]`),
         ).toBeTruthy();
         if (!stationary) {
-          feed.scrollTop = remoteUp ? 0 : queuedGap ? 5200 : 7500;
+          feed.scrollTop = remoteUp ? 0 : queuedGap ? 5700 : 7500;
           fireEvent.scroll(feed);
         }
         await act(async () => release());
