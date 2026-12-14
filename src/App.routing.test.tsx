@@ -483,9 +483,11 @@ test("first launch offers Restart when the AppImage finishes installing during s
   fireEvent.change(field, { target: { value: "chat.example.org" } });
   await waitFor(() => expect(install).toHaveBeenCalledWith("1.2.0"));
   expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
+  const liveRegion = screen.getByRole("status");
+  expect(liveRegion.textContent).toBe("");
   finish();
   const button = await screen.findByRole("button", { name: "Restart" });
-  expect(screen.getByText("Ummka 1.2.0 installed")).toBeTruthy();
+  expect(screen.getByText("Ummka 1.2.0 installed")).toBe(liveRegion);
   expect(document.activeElement).toBe(field);
   expect(screen.getByDisplayValue("chat.example.org")).toBe(field);
   button.focus();

@@ -269,22 +269,23 @@ export function useUpdateInteractionLock() {
     : {};
 }
 export function EntryUpdateNotice() {
-  const update = useContext(Updates);
-  return update?.appImageInstalled && update.notice ? <UpdateNotice /> : null;
+  return targetPlatform === "linux" ? <UpdateNotice entry /> : null;
 }
 
 export function UpdateNotice({
+  entry = false,
   searchLayout,
   saveDrafts,
   anchor,
 }: {
+  entry?: boolean;
   searchLayout?: "screen" | "anchored";
   saveDrafts?: SaveUpdateDrafts;
   anchor?: string;
 }) {
   const update = useContext(Updates);
   const [menuDialog, setMenuDialog] = useState<HTMLDialogElement | null>(null);
-  const check = update?.check;
+  const check = entry ? undefined : update?.check;
   const language = update?.language;
   useEffect(() => {
     if (usesMacOSOverlay && check)
@@ -292,7 +293,8 @@ export function UpdateNotice({
   }, [language, check]);
   const surface = useRef<HTMLElement>(null);
   // Expose an empty live region for a paint before publishing a retained offer.
-  const [regionReady, setRegionReady] = useState(!update?.notice);
+  const result = entry && !update?.appImageInstalled ? null : update?.notice;
+  const [regionReady, setRegionReady] = useState(!result);
   useEffect(() => {
     if (regionReady) return;
     let frame = requestAnimationFrame(() => {
@@ -300,7 +302,7 @@ export function UpdateNotice({
     });
     return () => cancelAnimationFrame(frame);
   }, [regionReady]);
-  const notice = regionReady ? update?.notice : null;
+  const notice = regionReady ? result : null;
   const showing = Boolean(notice);
   const foreground = update?.foreground === true;
   useLayoutEffect(() => {
