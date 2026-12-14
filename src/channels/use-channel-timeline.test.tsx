@@ -3263,3 +3263,51 @@ test.each(["", "system_add_to_channel"])(
     });
   },
 );
+
+test.each(["remove", "edit", "reconcile"] as const)(
+  "a claimed channel snapshot cannot reveal a stale neighbor before reprojection (%s)",
+  async (change) => {
+    const native = account();
+    const initial = page(root);
+    native.readChannelWindow.mockResolvedValue(initial);
+    const view = open(native, { visible: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    const reader = view.result.current;
+    const pane = viewport([root.id], false, 1000);
+    pane.scrollTop = 300;
+    reader.viewport.current = pane;
+    const stale = {
+      ...old,
+      type: change === "remove" ? "system_add_to_channel" : "",
+    };
+    const updated = { ...old, message: "After edit", updateAt: 200 };
+    const current = page(root, change === "edit" ? updated : post("s"));
+    const projection = deferred<LocalChannelWindow>();
+    native.refreshChannelHistory.mockClear();
+    native.readChannelWindow
+      .mockResolvedValueOnce(page(root, stale))
+      .mockReturnValueOnce(projection.promise);
+    const apply = await reader.prepareEdge("older", old.id);
+    if (!apply) throw Error("Missing prepared neighbor");
+    await act(async () => {
+      const reading = apply();
+      if (change === "remove")
+        native.notify(channelId, undefined, [
+          { kind: "remove", id: old.id, channelId },
+        ]);
+      else if (change === "edit")
+        native.notify(channelId, undefined, [{ kind: "save", ...updated }]);
+      else native.notify(channelId);
+      await reading;
+    });
+    expect(view.result.current.page).toBe(initial);
+    expect(view.result.current.edges).toEqual({});
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+    expect(native.readChannelWindow.mock.lastCall?.[0]).toMatchObject({
+      kind: "around",
+      postId: root.id,
+    });
+    await act(async () => projection.resolve(current));
+    expect(view.result.current.page?.posts).toEqual(current.posts);
+  },
+);

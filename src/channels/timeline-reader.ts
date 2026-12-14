@@ -983,6 +983,16 @@ export function createTimelineReader(
         (!pane?.clientHeight || !timelinePageReach(pane, edge.direction))
       );
     }
+    function canPublish(candidate: LocalChannelWindow) {
+      // A commit cancels speculation. Once the foreground has taken the
+      // snapshot, let the queued projection read the committed window first.
+      return (
+        !signal.aborted &&
+        !(preparedEdge && changed) &&
+        !leftRange() &&
+        (!edge || canShowEdge(candidate, before))
+      );
+    }
     function showPage(page: LocalChannelWindow) {
       const edges = { ...state.edges };
       if (edge) delete edges[edgeKey(edge)];
@@ -1005,10 +1015,7 @@ export function createTimelineReader(
       restrict: restrictHistory,
       async showSaved(saved: LocalChannelWindow) {
         const eligible = (candidate: LocalChannelWindow) =>
-          !signal.aborted &&
-          !needsProof &&
-          !leftRange() &&
-          (!edge || canShowEdge(candidate, before));
+          !needsProof && canPublish(candidate);
         if (!eligible(saved)) return false;
         const page = await preparePage(saved, signal, eligible);
         if (!eligible(page)) return false;
@@ -1057,14 +1064,12 @@ export function createTimelineReader(
           if (resumesPrefetch && result.status === "ready")
             prefetchFailed = false;
           if (reprojectVisiblePage()) return;
-          const eligible = (page: LocalChannelWindow) =>
-            !leftRange() && canShowEdge(page, before);
           const selected =
-            result.status === "ready" && eligible(result.page)
-              ? await preparePage(result.page, signal, eligible)
+            result.status === "ready" && canPublish(result.page)
+              ? await preparePage(result.page, signal, canPublish)
               : null;
           if (signal.aborted || reprojectVisiblePage()) return;
-          if (!selected || !eligible(selected)) {
+          if (!selected || !canPublish(selected)) {
             if (
               result.page.firstInaccessiblePostTime >
               page.firstInaccessiblePostTime
