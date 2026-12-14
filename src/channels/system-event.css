@@ -73,6 +73,12 @@
   display: inline-block;
   max-inline-size: 100%;
 }
+@media (pointer: coarse) {
+  .timeline-post:has(.system-event__link.reading-disclosure-action)
+    > .system-event__icon {
+    margin-top: 13.5px;
+  }
+}
 .system-event__version {
   margin-block-start: 0.48em;
 }
