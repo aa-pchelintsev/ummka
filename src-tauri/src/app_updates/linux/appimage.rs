@@ -63,12 +63,24 @@ pub fn launcher() -> Result<Command, String> {
     if image.version.is_none() {
         return Err("no installed update".into());
     }
-    let mut command = Command::new(&image.path);
     let dir = std::env::var_os("APPDIR").ok_or("missing AppDir")?;
+    relaunch(&image.path, Path::new(&dir))
+}
+
+fn relaunch(path: &Path, dir: &Path) -> Result<Command, String> {
+    let mut command = Command::new(path);
+    // type2-runtime fedfad5 consumes the extraction flag. Its extracted
+    // APPDIR uses appimage_extracted_<digest>, while FUSE uses .mount_*.
+    if dir
+        .file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"appimage_extracted_"))
+    {
+        command.arg("--appimage-extract-and-run");
+    }
     // AppRun must initialize the new mount without loading the old bundle.
     for (key, value) in std::env::vars_os() {
-        if std::env::split_paths(&value).any(|p| p.starts_with(&dir)) {
-            let paths = std::env::split_paths(&value).filter(|p| !p.starts_with(&dir));
+        if std::env::split_paths(&value).any(|p| p.starts_with(dir)) {
+            let paths = std::env::split_paths(&value).filter(|p| !p.starts_with(dir));
             let value = std::env::join_paths(paths).map_err(|e| e.to_string())?;
             if value.is_empty() {
                 command.env_remove(key);
@@ -166,6 +178,9 @@ async fn signed_appimage_upgrade() {
     fs::copy(std::env::var("UMMKA_OLD_IMAGE").unwrap(), &path).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     let mut image = Image::open(path.clone()).unwrap();
+    let mut first = Command::new(&path);
+    first.arg("--appimage-extract-and-run");
+    let appdir = run_extracted(first, dir.path());
     let updater = super::super::tests::serve_update(
         &path,
         "9.0.0".to_string(),
@@ -178,16 +193,73 @@ async fn signed_appimage_upgrade() {
     image.replace(update.version, &bytes).unwrap();
     assert_eq!(image.version.as_deref(), Some("9.0.0"));
     assert!(fs::read(&path).unwrap() == bytes);
-    let status = Command::new(&path)
-        .arg("--appimage-updateinformation")
-        .status()
+    run_extracted(relaunch(&path, &appdir).unwrap(), dir.path());
+}
+
+// The upgrade test runs on a private X display and session bus. Verify that
+// the window belongs to a binary extracted under our private temporary root.
+#[cfg(test)]
+fn run_extracted(mut command: Command, root: &Path) -> PathBuf {
+    let mut runtime = command
+        .env("TMPDIR", root)
+        .env("HOME", root)
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("GDK_BACKEND", "x11")
+        .spawn()
         .unwrap();
-    assert!(status.success());
+    let window = Command::new("timeout")
+        .args([
+            "30",
+            "xdotool",
+            "search",
+            "--sync",
+            "--onlyvisible",
+            "--name",
+            "^Ummka$",
+            "getwindowpid",
+        ])
+        .output()
+        .unwrap();
+    assert!(window.status.success(), "AppImage did not open a window");
+    let pid = String::from_utf8(window.stdout).unwrap();
+    let pid = pid.trim().parse::<u32>().unwrap();
+    let exe = fs::read_link(format!("/proc/{pid}/exe")).unwrap();
+    assert!(exe.starts_with(root) && exe.ends_with("usr/bin/ummka"));
+    assert!(
+        Command::new("kill")
+            .arg(pid.to_string())
+            .status()
+            .unwrap()
+            .success()
+    );
+    runtime.wait().unwrap();
+    let appdir = exe.ancestors().nth(3).unwrap();
+    // A FUSE mount can also live under TMPDIR on a FUSE-enabled runner.
+    assert!(
+        appdir
+            .file_name()
+            .unwrap()
+            .as_encoded_bytes()
+            .starts_with(b"appimage_extracted_")
+    );
+    appdir.to_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mounted_image_restarts_without_extraction_or_launch_arguments() {
+        let command = relaunch(
+            Path::new("/home/test/Ummka.AppImage"),
+            Path::new("/tmp/.mount_Ummka123456"),
+        )
+        .unwrap();
+        assert_eq!(command.get_args().len(), 0);
+    }
+
     #[test]
     fn replace_only_the_running_image() {
         let dir = tempfile::tempdir().unwrap();
