@@ -727,8 +727,10 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   authorName,
   inThread,
   inlineBlocks,
+  documentSpacing,
   quoteVersion,
 }: {
+  documentSpacing?: boolean;
   quoteVersion?: number;
   message: string;
   source?: Parameters<typeof publishedPostDocument>[0];
@@ -790,6 +792,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   const contents = (
     <div
       className="published-post"
+      data-document-spacing={documentSpacing ? "" : undefined}
       data-quote-version={quoteVersion}
       ref={body}
     >

@@ -26,12 +26,9 @@
 }
 .published-post > :not(:first-child),
 .published-post blockquote > :not(:first-child),
-.channel-field-text .published-post .post-loose-list > li + li,
-.channel-field-text .published-post .post-loose-list > li > * + *,
-.media-paper .published-post .post-loose-list > li + li,
-.media-paper .published-post .post-loose-list > li > * + *,
-.published-post .post-loose-list > li > :not(ul):not(ol) + :not(ul):not(ol) {
-  margin-top: 0.48em;
+.published-post[data-document-spacing] .post-loose-list > li + li,
+.published-post[data-document-spacing] .post-loose-list > li > * + * {
+  margin-block-start: 0.48em;
 }
 .published-post :is(h1, h2, h3, h4, h5, h6) {
   margin-block: 0.7em 0.18em;
@@ -75,14 +72,24 @@
     calc(var(--post-list-digits) + 0.8em)
   );
 }
-.published-post li > p,
-.published-post li > ul,
-.published-post li > ol {
+.published-post li :is(ul, ol) {
+  margin-block: 0.18em;
+}
+/* Only message lists use a single line step across sublist boundaries.
+   Physical margins also apply on the Android 7 WebView. */
+.published-post:not([data-document-spacing]) li > p,
+.published-post:not([data-document-spacing]) li > ul,
+.published-post:not([data-document-spacing]) li > ol {
   margin: 0;
 }
-.channel-field-text li > ul,
-.channel-field-text li > ol {
-  margin-block: 0.18em;
+.published-post:not([data-document-spacing]) .post-loose-list > li > * + * {
+  margin-top: 0.48em;
+}
+.published-post:not([data-document-spacing]) .post-loose-list > li > ul + *,
+.published-post:not([data-document-spacing]) .post-loose-list > li > ol + *,
+.published-post:not([data-document-spacing]) .post-loose-list > li > * + ul,
+.published-post:not([data-document-spacing]) .post-loose-list > li > * + ol {
+  margin-top: 0;
 }
 .published-post .post-task {
   list-style: none;
