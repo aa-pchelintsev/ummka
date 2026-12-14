@@ -23,8 +23,6 @@ export function nextZoom(action: ZoomAction, value: number) {
   return steps[steps.indexOf(value) + delta] ?? value;
 }
 
-let dismiss: (() => void) | undefined;
-
 const errors = {
   apply: ["Could not change zoom", "Не удалось изменить масштаб"],
   save: ["Could not save zoom", "Не удалось сохранить масштаб"],
@@ -32,52 +30,86 @@ const errors = {
   menu: ["Zoom menu unavailable", "Меню масштаба недоступно"],
 };
 
-function notice(error?: keyof typeof errors) {
-  dismiss?.();
-  const host =
-    Array.from(document.querySelectorAll("dialog[open]")).at(-1) ??
-    document.body;
-  if (!error && host.querySelector(".desktop-zoom")) return;
-  const ru = document.documentElement.lang === "ru";
+// Mount inside the active modal so its Reset stays reachable on older WebKit too.
+function createNotice(host: Element) {
   const bar = document.createElement("div");
   bar.className = "zoom-notice";
-  bar.popover = "manual";
   const message = document.createElement("span");
   message.setAttribute("role", "status");
-  bar.append(message);
-  if (!error && percent !== 100) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "appearance-reset";
-    button.textContent = ru ? "Сбросить" : "Reset";
-    button.onclick = () => changeZoom("zoom-reset");
-    bar.append(button);
-  }
-  host.append(bar);
-  bar.showPopover();
-  message.textContent = error
-    ? errors[error][ru ? 1 : 0]
-    : (ru ? "Масштаб " : "Zoom ") + percent + "%";
-  const close = () => {
-    clearTimeout(timer);
-    bar.remove();
-    if (dismiss === close) dismiss = undefined;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "appearance-reset";
+  button.onclick = () => changeZoom("zoom-reset");
+  let previous = document.activeElement;
+  button.onfocus = (event) => {
+    if (event.relatedTarget instanceof HTMLElement)
+      previous = event.relatedTarget;
   };
-  const timer = window.setTimeout(() => {
+  bar.append(message, button);
+  host.append(bar);
+  let timer: number;
+  function restoreFocus() {
+    if (
+      document.activeElement === button &&
+      previous instanceof HTMLElement &&
+      previous.isConnected
+    )
+      previous.focus({ preventScroll: true });
+  }
+  function close() {
+    clearTimeout(timer);
+    restoreFocus();
+    bar.remove();
+    if (activeNotice?.bar === bar) activeNotice = undefined;
+  }
+  function expire() {
     if (!bar.matches(":hover, :focus-within")) close();
-    else {
-      const leave = () => {
-        if (!bar.matches(":hover, :focus-within")) close();
-      };
-      bar.onmouseleave = leave;
-      bar.addEventListener("focusout", () => queueMicrotask(leave));
-    }
-  }, 2400);
-  dismiss = close;
+  }
+  function update(text: string, reset: string | null) {
+    clearTimeout(timer);
+    bar.onmouseleave = null;
+    button.onblur = null;
+    if (!reset) restoreFocus();
+    button.hidden = !reset;
+    button.textContent = reset;
+    message.textContent = text;
+    timer = window.setTimeout(() => {
+      bar.onmouseleave = expire;
+      button.onblur = () => queueMicrotask(expire);
+      expire();
+    }, 2400);
+  }
+  return { bar, close, update };
+}
+
+let activeNotice: ReturnType<typeof createNotice> | undefined;
+
+function notice(error?: keyof typeof errors) {
+  const dialogs = document.querySelectorAll("dialog[open]");
+  const host =
+    document.activeElement?.closest("dialog[open]") ??
+    dialogs[dialogs.length - 1] ??
+    document.body;
+  if (activeNotice?.bar.parentElement !== host) activeNotice?.close();
+  if (!error && host.querySelector(".desktop-zoom")) {
+    activeNotice?.close();
+    return;
+  }
+  const ru = document.documentElement.lang === "ru";
+  activeNotice ??= createNotice(host);
+  activeNotice.update(
+    error
+      ? errors[error][ru ? 1 : 0]
+      : (ru ? "Масштаб " : "Zoom ") + percent + "%",
+    error || percent === 100 ? null : ru ? "Сбросить" : "Reset",
+  );
 }
 
 async function apply(value: number, restore = false) {
-  if (value === percent) return;
+  if (value === percent) {
+    if (!restore) notice();
+    return;
+  }
   try {
     await getCurrentWebview().setZoom(value / 100);
   } catch {
@@ -101,7 +133,8 @@ async function apply(value: number, restore = false) {
 }
 
 export function changeZoom(action: ZoomAction) {
-  pending = pending.then(() => apply(nextZoom(action, percent)));
+  const run = () => apply(nextZoom(action, percent));
+  pending = pending.then(run, run);
   return pending;
 }
 
@@ -132,7 +165,7 @@ export async function startZoom(signal: AbortSignal) {
     },
     { signal },
   );
-  signal.addEventListener("abort", () => dismiss?.(), { once: true });
+  signal.addEventListener("abort", () => activeNotice?.close(), { once: true });
   if (usesCommandKey) {
     try {
       const stop = await listen<ZoomAction>("ummka-zoom", ({ payload }) =>

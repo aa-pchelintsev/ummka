@@ -16,8 +16,16 @@ export function zoomKey(event: KeyboardEvent): ZoomAction | undefined {
 }
 
 // AppKit consumes the accelerator before the WebView receives a keydown.
-export function onDocumentZoom(handle: (action: ZoomAction) => void) {
+export function onDocumentZoom(
+  handle: (action: ZoomAction) => void,
+  reader?: HTMLElement | null,
+) {
   function receive(event: Event) {
+    if (
+      event.defaultPrevented ||
+      (reader !== undefined && !reader?.closest("dialog[open]:not([inert])"))
+    )
+      return;
     event.preventDefault();
     handle((event as CustomEvent<ZoomAction>).detail);
   }

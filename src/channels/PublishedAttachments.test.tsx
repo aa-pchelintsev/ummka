@@ -467,6 +467,33 @@ test("returning online after an offline miss waits for a click", async () => {
   await screen.findByRole("document", { name: /Pages of/ });
   expect(r.acquire).toHaveBeenCalledTimes(1);
 });
+test("the open PDF owns zoom while downloading and applies it to the first page", async () => {
+  const r = readerFixture(async () => false);
+  let finish!: (value: { status: "ready"; size: bigint }) => void;
+  r.acquire.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        finish = done;
+      }),
+  );
+  setup([pdf()], "en", true, r.connection);
+  fireEvent.click(pdfTrigger());
+  await screen.findByRole("button", { name: /Cancel download of/ });
+  const command = () =>
+    document.dispatchEvent(
+      new CustomEvent("ummka-zoom", { cancelable: true, detail: "zoom-in" }),
+    );
+  act(() => {
+    expect(command()).toBe(false);
+  });
+  await act(async () => finish({ status: "ready", size: 12n }));
+  expect(
+    await screen.findByRole("button", { name: "Zoom 125 %, Fit to width" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(command()).toBe(true);
+});
+
 test("an online miss starts once, closing detaches, and reopening reuses the in-flight account transfer", async () => {
   const r = readerFixture(async () => false);
   let finish!: (value: { status: "ready"; size: bigint }) => void;

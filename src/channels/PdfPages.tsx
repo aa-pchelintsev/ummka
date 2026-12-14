@@ -19,6 +19,7 @@ import {
   type PdfPlace,
   type PdfSize,
   pageLayout,
+  pdfZoomStep,
   placeAt,
 } from "./pdf-layout.ts";
 
@@ -28,6 +29,7 @@ type Props = {
   document: PdfDocument;
   language: EntryLanguage;
   places: Map<string, PdfPlace>;
+  openingPlace?: PdfPlace;
   fileId: string;
   name: string;
   fail: (error: unknown) => void;
@@ -37,6 +39,7 @@ export function PdfPages({
   document: doc,
   language,
   places,
+  openingPlace,
   fileId,
   name,
   fail,
@@ -44,7 +47,9 @@ export function PdfPages({
   const text = pdfCopy[language];
   const view = useRef<HTMLElement>(null);
   const pageStatus = useId();
-  const [initial] = useState(() => places.get(fileId) ?? beginning);
+  const [initial] = useState(
+    () => openingPlace ?? places.get(fileId) ?? beginning,
+  );
   const [center, setCenter] = useState(initial.page);
   const [zoom, setZoom] = useState(initial.zoom);
   const restore = useRef<PdfPlace | null>(
@@ -269,11 +274,7 @@ export function PdfPages({
   }
   const group = useRef<HTMLDivElement>(null);
   const zoomDocument = useEffectEvent((action: ZoomAction) => {
-    magnify(
-      action === "zoom-reset"
-        ? 1
-        : zoom + (action === "zoom-in" ? 0.25 : -0.25),
-    );
+    magnify(pdfZoomStep(zoom, action));
   });
   const keyboard = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing || event.defaultPrevented || event.altKey) return;
@@ -287,11 +288,11 @@ export function PdfPages({
     else return;
     event.preventDefault();
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = group.current;
     const listen = (event: KeyboardEvent) => keyboard(event);
     node?.addEventListener("keydown", listen);
-    const stop = onDocumentZoom((action) => zoomDocument(action));
+    const stop = onDocumentZoom((action) => zoomDocument(action), node);
     return () => {
       stop();
       node?.removeEventListener("keydown", listen);

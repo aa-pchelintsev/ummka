@@ -39,10 +39,6 @@ beforeEach(() => {
   session = new AbortController();
   host.mac = false;
   document.documentElement.lang = "en";
-  Object.defineProperty(HTMLElement.prototype, "showPopover", {
-    configurable: true,
-    value: vi.fn(),
-  });
 });
 afterEach(async () => {
   cleanup();
@@ -51,7 +47,6 @@ afterEach(async () => {
   localStorage.clear();
   vi.restoreAllMocks();
   vi.clearAllMocks();
-  Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
 });
 
 test("restores device zoom and applies ordered, bounded changes without stealing focus", async () => {
@@ -136,4 +131,36 @@ test("rejects invalid stored zoom and never persists a failed request", async ()
   expect(screen.getByText("Could not change zoom")).toBeTruthy();
   await changeZoom("zoom-in");
   expect(currentZoom()).toBe(110);
+});
+
+test("repeat commands announce the boundary, keep Reset focused and return to the editor", async () => {
+  await startZoom(session.signal);
+  const input = document.createElement("input");
+  document.body.append(input);
+  input.focus();
+  await changeZoom("zoom-reset");
+  expect(screen.getByText("Zoom 100%")).toBeTruthy();
+  await changeZoom("zoom-in");
+  const reset = screen.getByRole("button", { name: "Reset" });
+  reset.focus();
+  await changeZoom("zoom-in");
+  expect(document.activeElement).toBe(reset);
+  await changeZoom("zoom-in");
+  expect(screen.getByText("Zoom 125%")).toBeTruthy();
+  expect(document.activeElement).toBe(reset);
+  expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1.25]);
+  await changeZoom("zoom-reset");
+  expect(document.activeElement).toBe(input);
+  expect(screen.queryByRole("button")).toBeNull();
+  input.remove();
+});
+
+test("a feedback failure cannot poison later commands", async () => {
+  await startZoom(session.signal);
+  vi.spyOn(document.body, "append").mockImplementationOnce(() => {
+    throw Error("detached");
+  });
+  await expect(changeZoom("zoom-in")).rejects.toThrow("detached");
+  await changeZoom("zoom-reset");
+  expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1]);
 });
