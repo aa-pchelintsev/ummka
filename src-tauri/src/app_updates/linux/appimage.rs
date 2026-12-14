@@ -27,9 +27,16 @@ pub fn detect() {
             return Err("invalid AppDir".into());
         }
         let path = std::env::var_os("APPIMAGE").ok_or("missing AppImage path")?;
-        Image::open(PathBuf::from(path))
-            .map(Mutex::new)
-            .map_err(|e| e.to_string())
+        let image = Image::open(PathBuf::from(path)).map_err(|e| e.to_string())?;
+        // Wait before registering the single-instance profile with GIO.
+        if std::env::var_os("UMMKA_APPIMAGE_RESTART").is_some() {
+            image
+                .file
+                .lock_shared()
+                .and_then(|_| image.file.unlock())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(Mutex::new(image))
     });
 }
 
@@ -57,56 +64,55 @@ pub fn install(version: String, bytes: &[u8]) -> Result<(), String> {
     image()?.replace(version, bytes).map_err(|e| e.to_string())
 }
 
-pub fn prepare_restart(version: &str) -> Result<(), String> {
-    let image = image()?;
-    if image.version.as_deref() != Some(version) {
-        return Err("installed version changed".into());
-    }
-    launcher(&image).map(|_| ())
-}
-
-fn launcher(image: &Image) -> Result<(Command, PathBuf), String> {
-    use rustix::fs::{Access, AtFlags, CWD, accessat};
-    if image.version.is_none() {
-        return Err("no installed update".into());
-    }
-    image.check().map_err(|e| e.to_string())?;
-    // A group or other execute bit does not grant execution to the owner.
-    accessat(CWD, &image.path, Access::EXEC_OK, AtFlags::EACCESS).map_err(|e| e.to_string())?;
-    let dir = PathBuf::from(std::env::var_os("APPDIR").ok_or("missing AppDir")?);
-    Ok((relaunch(&image.path, &dir)?, dir))
-}
-
-pub fn restart() -> Result<(), String> {
+pub fn restart(version: &str) -> io::Result<()> {
     use std::os::unix::process::CommandExt;
-    let image = image()?;
-    let (mut command, appdir) = launcher(&image)?;
-    let dir = appdir.as_path();
-    if !extracted(dir) {
-        // The FUSE runtime keeps its mount alive with an inherited pipe.
-        // Its descriptor number varies. Pass only stdio to the next runtime.
-        // SAFETY: close_range takes integer arguments and CLOEXEC leaves
-        // descriptors usable by this process until the exec succeeds.
-        let result = unsafe {
-            libc::syscall(
-                libc::SYS_close_range,
-                3u32,
-                u32::MAX,
-                libc::CLOSE_RANGE_CLOEXEC,
-            )
-        };
-        if result == -1 {
-            return Err(io::Error::last_os_error().to_string());
-        }
-        return Err(command.exec().to_string());
+
+    let mut image = image().map_err(io::Error::other)?;
+    if image.version.as_deref() != Some(version) {
+        return Err(io::Error::other("installed version changed"));
     }
-    // The extracting runtime waits for this process to exit before deleting
-    // its AppDir. Let it reap us independently of the replacement runtime.
-    command
-        .arg("--appimage-extract-and-run")
-        .process_group(0)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    image.check()?;
+    let dir = PathBuf::from(
+        std::env::var_os("APPDIR").ok_or_else(|| io::Error::other("missing AppDir"))?,
+    );
+    let mut command = relaunch(&image.path, &dir).map_err(io::Error::other)?;
+    command.process_group(0).env("UMMKA_APPIMAGE_RESTART", "1");
+    if extracted(&dir) {
+        command.arg("--appimage-extract-and-run");
+    } else {
+        // Do not pass the runtime's FUSE keepalive pipe to the new mount.
+        // SAFETY: the child only makes a raw syscall and reads errno. CLOEXEC
+        // keeps the spawn error pipe usable if exec fails.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::syscall(
+                    libc::SYS_close_range,
+                    3u32,
+                    u32::MAX,
+                    libc::CLOSE_RANGE_CLOEXEC,
+                ) == -1
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
+    // Hold the installed image lock until process exit. Report kernel launch
+    // errors to the still-running UI and allow another attempt.
+    image.file.try_lock()?;
+    if let Err(error) = command.spawn() {
+        image.file.unlock()?;
+        return Err(error);
+    }
+    image.version = None;
+    Ok(())
+}
+
+pub fn cleanup_extraction() {
+    let Some(dir) = std::env::var_os("APPDIR").map(PathBuf::from) else {
+        return;
+    };
     // The pinned runtime can leave its AppDir behind even on clean exit.
     // Never recursively delete a directory based solely on APPDIR.
     if std::env::var_os("NO_CLEANUP").is_none()
@@ -119,7 +125,6 @@ pub fn restart() -> Result<(), String> {
     {
         eprintln!("Cannot remove old AppImage extraction: {error}");
     }
-    Ok(())
 }
 
 fn extracted(dir: &Path) -> bool {
@@ -248,9 +253,19 @@ async fn signed_appimage_upgrade() {
     assert!(fs::read(&path).unwrap() == bytes);
     // Keep group and other execute bits while denying execution to the owner.
     fs::set_permissions(&path, fs::Permissions::from_mode(0o655)).unwrap();
-    assert!(prepare_restart("9.0.0").is_err());
+    assert_eq!(
+        restart("9.0.0").unwrap_err().raw_os_error(),
+        Some(libc::EACCES)
+    );
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    prepare_restart("9.0.0").unwrap();
+    let writer = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    assert_eq!(
+        restart("9.0.0").unwrap_err().raw_os_error(),
+        Some(libc::ETXTBSY)
+    );
+    drop(writer);
+    assert_eq!(installed().unwrap().as_deref(), Some("9.0.0"));
+    restart("9.0.0").unwrap();
     super::finish(super::RESTART);
 }
 

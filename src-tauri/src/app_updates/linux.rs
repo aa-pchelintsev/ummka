@@ -168,7 +168,7 @@ pub async fn restart_app_update<R: Runtime>(
     version: String,
 ) -> Result<(), String> {
     if appimage::active() {
-        appimage::prepare_restart(&version)?;
+        appimage::restart(&version).map_err(|e| e.to_string())?;
     } else if installed_app_update(app.clone()).await?.as_deref() != Some(&version)
         || !std::fs::metadata(EXECUTABLE).is_ok_and(|m| m.is_file())
     {
@@ -181,15 +181,11 @@ pub async fn restart_app_update<R: Runtime>(
 pub fn finish(code: i32) -> ! {
     use std::os::unix::process::CommandExt;
     if code == RESTART {
-        // Release the profile window first. Never replay a launch URL or the deleted binary path.
-        let error = if appimage::active() {
-            match appimage::restart() {
-                Ok(()) => std::process::exit(0),
-                Err(error) => error,
-            }
-        } else {
-            Command::new(EXECUTABLE).exec().to_string()
-        };
+        if appimage::active() {
+            appimage::cleanup_extraction();
+            std::process::exit(0);
+        }
+        let error = Command::new(EXECUTABLE).exec();
         eprintln!("Cannot restart Ummka: {error}");
         std::process::exit(1);
     }
