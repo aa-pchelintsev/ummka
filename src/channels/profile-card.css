@@ -154,10 +154,6 @@
   font-size: 0.84rem;
   line-height: 1.48;
 }
-.profile-card-facts:not([data-rows]) {
-  grid-auto-rows: minmax(1.5rem, auto);
-  row-gap: 2px;
-}
 .profile-card-facts[data-rows="1"] {
   min-height: calc(9px + var(--email-height) + var(--fact-step));
 }
@@ -166,6 +162,12 @@
 }
 .profile-card-facts p {
   margin: 0;
+}
+.profile-card-facts:not([data-rows]) > p {
+  min-height: 1.5rem;
+}
+.profile-card-facts:not([data-rows]) > p + p {
+  margin-top: 2px;
 }
 .profile-card-last-active,
 .profile-card-email {
