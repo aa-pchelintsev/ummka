@@ -32,8 +32,8 @@ desktop-file-validate "$launcher"
 grep -Fx "Exec=/usr/bin/ummka %u" "$launcher"
 grep -Fx StartupNotify=true "$launcher"
 test -s /usr/share/icons/hicolor/128x128/apps/ummka.png
-# A real window manager handles iconification and focus in the private X11 session.
-openbox --sm-disable >"$fixture/openbox.log" 2>&1 &
+# Marco enforces X11 focus timestamps even for an already mapped window.
+marco --sm-disable >"$fixture/marco.log" 2>&1 &
 wm_pid=$!
 timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id #"; do sleep .1; done'
 # xdotool --sync exits on BadWindow if a window disappears during its tree walk.
@@ -188,24 +188,33 @@ wait_hidden() {
 until xwininfo -id "$1" | grep -q 'Map State: IsUnMapped'; do sleep .1; done
 WAIT
 }
-# Make another profile the last recipient of X11 input. The panel click
-# itself arrives over D-Bus, without a fresh GTK event in the tray window.
 tray_position() {
     xdotool getwindowgeometry --shell "$tray_window" | grep -E '^(X|Y)='
 }
-# Openbox can accept stale requests that Marco and Muffin reject.
-tray_time() {
-    xprop -id "$tray_window" _NET_WM_USER_TIME | grep CARDINAL
+# Under Marco, GTK publishes the last input time on a separate X11 window.
+time_window() {
+    xprop -id "$1" _NET_WM_USER_TIME_WINDOW | awk '/window id #/ {print $NF}'
 }
 activate_from_peer() {
     timeout 15 xdotool windowactivate --sync "$peer"
     wait_active "$peer"
-    xdotool key Shift_L
-    previous=$(tray_time)
+    # Wait until GTK has processed the peer key, not just the XTEST request.
+    input=$(timeout 15 sh -es -- "$(time_window "$peer")" <<'WAIT'
+stamp() {
+    xprop -id "$1" _NET_WM_USER_TIME | awk '/CARDINAL/ {print $NF}'
+}
+previous=$(stamp "$1")
+xdotool key Shift_L
+until current=$(stamp "$1") && [ -n "$current" ] && [ "$current" != "$previous" ]; do sleep .05; done
+echo "$current"
+WAIT
+)
     gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
     wait_visible
-    current=$(tray_time)
-    test "$current" != "$previous"
+    active=$(xprop -id "$(time_window "$tray_window")" _NET_WM_USER_TIME | awk '/CARDINAL/ {print $NF}')
+    # X11 timestamps wrap every 2^32 milliseconds.
+    test -n "$active"
+    test "$(((active - input) & 4294967295))" -lt 2147483648
     test "$(tray_position)" = "$position"
 }
 timeout 15 xdotool windowsize --sync "$tray_window" 800 600
