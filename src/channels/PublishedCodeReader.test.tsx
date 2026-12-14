@@ -16,6 +16,7 @@ import {
   PublishedTableScreen,
   usePublishedReaderWindow,
 } from "./PublishedReaderWindow.tsx";
+import { searchPostRanges } from "./search-post-highlight.ts";
 
 const environment = vi.hoisted(() => ({
   android: true,
@@ -189,6 +190,7 @@ test("Android keeps tabs, empty lines, Unicode and HTML and updates focus and po
   expect(long.querySelector(".post-code-remaining")?.textContent).toBe(
     "+2 lines",
   );
+  expect(long.querySelector(".syntax-name")?.textContent).toBe("div");
   fireEvent.click(long);
   const dialog = code();
   const region = within(dialog).getByRole("region", {
@@ -197,6 +199,7 @@ test("Android keeps tabs, empty lines, Unicode and HTML and updates focus and po
   expect(document.activeElement).toBe(region);
   expect(within(dialog).getByText("Ada · thread in # Release")).toBeTruthy();
   expect(dialog.querySelector("code")?.textContent).toBe(exact);
+  expect(dialog.querySelector(".syntax-name")?.textContent).toBe("div");
   expect(dialog.querySelector("code div")).toBeNull();
   expect(dialog.querySelector(".post-code-line-numbers")?.textContent).toBe(
     "1\n2\n3\n4\n5\n6",
@@ -513,4 +516,89 @@ test("copy errors last four seconds and each successful copy starts a new two-se
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("desktop colors explicit fences without changing search, inline code or source", () => {
+  environment.android = false;
+  const source = '// пример\nconst value: number = 42;\n\tlog("<img src=x>");';
+  const message = (lang: string) =>
+    ["`const value`", "", "~~~" + lang, source, "~~~"].join("\n");
+  const { container, rerender } = render(
+    <Workspace message={message("TS extra")} />,
+  );
+  const block = container.querySelector("pre code");
+  expect(block?.className).toBe("language-TS");
+  expect(block?.textContent).toBe(source);
+  expect(block?.querySelector(".syntax-comment")?.textContent).toBe(
+    "// пример",
+  );
+  expect(block?.querySelector(".syntax-keyword")?.textContent).toBe("const");
+  expect(block?.querySelector(".syntax-value")?.textContent).toBe("42");
+  expect(block?.querySelector(".syntax-string")?.textContent).toBe(
+    '"<img src=x>"',
+  );
+  expect(container.querySelector("img, p code span")).toBeNull();
+  const ranges = searchPostRanges(container, /const value: number = 42/g);
+  expect(ranges.map(String)).toEqual(["const value: number = 42"]);
+  for (const lang of [
+    "",
+    "unknown",
+    "constructor",
+    "__proto__",
+    "text",
+    "txt",
+    "vtt",
+  ]) {
+    rerender(<Workspace message={message(lang)} />);
+    expect(container.querySelector("pre code")?.textContent).toBe(source);
+    expect(container.querySelector("pre span")).toBeNull();
+  }
+});
+
+test.each([
+  ["js", "const ready = true;", "const"],
+  ["py", "def hello():", "def"],
+  ["swift", "let count = 2", "let"],
+  ["yml", "build: true", "build:"],
+  ["postgres", "SELECT 42;", "SELECT"],
+  ["udiff", "+new", "+new"],
+  ["m", "function y = test(x)", "function"],
+])("renders the %s fence in a thread", (lang, source, token) => {
+  environment.android = false;
+  const { container } = render(
+    <Workspace message={["```" + lang, source, "```"].join("\n")} />,
+  );
+  expect(container.querySelector("code span")?.textContent).toBe(token);
+});
+
+test("Android clips the highlighted source at four lines inside a token", () => {
+  const comment = "/* start\nline\n\nцвет";
+  const source = comment + "\nend */\nconst count = 1;";
+  const { container } = render(
+    <Workspace message={["~~~js", source, "~~~"].join("\n")} />,
+  );
+  expect(container.querySelector(".syntax-comment")?.textContent).toBe(comment);
+  expect(container.querySelector(".syntax-keyword")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /Open code/ }));
+  expect(code().querySelector(".syntax-comment")?.textContent).toBe(
+    comment + "\nend */",
+  );
+  expect(code().querySelector(".syntax-keyword")?.textContent).toBe("const");
+  expect(code().querySelector("pre code")?.textContent).toBe(source);
+});
+
+test("the highlighting budget never clips a long source or its copy", async () => {
+  environment.android = false;
+  const source = "const count = 42; //".padEnd(16 * 1024, "a");
+  const message = (value: string) => ["~~~ts", value, "~~~"].join("\n");
+  const { container, rerender } = render(
+    <Workspace message={message(source)} />,
+  );
+  expect(container.querySelector(".syntax-value")?.textContent).toBe("42");
+  const longer = source + "b";
+  rerender(<Workspace message={message(longer)} />);
+  expect(container.querySelector("pre code")?.textContent).toBe(longer);
+  expect(container.querySelector("pre span")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith(longer));
 });

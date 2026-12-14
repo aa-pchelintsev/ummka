@@ -9,6 +9,20 @@ import {
 } from "./palette";
 
 describe.each(["light", "dark"] as const)("Aurora %s", (mode) => {
+  test("code colors stay readable in the post and the full reader", () => {
+    const p = resolvePalette(mode);
+    for (const role of [
+      p["syntax-keyword"],
+      p["syntax-string"],
+      p["syntax-name"],
+      p["syntax-value"],
+      p.muted,
+    ]) {
+      for (const surface of [p.surface, p.canvas])
+        expect(contrast(role, surface)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   test("profile presence fills contrast against the card", () => {
     for (const presence of [auroraColors[mode].presence, "#ffffff"]) {
       const p = resolvePalette(mode, { ...auroraColors[mode], presence });

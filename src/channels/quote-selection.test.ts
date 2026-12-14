@@ -39,7 +39,7 @@ test("quotes logical lines, paragraphs, strikethrough, emphasis and inline code"
 test("keeps the language and indentation of a fenced code block without its toolbar", () => {
   expect(
     fragment(
-      '<div><pre><code class="language-ts">const id = 1;\n  log(id);</code></pre><button class="post-code-copy">Copy</button></div>',
+      '<div><pre><code class="language-ts"><span class="syntax-keyword">const</span> id = <span class="syntax-value">1</span>;\n  log(id);</code></pre><button class="post-code-copy">Copy</button></div>',
     ),
   ).toBe("> ```ts\n> const id = 1;\n>   log(id);\n> ```\n\n");
 });

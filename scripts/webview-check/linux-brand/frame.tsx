@@ -31,12 +31,18 @@ async function check() {
         onAccount={noop}
         navigation={null}
       >
-        <PublishedPostBody message={listSample} locale="en" authorName="Alex" />
+        <PublishedPostBody
+          message={listSample + "\n\n~~~ts\nconst x = 1;\n~~~"}
+          locale="en"
+          authorName="Alex"
+        />
       </ChannelsFrame>,
     ),
   );
   checkScrollbarColors(host);
   checkPostLists(host);
+  if (host.querySelector("pre code .syntax-keyword")?.textContent !== "const")
+    throw Error("Missing highlighted code in the Linux timeline");
   await checkSingleThreadHeader();
   const bear = host.querySelector<HTMLImageElement>(".channels-brand-mark");
   const lockup = host.querySelector<HTMLImageElement>(".channels-linux-lockup");

@@ -237,3 +237,18 @@
 .invitation-link-block .post-code-copy > .post-code-copy-button {
   flex: none;
 }
+.syntax-keyword {
+  color: var(--syntax-keyword);
+}
+.syntax-name {
+  color: var(--syntax-name);
+}
+.syntax-string {
+  color: var(--syntax-string);
+}
+.syntax-value {
+  color: var(--syntax-value);
+}
+.syntax-comment {
+  color: var(--muted);
+}

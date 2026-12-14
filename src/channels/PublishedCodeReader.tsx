@@ -9,6 +9,7 @@ import {
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import { readClipboardAllowed } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
+import { CodeSyntax } from "./CodeSyntax.tsx";
 import { CopyMark } from "./CopyMark.tsx";
 import {
   type CodeSource,
@@ -111,7 +112,7 @@ export function CodePreview({
     >
       <span className="post-code-preview-box">
         <code style={{ minBlockSize: `${preview.length}lh` }}>
-          {preview.join("\n")}
+          <CodeSyntax {...source} limit={preview.join("\n").length} />
         </code>
       </span>
       {lines.length > previewLimit && (
@@ -262,7 +263,9 @@ function CodeScreen({
         {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
       </span>
       <pre>
-        <code>{source.text}</code>
+        <code>
+          <CodeSyntax {...source} />
+        </code>
       </pre>
     </PublishedReaderDialog>
   );
