@@ -105,6 +105,25 @@ test("keyboard focus opens a tooltip immediately during the mouse hover delay", 
   expect(tip.textContent).toBe("Close");
 });
 
+test("crossing a label that fits keeps the keyboard tooltip open", () => {
+  const reaction = button("Reaction participants");
+  const channel = button("# General");
+  channel.dataset.tooltipOverflow = "";
+  vi.spyOn(channel, "clientWidth", "get").mockReturnValue(80);
+  const width = vi.spyOn(channel, "scrollWidth", "get").mockReturnValue(80);
+  document.documentElement.setAttribute("data-keyboard-navigation", "");
+  reaction.focus();
+  pointer(channel, "pointerover");
+  vi.advanceTimersByTime(150);
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe("Reaction participants");
+
+  width.mockReturnValue(120);
+  pointer(channel, "pointerover");
+  vi.advanceTimersByTime(500);
+  expect(tip.textContent).toBe("# General");
+});
+
 test("an empty tooltip can gain text after the hover delay while its source stays active", async () => {
   const trigger = button("Reaction");
   trigger.dataset.tooltip = "";
