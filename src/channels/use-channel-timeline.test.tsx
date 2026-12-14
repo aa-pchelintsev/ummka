@@ -3312,9 +3312,14 @@ test.each(["remove", "edit", "reconcile"] as const)(
   },
 );
 
-test.each([true, false])(
-  "a signed page read after a live edit advances the mounted cursor (prepared miss: %s)",
-  async (prepare) => {
+test.each([
+  { prepare: true, duringRead: true },
+  { prepare: false, duringRead: true },
+  { prepare: true, duringRead: false },
+  { prepare: false, duringRead: false },
+])(
+  "a signed page advances past a live edit (prepared miss: $prepare, during SQLite read: $duringRead)",
+  async ({ prepare, duringRead }) => {
     const native = account();
     const rows = Array.from({ length: 60 }, (_, i) => ({
       ...root,
@@ -3337,10 +3342,18 @@ test.each([true, false])(
       .mockReturnValueOnce(signed.promise);
     const edited = { ...anchor, message: "After edit", updateAt: 200 };
     const combined = [edited, ...rows.slice(1), old];
+    const held = deferred<LocalChannelWindow>();
+    const started = deferred<void>();
+    let hold = duringRead;
     native.readChannelWindow
       .mockResolvedValueOnce(initial)
       .mockImplementation(async (query) => {
         if (query.kind !== "around") throw Error("Unexpected read");
+        if (hold) {
+          hold = false;
+          started.resolve();
+          return held.promise;
+        }
         const size =
           query.postId === boundary.id ? combined.length : query.older + 1;
         return size >= combined.length
@@ -3357,8 +3370,10 @@ test.each([true, false])(
       expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
     );
     await act(async () => {
-      native.notify(channelId, undefined, [{ ...edited, kind: "save" }]);
       signed.resolve({ kind: "applied" });
+      if (duringRead) await started.promise;
+      native.notify(channelId, undefined, [{ ...edited, kind: "save" }]);
+      held.resolve({ ...page(...rows, old), older: { kind: "end" } });
       await loading;
     });
     expect(view.result.current.page?.posts[0]).toEqual(edited);

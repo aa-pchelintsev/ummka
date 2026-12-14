@@ -40,6 +40,7 @@ import {
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import {
   channelPageSize,
+  type EdgeResult,
   type HistoryPageFailure,
   historyPageFailure,
   observeWorkspaceRead,
@@ -987,6 +988,7 @@ export function createTimelineReader(
     // A prepared snapshot survived until the handoff. A miss starts a new
     // SQLite read after the server response, including intervening commits.
     let snapshotRevision = historyRevision;
+    let readCommittedEdge: (() => Promise<EdgeResult>) | undefined;
     function canPublish(candidate: LocalChannelWindow) {
       return (
         !signal.aborted &&
@@ -1015,7 +1017,8 @@ export function createTimelineReader(
     let savedWasShown = false;
     const revisit = {
       restrict: restrictHistory,
-      beforePublishedRead() {
+      onCommitted(read: () => Promise<EdgeResult>) {
+        readCommittedEdge = read;
         snapshotRevision = historyRevision;
       },
       async showSaved(saved: LocalChannelWindow) {
@@ -1050,7 +1053,7 @@ export function createTimelineReader(
             [edgeKey(edge)]: { postId, status: "loading" },
           },
         });
-        const result = await readTimelineEdge(
+        let result = await readTimelineEdge(
           account,
           channelId,
           collapsedThreads,
@@ -1064,16 +1067,27 @@ export function createTimelineReader(
           after,
           preparedEdge?.result,
         );
+        let selected: LocalChannelWindow | null = null;
+        while (result.status === "ready") {
+          if (signal.aborted || reprojectVisiblePage()) return;
+          if (resumesPrefetch) prefetchFailed = false;
+          selected = canPublish(result.page)
+            ? await preparePage(result.page, signal, canPublish)
+            : null;
+          if (signal.aborted || reprojectVisiblePage()) return;
+          if (
+            !readCommittedEdge ||
+            snapshotRevision === historyRevision ||
+            !canShowEdge(result.page, before)
+          )
+            break;
+          // Preserve the requested extent across a concurrent edit. The
+          // signed page is already durable. Only repeat its SQLite projection.
+          snapshotRevision = historyRevision;
+          result = await readCommittedEdge();
+        }
         if (signal.aborted) return;
         if (result.status === "ready" || result.status === "deferred") {
-          if (resumesPrefetch && result.status === "ready")
-            prefetchFailed = false;
-          if (reprojectVisiblePage()) return;
-          const selected =
-            result.status === "ready" && canPublish(result.page)
-              ? await preparePage(result.page, signal, canPublish)
-              : null;
-          if (signal.aborted || reprojectVisiblePage()) return;
           if (!selected || !canPublish(selected)) {
             if (
               result.page.firstInaccessiblePostTime >

@@ -396,7 +396,9 @@ export async function readTimelineEdge(
   edgeId: string,
   online: boolean,
   signal: AbortSignal,
-  observer?: RevisitedWindowObserver & { beforePublishedRead?: () => void },
+  observer?: RevisitedWindowObserver & {
+    onCommitted?: (read: () => Promise<EdgeResult>) => void;
+  },
   visible: readonly string[] = [],
   requested?: StartedHistoryRead,
   prepared?: Promise<LocalChannelWindow | null>,
@@ -459,20 +461,24 @@ export async function readTimelineEdge(
       status: "inaccessible",
       firstInaccessiblePostTime: write.firstInaccessiblePostTime,
     };
-  observer?.beforePublishedRead?.();
-  const published = await connection.readChannelWindow(query, { signal });
-  signal.throwIfAborted();
-  if (anchorIndex(published) === -1) return { status: "missing" };
-  return published && advanced(published)
-    ? {
-        status: "ready",
-        page: await readVisitedSpan(
-          connection,
-          scope,
-          published,
-          current,
-          signal,
-        ),
-      }
-    : { status: "unavailable" };
+  async function readCommittedEdge(): Promise<EdgeResult> {
+    signal.throwIfAborted();
+    const published = await connection.readChannelWindow(query, { signal });
+    signal.throwIfAborted();
+    if (anchorIndex(published) === -1) return { status: "missing" };
+    return published && advanced(published)
+      ? {
+          status: "ready",
+          page: await readVisitedSpan(
+            connection,
+            scope,
+            published,
+            current,
+            signal,
+          ),
+        }
+      : { status: "unavailable" };
+  }
+  observer?.onCommitted?.(readCommittedEdge);
+  return readCommittedEdge();
 }
