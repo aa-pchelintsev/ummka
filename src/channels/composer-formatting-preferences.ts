@@ -28,8 +28,9 @@ type AttemptKind =
 type Attempt = {
   kind: AttemptKind;
   source: symbol;
-  /** Value sent to Mattermost. Only a different, later choice needs another write. */
+  /** Value sent to Mattermost. */
   hidden: boolean;
+  /** Last click after dispatch, even if it matches the original write. */
   queued?: boolean;
 };
 
@@ -150,7 +151,7 @@ export function observeComposerFormatting(account: Account) {
         attempt: {
           ...attempt,
           source,
-          queued: attempt.queued === undefined ? !attempt.hidden : undefined,
+          queued: !(attempt.queued ?? attempt.hidden),
         },
       });
       return;

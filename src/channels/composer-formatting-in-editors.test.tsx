@@ -450,11 +450,17 @@ test.each([true, false])(
   },
 );
 
-test.each(["lost", "confirmed", "reversed again"])(
-  "a pending choice can be reversed offline with the first receipt %s",
-  async (receipt) => {
+test.each([
+  { receipt: "lost", expected: [true, false], visible: true },
+  { receipt: "confirmed", expected: [true, false], visible: true },
+  { receipt: "reversed again", expected: [true], visible: false },
+  { receipt: "updated elsewhere", expected: [true], visible: true },
+  { receipt: "reversed after update", expected: [true, true], visible: false },
+])(
+  "a pending choice can be reversed offline with the first receipt $receipt",
+  async ({ receipt, expected, visible }) => {
     let saved = false;
-    const { account } = fixture({
+    const { account, publishWorkspacePreferences } = fixture({
       readFormatting: async () => ({
         formattingBarHidden: { ...base.formattingBarHidden, post: saved },
       }),
@@ -489,7 +495,14 @@ test.each(["lost", "confirmed", "reversed again"])(
       expect(a().getAttribute("aria-expanded")).toBe("true");
       await act(async () => finish());
       expect(a().getAttribute("aria-expanded")).toBe("true");
-      if (receipt === "reversed again") {
+      if (
+        receipt === "updated elsewhere" ||
+        receipt === "reversed after update"
+      ) {
+        saved = false;
+        await act(async () => publishWorkspacePreferences());
+      }
+      if (!visible) {
         fireEvent.click(a());
         expect(a().getAttribute("aria-expanded")).toBe("false");
       }
@@ -506,11 +519,7 @@ test.each(["lost", "confirmed", "reversed again"])(
       fireEvent.click(await ui.findByRole("button", { name: "Check" }));
     }
     await waitFor(() => expect(a().hasAttribute("aria-busy")).toBe(false));
-    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(
-      receipt === "reversed again" ? [true] : [true, false],
-    );
-    expect(a().getAttribute("aria-expanded")).toBe(
-      String(receipt !== "reversed again"),
-    );
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(expected);
+    expect(a().getAttribute("aria-expanded")).toBe(String(visible));
   },
 );
