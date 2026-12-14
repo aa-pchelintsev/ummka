@@ -2747,19 +2747,15 @@ test.each([
       },
     );
     const connection = mount(true);
-    const pending: PendingPost = {
-      pendingId: "local-resized-thread",
-      channelId: general,
-      rootId: root.id,
-      sequence: 1,
-      createdAt: 300,
-      previousLogin: false,
-      attempt: 1,
-      refusal: null,
-      confirmedPostId: "m".repeat(26),
-      files: [],
-      message: "Delivered while the keyboard is open",
-    };
+    const pending = deliveredReply(
+      {
+        ...reply,
+        id: "m".repeat(26),
+        createAt: 300,
+        message: "Delivered while the keyboard is open",
+      },
+      "local-resized-thread",
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
     );
@@ -3378,7 +3374,8 @@ test.each(["receipt", "outbox"] as const)(
 );
 
 test.each([
-  ["retry", false],
+  ["idle", false],
+  ["busy", false],
   ["first", false],
   ["channel", false],
   ["threads", false],
@@ -3387,36 +3384,24 @@ test.each([
 ] as const)(
   "an outgoing reply stays visible during a silent tail check from %s (earlier empty response %s)",
   async (entry, joinedOlderRead) => {
-    const first = entry === "first" || entry === "retry";
+    const first = entry !== "channel" && entry !== "threads";
     const account = mount(true, true, { second: first });
     const post = first
       ? { ...secondRoot, rootId: null, messageSource: null }
       : entry === "threads"
         ? inboxRow(account)
         : localRoot();
-    const prior = {
-      ...reply,
-      channelId: post.channelId,
-      rootId: post.id,
-      messageSource: null,
-    };
-    const own = {
-      ...prior,
-      userId,
-      id: "n".repeat(26),
-      createAt: prior.createAt + 1,
-      message: "My delivered reply",
-    };
+
     account.readFollowedThreads.mockResolvedValue({
       items: [{ ...inboxItem(post), unreadReplies: 0 }],
       nextBefore: null,
     });
     const held = deferred<void>();
-    const forward = holdDeliveredReply(
+    const { prior, own, forward } = holdDeliveredReply(
       account,
       post,
-      first ? undefined : prior,
-      own,
+      { ...reply, userId, messageSource: null },
+      first,
       held.promise,
       joinedOlderRead,
     );
@@ -3444,16 +3429,18 @@ test.each([
       clientHeight: { value: 300 },
       scrollHeight: { value: 800 },
     });
-    if (entry === "retry") {
+    if (entry === "idle" || entry === "busy") {
       const latest = deferred<typeof page>();
       account.readThreadPage.mockImplementationOnce(() => latest.promise);
       feed.scrollTop = 320;
       fireEvent.scroll(feed);
       const button = pane.getByRole("button", jump);
       button.focus();
-      fireEvent.click(button);
+      if (entry === "busy") fireEvent.click(button);
       await act(async () => held.reject(Error("Tail failed")));
       expect(pane.getByRole("button", jump)).toBe(button);
+      expect(document.activeElement).toBe(button);
+      if (entry === "idle") fireEvent.click(button);
       expect(button.getAttribute("aria-busy")).toBe("true");
       await act(async () => latest.reject(Error("Jump failed")));
       await pane.findByText("Couldn’t load the latest replies.");

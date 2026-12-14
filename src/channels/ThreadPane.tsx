@@ -2666,8 +2666,7 @@ class ThreadFeed extends Component<
         </section>
         {(pending ||
           retryJump ||
-          state.replies.length > 0 ||
-          this.props.outgoingTail ||
+          this.props.messages.length > 0 ||
           (later &&
             lastReplyAt > 0 &&
             state.root &&

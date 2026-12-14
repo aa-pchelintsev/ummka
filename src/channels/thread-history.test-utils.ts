@@ -34,12 +34,19 @@ export function holdDeliveredReply(
     >;
   },
   post: LocalPost,
-  prior: LocalPost | undefined,
-  own: LocalPost & { rootId: string },
+  template: LocalPost,
+  empty: boolean,
   held: Promise<void>,
   joinedOlderRead: boolean,
 ) {
-  const saved = prior ? [prior] : [];
+  const prior = { ...template, channelId: post.channelId, rootId: post.id };
+  const own = {
+    ...prior,
+    id: "n".repeat(26),
+    createAt: prior.createAt + 1,
+    message: "My delivered reply",
+  };
+  const saved = empty ? [] : [prior];
   const pending = deliveredReply(own, "local-stable-tail");
   let complete = false;
   account.readThreadWindow.mockImplementation(async () => ({
@@ -51,7 +58,7 @@ export function holdDeliveredReply(
       ? { kind: "end" }
       : {
           kind: "pendingTail",
-          cursor: prior ? { id: prior.id, createAt: prior.createAt } : null,
+          cursor: empty ? null : { id: prior.id, createAt: prior.createAt },
         },
   }));
   account.readPendingPosts.mockImplementation(async ({ rootId }) =>
@@ -69,7 +76,7 @@ export function holdDeliveredReply(
       replies: complete ? [{ ...own, messageSource: undefined }] : [],
     };
   });
-  return () => forward;
+  return { prior, own, forward: () => forward };
 }
 
 type Cursor = Pick<LocalPost, "id" | "createAt">;
