@@ -157,11 +157,18 @@ function notice(error?: keyof typeof errors) {
   );
 }
 
+function publishZoom(percent: number, saved: boolean) {
+  if (zoom.percent === percent && zoom.saved === saved) return;
+  zoom = { percent, saved };
+  for (const listener of listeners) listener();
+}
+
 async function apply(value: number, restore = false) {
   if (value !== zoom.percent) {
     try {
       await getCurrentWebview().setZoom(value / 100);
     } catch {
+      if (restore) publishZoom(zoom.percent, false);
       notice("apply");
       return;
     }
@@ -179,10 +186,7 @@ async function apply(value: number, restore = false) {
       saved = false;
     }
   }
-  if (zoom.percent !== value || zoom.saved !== saved) {
-    zoom = { percent: value, saved };
-    for (const listener of listeners) listener();
-  }
+  publishZoom(value, saved);
   if (!restore) notice(saved ? undefined : "save");
 }
 
@@ -206,6 +210,7 @@ export async function startZoom(signal: AbortSignal) {
     const value = Number(localStorage.getItem(key));
     if (steps.includes(value)) await apply(value, true);
   } catch {
+    publishZoom(zoom.percent, false);
     notice("read");
   }
   if (signal.aborted) return;

@@ -434,3 +434,20 @@ test("an early error takes the visual slot without cancelling the zoom announcem
     screen.getByRole<HTMLButtonElement>("button", { name: "Reset" }).disabled,
   ).toBe(false);
 });
+
+test("Appearance can save the actual 100% after native restoration fails", async () => {
+  const key = "ummka.appearance.zoom";
+  localStorage.setItem(key, "110");
+  host.setZoom.mockRejectedValueOnce(new Error("host"));
+  await startZoom(session.signal);
+  render(<DesktopZoom language="en" />);
+  expect(await screen.findByText("Could not change zoom")).toBeTruthy();
+  expect(screen.getByText("100%")).toBeTruthy();
+  expect(localStorage.getItem(key)).toBe("110");
+  const reset = screen.getByRole("button", { name: "Reset zoom" });
+  expect(reset.getAttribute("aria-disabled")).toBe("false");
+  await act(async () => reset.click());
+  expect(reset.getAttribute("aria-disabled")).toBe("true");
+  expect(localStorage.getItem(key)).toBe("100");
+  expect(host.setZoom.mock.calls.flat()).toEqual([1.1]);
+});
