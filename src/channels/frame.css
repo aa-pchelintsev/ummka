@@ -452,6 +452,10 @@
     margin: 0;
     font-size: 0.875rem;
   }
+  .channels-panes[data-inbox-single] .thread-heading-context[data-status] {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .channels-panes[data-inbox-single] .thread-close-icon {
     display: none;
   }

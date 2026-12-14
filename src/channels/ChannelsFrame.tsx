@@ -131,6 +131,7 @@ type FrameProps = {
     id: string;
     title: string;
     subtitle?: string;
+    status?: string;
     openChannel?: (origin: HTMLButtonElement) => void;
     unavailable?: boolean;
     controlsRef?: (node: HTMLDivElement | null) => void;
@@ -294,7 +295,8 @@ export function ChannelsFrame({
   const headingId = useId();
   const navigationId = useId();
   const threadId = useId();
-  const threadContextId = thread?.subtitle ? `${threadId}-context` : undefined;
+  const threadContextId =
+    thread?.status || thread?.subtitle ? `${threadId}-context` : undefined;
   const overlay = usesMacOSOverlay;
   const chrome = useDesktopWindowChrome();
   const channelId = channel?.id;
@@ -1011,8 +1013,14 @@ export function ChannelsFrame({
                     </h2>
                   </div>
                   {threadContextId && (
-                    <p id={threadContextId} className="thread-heading-context">
-                      {thread.openChannel ? (
+                    <p
+                      id={threadContextId}
+                      className="thread-heading-context"
+                      data-status={thread.status ? true : undefined}
+                    >
+                      {thread.status ? (
+                        <bdi>{thread.status}</bdi>
+                      ) : thread.openChannel ? (
                         <button
                           className="message-metadata-link"
                           type="button"

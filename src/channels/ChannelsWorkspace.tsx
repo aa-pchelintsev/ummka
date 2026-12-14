@@ -6569,18 +6569,16 @@ export function ChannelsWorkspace({
             ? {
                 id: threadPaneId,
                 title: text.thread,
-                subtitle:
+                status:
                   threadActionStatus ||
-                  (inbox.slow
-                    ? inboxText.refreshingWindow
-                    : selection && panePost
-                      ? inboxRoomName(panePost.channelId)
-                      : channel?.id === panePost?.channelId
-                        ? roomTitle
-                        : undefined),
+                  (inbox.slow ? inboxText.refreshingWindow : undefined),
+                subtitle:
+                  selection && panePost
+                    ? inboxRoomName(panePost.channelId)
+                    : channel?.id === panePost?.channelId
+                      ? roomTitle
+                      : undefined,
                 openChannel:
-                  !threadActionStatus &&
-                  !inbox.slow &&
                   threadRoom &&
                   threadLabel &&
                   selection?.issue !== "forbidden" &&

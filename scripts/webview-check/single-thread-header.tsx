@@ -9,7 +9,7 @@ export async function checkSingleThreadHeader() {
   document.body.append(host);
   const root = createRoot(host);
   const noop = () => {};
-  try {
+  const show = (status?: string) =>
     flushSync(() =>
       root.render(
         <ChannelsFrame
@@ -32,6 +32,7 @@ export async function checkSingleThreadHeader() {
           thread={{
             id: "selected",
             title: "Thread",
+            status,
             subtitle: "# Long channel name ".repeat(12),
             openChannel: noop,
             close: noop,
@@ -42,6 +43,8 @@ export async function checkSingleThreadHeader() {
         </ChannelsFrame>,
       ),
     );
+  try {
+    show();
     const head = host.querySelector(".channels-thread-head");
     const back = head?.querySelector<HTMLButtonElement>(
       '[aria-label="Back to threads"]',
@@ -74,6 +77,23 @@ export async function checkSingleThreadHeader() {
         "Expected centered Back, title and truncated channel in one row",
       );
 
+    const message = "The mark could not be sent while offline. "
+      .repeat(4)
+      .trim();
+    show(message);
+    const feedback = head.querySelector(".thread-heading-context");
+    if (
+      !feedback ||
+      feedback.textContent !== message ||
+      feedback.scrollWidth > feedback.clientWidth ||
+      feedback.scrollHeight > feedback.clientHeight ||
+      feedback.clientHeight <= link.height ||
+      head.querySelector(".message-metadata-link")
+    )
+      throw Error(
+        "The full thread action status must replace the channel link",
+      );
+    show();
     back.focus();
     for (const [width, name] of [
       [976, "Close thread"],
