@@ -75,12 +75,12 @@ function createNotice(host: Element) {
     });
   });
   function restoreFocus() {
-    if (
-      document.activeElement === button &&
-      previous instanceof HTMLElement &&
-      previous.isConnected
-    )
+    if (document.activeElement !== button) return;
+    if (previous instanceof HTMLElement && previous.isConnected)
       previous.focus({ preventScroll: true });
+    // The opener can disappear when zoom switches the dialog layout.
+    if (document.activeElement === button && host instanceof HTMLDialogElement)
+      host.focus({ preventScroll: true });
   }
   function close() {
     if (closed) return;

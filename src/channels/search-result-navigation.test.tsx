@@ -5118,6 +5118,12 @@ test.skipIf(isMobile)(
     expect(document.activeElement).toBe(close);
     resize(805);
     expect(document.activeElement).toBe(close);
+    // Reset returns focus to the dialog when its original Back button is gone.
+    dialog.tabIndex = -1;
+    dialog.focus();
+    expect(document.activeElement).toBe(
+      within(dialog).getByRole("tab", { name: "Notifications" }),
+    );
   },
 );
 

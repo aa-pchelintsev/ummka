@@ -337,3 +337,29 @@ test("repeating Reset retries a failed write without applying the scale twice", 
   expect(currentZoom()).toBe(100);
   expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1]);
 });
+
+test.each(["removed", "disabled"])(
+  "returns focus to the dialog when the opener is %s",
+  async (reason) => {
+    await startZoom(session.signal);
+    const dialog = document.createElement("dialog");
+    dialog.open = true;
+    dialog.tabIndex = -1;
+    const back = document.createElement("button");
+    dialog.append(back);
+    document.body.append(dialog);
+    try {
+      back.focus();
+      await changeZoom("zoom-in");
+      await screen.findByText("Zoom 110%");
+      screen.getByRole("button", { name: "Reset" }).focus();
+      if (reason === "removed") back.remove();
+      else back.disabled = true;
+      await changeZoom("zoom-reset");
+      expect(document.activeElement).toBe(dialog);
+    } finally {
+      session.abort();
+      dialog.remove();
+    }
+  },
+);

@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -219,11 +220,7 @@ export default function WorkspaceSettings({
       button?.focus({ preventScroll: true });
     };
   }, [opener, returnFocus]);
-  const previousCompact = useRef(compact);
-  useLayoutEffect(() => {
-    const resized = previousCompact.current !== compact;
-    previousCompact.current = compact;
-    if (resized && dialog.current?.contains(document.activeElement)) return;
+  const focusNavigation = useCallback(() => {
     if (compact && active) backButton.current?.focus();
     else
       nav.current
@@ -232,12 +229,22 @@ export default function WorkspaceSettings({
         )
         ?.focus();
   }, [compact, active]);
+  const previousCompact = useRef(compact);
+  useLayoutEffect(() => {
+    const resized = previousCompact.current !== compact;
+    previousCompact.current = compact;
+    if (resized && dialog.current?.contains(document.activeElement)) return;
+    focusNavigation();
+  }, [compact, focusNavigation]);
   return (
     <WindowDialog
       presentation="screen"
       className="appearance-dialog workspace-settings modal-layout"
       ref={dialog}
       aria-labelledby={id}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) focusNavigation();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         back();
