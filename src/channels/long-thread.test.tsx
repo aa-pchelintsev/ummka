@@ -16,6 +16,10 @@ import {
   user,
 } from "./navigation-app.test-utils.tsx";
 
+import {
+  deliveredReply,
+  holdDeliveredReply,
+} from "./thread-history.test-utils.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 
 vi.mock("@tauri-apps/api/app", () => ({
@@ -803,3 +807,98 @@ test.each([
     expect(pane.getByText(last.message)).toBeTruthy();
   },
 );
+
+test("confirming the end retires a failed jump before the next inline send", async () => {
+  const { account } = fixture();
+  Object.assign(account, {
+    getOutgoingPostState: (post: Parameters<typeof outgoingRowState>[0]) =>
+      outgoingRowState(post, undefined, true),
+    retireDeliveredPosts: async () => 0,
+  });
+  const item = {
+    id: parent.id,
+    post: parent,
+    participantIds: [],
+    unreadMentions: 0,
+    isUrgent: false,
+    following: true as const,
+    replyCount: 2,
+    lastReplyAt: reply.createAt + 1,
+    lastViewedAt: reply.createAt + 1,
+    unreadReplies: 0,
+  };
+  account.readFollowedThreads.mockResolvedValue({
+    items: [item],
+    nextBefore: null,
+  });
+  account.readFollowedThreadState.mockResolvedValue(item);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const { own } = holdDeliveredReply(
+    account,
+    parent,
+    reply,
+    false,
+    held,
+    false,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Published root/ }),
+  );
+  const pane = within(
+    await screen.findByRole("complementary", { name: "Thread" }),
+  );
+  await pane.findByText(own.message);
+  await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+  const feed = pane.getByRole("region", { name: "Replies" });
+  Object.defineProperties(feed, {
+    clientHeight: { value: 300 },
+    scrollHeight: { value: 800 },
+  });
+  feed.scrollTop = 320;
+  fireEvent.scroll(feed);
+  const jump = { name: "Jump to latest reply" };
+  const error = "Couldn’t load the latest replies.";
+  account.readThreadPage.mockRejectedValueOnce(Error("Jump failed"));
+  fireEvent.click(pane.getByRole("button", jump));
+  await pane.findByText(error);
+  await act(async () => release());
+  await waitFor(() => expect(pane.queryByText(error)).toBeNull());
+  feed.scrollTop = 500;
+  fireEvent.scroll(feed);
+  expect(pane.queryByRole("button", jump)).toBeNull();
+  const next = {
+    ...own,
+    id: "v".repeat(26),
+    createAt: own.createAt + 1,
+    message: "Another delivered reply",
+  };
+  account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+    rootId === parent.id ? [deliveredReply(next, "second-send")] : [],
+  );
+  fireEvent.focus(window);
+  await pane.findByText(next.message);
+  act(() =>
+    account.notifyChannelHistoryChanged(
+      parent.channelId,
+      new AbortController().signal,
+      [
+        {
+          ...parent,
+          kind: "save",
+          threadSummaryObservation: "2",
+          threadSummary: {
+            replyCount: 3,
+            lastReplyAt: next.createAt,
+            participantIds: [user],
+          },
+        },
+      ],
+    ),
+  );
+  expect(pane.queryByText(error)).toBeNull();
+  expect(pane.queryByRole("button", jump)).toBeNull();
+});

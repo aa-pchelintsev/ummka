@@ -1945,11 +1945,22 @@ type FeedSnapshot = {
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
 };
 
-class ThreadFeed extends Component<
-  FeedProps,
-  { jump: "idle" | "loading" | "failed" }
-> {
-  state = { jump: "idle" as "idle" | "loading" | "failed" };
+type JumpState = { jump: "idle" | "loading" | "failed" };
+
+class ThreadFeed extends Component<FeedProps, JumpState> {
+  state: JumpState = { jump: "idle" };
+
+  static getDerivedStateFromProps(
+    { state, membershipAt }: FeedProps,
+    { jump }: JumpState,
+  ): JumpState | null {
+    // Background paging can reach the same destination after a jump fails.
+    return jump === "failed" &&
+      isLatestThreadWindow(state, knownThreadEnd(state, membershipAt))
+      ? { jump: "idle" }
+      : null;
+  }
+
   private readonly jumpButton = createRef<HTMLButtonElement>();
   private jumping?: AbortController;
   private lastSavedReply?: string;
