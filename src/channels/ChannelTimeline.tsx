@@ -269,7 +269,8 @@ class TimelineScroller extends Component<ScrollProps> {
       !duplicate(direction, edge.postId)
     )
       postId = edge.postId;
-    if (!postId && this.props.page?.gapsBefore?.length) {
+    // A visible gap takes the single paging slot before an offscreen edge.
+    if ((!postId || !reach?.atEdge) && this.props.page?.gapsBefore?.length) {
       const frame = pane.getBoundingClientRect();
       for (const marker of pane.querySelectorAll<HTMLElement>(
         "[data-history-gap]",

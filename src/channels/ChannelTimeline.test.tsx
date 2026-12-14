@@ -1908,6 +1908,7 @@ test.each([
 test("scrolling across a visible interior gap pages online and keeps offline history readable", () => {
   const history = {
     ...page(post("upper", 20), post("lower", 10)),
+    older: { kind: "more" as const, postId: "before" },
     gapsBefore: ["upper"],
   };
   const load = vi.fn();
