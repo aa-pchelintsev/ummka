@@ -30,6 +30,26 @@ afterEach(() => {
 
 test.each([
   [
+    "a separate code block after unindented prose and an open list fence",
+    "1. Parent\n   ~~~\n   sample\n\n@me\n\n~~~\nseparate\n~~~",
+    false,
+  ],
+  [
+    "an indented tilde line after blank lines inside unclosed backticks",
+    "1. Parent\n   ```\n   sample\n\n\n   ~~~\n@me",
+    false,
+  ],
+  [
+    "a lazy code line in a short-indented quoted fence",
+    "1. Parent\n  > ~~~text\n    @me\n  > ~~~\n2. Next",
+    true,
+  ],
+  [
+    "an explicit code line in a short-indented quoted fence",
+    "1. Parent\n  > ~~~text\n  > @me\n  > ~~~\n2. Next",
+    true,
+  ],
+  [
     "a matching closer beyond a heading-like line and blank inside code",
     "10. Test\n ~~~txt\n example\n# Title\n @me\n\n~~~\nok",
     true,

@@ -662,6 +662,32 @@ export function lexPostHeading(message: string) {
   return lexer.lex(message);
 }
 
+// Only a matching closer within the item allows the fence to own outdented
+// lines. An unindented paragraph after a blank starts a separate block.
+function listFence(
+  source: string,
+  from: number,
+  body: string,
+  column: number,
+  fences: RegExp,
+) {
+  const quote = /^(?:> ?)*/u.exec(body)?.[0] ?? "";
+  const marker = fences.exec(body.slice(quote.length))?.[1];
+  if (!marker) return;
+  const depth = quote.replaceAll(" ", "").length;
+  const boundary = /^([ \t]*)((?:> ?)*)(`{3,}|~{3,})[ \t]*$|^\S/gmu;
+  boundary.lastIndex = from;
+  for (const match of source.matchAll(boundary)) {
+    if (
+      match[3]?.startsWith(marker) &&
+      match[2].replaceAll(" ", "").length === depth &&
+      indentationWidth(match[1]) < column + 4
+    )
+      return { end: match.index + match[0].length, depth };
+    if (!match[1] && source.endsWith("\n\n", match.index)) return;
+  }
+}
+
 // The WebApps compare the indentation with the parent marker. Marked
 // requires the continuation to reach the parent's text column. Align one
 // list level at a time, leaving block parsing and task handling to Marked.
@@ -686,30 +712,13 @@ class PublishedPostTokenizer extends PostTokenizer {
       base === 0 && previous?.type === "list" && previous.raw.startsWith(" ");
     const padding: { at: number; width: number }[] = [];
     let column = listContentIndent(first);
-    // Only a matching closer allows literal lines to cross a list boundary.
-    // Marked still parses unmatched fences within the usual item extent.
-    const fenceEnd = (body: string, from: number) => {
-      const marker = fences.exec(body)?.[1];
-      if (!marker) return 0;
-      const closing = /^([ \t]*)(`{3,}|~{3,})[ \t]*$/gmu;
-      closing.lastIndex = from;
-      for (const match of source.matchAll(closing)) {
-        if (
-          match[2].startsWith(marker) &&
-          indentationWidth(match[1]) < column + 4
-        )
-          return match.index + match[0].length;
-      }
-      return 0;
-    };
-    const itemFenceEnd = (item: RegExpExecArray, from: number) => {
+    const itemFence = (item: RegExpExecArray, from: number) => {
       const body = item[2] ?? "";
-      return indentationWidth(body, item[1].length) <= 4
-        ? fenceEnd(body.trimStart(), from)
-        : 0;
+      if (indentationWidth(body, item[1].length) <= 4)
+        return listFence(source, from, body.trimStart(), column, fences);
     };
     let offset = first[0].length;
-    let literalEnd = itemFenceEnd(first, offset);
+    let literal = itemFence(first, offset);
     let aligned = "";
     let unchanged = 0;
     let continuation = false;
@@ -720,11 +729,11 @@ class PublishedPostTokenizer extends PostTokenizer {
       const content = line.search(/[^ \t]/u);
       const indent = indentationWidth(line);
       const bullet = list.exec(line);
-      const inFence = offset < literalEnd;
+      const inFence = literal && offset < literal.end;
       const next = offset + line.length + (end < 0 ? 0 : 1);
       if (
         !inFence &&
-        (source.endsWith("\n\n\n", offset) ||
+        ((source.endsWith("\n\n\n", offset) && (indent <= base || bullet)) ||
           (outdented && indent === 0 && source.endsWith("\n\n", offset)) ||
           ((indent < column || indent >= 4) &&
             notificationDefinitionRule.test(line)) ||
@@ -739,21 +748,27 @@ class PublishedPostTokenizer extends PostTokenizer {
         (indent !== base && (indent > 0 || (continuation && bullet)))
       ) {
         continuation = true;
+        const body = line.slice(content);
         if (!inFence && indent < column + 4)
-          literalEnd = fenceEnd(line.slice(content), next);
-        if (indent < column) {
-          // Pad after tabs so they still expand from their original column.
-          const at = offset + content;
-          const width = column - indent;
-          padding.push({ at, width });
-          aligned += source.slice(unchanged, at) + " ".repeat(width);
+          literal = listFence(source, next, body, column, fences);
+        // Keep lazy quoted code lines inside the quote when Marked strips
+        // the list indent. Only the original source is exposed to callers.
+        const missingQuote =
+          inFence && literal?.depth && !body.startsWith(">")
+            ? "> ".repeat(literal.depth)
+            : "";
+        if (indent < column || missingQuote) {
+          const at = offset + Math.min(content, column);
+          const pad = " ".repeat(Math.max(column - indent, 0)) + missingQuote;
+          padding.push({ at, width: pad.length });
+          aligned += source.slice(unchanged, at) + pad;
           unchanged = at;
         }
       } else {
         if (indent < base) break;
         if (bullet) {
           column = listContentIndent(bullet);
-          literalEnd = itemFenceEnd(bullet, next);
+          literal = itemFence(bullet, next);
           continuation = false;
         } else {
           // A simple item ends at the first unindented line. Multiline
