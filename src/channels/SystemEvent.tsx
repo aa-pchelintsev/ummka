@@ -2,6 +2,7 @@ import {
   createContext,
   type Dispatch,
   Fragment,
+  type ReactNode,
   type SetStateAction,
   useContext,
   useLayoutEffect,
@@ -9,8 +10,12 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
-import { isChannelJoin } from "../mattermost/channel-event-details.ts";
+import {
+  channelChangeField,
+  isChannelJoin,
+} from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { ChannelChange } from "./ChannelChange.tsx";
 import { channelKindIconPaths } from "./channel-kind-icon-paths.ts";
 import { HideGuestTags } from "./display-preferences.ts";
 import {
@@ -192,14 +197,11 @@ export function useEventProfileFocus(
 }
 
 export function EventIcon({ type }: { type: string }) {
-  const path =
-    type === "system_displayname_change" ||
-    type === "system_header_change" ||
-    type === "system_purpose_change"
-      ? "M4 20h4l10.5-10.5a2.83 2.83 0 1 0-4-4L4 16v4 M13.5 6.5l4 4"
-      : /_(join|leave|add|remove)_/.test(type)
-        ? channelKindIconPaths.group
-        : "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 8h.01 M11 12h1v4h1";
+  const path = channelChangeField(type)
+    ? "M4 20h4l10.5-10.5a2.83 2.83 0 1 0-4-4L4 16v4 M13.5 6.5l4 4"
+    : /_(join|leave|add|remove)_/.test(type)
+      ? channelKindIconPaths.group
+      : "M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0 M12 8h.01 M11 12h1v4h1";
   return (
     <svg
       className="system-event__icon"
@@ -287,17 +289,64 @@ function Person({
   );
 }
 
-export function SystemEventText({
-  post,
-  author,
-  locale,
-  eventGroup,
-}: {
+type EventProps = {
   post: LocalPost;
   author: TimelineAuthor;
   locale: EntryLanguage;
   eventGroup?: MemberEventGroup;
+};
+
+export function SystemEventText({
+  timestamp,
+  inThread,
+  ...props
+}: EventProps & {
+  timestamp: ReactNode;
+  inThread?: boolean;
 }) {
+  const { post, author, locale, eventGroup } = props;
+  const data = post.channelEvent;
+  if (!data) return null;
+  const actor = (
+    <Person
+      postId={post.id}
+      group={{ id: post.id, members: eventGroup?.members }}
+      id={post.userId}
+      handle={data.actorName}
+      author={author}
+      locale={locale}
+    />
+  );
+  if (data.kind === "change")
+    return (
+      <ChannelChange
+        key={post.id}
+        post={post}
+        change={data}
+        locale={locale}
+        authorName={author(post.userId)?.name || data.actorName}
+        inThread={inThread}
+      >
+        <span className="system-event__byline">
+          {actor} {timestamp}
+        </span>
+      </ChannelChange>
+    );
+  return (
+    <>
+      <MemberEventText {...props} data={data} actor={actor} /> {timestamp}
+    </>
+  );
+}
+
+function MemberEventText({
+  post,
+  author,
+  locale,
+  eventGroup,
+  data,
+  actor,
+}: EventProps & { data: Member; actor: ReactNode }) {
   const members = eventGroup?.members;
   const expanded = eventGroup?.expanded;
   const revealed = useRef<HTMLSpanElement>(null);
@@ -310,27 +359,8 @@ export function SystemEventText({
   }, [expanded]);
   const self = useContext(PublishedMentionProfiles)?.userId;
   const hideGuests = useContext(HideGuestTags);
-  const data = post.channelEvent;
-  if (!data) return null;
   const ru = locale === "ru";
   const group = { id: post.id, members };
-  const actor = (
-    <Person
-      postId={post.id}
-      group={group}
-      id={post.userId}
-      handle={data.actorName}
-      author={author}
-      locale={locale}
-    />
-  );
-  if (data.kind === "rename")
-    return (
-      <>
-        {ru ? "Название канала: " : "Channel renamed: "}«
-        <bdi>{data.before}</bdi>» → «<bdi>{data.after}</bdi>» · {actor}
-      </>
-    );
   const member = (entry: Member & { postId?: string }, you = false) => (
     <Person
       postId={entry.postId ?? post.id}

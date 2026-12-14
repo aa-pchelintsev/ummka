@@ -1423,6 +1423,14 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: PROFILE_TIME_ZONE_OBJECTS,
     },
+    // Format 97 shares the before/after pair across channel names, headers and descriptions.
+    Migration {
+        statements: &[
+            "UPDATE history_post SET channel_event=json_set(channel_event, '$.kind', 'change')
+             WHERE channel_event IS NOT NULL AND json_extract(channel_event, '$.kind')='rename'",
+        ],
+        objects: PROFILE_TIME_ZONE_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");

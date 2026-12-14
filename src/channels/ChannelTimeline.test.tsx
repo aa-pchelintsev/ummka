@@ -10,11 +10,16 @@ import userEvent from "@testing-library/user-event";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalChannelWindow } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { DisplayPreferences, HideGuestTags } from "./display-preferences.ts";
 import { createLiveUnread } from "./live-unread.ts";
 import { PrivateMessages, privateMessages } from "./PrivateSystemMessages.tsx";
+import {
+  type MentionProfiles,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
@@ -233,6 +238,137 @@ test.each([
             ? 400
             : 480,
     );
+  },
+);
+
+test.each([
+  ["header", "Header"],
+  ["purpose", "Description"],
+])(
+  "a channel %s edit opens the author's profile without changing the edited text",
+  async (field, label) => {
+    const profile = channelProfile({ id: "v".repeat(26), username: "vera" });
+    const account: Pick<
+      MentionProfiles["account"],
+      "lifetime" | "readSavedProfiles" | "refreshVisiblePerson"
+    > = {
+      lifetime: new AbortController().signal,
+      readSavedProfiles: async () => ({
+        profiles: { [profile.id]: profile },
+        usernames: {},
+      }),
+      refreshVisiblePerson: async () => profile,
+    };
+    const scope: MentionProfiles = {
+      account: account as MentionProfiles["account"],
+      route: "channel",
+      userId: "a".repeat(26),
+      online: true,
+      register: vi.fn(),
+      unmatched: () => false,
+      groupChannel: undefined,
+      person: () => undefined,
+      group: () => undefined,
+      destination: {
+        format: "username",
+        directory: { value: null, status: "loading" },
+        refresh: vi.fn(),
+        choose: vi.fn(),
+        sessionIssue: vi.fn(),
+      },
+      dialog: vi.fn(),
+    };
+    const event = {
+      ...post("edit", 1, profile.id),
+      type: `system_${field}_change`,
+      message: "opaque server text",
+      channelEvent: {
+        kind: "change" as const,
+        actorName: "previous",
+        before: "vera",
+        after: "**Releases** 🐻",
+      },
+    };
+    render(
+      <PublishedMentionProfiles value={scope}>
+        <ChannelTimeline
+          {...base}
+          author={(id) =>
+            id === profile.id ? { name: profile.username, profile } : undefined
+          }
+          page={page(event)}
+        />
+      </PublishedMentionProfiles>,
+    );
+    const row = screen.getByRole("article", { name: "System event" });
+    const person = within(row).getByRole("button", { name: "@vera" });
+    expect(person.classList.contains("published-mention")).toBe(true);
+    expect(row.textContent).toContain(
+      `${label}: «vera» → «Releases 🐻» · @vera`,
+    );
+    expect(row.querySelector("strong")?.textContent).toBe("Releases");
+    fireEvent.click(person);
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("@vera")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(person);
+  },
+);
+
+test.each(["system_header_change", "system_purpose_change"])(
+  "%s keeps versions separate when either contains block Markdown, line breaks or long text",
+  (type) => {
+    const view = (before: string, after: string) => (
+      <ChannelTimeline
+        {...base}
+        locale="ru"
+        page={page({
+          ...post("edit", 1),
+          type,
+          channelEvent: { kind: "change", actorName: "ada", before, after },
+        })}
+      />
+    );
+    const ui = render(
+      view(
+        "Сборки",
+        "По тегам:\n- #demo — `preview`\n- #prod — `stable`\n\n> Примечание",
+      ),
+    );
+    const row = screen.getByRole("article");
+    const toggle = within(row).getByRole("button", {
+      name:
+        type === "system_header_change"
+          ? "Заголовок изменён"
+          : "Описание изменено",
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(row.textContent).toContain("@Ada Lovelace");
+    expect(within(row).queryByRole("region")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const previous = screen.getByRole("region", { name: "Было" });
+    const current = screen.getByRole("region", { name: "Стало" });
+    expect(previous.textContent).toBe("БылоСборки");
+    expect(current.querySelectorAll("li")).toHaveLength(2);
+    expect(current.querySelector("code")?.textContent).toBe("preview");
+    expect(row.querySelectorAll("blockquote")).toHaveLength(1);
+    expect(row.textContent).not.toContain("→");
+    expect(row.querySelector("time")?.compareDocumentPosition(previous)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    fireEvent.click(toggle);
+    expect(within(row).queryByRole("region")).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+    fireEvent.click(toggle);
+    for (const before of ["one\ntwo", "x".repeat(81), "- item"]) {
+      ui.rerender(view(before, "short"));
+      expect(screen.getByRole("region", { name: "Стало" }).textContent).toBe(
+        "Сталоshort",
+      );
+    }
+    ui.rerender(view("x".repeat(80), "short"));
+    expect(row.textContent).toContain("» → «short» · @Ada Lovelace");
   },
 );
 
