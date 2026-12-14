@@ -188,10 +188,34 @@ wait_hidden() {
 until xwininfo -id "$1" | grep -q 'Map State: IsUnMapped'; do sleep .1; done
 WAIT
 }
+# Make another profile the last recipient of X11 input. The panel click
+# itself arrives over D-Bus, without a fresh GTK event in the tray window.
+tray_position() {
+    xdotool getwindowgeometry --shell "$tray_window" | grep -E '^(X|Y)='
+}
+# Openbox can accept stale requests that Marco and Muffin reject.
+tray_time() {
+    xprop -id "$tray_window" _NET_WM_USER_TIME | grep CARDINAL
+}
+activate_from_peer() {
+    timeout 15 xdotool windowactivate --sync "$peer"
+    wait_active "$peer"
+    xdotool key Shift_L
+    previous=$(tray_time)
+    gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
+    wait_visible
+    current=$(tray_time)
+    test "$current" != "$previous"
+    test "$(tray_position)" = "$position"
+}
+timeout 15 xdotool windowsize --sync "$tray_window" 800 600
+timeout 15 xdotool windowmove --sync "$tray_window" 260 160
+position=$(tray_position)
 xdotool key alt+F4
 wait_hidden
-gdbus call --session -d "$item" -o /StatusNotifierItem -m org.kde.StatusNotifierItem.Activate 0 0
-wait_active "$tray_window"
+activate_from_peer
+activate_from_peer
+echo "The panel restored the hidden and covered window in place."
 xdotool key ctrl+w
 wait_hidden
 # Mint can lose the last host without releasing the watcher bus name.
