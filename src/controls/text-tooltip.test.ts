@@ -465,13 +465,20 @@ test.each([
   },
 );
 
-test("places the divider hint by the middle of the focused divider", () => {
+test("repositions the hint after a keyboard resize without moving focus", async () => {
   const grip = button("Drag to resize", new DOMRect(80, 46, 10, 302));
   grip.dataset.tooltipPlacement = "side";
   document.documentElement.setAttribute("data-keyboard-navigation", "");
   grip.focus();
   expect(tip.hidden).toBe(false);
   expect(tip.style.top).toBe("183px");
+  expect(tip.style.left).toBe("90px");
+  vi.mocked(grip.getBoundingClientRect).mockReturnValue(
+    new DOMRect(96, 46, 10, 302),
+  );
+  grip.setAttribute("aria-valuenow", "260");
+  await Promise.resolve();
+  expect(tip.style.left).toBe("106px");
   const escapePress = new KeyboardEvent("keydown", {
     key: "Escape",
     bubbles: true,

@@ -96,13 +96,20 @@ export function observeTextTooltips(target: Window) {
   let viewportFrame: number | null = null;
   const shown = () => !tip.hidden;
   const keyboard = () => tip.getAttribute(triggerAttribute) === "keyboard";
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((changes) => {
     if (!source) return;
     if (!source.isConnected || !source.getClientRects().length) {
       hide();
       return;
     }
-    if (!pending && hint(source) !== (shown() ? content.textContent : ""))
+    const dividerMoved = changes.some(
+      (change) =>
+        change.target === source && change.attributeName === "aria-valuenow",
+    );
+    if (
+      !pending &&
+      (dividerMoved || hint(source) !== (shown() ? content.textContent : ""))
+    )
       show(source);
   });
 
@@ -231,6 +238,8 @@ export function observeTextTooltips(target: Window) {
       attributes: true,
       attributeFilter: [attribute, "hidden", "open"],
     });
+    if (next.dataset.tooltipPlacement === "side")
+      observer.observe(next, { attributeFilter: ["aria-valuenow"] });
     if (immediate || target.performance.now() < warmUntil) show(next);
     else
       pending = target.setTimeout(() => {
