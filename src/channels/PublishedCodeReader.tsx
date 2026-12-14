@@ -11,6 +11,7 @@ import { readClipboardAllowed } from "../device/clipboard-policy.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CodeSyntax } from "./CodeSyntax.tsx";
 import { CopyMark } from "./CopyMark.tsx";
+import { formulaLabels, PublishedFormula } from "./PublishedFormula.tsx";
 import {
   type CodeSource,
   PublishedReaderDialog,
@@ -84,13 +85,14 @@ export function CodePreview({
   origin: ReaderOrigin;
 }) {
   const reader = useContext(PublishedReaderWindow);
+  const { formula } = source;
   if (!reader) throw Error("Mobile code requires its workspace");
   const blockId = useId();
   const dismiss = useRef<() => void>(undefined);
   // biome-ignore lint/correctness/useExhaustiveDependencies: The reader belongs to the text and language snapshot opened from this block.
   useLayoutEffect(
     () => () => dismiss.current?.(),
-    [source.text, source.language],
+    [source.text, source.language, formula],
   );
   const lines = source.text.split("\n");
   const preview = lines.slice(0, previewLimit);
@@ -98,7 +100,11 @@ export function CodePreview({
     <button
       className="post-code-preview"
       type="button"
-      aria-label={`${copy[locale].open}: ${lineCount(locale, lines.length)}`}
+      aria-label={
+        formula
+          ? formulaLabels[locale].open
+          : `${copy[locale].open}: ${lineCount(locale, lines.length)}`
+      }
       onClick={(event) => {
         dismiss.current = reader.open({
           kind: "code",
@@ -110,15 +116,23 @@ export function CodePreview({
         });
       }}
     >
-      <span className="post-code-preview-box">
-        <code style={{ minBlockSize: `${preview.length}lh` }}>
-          <CodeSyntax {...source} limit={preview.join("\n").length} />
-        </code>
-      </span>
-      {lines.length > previewLimit && (
-        <span className="post-code-remaining">
-          +{lineCount(locale, lines.length - previewLimit)}
+      {formula ? (
+        <span className="post-formula-preview">
+          <PublishedFormula {...source} />
         </span>
+      ) : (
+        <>
+          <span className="post-code-preview-box">
+            <code style={{ minBlockSize: `${preview.length}lh` }}>
+              <CodeSyntax {...source} limit={preview.join("\n").length} />
+            </code>
+          </span>
+          {lines.length > previewLimit && (
+            <span className="post-code-remaining">
+              +{lineCount(locale, lines.length - previewLimit)}
+            </span>
+          )}
+        </>
       )}
     </button>
   );
@@ -135,10 +149,15 @@ export function CodeCopy({
   source: string;
   locale: EntryLanguage;
   permission?: ReaderClipboard;
-  kind?: "code" | "link";
+  kind?: "code" | "link" | "formula";
 }) {
   const words = copy[locale];
-  const announcementCopy = kind === "link" ? linkCopy[locale] : words;
+  const announcementCopy =
+    kind === "link"
+      ? linkCopy[locale]
+      : kind === "formula"
+        ? formulaLabels[locale]
+        : words;
   const [result, setResult] = useState<{ status: CopyStatus; attempt: number }>(
     {
       status: "ready",
@@ -201,7 +220,9 @@ export function CodeCopy({
       : status === "failed"
         ? announcementCopy.failure
         : status === "blocked" && permission?.allowed
-          ? words.blocked
+          ? kind === "formula"
+            ? formulaLabels[locale].blocked
+            : words.blocked
           : "";
   return (
     <div className="post-code-copy" data-state={status} ref={container}>
@@ -241,32 +262,42 @@ function CodeScreen({
   opening: Extract<NonNullable<ReaderWindow["opening"]>, { kind: "code" }>;
 }) {
   const { locale, source } = opening;
+  const formula = source.formula ? formulaLabels[locale] : undefined;
   const lines = source.text.split("\n").length;
   return (
     <PublishedReaderDialog
       reader={reader}
       opening={opening}
-      title={copy[locale].code}
+      title={formula?.title ?? copy[locale].code}
       className="post-code-reader"
       regionClass="post-code-reader-content"
-      regionLabel={`${copy[locale].full}, ${lineCount(locale, lines)}`}
-      clipboardNotice={copy[locale].clipboardNotice}
+      regionLabel={
+        formula?.title ?? `${copy[locale].full}, ${lineCount(locale, lines)}`
+      }
+      clipboardNotice={formula?.notice ?? copy[locale].clipboardNotice}
       actions={(permission) => (
         <CodeCopy
           source={source.text}
           locale={locale}
+          kind={formula ? "formula" : "code"}
           permission={permission}
         />
       )}
     >
-      <span className="post-code-line-numbers" aria-hidden="true">
-        {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
-      </span>
-      <pre>
-        <code>
-          <CodeSyntax {...source} />
-        </code>
-      </pre>
+      {formula ? (
+        <PublishedFormula {...source} />
+      ) : (
+        <>
+          <span className="post-code-line-numbers" aria-hidden="true">
+            {Array.from({ length: lines }, (_, i) => i + 1).join("\n")}
+          </span>
+          <pre>
+            <code>
+              <CodeSyntax {...source} />
+            </code>
+          </pre>
+        </>
+      )}
     </PublishedReaderDialog>
   );
 }

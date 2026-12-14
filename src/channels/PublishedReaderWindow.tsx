@@ -54,7 +54,11 @@ export function tableOpenLabel(locale: Locale, rows: number, columns: number) {
 
 export type ReaderOrigin = { authorName: string; inThread?: boolean };
 
-export type CodeSource = { language: string | null; text: string };
+export type CodeSource = {
+  formula?: boolean;
+  language: string | null;
+  text: string;
+};
 type Request = ReaderOrigin & {
   locale: Locale;
   button: HTMLButtonElement;

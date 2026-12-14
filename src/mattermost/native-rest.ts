@@ -1485,6 +1485,7 @@ export async function openAccountRestConnection(
     | "mobileFileDownload"
     | "lastActiveTimeEnabled"
     | "minimumHashtagLength"
+    | "latex"
     | "linkPreviewsEnabled"
     | "emojiPickerEnabled"
     | "notificationDelivery"
@@ -4358,6 +4359,7 @@ export async function openAccountRestConnection(
                   emailInvitationsEnabled,
                   guestInvitationsEnabled,
                   emojiPickerEnabled,
+                  latex,
                   linkPreviewsEnabled,
                   minimumHashtagLength,
                   postEditWithoutPosting,
@@ -4395,6 +4397,7 @@ export async function openAccountRestConnection(
                     ...(emojiPickerEnabled !== undefined && {
                       emojiPickerEnabled,
                     }),
+                    ...(latex && { latex }),
                     ...(linkPreviewsEnabled !== undefined && {
                       linkPreviewsEnabled,
                     }),

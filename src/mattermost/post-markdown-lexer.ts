@@ -294,6 +294,19 @@ const postInlineRules = {
   ),
 };
 
+// Mattermost's inline TeX opens outside a word and ends before a non-word.
+// Stop text at a potential opener, so escapes, links and code keep precedence.
+const formulaRules = {
+  ...postInlineRules,
+  text: new RegExp(
+    postInlineRules.text.source.replace(
+      String.raw`[\s\S]*?(?:`,
+      String.raw`[\s\S]*?(?:(?=\B\$)|`,
+    ),
+    "u",
+  ),
+};
+
 class PostTokenizer extends Tokenizer {
   private inList = false;
   private readonly projection: PostMarkdownProjection;
@@ -1269,6 +1282,7 @@ export function lexPostMarkdown(
     starts: (source: string) => boolean;
     ends: (tokens: readonly Token[]) => boolean;
   },
+  inlineMath = false,
 ) {
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
@@ -1293,13 +1307,23 @@ export function lexPostMarkdown(
     gfm: true,
     tokenizer,
     ...(projection === "channels" &&
-      channelMention && {
+      (channelMention || inlineMath) && {
         extensions: {
           renderers: {},
           childTokens: {},
           inline: [
             (source, tokens) => {
               if (
+                inlineMath &&
+                source[0] === "$" &&
+                !/\w$/u.test(tokens.at(-1)?.raw ?? "")
+              ) {
+                const match = /^\$[^$\n]+\$(?!\w)/u.exec(source);
+                if (match)
+                  return { type: "codespan", raw: match[0], text: match[0] };
+              }
+              if (
+                !channelMention ||
                 source[0] !== "~" ||
                 source[1] === "~" ||
                 tokenizer.lexer.state.inLink ||
@@ -1322,7 +1346,8 @@ export function lexPostMarkdown(
       },
     }),
   });
-  tokenizer.rules.inline = postInlineRules;
+  tokenizer.rules.inline =
+    inlineMath && projection === "channels" ? formulaRules : postInlineRules;
   if (projection === "channels") publishedListRules(tokenizer);
   else
     tokenizer.rules = {

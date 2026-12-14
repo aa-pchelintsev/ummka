@@ -20,6 +20,8 @@ type Settings = {
   Version?: unknown;
   AvailableLocales?: string;
   DefaultClientLocale?: string;
+  EnableLatex?: string;
+  EnableInlineLatex?: string;
   EnableLinkPreviews?: string;
   EnableEmojiPicker?: string;
   SendPushNotifications?: string;
@@ -318,6 +320,7 @@ function fileUploadSettings(
 export type ServerPolicy = {
   availableDisplayLanguages?: EntryLanguage[];
   defaultDisplayLanguage?: EntryLanguage;
+  latex?: "block" | "inline";
   linkPreviewsEnabled?: boolean;
   emojiPickerEnabled?: boolean;
   notificationDelivery?: { push?: boolean; email?: boolean };
@@ -410,6 +413,9 @@ export function workspaceServerPolicy(
         config.AvailableLocales.split(",").filter(isEntryLanguage),
     }),
     ...(emojiPickerEnabled !== undefined && { emojiPickerEnabled }),
+    ...(config.EnableLatex === "true" && {
+      latex: config.EnableInlineLatex === "true" ? "inline" : "block",
+    }),
     ...(linkPreviewsEnabled !== undefined && { linkPreviewsEnabled }),
     ...((push !== undefined || email !== undefined) && {
       notificationDelivery: { push, email },

@@ -10,6 +10,7 @@ const textBlock =
   "address, blockquote, div, h1, h2, h3, h4, h5, h6, li, p, pre, td, th";
 
 export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
+  const ranges: Range[] = [];
   const groups: {
     text: string;
     nodes: { node: Text; end: number; mention: boolean }[];
@@ -22,6 +23,18 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
   let group: (typeof groups)[number] | undefined;
   while (walker.nextNode()) {
     if (walker.currentNode instanceof Element) {
+      const formula = walker.currentNode;
+      if (
+        formula instanceof HTMLElement &&
+        formula.dataset.formula !== undefined
+      ) {
+        group = undefined;
+        if (formula.dataset.formula.matchAll(pattern).next().value) {
+          const range = document.createRange();
+          range.selectNodeContents(formula);
+          ranges.push(range);
+        }
+      }
       if (walker.currentNode.matches("br, hr, .published-inline-emoji"))
         group = undefined;
       continue;
@@ -33,7 +46,7 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
     const literal = element?.closest<HTMLElement>("bdi[data-mention-literal]")
       ?.dataset.mentionLiteral;
     if (
-      element?.closest("[hidden], [aria-hidden=true]") ||
+      element?.closest("[hidden], [aria-hidden=true], [data-formula]") ||
       (button && literal === undefined)
     ) {
       group = undefined;
@@ -52,7 +65,6 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
       mention: literal !== undefined,
     });
   }
-  const ranges: Range[] = [];
   for (const { text, nodes } of groups) {
     let start = 0;
     let end = 0;

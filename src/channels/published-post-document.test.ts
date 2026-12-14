@@ -221,7 +221,7 @@ test("preserves block hierarchy, list numbering, tasks and the distinct code blo
       ],
     },
     { kind: "rule" },
-    { kind: "codeBlock", language: "ts", text: "A < B && C" },
+    { kind: "codeBlock", language: "ts", info: "ts info", text: "A < B && C" },
     { kind: "codeBlock", language: null, text: "&amp; indented" },
   ]);
   expect(doc("0. a\n\n1. b")[0]).toMatchObject({
@@ -420,7 +420,12 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   lex.mockClear();
   const post = { message };
   const display = publishedPostDocument(post);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels", undefined);
+  expect(lex).toHaveBeenCalledExactlyOnceWith(
+    message,
+    "channels",
+    undefined,
+    false,
+  );
   lex.mockClear();
   publishedPostDocument(post, "notification");
   expect(lex).toHaveBeenCalledExactlyOnceWith(message, "notification");
@@ -1389,4 +1394,32 @@ test.each([
 test("does not send a prefix of a phone number with parameters from a heading", () => {
   const source = "Call tel:+1234;ext=456";
   expect(publishedHeadingDocument(source)).toEqual([text(source)]);
+});
+
+test("server-controlled inline TeX keeps Markdown syntax literal inside math", () => {
+  const post = { message: "Area $a_b^2 + *x* + @name$ and $z$." };
+  const ordinary = publishedPostDocument(post);
+  expect(publishedPostDocument(post, "channels", true)).toEqual([
+    paragraph(
+      text("Area "),
+      { kind: "formula", text: "$a_b^2 + *x* + @name$" },
+      text(" and "),
+      { kind: "formula", text: "$z$" },
+      text("."),
+    ),
+  ]);
+  expect(publishedPostDocument(post)).toEqual(ordinary);
+  for (const message of [
+    "\\$x$",
+    "abc$x$",
+    "$x$abc",
+    "$a\nb$",
+    "`$x$`",
+    "https://example.test/$a$/",
+    "[site](https://example.test/$x$)",
+  ]) {
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+  }
 });

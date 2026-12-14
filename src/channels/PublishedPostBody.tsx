@@ -29,6 +29,11 @@ import {
   useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
+import {
+  formulaLabels,
+  MarkdownMath,
+  PublishedFormula,
+} from "./PublishedFormula.tsx";
 import { PublishedHashtag } from "./PublishedHashtag.tsx";
 import {
   PublishedInlineEmoji,
@@ -119,6 +124,7 @@ function DesktopCode({
     <div className="post-code-desktop">
       <pre {...region}>
         <code
+          data-fence-info={block.info}
           className={block.language ? "language-" + block.language : undefined}
         >
           <CodeSyntax {...block} clipText={clipText} />
@@ -129,16 +135,53 @@ function DesktopCode({
   );
 }
 
-function MobileCode({
+function DesktopFormula({
   block,
   locale,
 }: {
   block: Extract<Block, { kind: "codeBlock" }>;
   locale: Locale;
 }) {
+  const region = useHorizontalRegion<HTMLDivElement>(
+    formulaLabels[locale].title,
+  );
+  return (
+    <div className="post-code-desktop">
+      <div className="post-formula-view" {...region}>
+        <PublishedFormula {...block} />
+      </div>
+      <CodeCopy kind="formula" source={block.text} locale={locale} />
+    </div>
+  );
+}
+
+function CodeBlock({
+  block,
+  locale,
+  options,
+}: {
+  options: BlockOptions;
+  block: Extract<Block, { kind: "codeBlock" }>;
+  locale: Locale;
+}) {
   const origin = useContext(PostReaderOrigin);
+  const formula =
+    !!useContext(MarkdownMath) &&
+    /^(?:tex|latex)$/iu.test(block.info ?? block.language ?? "");
+  if (!isAndroid || options.inlineBlocks)
+    return formula ? (
+      <DesktopFormula block={block} locale={locale} />
+    ) : (
+      <DesktopCode block={block} locale={locale} clipText={options.clipText} />
+    );
   if (!origin) throw Error("Mobile code requires its post");
-  return <CodePreview source={block} locale={locale} origin={origin} />;
+  return (
+    <CodePreview
+      source={formula ? { ...block, formula } : block}
+      locale={locale}
+      origin={origin}
+    />
+  );
 }
 
 function bodyText(text: string, clipText?: boolean) {
@@ -222,6 +265,8 @@ function inlineNode(
       ) : (
         <PublishedInlineEmoji name={node.name} literal={node.text} />
       );
+    case "formula":
+      return <PublishedFormula text={node.text.slice(1, -1)} />;
     case "code":
       return <code>{bodyText(node.text, clipText)}</code>;
     case "lineBreak":
@@ -486,11 +531,7 @@ function blockNode(
         <InlineTable table={block} locale={locale} clipText={clipText} />
       );
     case "codeBlock":
-      return isAndroid && !inlineBlocks ? (
-        <MobileCode block={block} locale={locale} />
-      ) : (
-        <DesktopCode block={block} locale={locale} clipText={clipText} />
-      );
+      return <CodeBlock block={block} locale={locale} options={options} />;
     case "rule":
       return <hr />;
     case "literal":
@@ -789,6 +830,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
 } & ReaderOrigin) {
   const channelMentions =
     source?.message === message ? source.channelMentions : undefined;
+  const inlineMath = useContext(MarkdownMath) === "inline";
   // biome-ignore lint/correctness/useExhaustiveDependencies: The post is a cache key shared with mention discovery. Syntax depends on the text and channel mentions.
   const document = useMemo(
     () =>
@@ -797,8 +839,10 @@ export const PublishedPostBody = memo(function PublishedPostBody({
           source?.message === message
           ? source
           : { message },
+        "channels",
+        inlineMath,
       ),
-    [message, channelMentions],
+    [message, channelMentions, inlineMath],
   );
   const body = useRef<HTMLDivElement>(null);
 

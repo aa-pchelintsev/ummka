@@ -689,3 +689,19 @@ test.each([
     typingFrom({ ...typingConfig, [String(field)]: value }),
   ).rejects.toThrow(TypeError);
 });
+
+test("inline LaTeX requires both server flags", () => {
+  expect(workspaceServerPolicy({}, {}).latex).toBeUndefined();
+  expect(
+    workspaceServerPolicy({ EnableInlineLatex: "true" }, {}).latex,
+  ).toBeUndefined();
+  expect(workspaceServerPolicy({ EnableLatex: "true" }, {}).latex).toBe(
+    "block",
+  );
+  expect(
+    workspaceServerPolicy(
+      { EnableLatex: "true", EnableInlineLatex: "true" },
+      {},
+    ).latex,
+  ).toBe("inline");
+});

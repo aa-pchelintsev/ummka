@@ -50,7 +50,8 @@ function preMarkdown(pre: HTMLElement): string {
     return "\n\n" + lines.join("\n") + "\n\n";
   }
   const code = pre.querySelector("code");
-  const language = code?.className.replace(/^language-/u, "");
+  const language =
+    code?.dataset.fenceInfo ?? code?.className.replace(/^language-/u, "");
   // The parser retains the closing newline after a blank code line. The fence supplies it.
   const text = (pre.textContent ?? "").replace(/\n$/u, "");
   return "\n\n" + fencedMarkdown(text, language) + "\n\n";
@@ -119,6 +120,12 @@ function clippedNode(node: Node, range: Range): Node {
     const start = node === range.startContainer ? range.startOffset : 0;
     const end = node === range.endContainer ? range.endOffset : node.length;
     return document.createTextNode(node.data.slice(start, end));
+  }
+  // A partial KaTeX DOM selection cannot be converted back to partial TeX.
+  if (node instanceof HTMLElement && node.hasAttribute("data-formula")) {
+    const formula = node.cloneNode(false);
+    formula.textContent = node.dataset.formula ?? "";
+    return formula;
   }
   const copy = node.cloneNode(false);
   for (const child of node.childNodes) {

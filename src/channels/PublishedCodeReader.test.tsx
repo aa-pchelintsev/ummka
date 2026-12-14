@@ -10,12 +10,14 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
+import { MarkdownMath } from "./PublishedFormula.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import {
   PublishedReaderWindow,
   PublishedTableScreen,
   usePublishedReaderWindow,
 } from "./PublishedReaderWindow.tsx";
+import { quoteSelection } from "./quote-selection.ts";
 import { searchPostRanges } from "./search-post-highlight.ts";
 
 const environment = vi.hoisted(() => ({
@@ -620,5 +622,91 @@ test.each(["c", "C", "cpp", "C++"])(
         (node) => node.textContent,
       ),
     ).toEqual(["template", "class", "void"]);
+  },
+);
+
+test("uses the current server math flags and quotes TeX instead of KaTeX markup", async () => {
+  environment.android = false;
+  const message = "Area $a^2$.\n\n~~~LaTeX\na^2 + b^2\n~~~";
+  const workspace = (value?: "inline" | "block") => (
+    <MarkdownMath value={value}>
+      <Workspace message={message} />
+    </MarkdownMath>
+  );
+  const { container, rerender } = render(workspace());
+  expect(container.querySelector(".katex")).toBeNull();
+  expect(container.querySelector("pre code")?.textContent).toBe("a^2 + b^2");
+  rerender(workspace("block"));
+  expect(container.querySelectorAll(".katex")).toHaveLength(1);
+  rerender(workspace("inline"));
+  expect(container.querySelectorAll(".katex")).toHaveLength(2);
+  const post = container.querySelector<HTMLElement>(".published-post");
+  if (!post) throw Error("post missing");
+  const range = document.createRange();
+  range.selectNodeContents(post);
+  expect(quoteSelection(range, post)).toBe(
+    "> Area $a^2$.\n>\n> ```LaTeX\n> a^2 + b^2\n> ```\n\n",
+  );
+  expect(searchPostRanges(post, /b\^2/gu)).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Copy formula" }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith("a^2 + b^2"));
+  rerender(workspace());
+  expect(container.querySelector(".katex")).toBeNull();
+});
+
+test("mobile formula reader shares clipboard permissions and closes when math is disabled", async () => {
+  const message = "~~~tex\n\\frac{a}{b}\n~~~";
+  const workspace = (value?: "block") => (
+    <MarkdownMath value={value}>
+      <Workspace message={message} />
+    </MarkdownMath>
+  );
+  const { rerender } = render(workspace("block"));
+  fireEvent.click(screen.getByRole("button", { name: "Open formula" }));
+  const dialog = screen.getByRole("dialog", { name: "Formula" });
+  expect(dialog.querySelector("math")).not.toBeNull();
+  expect(
+    within(dialog).queryByRole("button", { name: "Copy formula" }),
+  ).toBeNull();
+  policy(true);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Copy formula" }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith("\\frac{a}{b}"));
+  rerender(workspace());
+  expect(dialog.isConnected).toBe(false);
+});
+
+test("TeX errors keep the source and untrusted commands cannot load images or links", () => {
+  environment.android = false;
+  const message = String.raw`$\unknown{x}$ and $\includegraphics{https://example.test/a}$ and $\href{https://example.test}{a}$`;
+  const { container } = render(
+    <MarkdownMath value="inline">
+      <Workspace message={message} />
+    </MarkdownMath>,
+  );
+  expect(container.querySelectorAll(".post-formula")).toHaveLength(3);
+  expect(container.querySelector(".post-formula[title]")?.textContent).toBe(
+    "\\unknown{x}",
+  );
+  expect(container.querySelector("a,img")).toBeNull();
+});
+
+test.each(["tex extra", "LaTeX extra"])(
+  "keeps the complete %s fence as code when quoting",
+  (info) => {
+    environment.android = false;
+    const { container } = render(
+      <MarkdownMath value="inline">
+        <Workspace message={"~~~" + info + "\na^2\n~~~"} />
+      </MarkdownMath>,
+    );
+    expect(container.querySelector(".katex")).toBeNull();
+    expect(container.querySelector("pre code")?.textContent).toBe("a^2");
+    const post = container.querySelector<HTMLElement>(".published-post");
+    if (!post) throw Error("missing post");
+    const range = document.createRange();
+    range.selectNodeContents(post);
+    expect(quoteSelection(range, post)).toBe(
+      "> ```" + info + "\n> a^2\n> ```\n\n",
+    );
   },
 );

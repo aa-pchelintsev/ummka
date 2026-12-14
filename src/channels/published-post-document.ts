@@ -27,6 +27,7 @@ export type InlineIllustration = {
 
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
+  | { kind: "formula"; text: string }
   | {
       kind: "emoji";
       name: string;
@@ -58,7 +59,7 @@ export type PublishedBlock =
   | { kind: "paragraph"; children: PublishedInline[] }
   | { kind: "heading"; level: number; children: PublishedInline[] }
   | { kind: "quote"; blocks: PublishedBlock[] }
-  | { kind: "codeBlock"; language: string | null; text: string }
+  | { kind: "codeBlock"; language: string | null; info?: string; text: string }
   | { kind: "rule" }
   | { kind: "literal"; text: string }
   | {
@@ -579,7 +580,10 @@ function inline(
         nodes.push({ kind: "lineBreak" });
         break;
       case "codespan":
-        nodes.push({ kind: "code", text: token.text });
+        nodes.push({
+          kind: token.raw.startsWith("$") ? "formula" : "code",
+          text: token.text,
+        });
         break;
       case "strong":
       case "em":
@@ -690,13 +694,18 @@ function blocks(
       case "hr":
         nodes.push({ kind: "rule" });
         break;
-      case "code":
+      case "code": {
+        const language = token.lang?.split(/\s/u, 1)[0] || null;
         nodes.push({
           kind: "codeBlock",
-          language: token.lang?.split(/\s/u, 1)[0] || null,
+          language,
+          // Syntax highlighting uses the first word. TeX and quoting
+          // need the entire fence info string.
+          info: token.lang && token.lang !== language ? token.lang : undefined,
           text: token.text,
         });
         break;
+      }
       case "table": {
         const row = (cells: Tokens.TableCell[]) =>
           cells.map((cell) => readInline(cell.tokens));
@@ -739,6 +748,7 @@ const documents = new WeakMap<
   {
     message: string;
     channelMentions?: PostChannelMentions;
+    inlineMath: boolean;
     document: PublishedBlock[];
   }
 >();
@@ -747,22 +757,27 @@ const documents = new WeakMap<
 export function publishedPostDocument(
   post: DisplayedPost,
   projection: Parameters<typeof lexPostMarkdown>[1] = "channels",
+  inlineMath = false,
 ): PublishedBlock[] {
   const { message, channelMentions } = post;
   if (projection !== "channels")
     return blocks(lexPostMarkdown(message, projection));
   const cached = documents.get(post);
-  if (cached?.message === message && cached.channelMentions === channelMentions)
+  if (
+    cached?.message === message &&
+    cached.channelMentions === channelMentions &&
+    cached.inlineMath === inlineMath
+  )
     return cached.document;
   const grammar =
     channelMentions && Object.keys(channelMentions).length
       ? channelMentionGrammar(channelMentions)
       : undefined;
   const document = blocks(
-    lexPostMarkdown(message, projection, grammar),
+    lexPostMarkdown(message, projection, grammar, inlineMath),
     channelMentions,
   );
-  documents.set(post, { message, channelMentions, document });
+  documents.set(post, { message, channelMentions, inlineMath, document });
   return document;
 }
 

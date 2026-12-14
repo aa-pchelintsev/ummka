@@ -170,6 +170,7 @@ import {
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import { PublishedEmojiAccount } from "./PublishedCustomEmoji.tsx";
+import { MarkdownMath } from "./PublishedFormula.tsx";
 import { HashtagSearch } from "./PublishedHashtag.tsx";
 import {
   type MentionProfiles,
@@ -7492,30 +7493,32 @@ export function ChannelsWorkspace({
                                     true)
                               }
                             >
-                              <MediaPreferences value={mediaPreferences}>
-                                <PermalinkAccount value={permalinkAccount}>
-                                  <CardImageConnection value={cardImages}>
-                                    <PostActionScope
-                                      value={{
-                                        ...actions,
-                                        quoteDrafts: {
-                                          channel: channelQuote,
-                                          thread: threadQuote,
-                                        },
-                                      }}
-                                    >
-                                      <HideGuestTags
-                                        value={
-                                          policy.server.value?.hideGuestTags ===
-                                          true
-                                        }
+                              <MarkdownMath value={policy.server.value?.latex}>
+                                <MediaPreferences value={mediaPreferences}>
+                                  <PermalinkAccount value={permalinkAccount}>
+                                    <CardImageConnection value={cardImages}>
+                                      <PostActionScope
+                                        value={{
+                                          ...actions,
+                                          quoteDrafts: {
+                                            channel: channelQuote,
+                                            thread: threadQuote,
+                                          },
+                                        }}
                                       >
-                                        {content}
-                                      </HideGuestTags>
-                                    </PostActionScope>
-                                  </CardImageConnection>
-                                </PermalinkAccount>
-                              </MediaPreferences>
+                                        <HideGuestTags
+                                          value={
+                                            policy.server.value
+                                              ?.hideGuestTags === true
+                                          }
+                                        >
+                                          {content}
+                                        </HideGuestTags>
+                                      </PostActionScope>
+                                    </CardImageConnection>
+                                  </PermalinkAccount>
+                                </MediaPreferences>
+                              </MarkdownMath>
                             </MediaDownloads>
                             <div role="status">
                               {publishedReactions.notice && (
