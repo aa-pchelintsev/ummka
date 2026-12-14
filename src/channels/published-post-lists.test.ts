@@ -206,3 +206,38 @@ test.each(["Deep", "[x] Deep"])(
     ]);
   },
 );
+
+test.each(["channels", "mention"] as const)(
+  "two blank lines separate mixed lists in %s",
+  (projection) => {
+    const lists = lexPostMarkdown(
+      "9. First\n\n\n- Unordered",
+      projection,
+    ).filter((token) => token.type === "list");
+    expect(lists).toMatchObject([
+      { ordered: true, start: 9, items: [{}] },
+      { ordered: false, items: [{}] },
+    ]);
+  },
+);
+
+test("a grandchild at the outer text column stays with its preceding sibling", () => {
+  const message = "- Parent\n   - First\n    - Second\n  - Third\n- End";
+  const children = {
+    kind: "list",
+    items: [
+      { blocks: [{ children: [{ text: "Second" }] }] },
+      { blocks: [{ children: [{ text: "Third" }] }] },
+    ],
+  };
+  const first = { blocks: [{ children: [{ text: "First" }] }, children] };
+  expect(doc(message)).toMatchObject([
+    {
+      kind: "list",
+      items: [
+        { blocks: [{ kind: "paragraph" }, { kind: "list", items: [first] }] },
+        { blocks: [{ children: [{ text: "End" }] }] },
+      ],
+    },
+  ]);
+});

@@ -1,3 +1,4 @@
+import "../../../src/appearance/base.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelsFrame } from "../../../src/channels/ChannelsFrame.tsx";

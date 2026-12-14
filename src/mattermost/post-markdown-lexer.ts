@@ -674,13 +674,14 @@ class PublishedPostTokenizer extends PostTokenizer {
   }
 
   override list(source: string): Tokens.List | undefined {
-    const { list, hr } = this.rules.block;
+    const { list, hr, fences } = this.rules.block;
     const first = list.exec(source);
     if (!first) return;
     if (first[1].endsWith(")")) return super.list(source);
     const base = first[1].search(/\S/u);
     const padding: { at: number; width: number }[] = [];
     let column = listContentIndent(first);
+    let fence = fences.exec(first[2]?.trimStart() ?? "")?.[1];
     let offset = first[0].length;
     let aligned = "";
     let unchanged = 0;
@@ -691,11 +692,27 @@ class PublishedPostTokenizer extends PostTokenizer {
       const line = end < 0 ? rest : rest.slice(0, end);
       const content = line.search(/[^ \t]/u);
       const indent = indentationWidth(line);
+      // A double blank line or standalone reference ends the WebApp list.
+      // Neither can interrupt a code fence inside the item.
+      if (
+        !fence &&
+        (source.endsWith("\n\n\n", offset) ||
+          (indent >= 4 && notificationDefinitionRule.test(line)))
+      )
+        break;
       if (content < 0) continuation = false;
-      // Only equal indents are siblings. After the outer level is
-      // removed, a shorter but still indented line also belongs to this item.
-      else if (indent > 0 && indent !== base) {
+      // Only equal indents are siblings. Once a nested item has a
+      // continuation, its next bullet can reach column zero on outdent.
+      else if (
+        indent !== base &&
+        (indent > 0 || (continuation && list.test(rest)))
+      ) {
         continuation = true;
+        const body = line.slice(content);
+        const marker = fences.exec(body)?.[1];
+        if (!fence) fence = marker;
+        else if (marker?.startsWith(fence) && marker === body.trimEnd())
+          fence = undefined;
         if (indent < column) {
           // Pad after tabs so they still expand from their original column.
           const at = offset + content;
@@ -710,6 +727,7 @@ class PublishedPostTokenizer extends PostTokenizer {
         if (sibling) {
           if (sibling[1].endsWith(")")) break;
           column = listContentIndent(sibling);
+          fence = fences.exec(sibling[2]?.trimStart() ?? "")?.[1];
           continuation = false;
         } else {
           // A simple item ends at the first unindented line. Multiline

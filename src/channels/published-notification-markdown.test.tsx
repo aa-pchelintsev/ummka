@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { hasExplicitGroupMessageMention } from "../mattermost/explicit-group-message-mentions.ts";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
-
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
 
 function Reader({ children }: { children: React.ReactNode }) {
@@ -30,6 +29,21 @@ afterEach(() => {
 });
 
 test.each([
+  [
+    "a reference inside fenced code indented four spaces",
+    "10. Notes\n    ~~~\n    [r]: /tasks/@me\n    ~~~\n11. Next",
+    true,
+  ],
+  [
+    "a literal bullet after two blank lines in a fence",
+    "- Example\n  ~~~text\n  sample\n\n\n  - @me\n  ~~~\n- Next",
+    true,
+  ],
+  [
+    "indented code starting with a reference after a quoted list",
+    "> 1.    Parent\n>     [ref]: https://example.test/@me\n>     Plain",
+    true,
+  ],
   [
     "visible mention under a quoted list starting at ten after prose",
     "> Release notes\n> 10. Follow-up\n> \n>     @me",
