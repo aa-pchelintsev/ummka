@@ -127,12 +127,28 @@ pub async fn install_app_update<R: Runtime>(
             .lock()
             .map_err(|_| "installer unavailable")?
             .prepare(&home, &version, &bytes)?;
-        let uri = gio::File::for_path(path).uri();
-        gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>)
-            .map_err(|e| e.to_string())
+        launch_installer(&path)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn launch_installer(path: &Path) -> Result<(), String> {
+    let file = gio::File::for_path(path);
+    let context = None::<&gio::AppLaunchContext>;
+    // On Kubuntu the default deb handler can be Ark, even on a fresh profile.
+    if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|names| {
+        names
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("KDE"))
+    }) {
+        gio::DesktopAppInfo::new("org.kde.discover.desktop")
+            .ok_or("KDE Discover is not available")?
+            .launch(&[file], context)
+    } else {
+        gio::AppInfo::launch_default_for_uri(&file.uri(), context)
+    }
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -163,6 +179,7 @@ pub fn finish(code: i32) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn only_a_configured_newer_version_can_restart() {
         let running = Version::new(0, 1, 9);
@@ -234,3 +251,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }
+
+#[cfg(test)]
+mod installer_tests;
