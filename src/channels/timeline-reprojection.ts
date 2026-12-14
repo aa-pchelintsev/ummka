@@ -2,7 +2,7 @@ import {
   type LocalChannelWindow,
   localHistoryWindowLimit,
 } from "../mattermost/local-history.ts";
-import type { TimelineAccount } from "./timeline-reader.ts";
+import type { TimelineAccount, TimelineDirection } from "./timeline-reader.ts";
 import type { ReadingPosition } from "./timeline-viewport.ts";
 import { readVisitedSpan, visitedBlockScope } from "./timeline-window-span.ts";
 import {
@@ -18,11 +18,16 @@ export async function readCommittedTimeline(
   position: ReadingPosition,
   signal: AbortSignal,
   previous?: LocalChannelWindow,
+  extend?: TimelineDirection,
 ): Promise<{ page: LocalChannelWindow | null; positionLost: boolean }> {
   if (position === "latest") {
     const limit = Math.min(
       localHistoryWindowLimit,
-      Math.max(channelPageSize, previous?.posts.length ?? 0),
+      Math.max(
+        channelPageSize,
+        (previous?.posts.length ?? 0) +
+          (extend === "older" ? channelPageSize : 0),
+      ),
     );
     let page = await account.readChannelWindow(
       {
@@ -86,9 +91,13 @@ export async function readCommittedTimeline(
     // even after an incoming page has reached the local window's limit.
     const present = previous?.posts.findIndex((row) => row.id === postId) ?? -1;
     const visible = position.length - index - 1;
-    const incoming = previous?.newer.kind === "end" ? channelPageSize : 0;
+    const incoming =
+      extend === "newer" || previous?.newer.kind === "end"
+        ? channelPageSize
+        : 0;
     const mountedOlder =
-      previous && present >= 0 ? previous.posts.length - present - 1 : 0;
+      (previous && present >= 0 ? previous.posts.length - present - 1 : 0) +
+      (extend === "older" ? channelPageSize : 0);
     const capacity = localHistoryWindowLimit - 1;
     // Keep both sides of the mounted window before allocating space to arrivals.
     const olderToKeep = Math.min(mountedOlder, Math.max(0, capacity - visible));

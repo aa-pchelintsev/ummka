@@ -149,7 +149,11 @@ export type TimelineProps = {
     direction: TimelineDirection,
     postId: string,
   ) => Promise<(() => void) | undefined> | undefined;
-  onReadEdge?: (direction: TimelineDirection, postId: string) => void;
+  onReadEdge?: (
+    direction: TimelineDirection,
+    postId: string,
+    intent?: "scroll",
+  ) => void;
   messages?: readonly TimelineMessage[];
   renderOutgoing?: (post: OutgoingRow) => ReactNode;
   ownName?: string;
@@ -321,7 +325,7 @@ class TimelineScroller extends Component<ScrollProps> {
     );
     if (focusedEdge && pane.contains(focusedEdge))
       focusedEdge.focus({ preventScroll: true });
-    this.props.onAutoPage?.(direction, postId);
+    this.props.onAutoPage?.(direction, postId, "scroll");
   }
   private readonly postTouch = createTimelinePostTouch(true);
   private readonly frame = createRef<HTMLDivElement>();

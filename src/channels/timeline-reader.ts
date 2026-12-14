@@ -122,7 +122,7 @@ export type TimelineAccount = Pick<
 >;
 
 export type TimelineDirection = "older" | "newer";
-type Edge = { direction: TimelineDirection; postId: string; early?: true };
+type Edge = { direction: TimelineDirection; postId: string; intent?: "scroll" };
 type Prefetch = {
   controller: AbortController;
   after?: StartedHistoryRead & { postId: string };
@@ -370,7 +370,7 @@ export function createTimelineReader(
       // and the scroll callback. Only this preparation permits early paging.
       return () => {
         if (adjacent.current === read)
-          return requestEdge({ direction, postId: cursor, early: true });
+          return requestEdge({ direction, postId: cursor, intent: "scroll" });
       };
     });
   }
@@ -605,7 +605,7 @@ export function createTimelineReader(
     );
   }
 
-  async function readChanges() {
+  async function readChanges(extend?: TimelineDirection) {
     if (
       !changed ||
       needsProof ||
@@ -644,6 +644,7 @@ export function createTimelineReader(
     try {
       let read = before;
       const entry =
+        !extend &&
         read !== "latest" &&
         boundary &&
         !paged &&
@@ -680,6 +681,7 @@ export function createTimelineReader(
             read,
             operation.signal,
             state.page ?? undefined,
+            extend,
           );
       if (operation.signal.aborted || changed) return;
       if (!pane?.clientHeight) {
@@ -980,7 +982,8 @@ export function createTimelineReader(
     // anchors fit both windows. Only early delivery depends on local reach.
     function leftRange() {
       return (
-        edge?.early &&
+        edge?.intent === "scroll" &&
+        !state.page?.gapsBefore?.includes(edge.postId) &&
         before &&
         (!pane?.clientHeight || !timelinePageReach(pane, edge.direction))
       );
@@ -1014,6 +1017,7 @@ export function createTimelineReader(
         reactions,
       );
     }
+    let recoverEdge: TimelineDirection | undefined;
     let savedWasShown = false;
     const revisit = {
       restrict: restrictHistory,
@@ -1114,9 +1118,24 @@ export function createTimelineReader(
         } else if (result.status === "missing") {
           // A background count read may outlive its paging cursor. The
           // displayed window now follows the ordinary live reading position.
-          if (savedWasShown || page.gapsBefore?.includes(postId))
+          if (
+            savedWasShown ||
+            page.gapsBefore?.includes(postId) ||
+            before?.anchors.some((row) => row.published)
+          ) {
+            // A deleted boundary need not be the row being read. Resolve the
+            // surviving anchors with room for the already committed page.
+            if (
+              !savedWasShown &&
+              !leftRange() &&
+              !page.gapsBefore?.includes(postId)
+            )
+              recoverEdge = direction;
             changed = true;
-          else clearPage(target ? "unavailable" : "positionLost");
+            const edges = { ...state.edges };
+            delete edges[edgeKey(edge)];
+            publish({ ...state, edges });
+          } else clearPage(target ? "unavailable" : "positionLost");
         } else {
           failEdge(edge, result.status === "offline" ? "offline" : "unknown");
         }
@@ -1328,7 +1347,7 @@ export function createTimelineReader(
       if (pending?.controller === operation) {
         pending = undefined;
       }
-      if (changed) void readChanges();
+      if (changed) void readChanges(recoverEdge);
       startPrefetch();
     }
   }
@@ -1716,8 +1735,8 @@ export function createTimelineReader(
         startPrefetch();
       }
     },
-    loadEdge(direction: TimelineDirection, postId: string) {
-      return requestEdge({ direction, postId });
+    loadEdge(direction: TimelineDirection, postId: string, intent?: "scroll") {
+      return requestEdge({ direction, postId, intent });
     },
   };
 }

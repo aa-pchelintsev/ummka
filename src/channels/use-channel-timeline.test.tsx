@@ -3425,3 +3425,85 @@ test("a forward catch-up edit invalidates an entering row even after handoff", a
   expect(requests()).toEqual([posts[1].id]);
   await act(async () => held.resolve());
 });
+
+test("automatic paging rechecks distance after taking a pending preparation", async () => {
+  const native = account();
+  const initial = page(root);
+  native.readChannelWindow.mockResolvedValue(initial);
+  const view = open(native, { visible: true });
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  const reader = view.result.current;
+  const pane = viewport([root.id], false, 1000);
+  reader.viewport.current = pane;
+  pane.scrollTop = 300;
+  const held = deferred<LocalChannelWindow>();
+  native.readChannelWindow.mockReturnValueOnce(held.promise);
+  native.refreshChannelHistory.mockClear();
+  const preparing = reader.prepareEdge("older", old.id);
+  pane.scrollTop = 180;
+  await act(async () => {
+    const loading = reader.loadEdge("older", old.id, "scroll");
+    pane.scrollTop = 700;
+    held.resolve(page(root, old));
+    await loading;
+  });
+  expect(await preparing).toBeUndefined();
+  expect(view.result.current.page).toBe(initial);
+  expect(view.result.current.edges).toEqual({});
+  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+});
+
+test.each(["older", "newer"] as const)(
+  "losing the %s paging boundary retains the visible post and newly committed extent",
+  async (direction) => {
+    const native = account();
+    const rows = Array.from({ length: 60 }, (_, i) => ({
+      ...root,
+      id: String(i).padStart(26, "0"),
+      createAt: 100 - i,
+    }));
+    const older = direction === "older";
+    const initial = page(...rows);
+    const boundary = older ? rows[59] : rows[0];
+    const anchor = older ? rows[0] : rows[59];
+    const neighbor = older ? old : newer;
+    native.readChannelWindow.mockResolvedValue(initial);
+    const view = open(native, { visible: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    const reader = view.result.current;
+    const pane = viewport([anchor.id], false, 1000);
+    pane.scrollTop = older ? 180 : 720;
+    reader.viewport.current = pane;
+    const held = deferred<LocalChannelWindow>();
+    const started = deferred<void>();
+    const remaining = rows.filter((row) => row.id !== boundary.id);
+    const expected = older ? [...remaining, old] : [newer, ...remaining];
+    native.refreshChannelHistory.mockClear();
+    native.readChannelWindow
+      .mockResolvedValueOnce(initial)
+      .mockImplementationOnce(async () => {
+        started.resolve();
+        return held.promise;
+      })
+      .mockImplementation(async (query) => {
+        if (query.kind !== "around" || query.postId !== anchor.id) return null;
+        const size = 1 + (older ? query.older : query.newer);
+        return page(
+          ...(older ? expected.slice(0, size) : expected.slice(-size)),
+        );
+      });
+    await act(async () => {
+      const loading = reader.loadEdge(direction, neighbor.id);
+      await started.promise;
+      native.notify(channelId, undefined, [
+        { kind: "remove", id: boundary.id, channelId },
+      ]);
+      held.resolve(page(...(older ? [...rows, old] : [newer, ...rows])));
+      await loading;
+    });
+    expect(view.result.current.status).toBe("ready");
+    expect(view.result.current.page?.posts).toEqual(expected);
+    expect(view.result.current.edges).toEqual({});
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  },
+);
