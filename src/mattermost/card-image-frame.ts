@@ -23,7 +23,7 @@ type CardImageRole = "authorIcon" | "thumbnail" | "image" | "footerIcon";
 interface CardImageRequest {
   updateAt: number;
   card: number;
-  role: CardImageRole;
+  role: CardImageRole | { markdown: string };
   maxWidth: number;
   maxHeight: number;
 }
@@ -34,6 +34,15 @@ const roles = new Set<CardImageRole>([
   "image",
   "footerIcon",
 ]);
+
+async function markdownRole(url: string, active: AbortSignal) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(url),
+  );
+  active.throwIfAborted();
+  return { markdown: Array.from(new Uint8Array(digest)) };
+}
 
 const superseded = Object.freeze({ kind: "superseded" });
 
@@ -74,7 +83,9 @@ export async function openCardImageView(
       !Number.isInteger(card) ||
       card < 0 ||
       card > 0xffffffff ||
-      !roles.has(role)
+      !(typeof role === "string"
+        ? roles.has(role)
+        : typeof role?.markdown === "string" && role.markdown.length > 0)
     )
       throw new TypeError("Invalid card image place");
     if (!positiveDimension(maxWidth) || !positiveDimension(maxHeight))
@@ -119,7 +130,11 @@ export async function openCardImageView(
           attempt.signal,
           revisionSignal(place),
         ]);
-        const { updateAt, card, role, maxWidth, maxHeight } = place;
+        const { updateAt, card, maxWidth, maxHeight } = place;
+        const role =
+          typeof place.role === "string"
+            ? place.role
+            : await markdownRole(place.role.markdown, active);
         const address = await sources.acquire(
           { kind: "card", view, updateAt, card, role, maxWidth, maxHeight },
           active,
@@ -167,7 +182,7 @@ export async function openCardImageView(
     },
     close,
     async readFrame(place: CardImageRequest, caller?: AbortSignal) {
-      const { updateAt, card, role, maxWidth, maxHeight } = place;
+      const { updateAt, card, maxWidth, maxHeight } = place;
       const callerLifetime = caller
         ? AbortSignal.any([lifetime.signal, caller])
         : lifetime.signal;
@@ -175,6 +190,10 @@ export async function openCardImageView(
       const active = AbortSignal.any([callerLifetime, revisionSignal(place)]);
       active.throwIfAborted();
 
+      const role =
+        typeof place.role === "string"
+          ? place.role
+          : await markdownRole(place.role.markdown, active);
       return readPreparedImage(
         {
           prepare: () =>
