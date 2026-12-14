@@ -814,10 +814,10 @@ function UpdateProvider({
       case "permission":
         return { text: w.permission, action: w.settings, run: install };
       case "failedCheck":
-        if (linux && !appImage.current && downloaded.current) {
+        if (linux && downloaded.current) {
           return {
             text: `${w.failedCheck}. ${w.ready(versionOffered)}`,
-            action: w.install,
+            action: appImage.current ? w.retry : w.install,
             run: install,
           };
         }
