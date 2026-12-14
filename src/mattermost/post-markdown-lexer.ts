@@ -194,7 +194,7 @@ function doubleTildeStrike(
 // Start bare addresses only at word boundaries. Leave email and other
 // inline syntax to Marked, including its escaped and balanced destinations.
 const bareUrlStart =
-  /(?:www\d{0,3}\.(?![\w.+-]+@)|[Tt][Ee][Ll]:(?=\+?\d)|[\p{L}\p{M}\d.-]+\.[\p{L}\p{M}]{2,4}\/)/u;
+  /(?:www\d{0,3}\.(?![\w.+-]+@)|[Tt][Ee][Ll]:(?=\+?\d)|[\p{L}\p{M}\d.。．｡-]+[.。．｡][\p{L}\p{M}]{2,4}\/)/u;
 const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
@@ -202,27 +202,31 @@ const postInlineRules = {
     gfm.autolink.source.replace(")>", String.raw`|www\d{0,3}\.[^\s<>]+)>`),
   ),
   // Keep Marked's mail captures and trimming of punctuation and entities.
-  // Its ASCII-only prefix would truncate an IPv6 or Unicode authority.
   url: new RegExp(
     gfm.url.source.replace(
       String.raw`www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*`,
       bareUrlStart.source +
-        String.raw`)[^\s<«»“”‘’\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u3002\u300C-\u3011]+`,
+        String.raw`)[^\s<\uFF01-\uFF0D\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF5E\u3001\u300C-\u3011]+`,
     ),
     "u",
   ),
-  // Trim a closing prose bracket, but preserve IPv6 and bracketed query values.
+  // Treat Unicode quotes and dots like their ASCII equivalents. Keep
+  // punctuation inside paths, IPv6 addresses and bracketed query values.
   _backpedal: new RegExp(
-    gfm._backpedal.source.replace(
-      "[^?!",
-      String.raw`\[[^\[\]]*\]|[\[\]](?=[^\s<>])|[^\[\]?!`,
-    ),
+    gfm._backpedal.source
+      .replaceAll(".,", ".,«»“”‘’。．｡")
+      .replace("[^?!", String.raw`\[[^\[\]]*\]|[\[\]](?=[^\s<>])|[^\[\]?!`),
   ),
+  // Marked tries URL before text. Consume unknown schemes whole as
+  // text, including any domain after a parenthesis inside their path.
   text: new RegExp(
-    gfm.text.source.replace(
-      String.raw`(?<![^\s*_~(])www\.`,
-      String.raw`(?<![^\s*_~(\[{"'«“‘「『【])` + bareUrlStart.source,
-    ),
+    String.raw`^[a-zA-Z][a-zA-Z\d+.-]*:\/\/[^\s<]+|` +
+      gfm.text.source.replace(
+        String.raw`(?<![^\s*_~(])www\.`,
+        String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛])(?<!\]\()(?:[a-zA-Z][a-zA-Z\d+.-]*:\/\/|` +
+          bareUrlStart.source +
+          ")",
+      ),
     "u",
   ),
   // A space before a balanced group is part of the destination.
@@ -256,6 +260,21 @@ class PostTokenizer extends Tokenizer {
     super();
     this.projection = projection;
     this.startsChannelMention = startsChannelMention;
+  }
+
+  override link(source: string) {
+    const link = super.link(source);
+    // For spaced paths the WebApp balances literal parentheses. Ordinary
+    // destinations keep Marked escapes used by paste and quote selection.
+    if (link?.href.includes(" ")) {
+      let depth = 0;
+      for (const char of link.href) {
+        if (char === "(") depth++;
+        if (char === ")" && --depth < 0) return;
+      }
+      if (depth !== 0) return;
+    }
+    return link;
   }
 
   override del(

@@ -948,6 +948,8 @@ test.each([
   ['"', '"'],
   ["[", "]"],
   ["«", "»"],
+  ["（", "）。"],
+  ["：", "。"],
   ["“", "”"],
 ])("keeps %s around phone links as prose", (left, right) => {
   expect(doc("Call " + left + "tel:+1234" + right)).toEqual([
@@ -1025,6 +1027,8 @@ test.each(["alpha[beta", "alpha]beta"])(
 );
 test.each([
   "custom://example.com/team.org/page",
+  "custom://example.com/(team.org/page)",
+  "See custom://example.com/(team.org/page)",
   "custom://www12.example.com/team.org/page",
   "custom:team.org/page",
 ])("does not promote part of %s to HTTP", (source) => {
@@ -1042,5 +1046,28 @@ test.each([
       showAddress: true,
       children: [text("read")],
     }),
+  ]);
+});
+
+test.each([
+  ["https://example。org/path", "https://example.org/path"],
+  ["https://example．org/path", "https://example.org/path"],
+  [
+    "https://example.org/a/affaire-d’hier/details",
+    "https://example.org/a/affaire-d%E2%80%99hier/details",
+  ],
+])("keeps Unicode punctuation inside %s", (source, href) => {
+  expect(doc(source)).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      children: [text(source)],
+    }),
+  ]);
+});
+
+test("a backslash cannot balance an unmatched destination parenthesis", () => {
+  expect(doc("[read](docs.org/a \\(b)")).toEqual([
+    paragraph(text("[read](docs.org/a (b)")),
   ]);
 });
