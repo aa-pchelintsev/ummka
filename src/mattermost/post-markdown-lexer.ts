@@ -211,21 +211,29 @@ function webCandidate(source: string) {
   const scheme = /^https?:\/\//iu.exec(source);
   if (!scheme && !bareWebStart.test(source)) return source;
   let authority = true;
-  let parentheses = 0;
-  let brackets = 0;
+  let query = false;
+  const groups = { "(": 0, "[": 0, "{": 0 };
   for (let i = scheme?.[0].length ?? 0; i < source.length; i++) {
     const char = source[i];
     if (/[\s<]/u.test(char)) break;
     if (/[/?#]/u.test(char)) authority = false;
-    if (char === "(") parentheses++;
-    if (char === ")" && parentheses) parentheses--;
-    if (char === "[") brackets++;
+    if (char === "?" || char === "#") query = true;
+    if (char === "(" || char === "[" || char === "{") groups[char]++;
+    if (char === ")" && groups["("]) groups["("]--;
+    if (char === "}" && groups["{"]) groups["{"]--;
     if (char === "]") {
-      if (brackets) brackets--;
+      if (groups["["]) groups["["]--;
       else if (!source[i + 1] || /[\s<>?!.,:;'"”»)]/u.test(source[i + 1]))
         return source.slice(0, i);
     }
-    if (parentheses || brackets || !fullWidthPunctuation.test(char)) continue;
+    if (
+      query ||
+      groups["("] ||
+      groups["["] ||
+      groups["{"] ||
+      !fullWidthPunctuation.test(char)
+    )
+      continue;
     if (authority && /[。．]/u.test(char)) continue;
     return source.slice(0, i);
   }
@@ -252,12 +260,15 @@ const postInlineRules = {
   // Treat Unicode quotes and dots like their ASCII equivalents. Keep
   // punctuation inside paths, IPv6 addresses and bracketed query values.
   _backpedal: new RegExp(
-    gfm._backpedal.source.replaceAll(".,", ".,«»“”‘’。．｡"),
+    gfm._backpedal.source.replaceAll(
+      ".,",
+      ".,«»“”‘’｡" + fullWidthPunctuation.source.slice(1, -1),
+    ),
   ),
   // Marked tries URL before text. Consume unknown schemes whole as
   // text, including any domain after a parenthesis inside their path.
   text: new RegExp(
-    String.raw`^${schemeStart.source}(?:\[(?![^\s\[\]\\]*\][(\[])|!(?!\[)|[^\s<\\\x60*~!\[])+|` +
+    String.raw`^${schemeStart.source}(?:\[(?![^\s\[\]\\]*\][(\[])|!(?!\[)|[^\s<\\\x60*~_!\[])+|` +
       gfm.text.source.replace(
         String.raw`(?<![^\s*_~(])www\.`,
         String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛])(?<!\]\()(?:${schemeStart.source}|` +
@@ -278,7 +289,7 @@ const postInlineRules = {
       // Mattermost accepts either quote at each edge of the title.
       .replace(
         /\("\(\?:.*$/u,
-        String.raw`(["'](?:[^"'\]]|\](?!\()|["'](?![ \t\n]*\)))*["']))?[ \t\n]*\)`,
+        String.raw`(["'](?:[^"')]|[)](?!\s*!?\[)|["'](?![ \t\n]*\)(?!["']\))))*["']))?[ \t\n]*\)`,
       ),
   ),
 };
@@ -716,7 +727,9 @@ class CardHeadingTokenizer extends PostTokenizer {
   }
 
   override url(source: string): Tokens.Link | undefined {
-    const match = headingInlineRules.url.exec(source);
+    const match = /^tel:/iu.test(source)
+      ? phone.exec(source)
+      : headingInlineRules.url.exec(source);
     if (!match) return;
     const raw = match[0].replace(headingInlineRules.trailing, "");
     const text = decodeHTMLStrict(raw);

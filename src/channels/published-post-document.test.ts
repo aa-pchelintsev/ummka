@@ -1274,3 +1274,63 @@ test("keeps a second link separate from a quoted path segment", () => {
     ],
   });
 });
+
+test.each(["title [x](y)", "](a)", "(')"])(
+  "allows literal Markdown in the title %s",
+  (title) => {
+    const source = '[read](https://example.test/a "' + title + '")';
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.test/a" },
+      showAddress: true,
+      children: [text("read")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+    expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+      tokens: [{ title }],
+    });
+  },
+);
+test.each([
+  "https://example.test/area{a，b}/next",
+  "https://example.org/?q=東京，横浜&area=all",
+])(
+  "keeps punctuation inside %s and leaves the sentence ending outside",
+  (href) => {
+    expect(doc("See " + href + "。")).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: new URL(href).href },
+          children: [text(href)],
+        },
+        text("。"),
+      ),
+    ]);
+  },
+);
+test.each(["tel:+1234)456", "tel:+1234（456）"])(
+  "does not partially link %s in a card heading",
+  (phone) => {
+    expect(publishedHeadingDocument("Call " + phone)).toEqual([
+      text("Call " + phone),
+    ]);
+  },
+);
+test("retains underscore delimiters after a colon", () => {
+  expect(doc("Status:ready(_note_)")).toEqual([
+    paragraph(
+      text("Status:ready("),
+      { kind: "emphasis", children: [text("note")] },
+      text(")"),
+    ),
+  ]);
+  expect(doc("Status:ready!__bold__")).toEqual([
+    paragraph(text("Status:ready!"), {
+      kind: "strong",
+      children: [text("bold")],
+    }),
+  ]);
+});
