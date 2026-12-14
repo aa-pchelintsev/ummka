@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { isDesktop } from "../build-platform";
+import { DesktopZoom } from "../desktop/DesktopZoom";
 import type { EntryLanguage } from "../entry/language";
 import { AppearanceMark } from "./AppearanceMark";
 import { auroraColors, editableRoles, PaletteError } from "./palette";
@@ -139,6 +141,7 @@ export default function AppearanceEditor({
   return (
     <>
       <div ref={fields} className="appearance-fields modal-scroll">
+        {isDesktop && <DesktopZoom language={language} />}
         <h3>{text.theme}</h3>
         <div className="appearance-card">
           <span className="appearance-swatch" aria-hidden="true" />
@@ -219,6 +222,7 @@ export default function AppearanceEditor({
         </button>
         <button
           type="button"
+          className="appearance-reset"
           onClick={() =>
             edit(() => {
               windowAppearance.setColors(mode, auroraColors[mode]);

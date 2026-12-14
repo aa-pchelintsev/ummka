@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { hasPrimaryShortcutModifier } from "../build-platform.ts";
+import { onDocumentZoom, type ZoomAction, zoomKey } from "../desktop/zoom-key";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import { PdfSurface } from "./PdfSurface.tsx";
@@ -268,14 +268,19 @@ export function PdfPages({
     return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   }
   const group = useRef<HTMLDivElement>(null);
+  const zoomDocument = useEffectEvent((action: ZoomAction) => {
+    magnify(
+      action === "zoom-reset"
+        ? 1
+        : zoom + (action === "zoom-in" ? 0.25 : -0.25),
+    );
+  });
   const keyboard = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing || event.defaultPrevented || event.altKey) return;
     if (event.metaKey || event.ctrlKey) {
-      if (!hasPrimaryShortcutModifier(event)) return;
-      if (event.key === "+" || event.key === "=") magnify(zoom + 0.25);
-      else if (event.key === "-" || event.key === "_") magnify(zoom - 0.25);
-      else if (event.key === "0") magnify(1);
-      else return;
+      const action = zoomKey(event);
+      if (!action) return;
+      zoomDocument(action);
     } else if (event.target === view.current && event.key === "Home") move(1);
     else if (event.target === view.current && event.key === "End")
       move(doc.pages);
@@ -286,7 +291,11 @@ export function PdfPages({
     const node = group.current;
     const listen = (event: KeyboardEvent) => keyboard(event);
     node?.addEventListener("keydown", listen);
-    return () => node?.removeEventListener("keydown", listen);
+    const stop = onDocumentZoom((action) => zoomDocument(action));
+    return () => {
+      stop();
+      node?.removeEventListener("keydown", listen);
+    };
   }, []);
   return (
     <div className="pdf-reading" ref={group}>

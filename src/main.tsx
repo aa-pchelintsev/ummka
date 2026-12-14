@@ -7,9 +7,10 @@ import {
 } from "./appearance/android-system-bars";
 import { observeKeyboardNavigation } from "./appearance/keyboard-navigation";
 import { windowAppearance } from "./appearance/window";
-import { isAndroid } from "./build-platform";
+import { isAndroid, isDesktop } from "./build-platform";
 import { copyPublishedMentions } from "./channels/published-mention-copy";
 import { observeTextTooltips } from "./controls/text-tooltip";
+import { startZoom } from "./desktop/zoom";
 import { installAbortSignalMethods } from "./device/abort-signal";
 import { entryLanguage } from "./entry/language";
 import "./appearance/base.css";
@@ -44,6 +45,8 @@ function render() {
 // first frame. Further measurements follow Android's inset changes.
 if (isAndroid && isTauri()) {
   void observeAndroidNavigationInsets(navigation.signal).then(render);
+} else if (isDesktop && isTauri()) {
+  void startZoom(navigation.signal).then(render);
 } else {
   render();
 }

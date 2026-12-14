@@ -1,0 +1,139 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { DesktopZoom } from "./DesktopZoom";
+import { changeZoom, currentZoom, startZoom } from "./zoom";
+import { onDocumentZoom, type ZoomAction } from "./zoom-key";
+
+const host = vi.hoisted(() => ({
+  mac: false,
+  setZoom: vi.fn(),
+  unlisten: vi.fn(),
+  menu: (_event: { payload: ZoomAction }) => {},
+}));
+vi.mock("../build-platform", () => ({
+  get usesCommandKey() {
+    return host.mac;
+  },
+  hasPrimaryShortcutModifier: (event: KeyboardEvent) =>
+    event.metaKey !== event.ctrlKey &&
+    (host.mac ? event.metaKey : event.ctrlKey),
+}));
+vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => host }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, listener: typeof host.menu) => {
+    expect(name).toBe("ummka-zoom");
+    host.menu = listener;
+    return host.unlisten;
+  },
+}));
+
+let session: AbortController;
+beforeEach(() => {
+  session = new AbortController();
+  host.mac = false;
+  document.documentElement.lang = "en";
+  Object.defineProperty(HTMLElement.prototype, "showPopover", {
+    configurable: true,
+    value: vi.fn(),
+  });
+});
+afterEach(async () => {
+  cleanup();
+  await changeZoom("zoom-reset");
+  session.abort();
+  localStorage.clear();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  Reflect.deleteProperty(HTMLElement.prototype, "showPopover");
+});
+
+test("restores device zoom and applies ordered, bounded changes without stealing focus", async () => {
+  localStorage.setItem("ummka.appearance.zoom", "110");
+  await startZoom(session.signal);
+  expect(host.setZoom).toHaveBeenCalledWith(1.1);
+  expect(document.querySelector(".zoom-notice")).toBeNull();
+  const dialog = document.createElement("dialog");
+  dialog.open = true;
+  document.body.append(dialog);
+  render(<DesktopZoom language="en" />, { container: dialog });
+  const more = screen.getByRole("button", { name: "Zoom in" });
+  more.focus();
+  await act(async () => {
+    more.click();
+    more.click();
+  });
+  expect(document.activeElement).toBe(more);
+  expect(more.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("125%")).toBeTruthy();
+  await act(async () => {
+    for (let i = 0; i < 6; i++)
+      fireEvent.keyDown(more, { ctrlKey: true, key: "-" });
+  });
+  expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1.25, 1.1, 1, 0.9, 0.8]);
+  expect(
+    document.documentElement.style.getPropertyValue("--desktop-zoom"),
+  ).toBe("0.8");
+  expect(localStorage.getItem("ummka.appearance.zoom")).toBe("80");
+  expect(document.querySelector(".zoom-notice")).toBeNull();
+  dialog.remove();
+});
+
+test.each([true, false])(
+  "desktop shortcuts and indicator reset (Mac %s)",
+  async (mac) => {
+    host.mac = mac;
+    await startZoom(session.signal);
+    const primary = mac ? { metaKey: true } : { ctrlKey: true };
+    for (const other of [
+      { altKey: true },
+      { isComposing: true },
+      { ctrlKey: true, metaKey: true },
+    ])
+      expect(
+        fireEvent.keyDown(window, { key: "=", ...primary, ...other }),
+      ).toBe(true);
+    expect(fireEvent.keyDown(window, { key: "+", ...primary })).toBe(false);
+    await screen.findByText("Zoom 110%");
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await screen.findByText("Zoom 100%");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1]);
+    session.abort();
+    expect(document.querySelector(".zoom-notice")).toBeNull();
+  },
+);
+
+test("the open document owns the Mac menu until closed", async () => {
+  host.mac = true;
+  await startZoom(session.signal);
+  const pdf = vi.fn();
+  const stop = onDocumentZoom(pdf);
+  host.menu({ payload: "zoom-in" });
+  expect(pdf).toHaveBeenCalledWith("zoom-in");
+  stop();
+  host.menu({ payload: "zoom-out" });
+  await waitFor(() => expect(currentZoom()).toBe(90));
+  expect(host.setZoom.mock.calls.flat()).toEqual([0.9]);
+  session.abort();
+  expect(host.unlisten).toHaveBeenCalledOnce();
+});
+
+test("rejects invalid stored zoom and never persists a failed request", async () => {
+  localStorage.setItem("ummka.appearance.zoom", "1500");
+  await startZoom(session.signal);
+  expect(host.setZoom).not.toHaveBeenCalled();
+  host.setZoom.mockRejectedValueOnce(new Error("host"));
+  await changeZoom("zoom-in");
+  expect(currentZoom()).toBe(100);
+  expect(localStorage.getItem("ummka.appearance.zoom")).toBe("1500");
+  expect(screen.getByText("Could not change zoom")).toBeTruthy();
+  await changeZoom("zoom-in");
+  expect(currentZoom()).toBe(110);
+});

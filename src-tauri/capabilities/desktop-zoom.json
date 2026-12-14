@@ -1,0 +1,8 @@
+{
+  "identifier": "desktop-zoom",
+  "description": "Set the page zoom of the local desktop interface.",
+  "local": true,
+  "webviews": ["main"],
+  "platforms": ["linux", "macOS"],
+  "permissions": ["core:webview:allow-set-webview-zoom"]
+}

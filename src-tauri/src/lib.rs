@@ -48,6 +48,8 @@ mod webview_check_output;
 mod window_chrome;
 #[cfg(target_os = "macos")]
 mod window_state;
+#[cfg(target_os = "macos")]
+mod zoom_menu;
 
 use tauri::{App, Builder, Context, Runtime};
 
@@ -78,7 +80,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
         .manage(app_updates::PendingUpdate::default())
         .manage(desktop_status::ClosePolicy::default());
     #[cfg(target_os = "macos")]
-    let builder = builder.on_menu_event(|app, event| {
+    let builder = builder.menu(zoom_menu::menu).on_menu_event(|app, event| {
+        zoom_menu::menu_event(app, event.id().as_ref());
         desktop_status::macos::menu_event(app, event.id().as_ref());
         app_updates::menu_event(app, event);
     });

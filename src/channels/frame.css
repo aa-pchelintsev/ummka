@@ -55,10 +55,11 @@
   user-select: none;
 }
 .channels-frame[data-macos-overlay] {
-  --compact-window-controls-inset: 88px;
+  --compact-window-controls-inset: max(88px, 88px / var(--desktop-zoom, 1));
 }
 .channels-frame[data-macos-overlay] .channels-bar {
-  --bar-inset: 80px;
+  --bar-inset: max(80px, 80px / var(--desktop-zoom, 1));
+  min-height: calc(46px / var(--desktop-zoom, 1));
 }
 .channels-bar-brand {
   display: flex;

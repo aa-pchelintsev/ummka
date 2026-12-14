@@ -34,7 +34,8 @@ body {
   user-select: none;
 }
 .entry-window[data-macos-overlay] .entry-bar {
-  padding-inline-start: 86px;
+  padding-inline-start: max(86px, 86px / var(--desktop-zoom, 1));
+  min-height: calc(46px / var(--desktop-zoom, 1));
 }
 .entry-back {
   display: grid;

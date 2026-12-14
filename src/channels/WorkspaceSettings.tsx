@@ -16,6 +16,7 @@ import { isMobile, usesCommandKey } from "../build-platform";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { DesktopStatusSettings } from "../desktop/DesktopStatus";
+import { zoomLabels } from "../desktop/DesktopZoom";
 import { saveDeviceSpelling, useDeviceSpelling } from "../device/spelling";
 import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow";
@@ -219,6 +220,7 @@ export default function WorkspaceSettings({
     };
   }, [opener, returnFocus]);
   useLayoutEffect(() => {
+    if (panel.current?.contains(document.activeElement)) return;
     if (compact && active) backButton.current?.focus();
     else
       nav.current
@@ -498,8 +500,12 @@ export default function WorkspaceSettings({
 function KeyboardShortcuts({ language }: { language: EntryLanguage }) {
   const ru = language === "ru",
     mod = usesCommandKey ? "⌘" : "Ctrl";
+  const labels = zoomLabels(ru);
   const items = [
     [ru ? "Открыть настройки" : "Open settings", mod + " ,"],
+    [labels["zoom-in"], mod + " +"],
+    [labels["zoom-out"], mod + " −"],
+    [labels["zoom-reset"], mod + " 0"],
     [
       ru ? "Искать в текущем канале" : "Search this channel",
       "Shift " + mod + " F",

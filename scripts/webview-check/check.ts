@@ -253,7 +253,7 @@ async function checkResources() {
   if (await resumeRegistryCheck()) return;
   await androidFixtureStep("entry-window", checkEntryWindow);
   checkPaletteSurfaces();
-  if (checkAppearance()) return;
+  if (await checkAppearance()) return;
   if (await finishExchangesAfterReload()) {
     if (findStandardEmoji("thumbsup")?.glyph !== "👍")
       throw Error("standard-emoji-directory");

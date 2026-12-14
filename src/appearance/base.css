@@ -96,3 +96,21 @@ a:any-link {
 :root:has(.modal-layout:modal) {
   overscroll-behavior-y: none;
 }
+
+.appearance-dialog button.appearance-reset,
+.zoom-notice button.appearance-reset {
+  appearance: none;
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+  border: 0;
+  font-size: 0.77rem;
+  font-weight: 650;
+  color: var(--accent);
+  padding: 3px 0;
+  text-align: start;
+  border-radius: 3px;
+}
+button.appearance-reset:not([aria-disabled="true"]):hover {
+  text-decoration: underline;
+}

@@ -2339,6 +2339,18 @@ test.skipIf(import.meta.env.UMMKA_PLATFORM !== "linux")(
     expect(
       screen.getByRole("button", { name: "Zoom 125 %, Fit to width" }),
     ).toBeTruthy();
+    // A native View menu accelerator bypasses the keydown handler.
+    const menuZoom = new CustomEvent("ummka-zoom", {
+      cancelable: true,
+      detail: "zoom-in",
+    });
+    act(() => {
+      expect(document.dispatchEvent(menuZoom)).toBe(false);
+    });
+    expect(
+      screen.getByRole("button", { name: "Zoom 150 %, Fit to width" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(pages, { key: "-", ctrlKey: true });
     fireEvent.keyDown(pages, { key: "-", ctrlKey: true });
     expect(
       screen.getByRole("button", { name: "Zoom 100 %, Fit to width" }),
