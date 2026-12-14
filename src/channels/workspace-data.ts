@@ -176,7 +176,7 @@ export type StartedHistoryRead = {
   confirmedCounts: ReadonlySet<string>;
 };
 export type RevisitedWindowObserver = {
-  showSaved: (page: LocalChannelWindow) => Promise<void>;
+  showSaved: (page: LocalChannelWindow) => Promise<boolean>;
   restrict: (access: LiveHistoryAccess) => void;
 };
 
@@ -301,7 +301,7 @@ export function eventRootIds(rows: LocalChannelWindow["posts"]) {
     .map((post) => post.id);
 }
 export type EdgeResult =
-  | { status: "ready"; page: LocalChannelWindow }
+  | { status: "ready" | "deferred"; page: LocalChannelWindow }
   | { status: "offline" | "unavailable" | "missing" | "superseded" }
   | { status: "inaccessible"; firstInaccessiblePostTime: number };
 
@@ -428,7 +428,10 @@ export async function readTimelineEdge(
         : saved.posts.slice(0, index);
     events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
     if (!online || !events.length) return { status: "ready", page: saved };
-    await observer?.showSaved(saved);
+    // A count refresh belongs to the event window that actually appeared.
+    // The reader can reverse while the saved span or its quotes are loading.
+    if (observer && !(await observer.showSaved(saved)))
+      return { status: "deferred", page: saved };
     signal.throwIfAborted();
   }
   if (!online) return { status: "offline" };

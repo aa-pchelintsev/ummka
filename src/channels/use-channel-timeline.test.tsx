@@ -3145,3 +3145,51 @@ test("applying a prepared channel page claims only its own SQLite read", async (
   expect(native.readChannelWindow).toHaveBeenCalledTimes(1);
   expect(native.refreshChannelHistory).not.toHaveBeenCalled();
 });
+
+test.each([true, false])(
+  "a prepared system event refreshes its count only after publication (reversed: %s)",
+  async (reversed) => {
+    const native = account();
+    const initial = page(root, old);
+    const saved = end({ ...newer, type: "system_add_to_channel" }, root);
+    native.readChannelWindow.mockResolvedValue(initial);
+    const view = open(native, { visible: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    const reader = view.result.current;
+    reader.viewport.current = viewport([root.id]);
+    native.refreshChannelHistory
+      .mockClear()
+      .mockImplementation(async (_request, _signal, confirm) => {
+        confirm?.(newer.id);
+        return { kind: "applied" };
+      });
+    const extent = deferred<LocalChannelWindow | null>();
+    native.readChannelWindow
+      .mockResolvedValueOnce(saved)
+      .mockReturnValueOnce(extent.promise);
+    const apply = await reader.prepareEdge("newer", newer.id);
+    if (!apply) throw Error("Missing prepared event");
+    let loading: Promise<void> | undefined;
+    act(() => {
+      loading = apply();
+    });
+    await waitFor(() =>
+      expect(native.readChannelWindow.mock.calls.at(-1)?.[0].kind).toBe(
+        "aroundFirst",
+      ),
+    );
+    if (reversed) reader.viewport.current = viewport([old.id]);
+    else native.readChannelWindow.mockResolvedValue(saved);
+    await act(async () => {
+      extent.resolve(null);
+      await loading;
+    });
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(
+      reversed ? 0 : 1,
+    );
+    expect(view.result.current.edges).toEqual({});
+    expect(view.result.current.page?.posts).toEqual(
+      reversed ? initial.posts : saved.posts,
+    );
+  },
+);

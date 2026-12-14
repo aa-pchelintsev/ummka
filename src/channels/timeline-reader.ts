@@ -972,9 +972,9 @@ export function createTimelineReader(
           !signal.aborted &&
           !needsProof &&
           (!edge || canShowEdge(candidate, before));
-        if (!eligible(saved)) return;
+        if (!eligible(saved)) return false;
         const page = await preparePage(saved, signal, eligible);
-        if (!eligible(page)) return;
+        if (!eligible(page)) return false;
         const edges = { ...state.edges };
         if (edge) delete edges[edgeKey(edge)];
         // Once the saved page is visible, the count request no longer owns navigation.
@@ -991,6 +991,7 @@ export function createTimelineReader(
           notice: null,
           firstInaccessiblePostTime: page.firstInaccessiblePostTime,
         });
+        return true;
       },
     };
     function reprojectVisiblePage() {
@@ -1026,14 +1027,16 @@ export function createTimelineReader(
           preparedEdge?.result,
         );
         if (signal.aborted) return;
-        if (result.status === "ready") {
-          if (resumesPrefetch) prefetchFailed = false;
+        if (result.status === "ready" || result.status === "deferred") {
+          if (resumesPrefetch && result.status === "ready")
+            prefetchFailed = false;
           if (reprojectVisiblePage()) return;
           const eligible = (page: LocalChannelWindow) =>
             canShowEdge(page, before);
-          const selected = eligible(result.page)
-            ? await preparePage(result.page, signal, eligible)
-            : null;
+          const selected =
+            result.status === "ready" && eligible(result.page)
+              ? await preparePage(result.page, signal, eligible)
+              : null;
           if (signal.aborted || reprojectVisiblePage()) return;
           const edges = { ...state.edges };
           delete edges[edgeKey(edge)];
