@@ -92,6 +92,10 @@ export function ReactionParticipantProfile({
   const self = id === userId;
   const [editing, setEditing] = useState(false);
   const afterEditing = useRef(false);
+  function returnToCard() {
+    afterEditing.current = true;
+    setEditing(false);
+  }
   const recipientText = startConversationCopy[language];
   const body = useRef<HTMLDivElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
@@ -273,6 +277,7 @@ export function ReactionParticipantProfile({
       title={heading}
       username={name ? person?.username : undefined}
       note={note}
+      refreshing={profile.status === "refreshing"}
       language={language}
       presence={presence?.badge}
       lastActiveTime={Boolean(
@@ -285,7 +290,7 @@ export function ReactionParticipantProfile({
         presence?.badge === "offline" ? presence.lastActivityAt : undefined
       }
       description={
-        name && !self
+        name
           ? person?.isBot
             ? person.botDescription
             : person?.position
@@ -334,12 +339,8 @@ export function ReactionParticipantProfile({
             workspace={settings.workspace}
             cached={person}
             language={language}
-            editorOnly
-            back={() => {
-              afterEditing.current = true;
-              setEditing(false);
-            }}
-            close={dismiss}
+            back={returnToCard}
+            saved={returnToCard}
           />,
           document.body,
         )}

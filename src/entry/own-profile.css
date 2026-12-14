@@ -107,26 +107,11 @@
 .own-profile-discard::backdrop {
   background: #06183966;
 }
-.own-profile-dialog {
-  --profile-controls-gap: 12px;
-}
-.own-profile-card-body .own-profile-saved:empty {
-  display: none;
-}
-.own-profile-card-body .own-profile-presence {
-  color: var(--muted);
-  font-size: 0.84rem;
-  line-height: 1.48;
-}
-.own-profile-card-body .own-profile-edit {
-  justify-self: stretch;
-}
 @media (max-width: 740px) {
   .own-profile-names-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .own-profile-fields .own-profile-field input,
-  .own-profile-card-body .profile-card-details > button {
+  .own-profile-fields .own-profile-field input {
     min-height: 44px;
   }
 }

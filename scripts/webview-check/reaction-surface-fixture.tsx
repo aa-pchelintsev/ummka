@@ -8,6 +8,7 @@ import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { CollectionChannelMenu } from "../../src/channels/CollectionChannelMenu.tsx";
 import { createChannelBookmarkWrites } from "../../src/channels/channel-bookmark-writes.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { PublishedMentionProfiles } from "../../src/channels/PublishedMention.tsx";
 import { PublishedLinkNavigation } from "../../src/channels/PublishedPostLink.tsx";
 import { workspaceWidthClass } from "../../src/channels/pane-widths.ts";
 import {
@@ -25,6 +26,7 @@ import {
 } from "../../src/channels/use-published-reactions.ts";
 import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
 import { observeTextTooltips } from "../../src/controls/text-tooltip.ts";
+import { channelProfile } from "../../src/mattermost/channel-profiles.ts";
 import type { LocalPost } from "../../src/mattermost/local-history.ts";
 import { sidebarPreferences } from "../../src/mattermost/workspace-preferences.ts";
 import "../../src/appearance/base.css";
@@ -83,6 +85,14 @@ const post = {
     },
   ],
 } satisfies LocalPost;
+if (params.has("profile")) {
+  for (let index = 0; index < 20; index++) {
+    post.reactions.push({
+      ...post.reactions[1],
+      userId: String(index).padStart(26, "0"),
+    });
+  }
+}
 const continuation: LocalPost = {
   ...post,
   id: "f".repeat(26),
@@ -94,6 +104,17 @@ const continuation: LocalPost = {
 const noChange = () => {};
 // Only account data is synthetic. Opening the reply uses the production
 // ChannelTimeline control and ThreadPane loading and rendering path.
+let revealEmail: Promise<void> | undefined;
+if (params.has("profile")) {
+  window.addEventListener("hide-contact", () => {
+    revealEmail = undefined;
+  });
+  window.addEventListener("hold-contact", () => {
+    revealEmail = new Promise((resolve) => {
+      window.addEventListener("show-contact", () => resolve(), { once: true });
+    });
+  });
+}
 const fixtureAccount: Partial<WorkspaceConnection> = {
   rid: 42,
   lifetime: new AbortController().signal,
@@ -113,6 +134,22 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
   retireDeliveredPosts: async () => 0,
   readSavedProfiles: async () => ({ profiles: {}, usernames: {} }),
   refreshSavedProfiles: async () => [],
+  refreshVisiblePerson: async (id) => {
+    if (revealEmail) await revealEmail;
+    return {
+      ...channelProfile({
+        id,
+        username: id === "0".repeat(26) ? "selected" : "reader",
+      }),
+      cardDetails: {
+        systemAdmin: false,
+        showLastActive: false,
+        email: revealEmail
+          ? "release.infrastructure.customer.operations@internal.notifications.example.org"
+          : undefined,
+      },
+    };
+  },
   completeThreadHistory: async () => {},
   readThreadWindow: async () => ({
     kind: "ready",
@@ -149,12 +186,15 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
 const account = fixtureAccount as WorkspaceConnection;
 const display = sidebarPreferences(userId, []).display;
 const author = () => ({
+  profile: params.has("profile")
+    ? channelProfile({ id: authorId, username: "reader" })
+    : undefined,
   name: params.has("longAuthor")
     ? "Infrastructure Release Coordination and Incident Response"
     : "Fixture author",
 });
 const end = { kind: "end" as const };
-const page = {
+const initialPage = {
   posts: [continuation, post],
   older: end,
   newer: end,
@@ -162,6 +202,45 @@ const page = {
 };
 
 function Fixture() {
+  const [page, setPage] = useState(initialPage);
+  useLayoutEffect(() => {
+    if (!params.has("profile")) return;
+    const removeReaction = (event: Event) => {
+      const removed = event instanceof CustomEvent ? event.detail : userId;
+      setPage((current) => ({
+        ...current,
+        posts: current.posts.map((item) =>
+          item.id === post.id
+            ? {
+                ...item,
+                reactions:
+                  item.reactions?.filter((r) => r.userId !== removed) ?? [],
+              }
+            : item,
+        ),
+      }));
+    };
+    const edit = () =>
+      setPage((current) => ({
+        ...current,
+        posts: current.posts.map((item) =>
+          item.id === continuation.id
+            ? {
+                ...item,
+                message: "Edited line.\n".repeat(18),
+                editAt: createAt + 2000,
+                updateAt: createAt + 2000,
+              }
+            : item,
+        ),
+      }));
+    window.addEventListener("edit-following-message", edit);
+    window.addEventListener("remove-reaction", removeReaction);
+    return () => {
+      window.removeEventListener("edit-following-message", edit);
+      window.removeEventListener("remove-reaction", removeReaction);
+    };
+  }, []);
   const [root, openThread] = useState<LocalPost>();
   const eventReader =
     useRef<ComponentProps<typeof ThreadPane>["eventReader"]["current"]>(null);
@@ -180,7 +259,10 @@ function Fixture() {
       remove: "allowed",
       uniqueLimit: 50,
     }),
-    participant: () => undefined,
+    participant: () =>
+      params.has("profile")
+        ? { name: "Fixture reader", username: "reader" }
+        : undefined,
     profileDestination: {
       format: "username",
       directory: { status: "loading", value: null },
@@ -205,40 +287,60 @@ function Fixture() {
     <DisplayPreferences value={display}>
       <PublishedReactions value={reactions}>
         <PostActionScope value={actions}>
-          <main
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)",
-              height: "100vh",
-            }}
+          <PublishedMentionProfiles
+            value={
+              params.has("profile")
+                ? {
+                    account,
+                    userId,
+                    route: channelId,
+                    online: true,
+                    destination: reactions.profileDestination,
+                    dialog: noChange,
+                    register: () => undefined,
+                    unmatched: () => false,
+                    groupChannel: undefined,
+                    person: () => undefined,
+                    group: () => undefined,
+                  }
+                : null
+            }
           >
-            <ChannelTimeline
-              channelId={channelId}
-              page={page}
-              locale="en"
-              offline={false}
-              author={author}
-              onOpenThread={openThread}
-            />
-            {root && (
-              <ThreadPane
-                connection={account}
-                userId={userId}
-                post={root}
-                collapsedThreads={false}
-                teamId=""
-                controlsHost={null}
-                confirmFollowing={noChange}
+            <main
+              style={{
+                display: "grid",
+                gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)",
+                height: "100vh",
+              }}
+            >
+              <ChannelTimeline
+                channelId={channelId}
+                page={page}
                 locale="en"
-                online
+                offline={false}
                 author={author}
-                nameFormat="username"
-                sessionIssue={noChange}
-                eventReader={eventReader}
-                renderComposer={() => null}
+                onOpenThread={openThread}
               />
-            )}
-          </main>
+              {root && (
+                <ThreadPane
+                  connection={account}
+                  userId={userId}
+                  post={root}
+                  collapsedThreads={false}
+                  teamId=""
+                  controlsHost={null}
+                  confirmFollowing={noChange}
+                  locale="en"
+                  online
+                  author={author}
+                  nameFormat="username"
+                  sessionIssue={noChange}
+                  eventReader={eventReader}
+                  renderComposer={() => null}
+                />
+              )}
+            </main>
+          </PublishedMentionProfiles>
         </PostActionScope>
       </PublishedReactions>
     </DisplayPreferences>
@@ -387,7 +489,7 @@ observeKeyboardNavigation(window);
 const mount = document.getElementById("root");
 if (!mount) throw Error("Missing browser fixture mount");
 const menu = params.get("menu");
-if (menu) observeTextTooltips(window);
+if (menu || params.has("profile")) observeTextTooltips(window);
 createRoot(mount).render(
   menu ? (
     <PublishedLinkNavigation

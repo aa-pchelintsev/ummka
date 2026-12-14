@@ -188,11 +188,12 @@ export function AccountSessionWindow({
       <OwnProfileWindow
         workspace={workspace}
         cached={ownProfile}
-        announce={onAccountAnnouncement}
-        presence={availablePresence}
         language={language}
         back={backFromChild}
-        close={onDismiss}
+        saved={() => {
+          onAccountAnnouncement(ownProfileCopy[language].saved, "success");
+          onDismiss();
+        }}
       />
     );
   if (isMenu)

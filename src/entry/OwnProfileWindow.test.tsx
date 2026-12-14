@@ -6,7 +6,6 @@ import {
   renderHook,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -31,7 +30,6 @@ import { StatusWriteRefusal } from "../mattermost/own-custom-status.ts";
 import { sidebarPreferences } from "../mattermost/workspace-preferences.ts";
 import { AccountSessionWindow } from "./AccountSessionWindow.tsx";
 import type { TeamWorkspace } from "./AccountTeamWindow.tsx";
-import { OwnProfileWindow } from "./OwnProfileWindow.tsx";
 import type { OwnProfile } from "./own-profile-edit.ts";
 
 beforeEach(() => {
@@ -193,7 +191,7 @@ function back() {
 async function open() {
   click("Account");
   click("My profile");
-  click("Edit profile");
+  expect(screen.getByRole("dialog", { name: "Edit profile" })).toBeTruthy();
   await waitFor(() => expect(textBox("First name").value).toBe("Irina"));
 }
 function refusal(code: string, message: string) {
@@ -204,7 +202,7 @@ function refusal(code: string, message: string) {
 const provider = "api.user.patch_user.login_provider_attribute_set.app_error";
 
 test.each(["warm", "partial", "cold"])(
-  "reads under Account, changes selected fields only, disables duplicate activation and updates the card (%s shared profile)",
+  "reads under Account, changes selected fields only, disables duplicate activation and returns to the workspace (%s shared profile)",
   async (cacheState) => {
     const f = fixture();
     const profiles = accountProfilesFor(f.connection.lifetime);
@@ -251,11 +249,8 @@ test.each(["warm", "partial", "cold"])(
         },
       }),
     );
-    const card = within(
-      await screen.findByRole("dialog", { name: "My profile" }),
-    );
-    expect(card.getByText("Vera Severova")).toBeTruthy();
-    expect(card.getByRole("status").textContent).toBe("Profile saved");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(f.announce).toHaveBeenCalledWith("Profile saved", "success");
     if (cacheState === "cold") expect(profiles.confirmed(owner)).toBeNull();
     crossed.publish(
       [owner],
@@ -275,11 +270,6 @@ test.each(["warm", "partial", "cold"])(
       lastPictureUpdate: 18,
       position: "",
     });
-    expect(document.activeElement).toBe(
-      card.getByRole("button", { name: "Edit profile" }),
-    );
-    back();
-    expect(document.activeElement).toBe(button("My profile"));
     expect(f.read).toHaveBeenCalledOnce();
   },
 );
@@ -342,8 +332,10 @@ test.each(["applied", "previous", "different"] as const)(
     });
     click("Check");
     if (outcome === "applied") {
-      await screen.findByText("Vera Lesnaya");
-      expect(screen.getByText("Profile saved")).toBeTruthy();
+      await waitFor(() =>
+        expect(f.announce).toHaveBeenCalledWith("Profile saved", "success"),
+      );
+      expect(screen.queryByRole("dialog")).toBeNull();
     } else {
       await screen.findByRole("button", { name: "Save" });
       expect(textBox("First name").value).toBe("Vera");
@@ -432,11 +424,11 @@ test("keeps input offline and restores the selection after cancelling discard", 
   expect(button("Save").getAttribute("aria-disabled")).toBeNull();
   click("Cancel");
   click("Discard changes");
-  expect(document.activeElement).toBe(button("Edit profile"));
+  expect(document.activeElement).toBe(button("My profile"));
   expect(f.write).not.toHaveBeenCalled();
 });
 
-test("closing or replacing the signed scope prevents a late PATCH from updating the new card", async () => {
+test("closing or replacing the signed scope prevents a late PATCH from updating the new editor", async () => {
   const f = fixture();
   let confirm!: (
     result: Awaited<ReturnType<Connection["patchOwnProfileFields"]>>,
@@ -463,7 +455,7 @@ test("closing or replacing the signed scope prevents a late PATCH from updating 
   });
   expect(signal?.aborted).toBe(true);
   click("My profile");
-  await screen.findByText("Irina North");
+  await screen.findByDisplayValue("North");
   await act(async () =>
     confirm({
       id: owner,
@@ -477,8 +469,8 @@ test("closing or replacing the signed scope prevents a late PATCH from updating 
       },
     }),
   );
-  expect(screen.queryByText("Irina Lesnaya")).toBeNull();
-  expect(screen.queryByText("Profile saved")).toBeNull();
+  expect(textBox("Last name").value).toBe("North");
+  expect(f.announce).not.toHaveBeenCalled();
 });
 
 test("known read-only fields remain reachable by keyboard", async () => {
@@ -584,10 +576,7 @@ test.each([true, false])(
       { lastName: "New name" },
       expect.any(AbortSignal),
     );
-    const card = within(
-      await screen.findByRole("dialog", { name: "My profile" }),
-    );
-    expect(card.getByText("Irina New name")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(read).toHaveBeenCalledOnce();
   },
 );
@@ -705,45 +694,55 @@ test.each([
   }
 });
 
-test("the card names the current presence under the profile, as in the prototype", async () => {
-  const { connection } = fixture();
-  cleanup();
-  const workspace = {
-    userId: owner,
-    connection,
-    online: true,
-    serverUrl: "https://first.example.test/mm",
-    policy: { server: { status: "ready", value: null } },
-    sessionIssue: vi.fn(),
-  } as unknown as TeamWorkspace;
-  const card = (online: boolean) => (
-    <OwnProfileWindow
-      workspace={{ ...workspace, online }}
-      cached={identity}
-      presence="dnd"
-      language="en"
-      back={() => {}}
-      close={() => {}}
-    />
-  );
-  const view = render(card(true));
-  const dialog = within(
-    await screen.findByRole("dialog", { name: "My profile" }),
-  );
-  const line = dialog.getByText("Do not disturb", {
-    selector: ".own-profile-presence",
-  });
-  expect(line.getAttribute("aria-hidden")).toBeNull();
+test("My profile opens the editor directly and Back restores the menu item", async () => {
+  const f = fixture({ customStatuses: true, cached: identity });
+  await open();
+  expect(screen.queryByRole("dialog", { name: "My profile" })).toBeNull();
   expect(
-    dialog.getAllByText("Do not disturb", {
-      ignore: "[aria-hidden] *, [aria-hidden]",
-    }),
-  ).toHaveLength(1);
-  expect(button("Edit profile").classList).toContain("own-profile-edit");
-  view.rerender(card(false));
-  expect(
-    dialog.queryByText("Do not disturb", { selector: ".own-profile-presence" }),
+    screen.queryByRole("button", { name: "Set a custom status" }),
   ).toBeNull();
+  back();
+  expect(document.activeElement).toBe(button("My profile"));
+  expect(button("Set a custom status")).toBeTruthy();
+  expect(f.write).not.toHaveBeenCalled();
+});
+
+test("the account menu reads status on entry and confirms each write without opening the profile", async () => {
+  const f = fixture({ customStatuses: true });
+  const current = {
+    duration: "",
+    status: { emoji: "headphones", text: "", expiresAt: null },
+  } as const;
+  f.connection.readOwnCustomStatus = vi
+    .fn<Connection["readOwnCustomStatus"]>()
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce(current)
+    .mockResolvedValueOnce(null);
+  f.connection.readRecentCustomStatuses = vi
+    .fn()
+    .mockResolvedValue([{ emoji: "headphones", text: "", duration: "" }]);
+  f.connection.writeOwnCustomStatus = vi.fn().mockResolvedValue(undefined);
+  for (const action of ["Save", "Clear status"]) {
+    click("Account");
+    click("Set a custom status");
+    if (action === "Save") {
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "Emoji only, headphones, No expiry",
+        }),
+      );
+    } else {
+      await screen.findByRole("button", {
+        name: "Emoji: headphones. Choose another",
+      });
+    }
+    click(action);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(f.read).not.toHaveBeenCalled();
+  expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(4);
+  expect(f.connection.writeOwnCustomStatus).toHaveBeenCalledTimes(2);
 });
 
 test("a lost status write is verified without sending it again, including an emoji-only preset", async () => {
@@ -784,7 +783,7 @@ test("a lost status write is verified without sending it again, including an emo
   expect(f.connection.readOwnCustomStatus).toHaveBeenCalledTimes(2);
 });
 
-test("profile entry preserves expiry and an offline draft, then returns focus to the card action", async () => {
+test("the status menu preserves expiry and an offline draft, then closes after saving", async () => {
   const f = fixture({ customStatuses: true, cached: identity });
   const expiresAt = Date.now() + 3_600_000;
   f.connection.readOwnCustomStatus = vi
@@ -801,7 +800,6 @@ test("profile entry preserves expiry and an offline draft, then returns focus to
   const write = vi.fn<Connection["writeOwnCustomStatus"]>().mockResolvedValue();
   f.connection.writeOwnCustomStatus = write;
   click("Account");
-  click("My profile");
   click("Set a custom status");
   await waitFor(() => expect(textBox("Status").value).toBe("Focus"));
   f.show({ online: false });
@@ -810,62 +808,58 @@ test("profile entry preserves expiry and an offline draft, then returns focus to
   expect((button("Save") as HTMLButtonElement).disabled).toBe(true);
   f.show({ online: true });
   click("Save");
-  await screen.findByRole("button", { name: "Edit profile" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(write.mock.calls[0][0]).toEqual({
     emoji: "headphones",
     text: "New",
     duration: "one_hour",
     expiresAt: new Date(expiresAt).toISOString(),
   });
-  expect(document.activeElement).toBe(button("Set a custom status"));
+  expect(f.announce).toHaveBeenCalledWith("Status saved", "success");
 });
 
-test.each(["avatar menu", "My profile"] as const)(
-  "editing custom status from %s keeps one time zone until the editor closes",
-  async (entry) => {
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(new Date("2027-07-01T22:00:00Z"));
-      const { connection, show } = fixture({
-        customStatuses: true,
-        cached: { ...identity, timeZone: "UTC", timeZoneAutomatic: true },
-        timeZone: "Asia/Vladivostok",
-      });
-      connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
-        duration: "date_and_time",
-        status: {
-          emoji: "apple",
-          text: "Focus",
-          expiresAt: Date.parse("2027-07-01T23:45:00Z"),
-        },
-      });
-      connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
-      connection.writeOwnCustomStatus = vi.fn().mockResolvedValue(undefined);
-      click("Account");
-      if (entry === "My profile") click("My profile");
-      click("Set a custom status");
-      await act(async () => {});
-      fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
-      fireEvent.click(
-        screen.getByRole("option", { name: "Choose date and time" }),
-      );
-      const date = screen.getByLabelText<HTMLInputElement>("Date and time");
-      expect(date.value).toBe("2027-07-02T09:45");
-      fireEvent.change(date, { target: { value: "2027-07-02T10:45" } });
-      show({}, "UTC");
-      expect(date.value).toBe("2027-07-02T10:45");
-      expect(screen.getByText(/10:45 AM/)).toBeTruthy();
-      click("Save");
-      await act(async () => {});
-      expect(connection.writeOwnCustomStatus).toHaveBeenCalledWith(
-        expect.objectContaining({ expiresAt: "2027-07-02T00:45:00.000Z" }),
-      );
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
-  },
-);
+test("editing custom status from the avatar menu keeps one time zone until the editor closes", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2027-07-01T22:00:00Z"));
+    const { connection, show } = fixture({
+      customStatuses: true,
+      cached: { ...identity, timeZone: "UTC", timeZoneAutomatic: true },
+      timeZone: "Asia/Vladivostok",
+    });
+    connection.readOwnCustomStatus = vi.fn().mockResolvedValue({
+      duration: "date_and_time",
+      status: {
+        emoji: "apple",
+        text: "Focus",
+        expiresAt: Date.parse("2027-07-01T23:45:00Z"),
+      },
+    });
+    connection.readRecentCustomStatuses = vi.fn().mockResolvedValue([]);
+    connection.writeOwnCustomStatus = vi.fn().mockResolvedValue(undefined);
+    click("Account");
+    click("Set a custom status");
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("button", { name: /Clear after/ }));
+    fireEvent.click(
+      screen.getByRole("option", { name: "Choose date and time" }),
+    );
+    const date = screen.getByLabelText<HTMLInputElement>("Date and time");
+    expect(date.value).toBe("2027-07-02T09:45");
+    fireEvent.change(date, { target: { value: "2027-07-02T10:45" } });
+    show({}, "UTC");
+    expect(date.value).toBe("2027-07-02T10:45");
+    expect(screen.getByText(/10:45 AM/)).toBeTruthy();
+    click("Save");
+    await act(async () => {});
+    expect(connection.writeOwnCustomStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ expiresAt: "2027-07-02T00:45:00.000Z" }),
+    );
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
 
 test("a submitted status is verified after dismissal without closing the reopened account menu", async () => {
   const f = fixture({ customStatuses: true });

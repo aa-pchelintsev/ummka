@@ -7,8 +7,10 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { projectTeamSidebar } from "../mattermost/team-sidebar.ts";
 import { ChannelInformationPanel } from "./ChannelInformationPanel.tsx";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { useInfoRead } from "./use-info-read.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
@@ -153,4 +155,42 @@ test("a count failure permits independent retry and a late result after closing 
   expect(count.mock.calls[1][1]?.aborted).toBe(true);
   await act(async () => resolve(3));
   expect(params.sessionIssue).not.toHaveBeenCalled();
+});
+
+test("direct status uses the information section and disappears with its heading", async () => {
+  const { params, view } = setup({
+    channel: { ...channel, kind: "D", header: "", purpose: "" },
+  });
+  const profiles = createWarmAuthorProfiles();
+  view.rerender(
+    <ProfileCardSettings value={{ statusProfiles: profiles }}>
+      <InfoWithCount {...params} directProfile={{ id: userId }} />
+    </ProfileCardSettings>,
+  );
+  await screen.findByText("7");
+  const heading = () => screen.queryByRole("heading", { name: "Status" });
+  expect(heading()).toBeNull();
+  act(() =>
+    profiles.observeStatus(userId, 1, {
+      emoji: "eye",
+      text: "",
+      expiresAt: null,
+    }),
+  );
+  const section = heading()?.closest("section");
+  expect(
+    section?.querySelector('[role="img"]')?.getAttribute("aria-label"),
+  ).toBe("eye");
+  expect(section?.querySelector("bdi")).toBeNull();
+  act(() =>
+    profiles.observeStatus(userId, 2, {
+      emoji: "eye",
+      text: "On duty",
+      expiresAt: Date.now() + 3600000,
+    }),
+  );
+  expect(section?.querySelector("bdi")?.textContent).toBe("On duty");
+  expect(section?.querySelector("time")).toBeTruthy();
+  act(() => profiles.observeStatus(userId, 3, null));
+  expect(heading()).toBeNull();
 });

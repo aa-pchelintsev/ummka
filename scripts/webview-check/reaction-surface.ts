@@ -188,14 +188,16 @@ try {
     await cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...data });
     await cdp("Input.dispatchKeyEvent", { type: "keyUp", ...data });
   };
-  const pixels = async (positions: Point[]) => {
-    await evaluate(
+  const painted = () =>
+    evaluate(
       () =>
         new Promise<void>((ready) => {
           requestAnimationFrame(() => requestAnimationFrame(() => ready()));
         }),
       null,
     );
+  const pixels = async (positions: Point[]) => {
+    await painted();
     const { data } = await cdp<{ data: string }>("Page.captureScreenshot", {
       format: "png",
       fromSurface: true,
@@ -920,6 +922,427 @@ try {
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await viewport(1000, 400);
+    await load("light", address.port, { profile: "reader" });
+    const sourceBadge = badge(channel, "eyes");
+    await waitFor(() => point(sourceBadge), "participant badge");
+    await evaluate(
+      (selector) =>
+        document.querySelector(selector)?.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "F10",
+            shiftKey: true,
+            bubbles: true,
+          }),
+        ),
+      sourceBadge,
+    );
+    const backToList = () =>
+      evaluate(
+        () =>
+          document
+            .querySelector<HTMLElement>(
+              '.reaction-profile-dialog button[aria-label="Back"]',
+            )
+            ?.click(),
+        null,
+      );
+    const openParticipant = async (target = "dialog[open] [data-reactor]") => {
+      await waitFor(() => point(target), "participant row");
+      await evaluate(
+        (selector) => document.querySelector<HTMLElement>(selector)?.click(),
+        target,
+      );
+      await waitFor(
+        () => point(".profile-card-username"),
+        "participant identity",
+      );
+      await painted();
+      return waitFor(
+        () => point(".reaction-profile-dialog[data-profile-anchor]"),
+        "anchored participant profile",
+      );
+    };
+    await waitFor(
+      () => point(".post-reaction-people-rows"),
+      "scrollable participants",
+    );
+    assert.ok(
+      await evaluate(() => {
+        const rows = document.querySelector<HTMLElement>(
+          ".post-reaction-people-rows",
+        );
+        if (!rows) return false;
+        rows.scrollTop = 24;
+        return rows.scrollTop === 24;
+      }, null),
+    );
+    let originalCard = await openParticipant();
+    for (const width of [800, 700]) {
+      const originalBadge = await point(sourceBadge);
+      assert.ok(originalBadge);
+      await viewport(width, 790);
+      await waitFor(async () => {
+        const badge = await point(sourceBadge);
+        return badge && badge.x !== originalBadge.x;
+      }, "resized badge");
+      await painted();
+      const moved = await waitFor(async () => {
+        const card = await point(".reaction-profile-dialog");
+        return card && card.x !== originalCard.x ? card : null;
+      }, "profile following the resized roster");
+      await backToList();
+      const reopened = await openParticipant();
+      assert.ok(
+        Math.abs(moved.x - reopened.x) < 1 &&
+          Math.abs(moved.y - reopened.y) < 1,
+        `resizing and reopening must use the same participant anchor: ${JSON.stringify({ moved, reopened })}`,
+      );
+      originalCard = reopened;
+    }
+    await backToList();
+    await viewport(1000, 790, true);
+    const other = 'dialog[open] [data-reactor="' + "0".repeat(26) + '"]';
+    await openParticipant(other);
+    const hiddenRow = other.replace("dialog[open] ", "");
+    const before = await point(hiddenRow);
+    assert.ok(before);
+    await evaluate(
+      () => window.dispatchEvent(new Event("remove-reaction")),
+      null,
+    );
+    await waitFor(async () => {
+      const row = await point(hiddenRow);
+      return row && row.y < before.y;
+    }, "reaction removed ahead of the selected participant");
+    const updated = await point(".reaction-profile-dialog");
+    assert.ok(updated);
+    await backToList();
+    const after = await openParticipant(other);
+    assert.ok(
+      Math.abs(updated.x - after.x) < 1 && Math.abs(updated.y - after.y) < 1,
+      `live reaction and reopening should agree: ${JSON.stringify({ updated, after })}`,
+    );
+    const next = await evaluate((selector) => {
+      const list = [
+        ...document.querySelectorAll<HTMLElement>("[data-reactor]"),
+      ];
+      return list[list.findIndex((item) => item.matches(selector)) + 1]?.dataset
+        .reactor;
+    }, hiddenRow);
+    assert.ok(next);
+    await evaluate(
+      () =>
+        window.dispatchEvent(
+          new CustomEvent("remove-reaction", { detail: "0".repeat(26) }),
+        ),
+      null,
+    );
+    await waitFor(
+      async () => !(await point(hiddenRow)),
+      "selected reaction disappeared",
+    );
+    await viewport(800, 790, true);
+    await painted();
+    const placement = await evaluate((selector) => {
+      const badge = document.querySelector(selector)?.getBoundingClientRect();
+      const card = document
+        .querySelector(".reaction-profile-dialog")
+        ?.getBoundingClientRect();
+      const handle = document.querySelector(
+        ".profile-card-username bdi",
+      )?.textContent;
+      return (
+        badge &&
+        card && {
+          handle,
+          left: card.left - badge.left,
+          gap: badge.top - card.bottom,
+        }
+      );
+    }, sourceBadge);
+    assert.equal(placement?.handle, "@selected");
+    assert.ok(
+      Math.abs(placement.left) < 1 && Math.abs(placement.gap - 4) < 1,
+      `removed participant stays at the badge: ${JSON.stringify(placement)}`,
+    );
+    await backToList();
+    await waitFor(
+      () =>
+        evaluate(
+          (id) => document.activeElement?.getAttribute("data-reactor") === id,
+          next,
+        ),
+      "Back focuses the neighboring participant",
+    );
+    for (const [width, scale] of [
+      [400, 2.5],
+      [1000, 1],
+    ]) {
+      await viewport(width, 790, true);
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: scale });
+      await painted();
+      const lower = await evaluate((scale) => {
+        const row = document.querySelectorAll<HTMLElement>(
+          "dialog[open] [data-reactor]",
+        )[scale === 1 ? 6 : 5];
+        return 'dialog[open] [data-reactor="' + row.dataset.reactor + '"]';
+      }, scale);
+      await openParticipant(lower);
+      await waitFor(
+        () => point(".reaction-profile-message"),
+        "profile without email",
+      );
+      await backToList();
+      await evaluate(
+        () => window.dispatchEvent(new Event("hold-contact")),
+        null,
+      );
+      await openParticipant(lower);
+      const geometry = () =>
+        Promise.all([
+          point(".reaction-profile-dialog"),
+          point(".profile-card-identity h3"),
+          point(".reaction-profile-message"),
+        ]);
+      const loading = await geometry();
+      assert.ok(loading.every(Boolean));
+      await evaluate(
+        () => window.dispatchEvent(new Event("show-contact")),
+        null,
+      );
+      await waitFor(
+        () => point(".profile-card-email"),
+        "newly visible address",
+      );
+      await painted();
+      assert.deepEqual(
+        await geometry(),
+        loading,
+        "revealing a previously hidden email keeps the heading and action still",
+      );
+      if (scale !== 1) {
+        await backToList();
+        await evaluate(
+          () => window.dispatchEvent(new Event("hide-contact")),
+          null,
+        );
+      }
+    }
+    const addressSelector = ".profile-card-email bdi";
+    const emailCenter = await waitFor(
+      () => point(addressSelector),
+      "long address",
+    );
+    const fullEmail = await evaluate((selector) => {
+      const email = document.querySelector<HTMLElement>(selector);
+      return (
+        email &&
+        email.scrollWidth > email.clientWidth &&
+        email.tabIndex === 0 &&
+        email.textContent
+      );
+    }, addressSelector);
+    assert.equal(
+      fullEmail,
+      "release.infrastructure.customer.operations@internal.notifications.example.org",
+    );
+    const fullTip = () =>
+      evaluate(
+        () =>
+          document.querySelector(".text-tooltip:not([hidden])")?.textContent,
+        null,
+      );
+    await move(emailCenter);
+    await waitFor(
+      async () => (await fullTip()) === fullEmail,
+      "full profile address on hover",
+    );
+    await move({ x: 4, y: 4 });
+    await waitFor(async () => !(await fullTip()), "address tooltip dismissed");
+    await evaluate(
+      () =>
+        document
+          .querySelector<HTMLElement>(".reaction-profile-message")
+          ?.focus(),
+      null,
+    );
+    await key("Tab");
+    await waitFor(
+      async () => (await fullTip()) === fullEmail,
+      "full profile address on focus",
+    );
+    await key("Escape");
+    await waitFor(async () => !(await fullTip()), "keyboard tooltip dismissed");
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await painted();
+    const finger = await waitFor(() => point(addressSelector), "touch address");
+    await touch("touchStart", [{ ...finger, x: finger.x + 60 }]);
+    for (const distance of [30, 0, -30, -60]) {
+      await touch("touchMove", [{ ...finger, x: finger.x + distance }]);
+    }
+    await touch("touchEnd", []);
+    await waitFor(
+      () =>
+        evaluate(
+          (selector) =>
+            (document.querySelector<HTMLElement>(selector)?.scrollLeft ?? 0) >
+            0,
+          addressSelector,
+        ),
+      "address pans under a finger",
+    );
+    await waitFor(
+      () =>
+        evaluate((selector) => {
+          const email = document.querySelector<HTMLElement>(selector);
+          if (!email || getComputedStyle(email).overflowX !== "auto")
+            return false;
+          email.scrollLeft = email.scrollWidth;
+          return (
+            email.scrollLeft > 0 &&
+            email.scrollLeft + email.clientWidth >= email.scrollWidth - 1
+          );
+        }, addressSelector),
+      "long address scrolls to the end on touch",
+    );
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    for (const [width, height, scale] of [
+      [1000, 790, 2],
+      [400, 450, 2],
+      [400, 450, 4],
+    ]) {
+      await viewport(width, height, true);
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: scale });
+      await waitFor(
+        () =>
+          evaluate((scale) => {
+            const view = window.visualViewport;
+            const buttons = document.querySelectorAll(
+              ".reaction-profile-dialog .profile-card-controls button",
+            );
+            const heading = document
+              .querySelector(".profile-card-identity h3")
+              ?.getBoundingClientRect();
+            if (
+              view?.scale !== scale ||
+              buttons.length !== 2 ||
+              !heading ||
+              heading.width < 40 ||
+              heading.height < 1 ||
+              heading.top < view.offsetTop ||
+              heading.bottom > view.offsetTop + view.height
+            )
+              return false;
+            return [...buttons].every((button) => {
+              const rect = button.getBoundingClientRect();
+              return (
+                (rect.bottom <= heading.top || rect.left >= heading.right) &&
+                rect.left >= view.offsetLeft &&
+                rect.top >= view.offsetTop &&
+                rect.bottom <= view.offsetTop + view.height &&
+                rect.right <= view.offsetLeft + view.width
+              );
+            });
+          }, scale),
+        `Back, Close and name at ${width} × ${height} and ${scale}× zoom`,
+      );
+      if (scale === 4) {
+        await evaluate(
+          () =>
+            document
+              .querySelector<HTMLElement>(
+                '.reaction-profile-dialog button[aria-label="Close"]',
+              )
+              ?.focus(),
+          null,
+        );
+        for (const [selector, reverse] of [
+          [".reaction-profile-message", false],
+          [addressSelector, false],
+          [".profile-card-email button", false],
+          [addressSelector, true],
+          [".reaction-profile-message", true],
+        ] as const) {
+          await key("Tab", reverse);
+          await painted();
+          const bounds = await evaluate((selector) => {
+            const focus = document.activeElement;
+            const name = document
+              .querySelector(".profile-card-identity h3")
+              ?.getBoundingClientRect();
+            const body = document
+              .querySelector(".profile-card-body")
+              ?.getBoundingClientRect();
+            if (!focus?.matches(selector) || !name || !body) return null;
+            const item = focus.getBoundingClientRect();
+            return {
+              top: item.top,
+              bottom: item.bottom,
+              heading: name.bottom,
+              edge: body.bottom,
+            };
+          }, selector);
+          assert.ok(bounds, `Focus should move to ${selector}`);
+          // A multiline action can be taller than the available scrollport.
+          const visible =
+            Math.min(bounds.bottom, bounds.edge) -
+            Math.max(bounds.top, bounds.heading);
+          const available = Math.min(
+            bounds.bottom - bounds.top,
+            bounds.edge - bounds.heading,
+          );
+          assert.ok(
+            visible >= available - 1,
+            `${selector} behind the sticky name: ${JSON.stringify(bounds)}`,
+          );
+        }
+      }
+      await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+    }
+    await viewport(1000, 790);
+    await load("light", address.port, { profile: "reader" });
+    const author = ".channel-timeline .timeline-author-profile";
+    const openAuthor = async () => {
+      await evaluate(
+        (selector) => document.querySelector<HTMLElement>(selector)?.click(),
+        author,
+      );
+      await waitFor(() => point(".profile-card-username"), "author profile");
+      await painted();
+      return point(".reaction-profile-dialog");
+    };
+    const authorBeforeEdit = await waitFor(
+      () => point(author),
+      "message author",
+    );
+    const start = await openAuthor();
+    assert.ok(start);
+    await evaluate(
+      () => window.dispatchEvent(new Event("edit-following-message")),
+      null,
+    );
+    await waitFor(async () => {
+      const row = await point(author);
+      return row && row.y < authorBeforeEdit.y - 100;
+    }, "author moved by edit");
+    await painted();
+    const movedAuthor = await point(".reaction-profile-dialog");
+    await key("Escape");
+    await waitFor(
+      async () => !(await point(".reaction-profile-dialog")),
+      "closed author profile",
+    );
+    const reopenedAuthor = await openAuthor();
+    assert.notDeepEqual(reopenedAuthor, start);
+    assert.deepEqual(
+      movedAuthor,
+      reopenedAuthor,
+      "a live edit and reopening must use the same author anchor",
+    );
+    console.log(
+      "The open profile follows the participant through resizing, live removal, a new address and zoom",
+    );
     await viewport(900);
     await load("light", address.port, { menu: "topic" });
     await waitFor(() => point(".conversation-heading-topic"), "channel topic");

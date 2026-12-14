@@ -2348,6 +2348,7 @@ test.each(["third addition", "pin", "group split"] as const)(
     });
     fireEvent.click(name);
     const dialog = await screen.findByRole("dialog");
+    expect(dialog.hasAttribute("data-profile-anchor")).toBe(!isMobile);
     const close = within(dialog).getByRole("button", { name: "Close" });
     expect(document.activeElement).toBe(close);
     account.readChannelWindow.mockResolvedValue({
@@ -5405,9 +5406,7 @@ test("a mention and the published author show the same literal bot description a
     expect(
       content.getByText("Difference from your time +2 h 45 min").textContent,
     ).toBe("Difference from your time +2 h 45 min");
-    expect(dialog.hasAttribute("data-profile-anchor")).toBe(
-      source === mention && !isMobile,
-    );
+    expect(dialog.hasAttribute("data-profile-anchor")).toBe(!isMobile);
     expect(content.getByRole("button", { name: "Send message" })).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Profile" })).toBeNull();
@@ -14684,6 +14683,11 @@ test("the participant card selects an exact ID, returns to a neighbor, and opens
     name: "Same name @first",
   });
   fireEvent.click(opened);
+  expect(
+    screen
+      .getByRole("dialog", { name: "Profile" })
+      .hasAttribute("data-profile-anchor"),
+  ).toBe(!isMobile);
   const profile = () => within(screen.getByRole("dialog", { name: "Profile" }));
   expect(profile().getByText("@first")).toBeTruthy();
   expect(

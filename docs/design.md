@@ -51,6 +51,12 @@ Align action groups at the start and place targets next to each other without ga
 
 Settings sections share the same single-value picker, checkbox rows and secondary action buttons. Keep their labels, focus, disabled states and touch targets consistent. Use a distinct control when its purpose changes, such as a color well, a theme mode selector or an action that discards edits.
 
+### Profile cards
+
+Open a profile beside the selected author, mention, system event participant or list entry on desktop. Use the same 328 px card and transparent backdrop in narrow desktop windows. When live updates move the source, keep the open popover aligned with it. Verify this by editing a neighboring message and comparing the resulting position with reopening the same profile. On phones, present the same content in the task sheet. Keep the name and dismissal controls in view while details scroll. Put the role next to the handle and the primary action above the contact details. Reserve room for email while reading the profile. In a direct conversation, show the same status in its own information section only while it is active.
+
+The account menu opens the profile editor directly. Only a profile opened from a conversation or participant list needs a return to the card.
+
 ### Presenting actions on phones
 
 Choose the surface by the task and the platform. On a phone, use the action menu for a list of commands on a message, thread, person or sidebar row. Keep these menus in the phone’s bottom sheet when it rotates to landscape. Open profile details in the existing profile sheet. A command that needs a scope explanation opens a task sheet with a title, a description, Cancel and one primary action. Show one surface at a time and preserve the return path. Use a short alert with the safe choice first to confirm deleting, leaving or sending after a warning. Give search, people pickers, multi-field forms and document readers a full screen.

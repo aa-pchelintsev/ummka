@@ -24,6 +24,7 @@ const labels = {
     title: "О канале",
     close: "Закрыть сведения о канале",
     name: "Название",
+    status: "Статус",
     header: "Заголовок",
     purpose: "Описание",
     members: "Участники",
@@ -43,6 +44,7 @@ const labels = {
     title: "About this channel",
     close: "Close channel info",
     name: "Name",
+    status: "Status",
     header: "Header",
     purpose: "Description",
     members: "Members",
@@ -280,7 +282,11 @@ export function ChannelInformationPanel({
               </section>
             ),
         )}
-        <CustomStatusDetail person={directProfile} language={language} />
+        <CustomStatusDetail
+          heading={t.status}
+          person={directProfile}
+          language={language}
+        />
         <ContextPanelGroup>
           <ContextPanelRow
             icon={<MembersIcon />}

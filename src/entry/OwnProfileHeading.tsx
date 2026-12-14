@@ -5,7 +5,6 @@ export function OwnProfileHeading({
   title,
   id,
   detail,
-  card = false,
   back,
   dismiss,
   backLabel,
@@ -14,15 +13,13 @@ export function OwnProfileHeading({
   title: string;
   id: string;
   detail?: ReactNode;
-  card?: boolean;
   back: () => void;
   dismiss: () => void;
   backLabel: string;
   closeLabel: string;
 }) {
-  const Heading = card ? "div" : "header";
   return (
-    <Heading className={card ? "profile-card-controls" : undefined}>
+    <header>
       <button
         type="button"
         className="directory-join-close own-profile-back"
@@ -41,11 +38,7 @@ export function OwnProfileHeading({
           <path d="M13 8H3m0 0 4-4M3 8l4 4" />
         </svg>
       </button>
-      <div
-        className={
-          card ? "profile-card-clock-description" : "own-profile-heading"
-        }
-      >
+      <div className="own-profile-heading">
         <h2 id={id} tabIndex={-1}>
           {title}
         </h2>
@@ -56,6 +49,6 @@ export function OwnProfileHeading({
         label={closeLabel}
         onClick={dismiss}
       />
-    </Heading>
+    </header>
   );
 }
