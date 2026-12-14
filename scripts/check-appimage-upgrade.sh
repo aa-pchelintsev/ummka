@@ -30,14 +30,16 @@ chmod +x "$UMMKA_TEST_LAUNCHER"
 
 unset APPIMAGE_EXTRACT_AND_RUN NO_CLEANUP
 xvfb-run -a dbus-run-session -- sh -eu -s -- "$fixture" <<'SESSION'
-export TMPDIR="$1" HOME="$1" GDK_BACKEND=x11
+mkdir "$1/tmp"
+ln -s "$1/tmp" "$1/tmp-link"
+export TMPDIR="$1/tmp-link" HOME="$1" GDK_BACKEND=x11
 export XDG_DATA_HOME="$1/data" XDG_CONFIG_HOME="$1/config" XDG_CACHE_HOME="$1/cache"
 timeout 60 "$UMMKA_TEST_LAUNCHER" --appimage-extract-and-run &
 runtime=$!
 pid=$(timeout 45 xdotool search --sync --onlyvisible --name '^Ummka$' getwindowpid)
 exe=$(readlink "/proc/$pid/exe")
 case "$exe" in
-    "$TMPDIR"/appimage_extracted_*/usr/bin/ummka) ;;
+    "$1/tmp"/appimage_extracted_*/usr/bin/ummka) ;;
     *) echo "Unexpected replacement executable: $exe" >&2; exit 1 ;;
 esac
 trap 'kill "$pid" 2>/dev/null || true' EXIT

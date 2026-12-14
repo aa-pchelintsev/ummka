@@ -80,7 +80,10 @@ pub fn restart() -> Result<(), String> {
     // The pinned runtime can leave its AppDir behind even on clean exit.
     // Never recursively delete a directory based solely on APPDIR.
     if std::env::var_os("NO_CLEANUP").is_none()
-        && dir.parent() == Some(std::env::temp_dir().as_path())
+        && let Ok(tmp) = std::env::temp_dir().canonicalize()
+        && let Ok(dir) = dir.canonicalize()
+        && dir.parent() == Some(tmp.as_path())
+        && extracted(&dir)
         && std::env::current_exe().is_ok_and(|exe| exe == dir.join("usr/bin/ummka"))
         && let Err(error) = fs::remove_dir_all(dir)
     {
