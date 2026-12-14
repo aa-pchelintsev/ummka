@@ -295,6 +295,9 @@
 .media-paper .published-post :first-child {
   margin-block-start: 0;
 }
+.media-paper .published-post .post-loose-list > li + li {
+  margin-block-start: 0.48em;
+}
 .media-paper .published-post :is(ul, ol) {
   --post-list-indent: 1.4em;
   margin: 0.4em 0 0.8em;
