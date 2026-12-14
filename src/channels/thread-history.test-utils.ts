@@ -1,4 +1,5 @@
 import type { Mock } from "vitest";
+import type { PendingPost } from "../mattermost/account-delivery.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { applyReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
@@ -6,6 +7,77 @@ import type {
   ThreadWindowEdge,
 } from "../mattermost/local-history.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+
+export function deliveredReply(
+  post: Pick<LocalPost, "id" | "rootId" | "channelId" | "message" | "createAt">,
+  pendingId: string,
+): PendingPost {
+  return {
+    pendingId,
+    channelId: post.channelId,
+    rootId: post.rootId,
+    sequence: 1,
+    createdAt: post.createAt,
+    previousLogin: false,
+    attempt: 1,
+    refusal: null,
+    confirmedPostId: post.id,
+    files: [],
+    message: post.message,
+  };
+}
+
+export function holdDeliveredReply(
+  account: {
+    [K in "readThreadWindow" | "readThreadPage" | "readPendingPosts"]: Mock<
+      WorkspaceConnection[K]
+    >;
+  },
+  post: LocalPost,
+  template: LocalPost,
+  empty: boolean,
+  held: Promise<void>,
+  joinedOlderRead: boolean,
+) {
+  const prior = { ...template, channelId: post.channelId, rootId: post.id };
+  const own = {
+    ...prior,
+    id: "n".repeat(26),
+    createAt: prior.createAt + 1,
+    message: "My delivered reply",
+  };
+  const saved = empty ? [] : [prior];
+  const pending = deliveredReply(own, "local-stable-tail");
+  let complete = false;
+  account.readThreadWindow.mockImplementation(async () => ({
+    kind: "ready",
+    root: post,
+    replies: complete ? [...saved, own] : saved,
+    up: { kind: "end" },
+    down: complete
+      ? { kind: "end" }
+      : {
+          kind: "pendingTail",
+          cursor: empty ? null : { id: prior.id, createAt: prior.createAt },
+        },
+  }));
+  account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+    rootId === post.id ? [pending] : [],
+  );
+  let forward = 0;
+  account.readThreadPage.mockImplementation(async ({ direction }) => {
+    await held;
+    if (direction === "down") forward++;
+    complete = !joinedOlderRead || forward >= 2;
+    return {
+      kind: "page" as const,
+      next: null,
+      root: { ...post, rootId: "", messageSource: undefined },
+      replies: complete ? [{ ...own, messageSource: undefined }] : [],
+    };
+  });
+  return { prior, own, forward: () => forward };
+}
 
 type Cursor = Pick<LocalPost, "id" | "createAt">;
 type Span = { lo: Cursor; hi: Cursor; ids: Set<string> };
