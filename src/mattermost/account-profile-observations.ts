@@ -48,7 +48,6 @@ export function beginOwnProfileEdit(lifetime: AbortSignal, id: string) {
         read.stop();
       }
     },
-    laterValues: () => read.laterEditValues(id),
     stop: read.stop,
   };
 }
@@ -856,16 +855,6 @@ export function createWarmAuthorProfiles() {
             if (event) updated = recordStatus(id, event, true) || updated;
           }
           if (updated) changed();
-        },
-        laterEditValues(id: string) {
-          const entry = rows.get(id);
-          const values: OwnProfilePatch = {};
-          if (entry?.profile) {
-            for (const [field, edit] of entry.ownEdits ?? []) {
-              if (edit.order > readOrder) values[field] = edit.value;
-            }
-          }
-          return values;
         },
         confirmEdit(id: string, priorDenial: bigint, edit: OwnProfileEdit) {
           if (

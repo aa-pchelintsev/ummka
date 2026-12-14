@@ -132,3 +132,32 @@ test("front matter retains its original lines and highlights YAML only at the st
   expect(view.container.querySelector("pre")?.textContent).toBe(source);
   expect(props.read).toHaveBeenCalledOnce();
 });
+
+test("Markdown attachments render the same highlighted fences inline", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    const source = 'const url = "<tag>";';
+    const view = render(
+      <MediaDocument
+        read={async () => ["~~~js", source, "~~~"].join("\n")}
+        postId="p"
+        fileId="f"
+        format="md"
+        raw={false}
+        online
+        language="en"
+      />,
+    );
+    await screen.findByText("const", { selector: ".syntax-keyword" });
+    expect(view.container.querySelector("pre code")?.textContent).toBe(source);
+    expect(view.container.querySelector("tag")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

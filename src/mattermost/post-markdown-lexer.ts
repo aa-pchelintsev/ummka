@@ -108,18 +108,32 @@ const webAppQuoteLine = /^ *>[^\n]+/u;
 const webAppDefinitionLabel = /^ *\[/u;
 const webAppDefinitionDestination =
   /^\]: *<?(?:\w*?:(?:\/\/)?|\/|#)[^\s>]+>?(?: +["(][^\n]+[")])? *(?:\n+|$)/u;
-// The pinned WebApps recognize numbered list boundaries from any value.
-const paragraph = Lexer.rules.block.normal.paragraph;
-function listContentIndent(item: RegExpExecArray) {
-  const marker = item[1].length;
-  const body = item[2];
-  if (!body?.trim()) return marker + 1;
+// WebApp numbered items interrupt prose even when their only content is a
+// sublist. Keep Marked's other paragraph boundaries, including HTML and fences.
+const listInterruptsParagraph =
+  /^ {0,3}(?:\d{1,10}\.[ \t]|(?:[*+-]|1\))[ \t]+[^ \t\n])/u;
+const paragraph = new RegExp(
+  Lexer.rules.block.normal.paragraph.source.replace(
+    /^ {0,3}(?:[*+-]|1[.)])[ \t]+[^ \t\n]/u.source.slice(1),
+    listInterruptsParagraph.source.slice(1),
+  ),
+);
+
+function indentationWidth(body: string, marker = 0) {
   let spaces = 0;
   for (const character of body) {
     if (character === " ") spaces++;
     else if (character === "\t") spaces += 4 - ((marker + spaces) % 4);
     else break;
   }
+  return spaces;
+}
+
+function listContentIndent(item: RegExpExecArray) {
+  const marker = item[1].length;
+  const body = item[2];
+  if (!body?.trim()) return marker + 1;
+  const spaces = indentationWidth(body, marker);
   return marker + (spaces > 4 ? 1 : spaces);
 }
 
@@ -648,7 +662,268 @@ export function lexPostHeading(message: string) {
   return lexer.lex(message);
 }
 
-class MentionPostTokenizer extends PostTokenizer {
+function listQuotePrefix(line: string) {
+  return /^(?: {0,3}> ?)*/u.exec(line)?.[0] ?? "";
+}
+
+// Only a matching closer within the item allows the fence to own outdented
+// lines. An unindented paragraph after a blank starts a separate block.
+function listFence(
+  source: string,
+  from: number,
+  body: string,
+  column: number,
+  base: number,
+  { fences, list }: { fences: RegExp; list: RegExp },
+) {
+  const quote = listQuotePrefix(body);
+  const marker = fences.exec(body.slice(quote.length))?.[1];
+  if (!marker) return;
+  const depth = quote.replaceAll(" ", "").length;
+  const lines = /^([ \t]*)(\S[^\n]*)$/gmu;
+  lines.lastIndex = from;
+  let siblingColumn: number | undefined;
+  let candidate: { end: number; depth: number } | undefined;
+  for (const match of source.matchAll(lines)) {
+    const indent = indentationWidth(match[1]);
+    const gap = source.endsWith("\n\n", match.index);
+    // A separate indented code block starts after two empty lines.
+    if (indent >= 4 && source.endsWith("\n\n\n", match.index))
+      return candidate ?? { end: match.index, depth };
+    const prefix = listQuotePrefix(match[2]);
+    const text = match[2].slice(prefix.length);
+    const delimiter =
+      indent < (siblingColumn ?? column) + 4
+        ? fences.exec(text)?.[1]
+        : undefined;
+    if (delimiter && prefix.replaceAll(" ", "").length <= depth) {
+      // A literal bullet can occur inside code, but a complete fence in
+      // the following sibling belongs to that sibling.
+      if (siblingColumn && delimiter !== text.trim()) return candidate;
+      if (delimiter.startsWith(marker) && delimiter === text.trim()) {
+        if (candidate) return;
+        candidate = { end: match.index + match[0].length, depth };
+        if (!siblingColumn && !(gap && indent < column)) return candidate;
+        continue;
+      }
+    }
+    if (gap && indent === 0) return candidate ?? { end: match.index, depth };
+    const item = indent === base && list.exec(match[0]);
+    if (item) {
+      const siblingBody = item[2]?.trimStart() ?? "";
+      if (
+        candidate ||
+        fences.test(siblingBody.slice(listQuotePrefix(siblingBody).length))
+      )
+        return candidate;
+      siblingColumn = listContentIndent(item);
+    }
+  }
+  return candidate;
+}
+
+// The WebApps compare the indentation with the parent marker. Marked
+// requires the continuation to reach the parent's text column. Align one
+// list level at a time, leaving block parsing and task handling to Marked.
+class PublishedPostTokenizer extends PostTokenizer {
+  override fences(source: string): Tokens.Code | undefined {
+    const block = super.fences(source);
+    if (!block || block.lang) return block;
+    // Two empty lines can detach an indented example from a list fence.
+    // Its orphan closer is literal unless it opens a complete new block.
+    const previous = this.lexer.state.lastToken;
+    const list = this.lexer.tokens.at(-3);
+    if (
+      previous?.type !== "code" ||
+      previous.codeBlockStyle !== "indented" ||
+      list?.type !== "list"
+    )
+      return block;
+    const prior = lastBlock([list]);
+    if (prior?.type !== "code") return block;
+    const opener = this.rules.block.fences.exec(prior.raw)?.[1];
+    const marker = /^ {0,3}(`{3,}|~{3,})[ \t]*\n/u.exec(block.raw)?.[1];
+    const closer = /\n {0,3}(`{3,}|~{3,})[ \t]*\n?$/u;
+    if (
+      opener &&
+      marker?.startsWith(opener) &&
+      !closer.exec(prior.raw)?.[1].startsWith(opener) &&
+      !closer.exec(block.raw)?.[1].startsWith(marker)
+    )
+      return;
+    return block;
+  }
+
+  override def(source: string): Tokens.Def | undefined {
+    // A reference immediately after a quoted list is visible quote text.
+    const { inBlockquote, lastToken } = this.lexer.state;
+    if (inBlockquote && lastToken?.type === "list") return;
+    return super.def(source);
+  }
+
+  // The WebApps recognize a setext heading before trying a list. Marked
+  // excludes marker-shaped lines from its own setext rule.
+  override lheading(source: string): Tokens.Heading | undefined {
+    if (this.rules.block.list.test(source)) {
+      const match = notificationBlockRules.lheading.exec(source);
+      if (match) {
+        const [raw, text, underline] = match;
+        return {
+          type: "heading",
+          raw,
+          text,
+          depth: underline[0] === "=" ? 1 : 2,
+          tokens: this.lexer.inline(text),
+        };
+      }
+    }
+    return super.lheading(source);
+  }
+
+  protected endsAtDefinition(_source: string, _offset: number, _line: string) {
+    return false;
+  }
+
+  override list(source: string): Tokens.List | undefined {
+    const { list, hr } = this.rules.block;
+    const first = list.exec(source);
+    if (!first) return;
+    if (first[1].endsWith(")")) return super.list(source);
+    if (notificationBlockRules.lheading.test(source)) return;
+    const base = first[1].search(/\S/u);
+    // When the WebApp splits an item at an unindented bullet, the original
+    // indent still governs where the list span ends at the next blank line.
+    const previous = this.lexer.state.lastToken;
+    const outdented =
+      base === 0 && previous?.type === "list" && previous.raw.startsWith(" ");
+    const padding: { at: number; width: number }[] = [];
+    let column = listContentIndent(first);
+    const itemFence = (item: RegExpExecArray, from: number) => {
+      const body = item[2] ?? "";
+      if (indentationWidth(body, item[1].length) <= 4)
+        return listFence(
+          source,
+          from,
+          body.trimStart(),
+          column,
+          base,
+          this.rules.block,
+        );
+    };
+    let offset = first[0].length;
+    let literal = itemFence(first, offset);
+    let aligned = "";
+    let unchanged = 0;
+    let continuation = false;
+    while (offset < source.length) {
+      const rest = source.slice(offset);
+      const end = rest.indexOf("\n");
+      const line = end < 0 ? rest : rest.slice(0, end);
+      const content = line.search(/[^ \t]/u);
+      const indent = indentationWidth(line);
+      const bullet = list.exec(line);
+      const inFence = literal && offset < literal.end;
+      const next = offset + line.length + (end < 0 ? 0 : 1);
+      if (
+        !inFence &&
+        ((source.endsWith("\n\n\n", offset) &&
+          (indent <= base || indent >= 4 || bullet)) ||
+          (outdented && indent === 0 && source.endsWith("\n\n", offset)) ||
+          (notificationDefinitionRule.test(line) &&
+            (indent < column ||
+              indent >= 4 ||
+              this.endsAtDefinition(source, offset, line))) ||
+          (indent < column &&
+            (bullet?.[1].endsWith(")") || (indent <= base && hr.test(rest)))))
+      )
+        break;
+      if (content < 0) continuation = false;
+      // Only equal indents are siblings. Once a nested item has a
+      // continuation, its next bullet can reach column zero on outdent.
+      else if (
+        inFence ||
+        (indent !== base && (indent > 0 || (continuation && bullet)))
+      ) {
+        continuation =
+          !!inFence ||
+          !!bullet ||
+          webAppListBullet.test(line) ||
+          indent >= column;
+        const body = line.slice(content);
+        if (!inFence && indent < column + 4)
+          literal = listFence(
+            source,
+            next,
+            body,
+            column,
+            base,
+            this.rules.block,
+          );
+        // Keep lazy quoted code lines inside the quote when Marked strips
+        // the list indent. Only the original source is exposed to callers.
+        const missingQuote =
+          inFence && literal?.depth
+            ? "> ".repeat(
+                Math.max(
+                  0,
+                  literal.depth -
+                    listQuotePrefix(body).replaceAll(" ", "").length,
+                ),
+              )
+            : "";
+        const webIndent = line
+          .slice(0, content)
+          .replaceAll("\t", "    ").length;
+        const extra = Math.max(column, webIndent) - indent;
+        if (extra || missingQuote) {
+          const at = offset + Math.min(content, column);
+          const pad = " ".repeat(extra) + missingQuote;
+          padding.push({ at, width: pad.length });
+          aligned += source.slice(unchanged, at) + pad;
+          unchanged = at;
+        }
+      } else {
+        if (indent < base) break;
+        if (bullet) {
+          column = listContentIndent(bullet);
+          literal = itemFence(bullet, next);
+          continuation = false;
+        } else {
+          // A simple item ends at the first unindented line. Multiline
+          // items can have lazy continuations, e.g. inside quoted code.
+          if (
+            !continuation ||
+            this.rules.block.heading.test(rest) ||
+            this.rules.block.blockquote.test(rest) ||
+            this.rules.block.fences.test(rest)
+          )
+            break;
+        }
+      }
+      offset = next;
+    }
+    const input = aligned + source.slice(unchanged, offset);
+    const parsed = super.list(input);
+    if (!parsed || !aligned) return parsed;
+
+    // The outer lexer advances by raw.length. Restore the authored lines
+    // even if Marked stopped before the end of the candidate list.
+    let cursor = 0;
+    let next = 0;
+    for (const item of parsed.items) {
+      const start = cursor;
+      cursor += item.raw.length;
+      while (next < padding.length && padding[next].at < cursor) {
+        cursor -= padding[next++].width;
+      }
+      item.raw = source.slice(start, cursor);
+    }
+    parsed.raw = source.slice(0, cursor);
+    return parsed;
+  }
+}
+
+class MentionPostTokenizer extends PublishedPostTokenizer {
   private insideQuote = false;
 
   override html(): undefined {
@@ -724,38 +999,22 @@ class MentionPostTokenizer extends PostTokenizer {
     return this.withParagraph(text.replace(/\n+$/u, ""));
   }
 
-  override list(source: string): Tokens.List | undefined {
-    if (this.insideQuote) return super.list(source);
-    if (!this.rules.block.list.test(source)) return;
-    let raw = notificationBlockRules.listSpan.exec(source)?.[0];
-    if (!raw) return;
-    if (raw.length < source.length && raw.endsWith("\n\n")) {
-      // The legacy list boundary can fall on a blank line inside a fence.
-      const last = lastBlock(lexPostMarkdown(raw.trimEnd()));
-      if (last?.type === "code" && !(last as Tokens.Code).codeBlockStyle) {
-        const [published] = lexPostMarkdown(source);
-        if (published?.type === "list" && published.raw.length > raw.length)
-          raw = published.raw;
-      }
-    }
-    for (const { index, 0: newlines } of raw.matchAll(/\n+/gu)) {
-      const end = index + newlines.length;
-      const line = source.slice(end).split("\n", 1)[0];
-      if (!notificationDefinitionRule.test(line)) continue;
-      // Only a standalone definition ends the list. The published block
-      // lexer resolves an ambiguous line in a nested table or code block.
-      const last = lastBlock(
-        lexPostMarkdown(source.slice(0, end + line.length)),
-      );
-      if (
-        (last?.type === "code" ||
-          (last?.type === "table" && line.includes("|"))) &&
-        last.raw.trimEnd().endsWith(line.trim())
-      )
-        continue;
-      return super.list(source.slice(0, end));
-    }
-    return super.list(raw);
+  protected override endsAtDefinition(
+    source: string,
+    offset: number,
+    line: string,
+  ) {
+    if (this.insideQuote) return false;
+    // Fenced lines have already been excluded by the shared list scan.
+    // An authored table row or indented code can also look like a definition.
+    const last = lastBlock(
+      lexPostMarkdown(source.slice(0, offset + line.length)),
+    );
+    return !(
+      (last?.type === "code" ||
+        (last?.type === "table" && line.includes("|"))) &&
+      last.raw.trimEnd().endsWith(line.trim())
+    );
   }
 
   override text(source: string): Tokens.Text | undefined {
@@ -841,6 +1100,40 @@ class MentionPostTokenizer extends PostTokenizer {
   }
 }
 
+// WebApp period markers can start at ten digits. Keep the existing
+// parenthesized extension and Marked's indentation and whitespace rules.
+function publishedBulletRule(rule: RegExp) {
+  return new RegExp(
+    rule.source.replace(
+      String.raw`\d{1,9}[.)]`,
+      String.raw`(?:\d{1,10}\.|\d{1,9}\))`,
+    ),
+    rule.flags,
+  );
+}
+
+function publishedListRules(tokenizer: PostTokenizer) {
+  const { other } = tokenizer.rules;
+  const mixed = other.listItemRegex(String.raw`(?:[*+-]|\d{1,10}\.)`);
+  tokenizer.rules = {
+    ...tokenizer.rules,
+    // Mattermost does not start a table inside an already open paragraph.
+    block: {
+      ...tokenizer.rules.block,
+      paragraph,
+      list: publishedBulletRule(tokenizer.rules.block.list),
+    },
+    other: {
+      ...other,
+      listInterruptsParagraph,
+      nextBulletRegex: (indent) =>
+        publishedBulletRule(other.nextBulletRegex(indent)),
+      listItemRegex: (bullet) =>
+        bullet.endsWith(")") ? other.listItemRegex(bullet) : mixed,
+    },
+  };
+}
+
 export function lexPostMarkdown(
   message: string,
   projection: PostMarkdownProjection | "mention" = "channels",
@@ -851,7 +1144,7 @@ export function lexPostMarkdown(
 ) {
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
-    return Lexer.lex(message, {
+    const lexer = new Lexer({
       gfm: true,
       tokenizer,
       extensions: {
@@ -860,8 +1153,13 @@ export function lexPostMarkdown(
         block: [(source) => tokenizer.mentionBlock(source)],
       },
     });
+    publishedListRules(tokenizer);
+    return lexer.lex(message);
   }
-  const tokenizer = new PostTokenizer(projection, channelMention?.starts);
+  const tokenizer =
+    projection === "channels"
+      ? new PublishedPostTokenizer(projection, channelMention?.starts)
+      : new PostTokenizer(projection, channelMention?.starts);
   const lexer = new Lexer({
     gfm: true,
     tokenizer,
@@ -895,20 +1193,16 @@ export function lexPostMarkdown(
       },
     }),
   });
-  // Mattermost does not start a table inside an already open paragraph.
-  tokenizer.rules = {
-    ...tokenizer.rules,
-    block: {
-      ...tokenizer.rules.block,
-      ...(projection === "notification" && {
+  if (projection === "channels") publishedListRules(tokenizer);
+  else
+    tokenizer.rules = {
+      ...tokenizer.rules,
+      block: {
+        ...tokenizer.rules.block,
         heading: notificationBlockRules.heading,
-      }),
-      paragraph:
-        projection === "notification"
-          ? notificationBlockRules.paragraph
-          : paragraph,
-    },
-  };
+        paragraph: notificationBlockRules.paragraph,
+      },
+    };
   // The pinned WebApp lexers normalize these three characters before parsing.
   const source =
     projection === "notification"

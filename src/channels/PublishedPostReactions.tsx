@@ -15,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
+import { isMobile } from "../build-platform.ts";
 import { observeTextTooltipActivity } from "../controls/text-tooltip.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import { formatList } from "../entry/language.ts";
@@ -28,6 +29,10 @@ import { DisplayPreferences } from "./display-preferences.ts";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import type { EmojiGridEntry } from "./emoji-grid-layout.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import {
+  observeProfilePosition,
+  placeProfileCard,
+} from "./place-profile-card.ts";
 import {
   type PostReactionAccess,
   postReactionBadges,
@@ -942,6 +947,13 @@ function ReactionPalette({
   );
 }
 
+function placeRoster(element: HTMLElement, badge: DOMRect) {
+  const { width, height } = element.getBoundingClientRect();
+  const above = badge.top > height + 16;
+  element.style.left = `${Math.max(8, Math.min(badge.left, window.innerWidth - width - 8))}px`;
+  element.style.top = `${Math.max(8, Math.min(above ? badge.top - height - 6 : badge.bottom + 6, window.innerHeight - height - 8))}px`;
+}
+
 function ReactionPeople({
   scope,
   post,
@@ -962,6 +974,7 @@ function ReactionPeople({
   const profileBack = useRef<HTMLButtonElement>(null);
   const selectedTab = useRef<HTMLButtonElement>(null);
   const pressedInDialog = useRef(false);
+  const hiddenRoster = useRef<HTMLDivElement>(null);
   const returnTo = useRef<{
     id: string;
     name: string | undefined;
@@ -1014,22 +1027,33 @@ function ReactionPeople({
   };
   const revoke = useEffectEvent(() => close(false));
   const release = useEffectEvent(() => dismiss(overlay.key));
+  const source = useEffectEvent(() =>
+    anchor.isConnected ? anchor : findSource(),
+  );
   const reflow = useEffectEvent(() => {
     const element = dialog.current;
     if (!element) return;
+    const bounds = (source() ?? anchor).getBoundingClientRect();
+    const roster = hiddenRoster.current;
+    const visit = returnTo.current;
+    if (profile && roster && visit) {
+      // A replacement row can receive focus on Back, but it belongs to
+      // someone else. Keep the original profile next to the badge instead.
+      placeRoster(roster, bounds);
+      const row = participantTarget(visit, "anchor");
+      placeProfileCard(element, row?.getBoundingClientRect() ?? bounds);
+      return;
+    }
+    element.removeAttribute("data-profile-compact");
+    element.removeAttribute("data-profile-tiny");
+    element.style.removeProperty("width");
+    element.style.removeProperty("max-height");
     if (profile || prefersActionSheet()) {
       element.style.removeProperty("left");
       element.style.removeProperty("top");
       return;
     }
-    const bounds = (
-      anchor.isConnected ? anchor : (findSource() ?? anchor)
-    ).getBoundingClientRect();
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    const above = bounds.top > height + 16;
-    element.style.left = `${Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8))}px`;
-    element.style.top = `${Math.max(8, Math.min(above ? bounds.top - height - 6 : bounds.bottom + 6, window.innerHeight - height - 8))}px`;
+    placeRoster(element, bounds);
   });
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -1043,38 +1067,56 @@ function ReactionPeople({
     element.showModal();
     const size = new ResizeObserver(reflow);
     size.observe(element);
-    window.addEventListener("resize", reflow);
+    const stop = observeProfilePosition(reflow, source);
     account.lifetime.addEventListener("abort", revoke, { once: true });
     return () => {
       size.disconnect();
       element.close();
       register?.(null);
-      window.removeEventListener("resize", reflow);
+      stop();
       account.lifetime.removeEventListener("abort", revoke);
       queueMicrotask(() => {
         if (!element.isConnected) release();
       });
     };
   }, [account, anchor, register]);
+  function participantTarget(
+    visit: typeof returnTo.current,
+    purpose: "anchor" | "focus",
+  ) {
+    if (!visit || visit.name !== name)
+      return purpose === "focus" ? selectedTab.current : null;
+    const list = scroll.current;
+    if (!list) return null;
+    list.scrollTop = visit.scroll;
+    const rows = Array.from(
+      list.querySelectorAll<HTMLElement>("[data-reactor]"),
+    );
+    const selected = rows.find((row) => row.dataset.reactor === visit.id);
+    if (selected || purpose === "anchor") return selected;
+    return rows[Math.min(visit.index, rows.length - 1)] ?? selectedTab.current;
+  }
   const restoreRoster = useEffectEvent(() => {
     const visit = returnTo.current;
     returnTo.current = undefined;
-    if (visit && name === visit.name) {
-      const rows = Array.from(
-        dialog.current?.querySelectorAll<HTMLElement>("[data-reactor]") ?? [],
-      );
-      const target =
-        rows.find((row) => row.dataset.reactor === visit.id) ??
-        rows[Math.min(visit.index, rows.length - 1)] ??
-        selectedTab.current;
-      if (scroll.current) scroll.current.scrollTop = visit.scroll;
-      target?.focus({ preventScroll: true });
-    } else selectedTab.current?.focus({ preventScroll: true });
+    participantTarget(visit, "focus")?.focus({ preventScroll: true });
   });
+  // A membership update can move the selected row even when both boxes
+  // keep their size. Measure the committed list without moving focus.
   useLayoutEffect(() => {
     reflow();
-    if (profile) profileBack.current?.focus({ preventScroll: true });
-    else restoreRoster();
+  });
+  useLayoutEffect(() => {
+    if (!profile) {
+      restoreRoster();
+      return;
+    }
+    profileBack.current?.focus({ preventScroll: true });
+    const roster = hiddenRoster.current;
+    if (!roster) return;
+    const observer = new ResizeObserver(reflow);
+    observer.observe(roster);
+    return () => observer.disconnect();
   }, [profile]);
   const emptyRoster = !profile && names.length === 0;
   const dismissEmpty = useEffectEvent(() => close());
@@ -1110,195 +1152,211 @@ function ReactionPeople({
       ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
       [next]?.focus({ preventScroll: true });
   }
-  const Controls = profile ? "div" : "header";
-  return createPortal(
-    <WindowDialog
-      presentation={profile ? "task" : "actions"}
-      ref={dialog}
-      className={
-        profile
-          ? "directory-join-dialog profile-card-dialog profile-card-dialog--with-back reaction-profile-dialog"
-          : "post-reaction-people"
-      }
-      aria-label={profile ? scope.text.profile : scope.text.participants}
-      onBackdropDismiss={() => close()}
-      onPointerDownCapture={() => {
-        pressedInDialog.current = true;
-      }}
-      onClickCapture={(event) => {
-        // The touch that opened the list may release over a new control.
-        if (event.detail === 0 || pressedInDialog.current) return;
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        back();
-      }}
-    >
-      <Controls
-        className={
-          profile ? "profile-card-controls" : "post-reaction-people-heading"
-        }
-      >
-        {profile && (
-          <button
-            type="button"
-            ref={profileBack}
-            className="directory-join-close"
-            aria-label={scope.text.back}
-            onClick={back}
-          >
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M19 12H5m7-7-7 7 7 7" />
-            </svg>
-          </button>
-        )}
-        {!profile && <h2>{scope.text.participants}</h2>}
+  const roster = (
+    <>
+      <header className="post-reaction-people-heading">
+        <h2>{scope.text.participants}</h2>
         <button
           type="button"
-          className={profile ? "directory-join-close" : undefined}
           aria-label={scope.text.close}
           onClick={() => close()}
         >
-          {profile ? (
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-            >
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
-          ) : (
-            "×"
-          )}
+          ×
         </button>
-      </Controls>
-      {profile ? (
-        <ReactionParticipantProfile
-          key={profile}
-          account={scope.account}
-          userId={scope.userId}
-          language={scope.language}
-          id={profile}
-          online={scope.getAccess(post.channelId)?.online === true}
-          destination={{
-            ...scope.profileDestination,
-            choose: (room) => scope.profileDestination.choose(room, anchor),
-          }}
-          dismiss={() => close(false)}
-          revoke={() => close(false)}
-        />
-      ) : (
-        <>
-          <div
-            className="post-reaction-people-tabs"
-            role="tablist"
-            aria-label={scope.text.emojiTabs}
+      </header>
+      <div
+        className="post-reaction-people-tabs"
+        role="tablist"
+        aria-label={scope.text.emojiTabs}
+      >
+        {[...badges].map(([emoji, badge], index) => (
+          <button
+            type="button"
+            key={emoji}
+            role="tab"
+            id={`${key}-${index}`}
+            aria-controls={key}
+            aria-selected={emoji === name}
+            tabIndex={emoji === name ? 0 : -1}
+            ref={emoji === name ? selectedTab : undefined}
+            data-own={badge.own || undefined}
+            aria-label={`:${emoji}: (${badge.count})`}
+            onKeyDown={(event) => select(event, index)}
+            onClick={() => setSelected(emoji)}
           >
-            {[...badges].map(([emoji, badge], index) => (
+            <ReactionFace scope={scope} name={emoji} />
+            <b>{badge.count}</b>
+          </button>
+        ))}
+      </div>
+      <div
+        role="tabpanel"
+        className="post-reaction-people-rows"
+        ref={scroll}
+        id={key}
+        aria-labelledby={`${key}-${names.indexOf(name)}`}
+      >
+        <p className="post-reaction-current-name">:{name}:</p>
+        <ul>
+          {participants.map(({ id, person }, index) => {
+            if (!person)
+              return (
+                <li
+                  key={id}
+                  className="post-reaction-person-unavailable"
+                  data-reactor={id}
+                  tabIndex={-1}
+                >
+                  <span className="timeline-avatar" aria-hidden="true" />
+                  <strong>{scope.text.unavailableProfile}</strong>
+                </li>
+              );
+            const { name, username, initial, profile } = person;
+            return (
+              <li key={id}>
+                <button
+                  type="button"
+                  data-reactor={id}
+                  aria-label={username ? `${name} @${username}` : name}
+                  onClick={() => showProfile(id, index)}
+                >
+                  <span className="timeline-avatar" aria-hidden="true">
+                    <ProfileAvatar profile={profile}>
+                      {firstGrapheme(initial ?? name)}
+                    </ProfileAvatar>
+                  </span>
+                  <span>
+                    <strong>{name}</strong>
+                    {username && <small>@{username}</small>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {unknown > 0 && (
+            <li>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="30"
+                height="24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              >
+                <path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0m-2 14v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8m5 10v-2a4 4 0 0 0-3-4" />
+              </svg>
+              <span>
+                <strong>{scope.text.others(unknown)}</strong>
+                <small>{scope.text.unknownProfiles}</small>
+              </span>
+            </li>
+          )}
+        </ul>
+      </div>
+    </>
+  );
+  return createPortal(
+    <>
+      {profile && !isMobile && (
+        <div
+          className="window-dialog post-reaction-people"
+          ref={hiddenRoster}
+          aria-hidden="true"
+          inert
+        >
+          {roster}
+        </div>
+      )}
+      <WindowDialog
+        presentation={profile ? "task" : "actions"}
+        data-profile-anchor={(Boolean(profile) && !isMobile) || undefined}
+        ref={dialog}
+        className={
+          profile
+            ? "directory-join-dialog profile-card-dialog profile-card-dialog--with-back reaction-profile-dialog"
+            : "post-reaction-people"
+        }
+        aria-label={profile ? scope.text.profile : scope.text.participants}
+        onBackdropDismiss={() => close()}
+        onPointerDownCapture={() => {
+          pressedInDialog.current = true;
+        }}
+        onClickCapture={(event) => {
+          // The touch that opened the list may release over a new control.
+          if (event.detail === 0 || pressedInDialog.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onCancel={(event) => {
+          event.preventDefault();
+          back();
+        }}
+      >
+        {profile ? (
+          <>
+            <div className="profile-card-controls">
               <button
                 type="button"
-                key={emoji}
-                role="tab"
-                id={`${key}-${index}`}
-                aria-controls={key}
-                aria-selected={emoji === name}
-                tabIndex={emoji === name ? 0 : -1}
-                ref={emoji === name ? selectedTab : undefined}
-                data-own={badge.own || undefined}
-                aria-label={`:${emoji}: (${badge.count})`}
-                onKeyDown={(event) => select(event, index)}
-                onClick={() => setSelected(emoji)}
+                ref={profileBack}
+                className="directory-join-close"
+                aria-label={scope.text.back}
+                onClick={back}
               >
-                <ReactionFace scope={scope} name={emoji} />
-                <b>{badge.count}</b>
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M19 12H5m7-7-7 7 7 7" />
+                </svg>
               </button>
-            ))}
-          </div>
-          <div
-            role="tabpanel"
-            className="post-reaction-people-rows"
-            ref={scroll}
-            id={key}
-            aria-labelledby={`${key}-${names.indexOf(name)}`}
-          >
-            <p className="post-reaction-current-name">:{name}:</p>
-            <ul>
-              {participants.map(({ id, person }, index) => {
-                if (!person)
-                  return (
-                    <li
-                      key={id}
-                      className="post-reaction-person-unavailable"
-                      data-reactor={id}
-                      tabIndex={-1}
-                    >
-                      <span className="timeline-avatar" aria-hidden="true" />
-                      <strong>{scope.text.unavailableProfile}</strong>
-                    </li>
-                  );
-                const { name, username, initial, profile } = person;
-                return (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      data-reactor={id}
-                      aria-label={username ? `${name} @${username}` : name}
-                      onClick={() => showProfile(id, index)}
-                    >
-                      <span className="timeline-avatar" aria-hidden="true">
-                        <ProfileAvatar profile={profile}>
-                          {firstGrapheme(initial ?? name)}
-                        </ProfileAvatar>
-                      </span>
-                      <span>
-                        <strong>{name}</strong>
-                        {username && <small>@{username}</small>}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-              {unknown > 0 && (
-                <li>
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    width="30"
-                    height="24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                  >
-                    <path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0m-2 14v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8m5 10v-2a4 4 0 0 0-3-4" />
-                  </svg>
-                  <span>
-                    <strong>{scope.text.others(unknown)}</strong>
-                    <small>{scope.text.unknownProfiles}</small>
-                  </span>
-                </li>
-              )}
-            </ul>
-          </div>
-        </>
-      )}
-    </WindowDialog>,
+              <button
+                type="button"
+                className="directory-join-close"
+                aria-label={scope.text.close}
+                onClick={() => close()}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                >
+                  <path d="m6 6 12 12M18 6 6 18" />
+                </svg>
+              </button>
+            </div>
+            <ReactionParticipantProfile
+              key={profile}
+              account={scope.account}
+              userId={scope.userId}
+              language={scope.language}
+              id={profile}
+              online={scope.getAccess(post.channelId)?.online === true}
+              destination={{
+                ...scope.profileDestination,
+                choose: (room) => scope.profileDestination.choose(room, anchor),
+              }}
+              dismiss={() => close(false)}
+              revoke={() => close(false)}
+            />
+          </>
+        ) : (
+          roster
+        )}
+      </WindowDialog>
+    </>,
     document.body,
   );
 }

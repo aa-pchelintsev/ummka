@@ -25,24 +25,14 @@
   --profile-inset: 20px;
   display: grid;
   min-block-size: 0;
-  gap: 14px;
-  padding: var(--profile-inset);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.profile-card-details {
-  display: contents;
-}
-.profile-card-dialog .profile-card-body {
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  padding: 0;
   overflow: clip;
 }
 .profile-card-dialog .profile-card-details {
   display: grid;
-  gap: 14px;
+  align-content: start;
+  gap: 12px;
   padding: 14px var(--profile-inset) var(--profile-inset);
   min-block-size: 0;
   overflow-y: auto;
@@ -57,6 +47,7 @@
   gap: 14px;
 }
 .profile-card-identity > div {
+  flex: 1;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
@@ -98,6 +89,7 @@
   line-height: 1.48;
 }
 .profile-card-description {
+  font-size: 0.88rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.45;
@@ -106,7 +98,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 5px;
+  gap: 0 6px;
   color: var(--muted);
   font-size: 0.84rem;
 }
@@ -145,27 +137,110 @@
 .profile-card-portrait .profile-card-avatar {
   display: grid;
 }
-.profile-card-last-active {
-  min-block-size: 1lh;
-}
-.profile-card-role {
+/* Keep the action and the anchored edge still while the exact read
+   fills in email, role and last activity. Distribute unused space across
+   the visible facts when the server omits the address. */
+.profile-card-facts {
+  box-sizing: border-box;
+  --copy-size: 28px;
+  --email-height: var(--copy-size);
+  --fact-step: calc(1.5rem + 2px);
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
   color: var(--muted);
   font-size: 0.84rem;
+  line-height: 1.48;
 }
+.profile-card-facts[data-rows="1"] {
+  min-height: calc(9px + var(--email-height) + var(--fact-step));
+}
+.profile-card-facts[data-rows="2"] {
+  min-height: calc(9px + var(--email-height) + 2 * var(--fact-step));
+}
+.profile-card-facts p {
+  margin: 0;
+}
+.profile-card-facts:not([data-rows]) > p {
+  min-height: 1.5rem;
+}
+.profile-card-facts:not([data-rows]) > p + p {
+  margin-top: 2px;
+}
+.profile-card-last-active,
 .profile-card-email {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }
+.profile-card-last-active::before {
+  content: "";
+  flex: 0 0 14px;
+  height: 7px;
+  background: radial-gradient(circle, currentColor 3px, transparent 3.5px);
+}
+.profile-card-role {
+  flex: none;
+  font-size: 0.75rem;
+}
+.profile-card-role::before {
+  content: "· ";
+}
+.profile-card-email,
+.profile-card-pending {
+  min-height: var(--email-height);
+}
+.profile-card-pending {
+  display: flex;
+  align-items: center;
+}
+.profile-card-pending:empty::after {
+  content: "";
+  width: 54%;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--divider);
+}
+.profile-card-email bdi {
+  color: var(--text);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (any-pointer: coarse) {
+  .profile-card-email bdi {
+    overflow-x: auto;
+    text-overflow: clip;
+    scrollbar-width: none;
+  }
+  .profile-card-email bdi::-webkit-scrollbar {
+    display: none;
+  }
+}
+.profile-card-email > svg {
+  flex: none;
+  transform: translateY(1px);
+}
 .profile-card-email .post-code-copy-button {
   flex: none;
+  position: relative;
+  inline-size: var(--copy-size);
+  block-size: var(--copy-size);
+}
+.profile-card-email .post-code-copy-button svg {
+  translate: 0 1px;
 }
 @media (pointer: coarse) {
-  .profile-card-email .post-code-copy-button {
-    inline-size: 44px;
-    block-size: 44px;
+  .profile-card-email .post-code-copy-button::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
   }
 }
 .profile-card-controls {
@@ -204,6 +279,11 @@
   overflow: hidden;
 }
 .profile-card-dialog .profile-card-username {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.profile-card-dialog .profile-card-username bdi {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -212,4 +292,71 @@
   .profile-card-dialog .profile-card-identity h3 {
     -webkit-line-clamp: 1;
   }
+}
+
+/* The visual viewport can be much smaller than the desktop window at zoom. */
+[data-profile-compact] .profile-card-controls {
+  position: static;
+  flex: none;
+  margin: 2px 4px;
+}
+[data-profile-compact] .profile-card-identity {
+  margin: 0 8px;
+  padding: 0;
+  gap: 8px;
+}
+[data-profile-compact] .profile-card-details {
+  padding: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-profile-compact] .profile-card-username {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+[data-profile-compact] .profile-card-role {
+  flex: initial;
+}
+[data-profile-compact] .profile-card-role::before {
+  content: none;
+}
+.profile-card-dialog[data-profile-compact] .profile-card-details > button {
+  overflow-wrap: anywhere;
+}
+[data-profile-tiny] .profile-card-identity .profile-card-portrait {
+  display: none;
+}
+[data-profile-tiny] .profile-card-body {
+  --heading-height: 1.25rem;
+  scroll-padding-block-start: var(--heading-height);
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+[data-profile-tiny] .profile-card-identity,
+[data-profile-tiny] .profile-card-identity > div {
+  display: contents;
+}
+[data-profile-tiny] .profile-card-identity h3 {
+  line-height: var(--heading-height);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-inline: 8px;
+  background: var(--canvas);
+  -webkit-line-clamp: 1;
+}
+[data-profile-tiny] .profile-card-username {
+  margin-inline: 8px;
+  font-size: 0.75rem;
+}
+[data-profile-tiny] .profile-card-facts {
+  /* The address and Copy stack, including while permission is pending. */
+  --email-height: calc(1.48em + 6px + var(--copy-size));
+}
+[data-profile-tiny] .profile-card-email {
+  flex-direction: column;
+  align-items: flex-start;
+}
+[data-profile-tiny] .profile-card-email > svg {
+  display: none;
 }

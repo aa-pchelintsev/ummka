@@ -17,17 +17,31 @@ esac
 # Ubuntu and Debian ship different JPEG ABIs. Record the packages that supply this worker's SONAMEs.
 check=$(mktemp -d)
 trap 'rm -rf "$check"' EXIT
-mkdir -p "$check/debian/ummka/usr/lib/Ummka/image"
-touch "$check/debian/control"
-cp src-tauri/target/linux-image/ummka-*-reader src-tauri/target/linux-image/libheif.so.1 "$check/debian/ummka/usr/lib/Ummka/image/"
-echo 'libheif 1 ummka' > "$check/debian/shlibs.local"
-libs=$(cd "$check" && image=debian/ummka/usr/lib/Ummka/image && \
-    dpkg-shlibdeps -O -xlibseccomp2 -xummka -l"$image" "$image"/ummka-*-reader "$image/libheif.so.1")
-config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" <<'JS'
+arch=$(dpkg --print-architecture)
+libs=$(sh scripts/linux-image-dependencies.sh src-tauri/target/linux-image)
+# Only the Ubuntu 24.04 amd64 release build needs a second FFmpeg ABI.
+extra=
+case "$build_profile:$arch:$libs" in
+    release:amd64:*libavcodec60*)
+        sh scripts/package-linux-heif.sh "$check/ffmpeg8"
+        extra=$(cat "$check/ffmpeg8")
+        ;;
+esac
+config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" "${extra#shlibs:Depends=}" <<'JS'
 const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
-// Mint's installer needs the extra codec provider named explicitly. Keep the same ABI and version floor.
-const imageDeps = process.argv[3].split(", ").map(dep =>
-    dep.replace(/^libavcodec(\d+)( \(>= [^)]+\))?$/, "$& | libavcodec-extra$1$2"));
+// Each distribution supplies a matching libavutil through its libavcodec.
+// Keep dpkg's version floors and name Mint's extra codec provider explicitly.
+const provider = dep => dep.replace(/^libavcodec(\d+)( \(>= [^)]+\))?$/, "$& | libavcodec-extra$1$2");
+const imageDeps = process.argv[3].split(", ").map(provider);
+if (process.argv[4]) {
+    const other = process.argv[4].split(", ").map(provider);
+    for (const [oldName, newName] of [["libavcodec60", "libavcodec62"], ["libavutil58", "libavutil60"]]) {
+        const index = imageDeps.findIndex(dep => dep.split(" ")[0] === oldName);
+        const match = other.find(dep => dep.split(" ")[0] === newName);
+        if (index < 0 || !match) throw new Error(`Missing FFmpeg dependency for ${oldName} or ${newName}`);
+        imageDeps[index] += " | " + match;
+    }
+}
 const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...imageDeps] } } } };
 if (process.argv[2] === "true") config.plugins = { "deep-link": { desktop: { schemes: ["ummka"] } } };
 process.stdout.write(JSON.stringify(config));
@@ -40,7 +54,6 @@ fi
 # Check the installed executable against the exact Cargo build selected above.
 npm run tauri -- bundle "$@" --no-binary-patching --bundles deb --target "${CARGO_BUILD_TARGET:?run make package-linux-preview}" --ci
 version=$(node -p "require('./package.json').version")
-arch=$(dpkg --print-architecture)
 profile="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/$build_profile"
 package="$profile/bundle/deb/Ummka_${version}_${arch}.deb"
 test "$(dpkg-deb -f "$package" Package)" = ummka
@@ -51,6 +64,7 @@ dpkg-deb --fsys-tarfile "$package" | tar -xO usr/bin/ummka | cmp "$profile/ummka
 dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" usr/lib/Ummka/pdf usr/lib/Ummka/image
 diff -qr src-tauri/target/linux-image "$check/usr/lib/Ummka/image"
 test -x "$check/usr/lib/Ummka/image/ummka-image-reader"
+test -x "$check/usr/lib/Ummka/image/ummka-heif-reader"
 diff -qr src-tauri/target/linux-pdf "$check/usr/lib/Ummka/pdf"
 test -x "$check/usr/lib/Ummka/pdf/ummka-pdf-reader"
 launcher=$(dpkg-deb --fsys-tarfile "$package" | tar -xO usr/share/applications/Ummka.desktop)

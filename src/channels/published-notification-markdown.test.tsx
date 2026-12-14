@@ -4,6 +4,15 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { hasExplicitGroupMessageMention } from "../mattermost/explicit-group-message-mentions.ts";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
+
+function Reader({ children }: { children: React.ReactNode }) {
+  return (
+    <PublishedReaderWindow value={{ limit: 3, open: vi.fn() }}>
+      {children}
+    </PublishedReaderWindow>
+  );
+}
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -20,6 +29,207 @@ afterEach(() => {
 });
 
 test.each([
+  [
+    "a sibling whose three-digit number changes its fence indentation",
+    "1. Parent\n   ~~~\n   sample\n100. Next @me\n       ~~~js\n     code\n     ~~~",
+    false,
+  ],
+  [
+    "a detached closer after a separate indented example",
+    "1. Parent\n  ~~~text\n  example\n\n\n    sample\n~~~\n2. Next @me",
+    false,
+  ],
+  [
+    "a complete code block after a separate indented example",
+    "1. Parent\n  ~~~text\n  example\n\n\n    sample\n~~~\n@me\n~~~",
+    true,
+  ],
+  [
+    "indented quote marker on the closing line of nested code",
+    "1. Parent\n  > > ~~~text\n    @me\n  >  > ~~~\n2. Next",
+    true,
+  ],
+  [
+    "a visible child after an underlined second item",
+    "1. A\n2. B\n  ---\n    - @me",
+    false,
+  ],
+  [
+    "reference-shaped code after an ordered item",
+    "1. Parent\n    [r]: /x/@me",
+    true,
+  ],
+  [
+    "an indented bullet directly below a setext heading",
+    "1. Parent\n  ==\n    - @me",
+    true,
+  ],
+  [
+    "a sibling with a tab delimiter",
+    "1. Parent\n   ~~~\n   sample\n2.\tNext @me\n   ~~~js\n   code\n   ~~~",
+    false,
+  ],
+  [
+    "a parenthesized sibling",
+    "1. Parent\n   ~~~\n   sample\n2) Next @me\n   ~~~js\n   code\n   ~~~",
+    false,
+  ],
+  [
+    "a short equals underline before code",
+    "1.    Parent\n  ===\n\n    @me",
+    true,
+  ],
+  [
+    "prose after an unmatched fence and a short line",
+    "1. Parent\n   ~~~\n  sample\n@me",
+    false,
+  ],
+  [
+    "an unindented line of unfinished code before a blank",
+    "1. Parent\n ~~~js\n@me\n\n~~~js\n2. Next",
+    true,
+  ],
+  [
+    "a reference inside a fence with an outdented closer",
+    "1. Item\n  ~~~text\n  example\n  [r]: /tasks\n  @me\n~~~",
+    true,
+  ],
+  [
+    "indented code after two blank lines and an open list fence",
+    "1. Parent\n ~~~text\n sample\n\n\n    ~~~\n    @me",
+    true,
+  ],
+  [
+    "an extra space before a quoted closing delimiter",
+    "1. Parent\n  > ~~~text\n    @me\n  >  ~~~\n2. Next",
+    true,
+  ],
+  [
+    "a sibling with its own code language",
+    "1. Parent\n   ~~~\n   sample\n2. Next @me\n   ~~~js\n   x\n   ~~~",
+    false,
+  ],
+  [
+    "a short-indented code line after a blank and before an outdented closer",
+    "1. Parent\n  ~~~\n  sample\n\n  more\n~~~\n2. Next @me",
+    false,
+  ],
+  [
+    "a separate code block after a blank line and unclosed list code",
+    "1. Parent\n   ~~~\n   sample\n\n~~~\n@me\n~~~",
+    true,
+  ],
+  [
+    "code owned by the next numbered sibling",
+    "1. Parent\n   ~~~\n   sample\n2. Next\n   ~~~\n   @me\n   ~~~",
+    true,
+  ],
+  [
+    "partially quoted code two levels deep in a list",
+    "1. Parent\n  > > ~~~text\n  > @me\n  > > ~~~\n2. Next",
+    true,
+  ],
+  [
+    "a separate code block after short-indented text",
+    "1. Parent\n   ~~~\n   sample\n\n  Aside\n\n~~~\n@me\n~~~",
+    true,
+  ],
+  [
+    "a separate code block after unindented prose and an open list fence",
+    "1. Parent\n   ~~~\n   sample\n\n@me\n\n~~~\nseparate\n~~~",
+    false,
+  ],
+  [
+    "an indented tilde line after blank lines inside unclosed backticks",
+    "1. Parent\n   ```\n   sample\n\n\n   ~~~\n@me",
+    false,
+  ],
+  [
+    "a lazy code line in a short-indented quoted fence",
+    "1. Parent\n  > ~~~text\n    @me\n  > ~~~\n2. Next",
+    true,
+  ],
+  [
+    "an explicit code line in a short-indented quoted fence",
+    "1. Parent\n  > ~~~text\n  > @me\n  > ~~~\n2. Next",
+    true,
+  ],
+  [
+    "a matching closer beyond a heading-like line and blank inside code",
+    "10. Test\n ~~~txt\n example\n# Title\n @me\n\n~~~\nok",
+    true,
+  ],
+  [
+    "a literal unindented bullet inside matching fences",
+    "1. Item\n  ~~~text\n- @me\n  ~~~",
+    true,
+  ],
+  [
+    "visible text after an unclosed fence in a list",
+    "1. Parent\n   ~~~\n   sample\n\n@me",
+    false,
+  ],
+  [
+    "indented code after a short-indented separator",
+    "1. Parent\n  ---\n    @me",
+    true,
+  ],
+  [
+    "outdented closer after two blank lines in list code",
+    "1. Item\n  ~~~text\n  example\n\n\n~~~\n@me",
+    false,
+  ],
+  [
+    "outdented backticks inside a tilde fence",
+    "1. Item\n  ~~~text\n  example\n```\n  ~~~\n@me",
+    false,
+  ],
+  [
+    "outdented heading inside a backtick fence",
+    "1. Item\n  ```text\n# @me\n  ```",
+    true,
+  ],
+  [
+    "visible mention after an outdented closing fence",
+    "1. Item\n  ~~~text\n  example\n~~~\n@me",
+    false,
+  ],
+  [
+    "a reference inside fenced code indented four spaces",
+    "10. Notes\n    ~~~\n    [r]: /tasks/@me\n    ~~~\n11. Next",
+    true,
+  ],
+  [
+    "a literal bullet after two blank lines in a fence",
+    "- Example\n  ~~~text\n  sample\n\n\n  - @me\n  ~~~\n- Next",
+    true,
+  ],
+  [
+    "indented code starting with a reference after a quoted list",
+    "> 1.    Parent\n>     [ref]: https://example.test/@me\n>     Plain",
+    true,
+  ],
+  [
+    "visible mention under a quoted list starting at ten after prose",
+    "> Release notes\n> 10. Follow-up\n> \n>     @me",
+    false,
+  ],
+  [
+    "code under a quoted list starting at ten after prose",
+    "> Release notes\n> 10. Follow-up\n>     ~~~text\n>     @me\n>     ~~~",
+    true,
+  ],
+  [
+    "short indented code under a numbered item",
+    "10. Notes\n  ~~~text\n  @me\n  ~~~",
+    true,
+  ],
+  ["short indented task with a mention", "4. Notes\n  - [x] @me", false],
+  [
+    "numbered list immediately following prose",
+    "Release notes\n2. Follow-up\n\n    @me",
+    false,
+  ],
   ["ordered-list code", "1) Notes\n    ~~~text\n    @me\n    ~~~", true],
   [
     "ordered-list continuation",
@@ -114,15 +324,17 @@ test.each([
   const card = { fields: [field] };
   const body = render(
     <PublishedPostBody message={message} locale="en" authorName="Example" />,
+    { wrapper: Reader },
   );
   const attachment = render(
     <PublishedPostCards cards={[card]} locale="en" authorName="Example" />,
+    { wrapper: Reader },
   );
   for (const { container } of [body, attachment]) {
     expect(container.textContent?.includes("@me")).toBe(isCode !== "hidden");
-    const code = Array.from(container.querySelectorAll("pre code")).some(
-      (block) => block.textContent.includes("@me"),
-    );
+    const code = Array.from(
+      container.querySelectorAll("pre code, .post-code-preview code"),
+    ).some((block) => block.textContent.includes("@me"));
     expect(code).toBe(isCode === true);
   }
   const keys = [{ key: "@me" }];

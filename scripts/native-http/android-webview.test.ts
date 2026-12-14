@@ -59,6 +59,31 @@ function runBrowserTimeline(
   );
 }
 
+test("polls from the last log timestamp and keeps receipts in that millisecond", async () => {
+  const stage = trace("started viewer");
+  const receipt = stage.replace(
+    "UMMKA_WEBVIEW_STEP started viewer",
+    "UMMKA_WEBVIEW_CHECK PASS",
+  );
+  let polls = 0;
+  const adb = testAdb(async (...args) => {
+    if (args[1] === "am") return "Status: ok";
+    if (args[1] === "pidof") return "125";
+    assert.equal(args[0], "logcat");
+    if (++polls === 1) {
+      assert(!args.includes("-t"));
+      return `${stage}\n`;
+    }
+    assert.equal(args[args.indexOf("-t") + 1], "11-29 05:25:09.739");
+    return `${stage}\n${receipt}\n`;
+  });
+  assert.equal(
+    await launchWebview(adb, "fixture", "fixture/Main", "PASS"),
+    "125",
+  );
+  assert.equal(polls, 2);
+});
+
 test("waits for the Browser result in the viewer's running process", async () => {
   const commands: string[][] = [];
   let browserCleared = false;

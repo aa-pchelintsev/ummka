@@ -428,6 +428,11 @@ button.post-reaction:focus-visible {
   }
 }
 
+.post-reaction-people[aria-hidden] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.post-reaction-people[aria-hidden],
 .post-reaction-people[open] {
   display: flex;
   flex-direction: column;

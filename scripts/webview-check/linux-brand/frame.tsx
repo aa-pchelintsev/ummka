@@ -1,7 +1,11 @@
+import "../../../src/appearance/base.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelsFrame } from "../../../src/channels/ChannelsFrame.tsx";
+import { PublishedPostBody } from "../../../src/channels/PublishedPostBody.tsx";
+import { checkPostLists, listSample } from "../post-lists.ts";
 import { checkScrollbarColors } from "../scrollbar-colors.ts";
+import { checkSingleThreadHeader } from "../single-thread-header.tsx";
 
 async function check() {
   const host = document.getElementById("root");
@@ -27,11 +31,19 @@ async function check() {
         onAccount={noop}
         navigation={null}
       >
-        General
+        <PublishedPostBody
+          message={listSample + "\n\n~~~ts\nconst x = 1;\n~~~"}
+          locale="en"
+          authorName="Alex"
+        />
       </ChannelsFrame>,
     ),
   );
   checkScrollbarColors(host);
+  checkPostLists(host);
+  if (host.querySelector("pre code .syntax-keyword")?.textContent !== "const")
+    throw Error("Missing highlighted code in the Linux timeline");
+  await checkSingleThreadHeader();
   const bear = host.querySelector<HTMLImageElement>(".channels-brand-mark");
   const lockup = host.querySelector<HTMLImageElement>(".channels-linux-lockup");
   if (!bear || !lockup) throw Error("Missing Linux brand images");

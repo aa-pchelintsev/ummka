@@ -229,6 +229,10 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
       const card = await within(document.body).findByRole("dialog", {
         name: "Profile",
       });
+      if (card.hasAttribute("data-profile-anchor") === android)
+        throw Error(
+          "Reaction profiles must anchor on desktop and open in a phone sheet on Android",
+        );
       await within(card).findByText("@north", { exact: true });
       await within(card).findByText("Away", { exact: true });
       const inset = window.innerWidth <= 740 ? 16 : 20;
@@ -241,6 +245,9 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
       const name = within(card)
         .getByRole("heading", { level: 3 })
         .getBoundingClientRect();
+      const facts = card
+        .querySelector(".profile-card-facts")
+        ?.getBoundingClientRect();
       const action = within(card)
         .getByRole("button", { name: "Send message" })
         .getBoundingClientRect();
@@ -251,7 +258,7 @@ export async function checkRecipientWindow(port: string, controlPort: string) {
           avatar.top - body.top - inset,
           avatar.left - body.left - inset,
           body.right - action.right - inset,
-          body.bottom - action.bottom - inset,
+          body.bottom - (facts ?? action).bottom - inset,
           avatar.top - name.top,
           avatar.width - 54,
           avatar.height - 54,

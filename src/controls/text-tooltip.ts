@@ -225,7 +225,9 @@ export function observeTextTooltips(target: Window) {
       return;
     }
     // An empty hint can gain text while its source is still hovered or focused.
-    if (!next || next === suppressed || hint(next) === null) {
+    const fits = next && hint(next) === null;
+    if (fits && !immediate && keyboard()) return;
+    if (!next || next === suppressed || fits) {
       if (shown()) leaving = target.setTimeout(hide, closeDelay);
       else hide();
       return;

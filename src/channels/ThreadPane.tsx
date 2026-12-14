@@ -1255,6 +1255,9 @@ function ThreadContent({
     accepted: acceptedReply,
     sessionIssue,
   });
+  // Only inline sends can be the visible end. A reply after a real gap
+  // lives in afterGap, so the jump stays available there.
+  const outgoingState = outgoing.messages.at(-1)?.outgoing?.state.kind;
   const liveRows =
     own && !deletedRoot
       ? retainPostRows(outgoing.messages, own.readings, {
@@ -1445,6 +1448,9 @@ function ThreadContent({
           }
           openingPreview={openingPreview}
           membershipAt={lastReplyAt}
+          outgoingTail={
+            outgoingState === "sending" || outgoingState === "delivered"
+          }
           timeZone={time.timeZone}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
@@ -1914,6 +1920,7 @@ type FeedProps = {
   onEnd?: (id: string) => void;
   openingPreview?: number;
   membershipAt?: number;
+  outgoingTail: boolean;
   messages: readonly TimelineMessage[];
   timeZone?: string;
   state: WindowState;
@@ -1938,11 +1945,22 @@ type FeedSnapshot = {
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
 };
 
-class ThreadFeed extends Component<
-  FeedProps,
-  { jump: "idle" | "loading" | "failed" }
-> {
-  state = { jump: "idle" as "idle" | "loading" | "failed" };
+type JumpState = { jump: "idle" | "loading" | "failed" };
+
+class ThreadFeed extends Component<FeedProps, JumpState> {
+  state: JumpState = { jump: "idle" };
+
+  static getDerivedStateFromProps(
+    { state, membershipAt }: FeedProps,
+    { jump }: JumpState,
+  ): JumpState | null {
+    // Background paging can reach the same destination after a jump fails.
+    return jump === "failed" &&
+      isLatestThreadWindow(state, knownThreadEnd(state, membershipAt))
+      ? { jump: "idle" }
+      : null;
+  }
+
   private readonly jumpButton = createRef<HTMLButtonElement>();
   private jumping?: AbortController;
   private lastSavedReply?: string;
@@ -2570,6 +2588,7 @@ class ThreadFeed extends Component<
     const { state, online, locale } = this.props;
     const pending = this.state.jump === "loading";
     const lastReplyAt = this.lastReplyAt;
+    const inlineSend = this.props.outgoingTail && this.state.jump === "idle";
     const later =
       !isLatestThreadWindow(state, lastReplyAt) &&
       (state.down.status !== "restricted" ||
@@ -2577,6 +2596,7 @@ class ThreadFeed extends Component<
       (online ||
         !this.lastSavedReply ||
         state.replies.at(-1)?.id !== this.lastSavedReply);
+    const retryJump = this.state.jump === "failed" && later;
     return (
       <div className="timeline-frame" ref={this.frame}>
         <section
@@ -2655,7 +2675,9 @@ class ThreadFeed extends Component<
             <span aria-hidden="true" className="timeline-range-marker" />
           </TimelineLayoutScrollOwner>
         </section>
-        {(state.replies.length > 0 ||
+        {(pending ||
+          retryJump ||
+          this.props.messages.length > 0 ||
           (later &&
             lastReplyAt > 0 &&
             state.root &&
@@ -2666,11 +2688,11 @@ class ThreadFeed extends Component<
               mode={online ? "latestReply" : "savedReply"}
               jump={this.jumpToLatest}
               pending={pending}
-              onlyAway={!later && !pending}
+              onlyAway={(!later && !pending) || inlineSend}
               buttonRef={this.jumpButton}
             />
           )}
-        {this.state.jump === "failed" && later && !state.unavailable && (
+        {retryJump && !state.unavailable && (
           <p className="timeline-jump-error" role="alert">
             {copy[locale].latestError}
           </p>

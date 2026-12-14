@@ -12,6 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import { CodeSyntax } from "./CodeSyntax.tsx";
 import {
   DisclosureMentionVisibility,
   useDisclosureMentions,
@@ -118,7 +119,7 @@ function DesktopCode({
         <code
           className={block.language ? "language-" + block.language : undefined}
         >
-          {bodyText(block.text, clipText)}
+          <CodeSyntax {...block} clipText={clipText} />
         </code>
       </pre>
       <CodeCopy source={block.text} locale={locale} />

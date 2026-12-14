@@ -154,7 +154,7 @@ export function PublishedMention({
     person?.id,
     interactive ? profiles : null,
     locale,
-    { key: node.text, element: source, fallback: marker, anchored: true },
+    { key: node.text, element: source, fallback: marker, requiresOnline: true },
   );
   let content = retainSource ? (
     <span ref={rememberSource} tabIndex={-1}>

@@ -16,6 +16,7 @@ import {
 import { useWorkspaceBack } from "../../src/channels/use-workspace-back.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
+import { checkPostLists, listSample } from "./post-lists.ts";
 
 const longCode = `  const summary = "${"a".repeat(320)}";`;
 const extraCell = "wide".repeat(70);
@@ -23,7 +24,7 @@ const lastRow = isAndroid ? 78 : 6;
 const bodies = [
   "# `Notes`\n\n## Decisions\n\nRead **bold**, *emphasis* and ~~old~~.",
   "> A quote\n>\n> > Another quote",
-  "3. Third\n   - [x] Checked task\n   - [ ] Next task",
+  listSample,
   `~~~ts\n${longCode}\n~~~`,
   "See [notes](https://example.test/notes) and ![A diagram](https://example.test/image).",
   "First line  \nSecond line\n\n---",
@@ -841,7 +842,7 @@ async function checkMobileCode(
           "rotate-code"),
   );
   if (
-    !trigger ||
+    trigger?.querySelector(".syntax-keyword")?.textContent !== "const" ||
     !within(host).getAllByRole("button", { name: "Open code: 1 line" }).length
   )
     throw Error("Missing mobile code trigger");
@@ -860,6 +861,7 @@ async function checkMobileCode(
   if (
     document.activeElement !== region ||
     region.querySelector("pre code")?.textContent !== longCode ||
+    region.querySelector(".syntax-keyword")?.textContent !== "const" ||
     panel.getByText("Ada · # Formatting") === null
   )
     throw Error("Wrong full code or initial reading focus");
@@ -1200,6 +1202,7 @@ export async function checkChannelFormatting(
         0.48 * Number.parseFloat(getComputedStyle(secondHeading).fontSize);
       if (Math.abs(gap - expectedGap) > 1)
         throw Error("Published Markdown headings lost their block spacing");
+      checkPostLists(host);
       const task = host.querySelector<HTMLInputElement>(
         ".published-post input",
       );
@@ -1271,12 +1274,15 @@ export async function checkChannelFormatting(
           throw Error("Wrong desktop code keyboard targets");
         const code = pre.closest<HTMLElement>(".post-code-desktop");
         if (!code) throw Error("Missing desktop code copy");
-        const source = pre.querySelector("code")?.firstChild;
-        if (!source) throw Error("Missing desktop code source");
+        const source = pre.querySelector("code");
+        if (
+          source?.querySelector(".syntax-keyword")?.textContent !== "const" ||
+          !source.lastChild
+        )
+          throw Error("Missing highlighted desktop code");
         pre.scrollLeft = pre.scrollWidth;
         const end = document.createRange();
-        end.setStart(source, longCode.length - 3);
-        end.setEnd(source, longCode.length);
+        end.selectNodeContents(source.lastChild);
         const text = end.getBoundingClientRect();
         const button = within(code).getByRole("button", { name: "Copy code" });
         if (
