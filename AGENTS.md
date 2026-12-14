@@ -9,7 +9,7 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 - Use Tauri 2 with a Rust host, React and TypeScript for the UI, and SQLite for local history. Connect to Mattermost over REST v4 and WebSocket.
 - Build the UI with Vite and package it with the Tauri CLI in GitHub Actions. Pin toolchain versions and commit the JavaScript and Cargo lockfiles.
 - Use Vitest and React Testing Library for UI tests and `cargo test` for Rust. Verify native interactions on the target OS and measure performance in release builds.
-- Support macOS, Linux and Android. Desktop includes both macOS and Linux. Cover all affected platforms in the feature PR with shared tests for common behavior and native tests for OS integrations.
+- Support macOS 14 Sonoma or later on Apple Silicon, Linux and Android. Desktop includes both macOS and Linux. Use the [supported WebView versions](docs/build-from-source.md#webview-compatibility) for development and review. Cover all affected platforms in the feature PR with shared tests for common behavior and native tests for OS integrations.
 
 ## Development workflow
 

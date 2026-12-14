@@ -104,8 +104,6 @@ The native test app writes its terminal receipt to stdout. On failure, the recei
 
 The macOS check validates the actual window that anchors AuthenticationServices. The GitHub-hosted macOS job also opens the native file picker and starts and cancels a browser session.
 
-The Apple Silicon binary targets macOS 11. Its WKWebView comes from the installed system, with Safari 14 in the initial Big Sur release. The Android package keeps `minSdk` at 24, and the installed WebView provider supplies the rendering engine. Android 7 can use Chrome 51 or a compatible standalone WebView provider. The Android native HTTP fixture exercises API 36. Check initial render and the interaction that opens each browser-provided form control at the engine floor. If supplemental text distinguishes choices, expose it through `aria-label` or `aria-describedby` and verify the accessible name or description at both WebView floors. Include JavaScript options used by shared utilities, such as timezone formatters. On macOS, the native date and time picker arrived in [Safari 14.1](https://webkit.org/blog/11648/new-webkit-features-in-safari-14-1/). When the engine presents a text field, show an example in the format the field accepts. Use selectors supported by both WebViews for enabled, disabled and keyboard-focus states. Verify the production CSS after minification. Use layout primitives available at both engine floors to center first-read captions, paint their dots and reserve space for page actions. For spacing that must stay stable during a request, use units supported at the WebView floor and check the transition on the oldest available engine. [Safari 14 release notes](https://developer.apple.com/documentation/safari-release-notes/safari-14-release-notes) · [Android WebView providers](https://developer.android.com/about/versions/nougat/android-7.0#webview)
-
 The reaction surface check drives the ordinary channel and thread views in both palettes. It verifies the composited fills and the contrast of the selected count at rest, on hover and while pressed. The macOS CI job downloads Chrome Headless Shell 158.0.8127.88 and verifies the arm64 archive checksum. Download the same `chrome-headless-shell` release for your platform and set `CHROME_BIN` to its executable to run that check locally. [Chrome for Testing downloads](https://googlechromelabs.github.io/chrome-for-testing/)
 
 ```sh
@@ -127,6 +125,23 @@ To verify the bindings, set `JAVA_HOME` to Temurin 17 and run `make check-contra
 For constrained request codecs, declare the actual Mattermost wire keys as the serializer's return type. Runtime predicates must check the field types they narrow to. Cover the declarations under strict TypeScript and capture the resulting HTTP body in the contract tests.
 
 On a Mac with both native toolchains and Docker Compose, `make check` runs the JavaScript checks, both native builds, and the contract and compatibility checks used in GitHub Actions. To test channel history on Mattermost 10.10.1 and 12.1.0, run `make -j2 check-mattermost` with Docker running. These compatibility probes and the native test scripts load TypeScript directly with Node. Use erasable TypeScript syntax in the modules they import. Each run creates its own private network, test accounts and sample messages. The dependency scan covers npm, Cargo and Gradle and writes its report to `artifacts/trivy.json`. The disposable macOS runner also opens the unpacked application twice with its network interface disabled.
+
+### WebView compatibility
+
+Ummka supports **macOS 14 Sonoma and later on Apple Silicon**. Develop and review against the system WKWebView in Sonoma ([Safari 17.0](https://webkit.org/blog/14445/webkit-features-in-safari-17-0/)). Earlier macOS versions are outside the support window even when the binary can launch there.
+
+We support the current stable macOS release and the three preceding generations. Check [Apple’s version list](https://support.apple.com/en-us/109033) after each major release and review the minimum before the next Ummka release. Keep the README, AGENTS.md and product requirements in sync. Before raising the binary deployment target, verify that installed clients on older systems cannot replace their working copy with an incompatible update.
+
+Android keeps `minSdk` at 24. The installed [WebView provider](https://developer.android.com/about/versions/nougat/android-7.0#webview) supplies the rendering engine. Android 7 can use Chrome 51 or a compatible standalone provider. The Android native HTTP fixture exercises API 36.
+
+Run the following checks on both minimum supported engines, Sonoma’s Safari 17.0 WKWebView and Android 7’s Chrome 51 WebView.
+
+- Verify initial rendering and the interaction that opens each browser-provided form control. When the engine presents a text field, show an example in the format it accepts.
+- Expose supplemental choice labels through `aria-label` or `aria-describedby` and verify the accessible name or description.
+- Exercise the JavaScript options used by shared utilities such as timezone formatters.
+- Verify the production CSS after minification. Use selectors supported by both WebViews for enabled, disabled and keyboard-focus states.
+- Use layout primitives available at both engine floors to center first-read captions, paint their dots and reserve space for page actions.
+- For spacing that must stay stable during a request, use units supported at the WebView floor and check the transition on the oldest available engine.
 
 ### Desktop updater signing key
 
