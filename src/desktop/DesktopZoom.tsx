@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { guardButtonActivation } from "../controls/button-activation";
 import type { EntryLanguage } from "../entry/language";
 import { changeZoom, currentZoom, nextZoom, subscribeZoom } from "./zoom";
 import type { ZoomAction } from "./zoom-key";
@@ -24,6 +25,7 @@ export function DesktopZoom({ language }: { language: EntryLanguage }) {
         data-zoom={action}
         aria-label={labels[action]}
         aria-disabled={disabled}
+        onKeyDown={(event) => guardButtonActivation(event, disabled)}
         onClick={() => {
           if (!disabled) void changeZoom(action);
         }}

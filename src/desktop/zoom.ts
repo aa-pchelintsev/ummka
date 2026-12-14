@@ -115,7 +115,7 @@ function createNotice(host: Element) {
       expire();
     }, 2400);
   }
-  return { bar, close, update };
+  return { bar, button, close, update };
 }
 
 let activeNotice: ReturnType<typeof createNotice> | undefined;
@@ -191,6 +191,27 @@ export async function startZoom(signal: AbortSignal) {
     notice("read");
   }
   if (signal.aborted) return;
+  // Reset restores focus on keydown. Its repeats must not reach the opener.
+  const held = new Set<string>();
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const reset = event.target === activeNotice?.button;
+      if (!event.repeat) {
+        if (reset) held.add(event.key);
+        else held.delete(event.key);
+      } else if (reset || held.has(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    { capture: true, signal },
+  );
+  window.addEventListener("keyup", (event) => held.delete(event.key), {
+    capture: true,
+    signal,
+  });
   window.addEventListener(
     "keydown",
     (event) => {

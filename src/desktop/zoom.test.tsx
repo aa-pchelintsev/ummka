@@ -285,3 +285,31 @@ test("a waiting zoom result gets its full display interval after the error clear
     vi.useRealTimers();
   }
 });
+
+test.each(["Enter", " "])(
+  "a held %s cannot activate another button after Reset",
+  async (key) => {
+    await startZoom(session.signal);
+    const settings = render(<DesktopZoom language="en" />);
+    const more = screen.getByRole("button", { name: "Zoom in" });
+    const repeat = { key, repeat: true };
+    expect(fireEvent.keyDown(more, repeat)).toBe(false);
+    expect(fireEvent.keyDown(more, { key })).toBe(true);
+    fireEvent.keyUp(more, { key });
+    settings.unmount();
+    render(<button type="button">Continue</button>);
+    const opener = screen.getByText("Continue");
+    opener.focus();
+    await changeZoom("zoom-in");
+    await screen.findByText("Zoom 110%");
+    const reset = screen.getByRole("button", { name: "Reset" });
+    reset.focus();
+    expect(fireEvent.keyDown(reset, { key })).toBe(true);
+    await act(async () => reset.click());
+    expect(document.activeElement).toBe(opener);
+    expect(fireEvent.keyDown(opener, repeat)).toBe(false);
+    fireEvent.keyUp(opener, { key });
+    expect(fireEvent.keyDown(opener, { key })).toBe(true);
+    expect(fireEvent.keyDown(opener, repeat)).toBe(true);
+  },
+);
