@@ -8,7 +8,7 @@ import "./zoom.css";
 
 const steps = [80, 90, 100, 110, 125];
 const key = "ummka.appearance.zoom";
-let percent = 100;
+let zoom = { percent: 100, saved: true };
 let pending = Promise.resolve();
 const listeners = new Set<() => void>();
 
@@ -17,7 +17,7 @@ export function subscribeZoom(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
-export const currentZoom = () => percent;
+export const currentZoom = () => zoom;
 
 export function nextZoom(action: ZoomAction, value: number) {
   if (action === "zoom-reset") return 100;
@@ -54,9 +54,9 @@ function createNotice(host: Element) {
   let closed = false;
   let visible = false;
   button.disabled = true;
-  const release = placeFeedback(bar, (state) => {
+  let release = placeFeedback(bar, (state) => {
     if (state === "retired") {
-      queueMicrotask(close);
+      queueMicrotask(retire);
       return;
     }
     const shown = state === "visible";
@@ -70,11 +70,26 @@ function createNotice(host: Element) {
   let pendingText = "";
   let frame = requestAnimationFrame(() => {
     frame = requestAnimationFrame(() => {
-      delete bar.dataset.registering;
       message.textContent = pendingText;
+      if (!button.parentElement) {
+        timer = window.setTimeout(close, 2400);
+        return;
+      }
+      delete bar.dataset.registering;
       schedule();
     });
   });
+  function retire() {
+    if (!bar.isConnected || !bar.hasAttribute("data-registering")) {
+      close();
+      return;
+    }
+    // A concurrent error owns the visual slot. Finish the pending polite
+    // announcement without putting the old result back into the layout.
+    release?.();
+    release = undefined;
+    button.remove();
+  }
   function restoreFocus() {
     if (document.activeElement === button) returnWindowFocus(previous, host);
   }
@@ -122,7 +137,12 @@ function notice(error?: keyof typeof errors) {
     document.activeElement?.closest("dialog[open]") ??
     dialogs[dialogs.length - 1] ??
     document.body;
-  if (activeNotice?.bar.parentElement !== host) activeNotice?.close();
+  if (
+    activeNotice &&
+    (activeNotice.bar.parentElement !== host ||
+      !activeNotice.button.isConnected)
+  )
+    activeNotice.close();
   if (!error && host.querySelector(".desktop-zoom")) {
     activeNotice?.close();
     return;
@@ -132,39 +152,42 @@ function notice(error?: keyof typeof errors) {
   activeNotice.update(
     error
       ? errors[error][ru ? 1 : 0]
-      : (ru ? "Масштаб " : "Zoom ") + percent + "%",
-    error || percent === 100 ? null : ru ? "Сбросить" : "Reset",
+      : (ru ? "Масштаб " : "Zoom ") + zoom.percent + "%",
+    error || zoom.percent === 100 ? null : ru ? "Сбросить" : "Reset",
   );
 }
 
 async function apply(value: number, restore = false) {
-  if (value !== percent) {
+  if (value !== zoom.percent) {
     try {
       await getCurrentWebview().setZoom(value / 100);
     } catch {
       notice("apply");
       return;
     }
-    percent = value;
     document.documentElement.style.setProperty(
       "--desktop-zoom",
       String(value / 100),
     );
-    for (const listener of listeners) listener();
   }
   // An explicit command can retry persistence even at the current level.
-  if (restore) return;
-  try {
-    localStorage.setItem(key, String(value));
-  } catch {
-    notice("save");
-    return;
+  let saved = true;
+  if (!restore) {
+    try {
+      localStorage.setItem(key, String(value));
+    } catch {
+      saved = false;
+    }
   }
-  notice();
+  if (zoom.percent !== value || zoom.saved !== saved) {
+    zoom = { percent: value, saved };
+    for (const listener of listeners) listener();
+  }
+  if (!restore) notice(saved ? undefined : "save");
 }
 
 export function changeZoom(action: ZoomAction) {
-  const run = () => apply(nextZoom(action, percent));
+  const run = () => apply(nextZoom(action, zoom.percent));
   pending = pending.then(run, run);
   return pending;
 }

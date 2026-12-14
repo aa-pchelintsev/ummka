@@ -13,11 +13,14 @@ export function zoomLabels(ru: boolean) {
 }
 
 export function DesktopZoom({ language }: { language: EntryLanguage }) {
-  const value = useSyncExternalStore(subscribeZoom, currentZoom);
+  const { percent: value, saved } = useSyncExternalStore(
+    subscribeZoom,
+    currentZoom,
+  );
   const ru = language === "ru";
   const labels = zoomLabels(ru);
   function button(action: ZoomAction, text: string) {
-    const disabled = nextZoom(action, value) === value;
+    const disabled = saved && nextZoom(action, value) === value;
     return (
       <button
         type="button"

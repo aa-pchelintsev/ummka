@@ -125,7 +125,7 @@ test("the open document owns the Mac menu until closed", async () => {
   expect(pdf).toHaveBeenCalledWith("zoom-in");
   stop();
   host.menu({ payload: "zoom-out" });
-  await waitFor(() => expect(currentZoom()).toBe(90));
+  await waitFor(() => expect(currentZoom().percent).toBe(90));
   expect(host.setZoom.mock.calls.flat()).toEqual([0.9]);
   session.abort();
   expect(host.unlisten).toHaveBeenCalledOnce();
@@ -137,11 +137,11 @@ test("rejects invalid stored zoom and never persists a failed request", async ()
   expect(host.setZoom).not.toHaveBeenCalled();
   host.setZoom.mockRejectedValueOnce(new Error("host"));
   await changeZoom("zoom-in");
-  expect(currentZoom()).toBe(100);
+  expect(currentZoom().percent).toBe(100);
   expect(localStorage.getItem("ummka.appearance.zoom")).toBe("1500");
   expect(await screen.findByText("Could not change zoom")).toBeTruthy();
   await changeZoom("zoom-in");
-  expect(currentZoom()).toBe(110);
+  expect(currentZoom().percent).toBe(110);
 });
 
 test("repeat commands announce the boundary, keep Reset focused and return to the editor", async () => {
@@ -325,7 +325,7 @@ test("repeating Reset retries a failed write without applying the scale twice", 
     });
   await changeZoom("zoom-reset");
   await screen.findByText("Could not save zoom");
-  expect(currentZoom()).toBe(100);
+  expect(currentZoom().percent).toBe(100);
   expect(localStorage.getItem(key)).toBe("110");
   await changeZoom("zoom-reset");
   expect(screen.getByText("Zoom 100%")).toBeTruthy();
@@ -334,7 +334,7 @@ test("repeating Reset retries a failed write without applying the scale twice", 
   session.abort();
   session = new AbortController();
   await startZoom(session.signal);
-  expect(currentZoom()).toBe(100);
+  expect(currentZoom().percent).toBe(100);
   expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1]);
 });
 
@@ -390,4 +390,47 @@ test("a workspace error returns focus to navigation when zoom hides the sidebar"
   await waitFor(() =>
     expect(document.activeElement).toBe(screen.getByText("Account")),
   );
+});
+
+test("Appearance Reset stays available until the visible level is saved", async () => {
+  const key = "ummka.appearance.zoom";
+  localStorage.setItem(key, "110");
+  await startZoom(session.signal);
+  render(<DesktopZoom language="en" />);
+  vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw Error("storage");
+  });
+  const reset = screen.getByRole("button", { name: "Reset zoom" });
+  await act(async () => reset.click());
+  expect(await screen.findByText("Could not save zoom")).toBeTruthy();
+  expect(screen.getByText("100%")).toBeTruthy();
+  expect(reset.getAttribute("aria-disabled")).toBe("false");
+  await act(async () => reset.click());
+  expect(reset.getAttribute("aria-disabled")).toBe("true");
+  expect(localStorage.getItem(key)).toBe("100");
+  expect(host.setZoom.mock.calls.flat()).toEqual([1.1, 1]);
+});
+
+test("an early error takes the visual slot without cancelling the zoom announcement", async () => {
+  await startZoom(session.signal);
+  await changeZoom("zoom-in");
+  const region = screen.getByRole("status");
+  expect(region.textContent).toBe("");
+  const error = render(
+    <FeedbackNotice tone="error" role="alert">
+      Offline
+    </FeedbackNotice>,
+  );
+  await waitFor(() => expect(region.textContent).toBe("Zoom 110%"));
+  expect(region.isConnected).toBe(true);
+  expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
+  expect(screen.getByRole("alert").hasAttribute("data-feedback-covered")).toBe(
+    false,
+  );
+  error.unmount();
+  await changeZoom("zoom-in");
+  expect(await screen.findByText("Zoom 125%")).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Reset" }).disabled,
+  ).toBe(false);
 });
