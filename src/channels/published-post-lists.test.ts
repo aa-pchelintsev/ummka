@@ -337,3 +337,44 @@ test.each(["==", "---"])(
     ]);
   },
 );
+
+test.each(["==", "---"])(
+  "a later item retains its own setext heading with %s",
+  (underline) => {
+    expect(doc(`1. A\n2. B\n  ${underline}\n    - Child`)).toMatchObject([
+      {
+        kind: "list",
+        items: [
+          {},
+          {
+            blocks: [
+              { kind: "heading", children: [{ text: "B" }] },
+              { kind: "list", items: [{}] },
+            ],
+          },
+        ],
+      },
+    ]);
+  },
+);
+
+test("quoted code on the next sibling's marker line stays in that item", () => {
+  expect(
+    doc("1. Parent\n   ~~~\n   sample\n2. > ~~~js\n   example\n   ~~~"),
+  ).toMatchObject([
+    {
+      kind: "list",
+      items: [
+        {},
+        {
+          blocks: [
+            {
+              kind: "quote",
+              blocks: [{ kind: "codeBlock", language: "js", text: "example" }],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+});

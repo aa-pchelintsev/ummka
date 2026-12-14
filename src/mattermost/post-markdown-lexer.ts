@@ -663,7 +663,7 @@ export function lexPostHeading(message: string) {
 }
 
 function listQuotePrefix(line: string) {
-  return /^(?:> ?)*/u.exec(line)?.[0] ?? "";
+  return /^(?: {0,3}> ?)*/u.exec(line)?.[0] ?? "";
 }
 
 // Only a matching closer within the item allows the fence to own outdented
@@ -693,7 +693,7 @@ function listFence(
     const prefix = listQuotePrefix(match[2]);
     const text = match[2].slice(prefix.length);
     const delimiter = indent < column + 4 ? fences.exec(text)?.[1] : undefined;
-    if (delimiter && prefix.replaceAll(" ", "").length === depth) {
+    if (delimiter && prefix.replaceAll(" ", "").length <= depth) {
       // A literal bullet can occur inside code, but a complete fence in
       // the following sibling belongs to that sibling.
       if (sibling && delimiter !== text.trim()) return candidate;
@@ -708,7 +708,11 @@ function listFence(
     const item = indent === base && list.exec(match[0]);
     if (item) {
       const siblingBody = item[2]?.trimStart() ?? "";
-      if (candidate || fences.test(siblingBody)) return candidate;
+      if (
+        candidate ||
+        fences.test(siblingBody.slice(listQuotePrefix(siblingBody).length))
+      )
+        return candidate;
       sibling = true;
     }
   }
@@ -799,9 +803,7 @@ class PublishedPostTokenizer extends PostTokenizer {
               indent >= 4 ||
               this.endsAtDefinition(source, offset, line))) ||
           (indent < column &&
-            (bullet?.[1].endsWith(")") ||
-              hr.test(rest) ||
-              /^ {0,3}(?:=+|-+)[ \t]*$/u.test(line))))
+            (bullet?.[1].endsWith(")") || (indent <= base && hr.test(rest)))))
       )
         break;
       if (content < 0) continuation = false;

@@ -30,6 +30,16 @@ afterEach(() => {
 
 test.each([
   [
+    "indented quote marker on the closing line of nested code",
+    "1. Parent\n  > > ~~~text\n    @me\n  >  > ~~~\n2. Next",
+    true,
+  ],
+  [
+    "a visible child after an underlined second item",
+    "1. A\n2. B\n  ---\n    - @me",
+    false,
+  ],
+  [
     "reference-shaped code after an ordered item",
     "1. Parent\n    [r]: /x/@me",
     true,
