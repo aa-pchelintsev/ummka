@@ -916,7 +916,7 @@ switch (ARGV[1]) {
     const clip = control(Atspi.Role.PUSH_BUTTON, "Attach a file");
     if (!clip.grab_focus()) throw new Error("Cannot focus the paperclip");
     key("Return");
-    control(Atspi.Role.PUSH_BUTTON, "Open");
+    const open = control(Atspi.Role.PUSH_BUTTON, "Open");
     key("alt+Home");
     const file = waitFor(
       (node) =>
@@ -937,10 +937,13 @@ switch (ARGV[1]) {
       String(cell.x + 12),
       String(cell.y + Math.floor(cell.height / 2)),
       "click",
-      "--repeat",
-      "2",
       "1",
     );
+    waitFor(
+      () => file.get_state_set().contains(Atspi.StateType.SELECTED),
+      "the selected photo in the GTK file chooser",
+    );
+    if (!open.do_action(0)) throw new Error("Cannot open the selected photo");
     const button = control(Atspi.Role.PUSH_BUTTON, name);
     const root = Gdk.get_default_root_window();
     function screenshot(rect) {
