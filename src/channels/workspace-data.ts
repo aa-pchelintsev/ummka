@@ -397,7 +397,7 @@ export async function readTimelineEdge(
   online: boolean,
   signal: AbortSignal,
   observer?: RevisitedWindowObserver & {
-    onCommitted?: (read: () => Promise<EdgeResult>) => void;
+    onProjection?: (read: () => Promise<EdgeResult>) => void;
   },
   visible: readonly string[] = [],
   requested?: StartedHistoryRead,
@@ -414,53 +414,68 @@ export async function readTimelineEdge(
   );
   if (!plan) return { status: "unavailable" };
   const { scope, boundary, query, advanced, anchorIndex, known } = plan;
-  const cached = await (prepared ?? plan.readSaved(connection, signal));
-  signal.throwIfAborted();
-  const saved = cached
-    ? await readVisitedSpan(connection, scope, cached, current, signal)
-    : null;
-  // A socket notice can precede its confirmed count. Recheck the newly
-  // entered part of an event window in one ordinary channel page request.
-  let events: string[] = [];
-  if (saved) {
-    const index = anchorIndex(saved);
-    const entered =
-      direction === "older"
-        ? saved.posts.slice(index + 1)
-        : saved.posts.slice(0, index);
-    events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
-    if (!online || !events.length) return { status: "ready", page: saved };
-    // A count refresh belongs to the event window that actually appeared.
-    // The reader can reverse while the saved span or its quotes are loading.
-    if (observer && !(await observer.showSaved(saved)))
-      return { status: "deferred", page: saved };
+  const { readSaved } = plan;
+  // A superseded local selection may need another SQLite projection. A
+  // disappearing neighbor never authorizes a new network request.
+  observer?.onProjection?.(async () => {
+    const next = await readSaved(connection, signal);
+    return next ? select(next) : { status: "deferred", page: current };
+  });
+  return select(await (prepared ?? readSaved(connection, signal)));
+
+  async function select(
+    cached: LocalChannelWindow | null,
+  ): Promise<EdgeResult> {
     signal.throwIfAborted();
-  }
-  if (!online) return { status: "offline" };
-  const request = {
-    ...scope,
-    kind: direction === "older" ? ("before" as const) : ("after" as const),
-    postId: boundary.id,
-    perPage: channelPageSize,
-  };
-  const write = saved
-    ? await refreshRevisitedHistory(
-        connection,
-        request,
-        events,
-        signal,
-        observer?.restrict,
-        requested,
-      )
-    : await (requested?.result ??
-        connection.refreshChannelHistory(request, signal));
-  signal.throwIfAborted();
-  if (!saved && write?.kind === "superseded") return { status: "superseded" };
-  if (write?.kind === "inaccessible")
-    return {
-      status: "inaccessible",
-      firstInaccessiblePostTime: write.firstInaccessiblePostTime,
+    const saved = cached
+      ? await readVisitedSpan(connection, scope, cached, current, signal)
+      : null;
+    // A socket notice can precede its confirmed count. Recheck the newly
+    // entered part of an event window in one ordinary channel page request.
+    let events: string[] = [];
+    if (saved) {
+      const index = anchorIndex(saved);
+      const entered =
+        direction === "older"
+          ? saved.posts.slice(index + 1)
+          : saved.posts.slice(0, index);
+      events = eventRootIds(entered.filter((post) => !known?.has(post.id)));
+      if (!online || !events.length) return { status: "ready", page: saved };
+      // A count refresh belongs to the event window that actually appeared.
+      // The reader can reverse while the saved span or its quotes are loading.
+      if (observer && !(await observer.showSaved(saved)))
+        return { status: "deferred", page: saved };
+      signal.throwIfAborted();
+    }
+    if (!online) return { status: "offline" };
+    const request = {
+      ...scope,
+      kind: direction === "older" ? ("before" as const) : ("after" as const),
+      postId: boundary.id,
+      perPage: channelPageSize,
     };
+    const write = saved
+      ? await refreshRevisitedHistory(
+          connection,
+          request,
+          events,
+          signal,
+          observer?.restrict,
+          requested,
+        )
+      : await (requested?.result ??
+          connection.refreshChannelHistory(request, signal));
+    signal.throwIfAborted();
+    if (!saved && write?.kind === "superseded") return { status: "superseded" };
+    if (write?.kind === "inaccessible")
+      return {
+        status: "inaccessible",
+        firstInaccessiblePostTime: write.firstInaccessiblePostTime,
+      };
+    observer?.onProjection?.(readCommittedEdge);
+    return readCommittedEdge();
+  }
+
   async function readCommittedEdge(): Promise<EdgeResult> {
     signal.throwIfAborted();
     const published = await connection.readChannelWindow(query, { signal });
@@ -479,6 +494,4 @@ export async function readTimelineEdge(
         }
       : { status: "unavailable" };
   }
-  observer?.onCommitted?.(readCommittedEdge);
-  return readCommittedEdge();
 }

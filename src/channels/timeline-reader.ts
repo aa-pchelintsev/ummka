@@ -1017,7 +1017,7 @@ export function createTimelineReader(
     let savedWasShown = false;
     const revisit = {
       restrict: restrictHistory,
-      onCommitted(read: () => Promise<EdgeResult>) {
+      onProjection(read: () => Promise<EdgeResult>) {
         readCommittedEdge = read;
         snapshotRevision = historyRevision;
       },
@@ -1068,21 +1068,24 @@ export function createTimelineReader(
           preparedEdge?.result,
         );
         let selected: LocalChannelWindow | null = null;
-        while (result.status === "ready") {
+        while (result.status === "ready" || result.status === "deferred") {
           if (signal.aborted || reprojectVisiblePage()) return;
-          if (resumesPrefetch) prefetchFailed = false;
-          selected = canPublish(result.page)
-            ? await preparePage(result.page, signal, canPublish)
-            : null;
+          if (resumesPrefetch && result.status === "ready")
+            prefetchFailed = false;
+          selected =
+            result.status === "ready" && canPublish(result.page)
+              ? await preparePage(result.page, signal, canPublish)
+              : null;
           if (signal.aborted || reprojectVisiblePage()) return;
           if (
             !readCommittedEdge ||
             snapshotRevision === historyRevision ||
+            leftRange() ||
             !canShowEdge(result.page, before)
           )
             break;
           // Preserve the requested extent across a concurrent edit. The
-          // signed page is already durable. Only repeat its SQLite projection.
+          // page is already durable. Only repeat its SQLite projection.
           snapshotRevision = historyRevision;
           result = await readCommittedEdge();
         }
@@ -1381,6 +1384,9 @@ export function createTimelineReader(
             applyReactions(reaction);
             return;
           }
+          // A catch-up commit can touch an entering row even when none of
+          // the mounted rows need reprojection. Invalidate before filtering.
+          historyRevision++;
           if (source) {
             const ownRead = pending?.controller.signal === source;
             if (ownRead && pending?.request !== "latest") return;
@@ -1396,7 +1402,6 @@ export function createTimelineReader(
             )
               return;
           }
-          historyRevision++;
           // The phone keeps the timeline mounted underneath the thread. A fresh
           // reading position needs visible geometry, but SQLite has already
           // removed these rows and they must not appear when Back reveals it.

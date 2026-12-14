@@ -3289,8 +3289,9 @@ test.each(["remove", "edit", "reconcile"] as const)(
       .mockReturnValueOnce(projection.promise);
     const apply = await reader.prepareEdge("older", old.id);
     if (!apply) throw Error("Missing prepared neighbor");
+    let reading: Promise<void> | undefined;
     await act(async () => {
-      const reading = apply();
+      reading = apply();
       if (change === "remove")
         native.notify(channelId, undefined, [
           { kind: "remove", id: old.id, channelId },
@@ -3298,28 +3299,33 @@ test.each(["remove", "edit", "reconcile"] as const)(
       else if (change === "edit")
         native.notify(channelId, undefined, [{ kind: "save", ...updated }]);
       else native.notify(channelId);
-      await reading;
     });
     expect(view.result.current.page).toBe(initial);
-    expect(view.result.current.edges).toEqual({});
+
     expect(native.refreshChannelHistory).not.toHaveBeenCalled();
     expect(native.readChannelWindow.mock.lastCall?.[0]).toMatchObject({
       kind: "around",
       postId: root.id,
     });
-    await act(async () => projection.resolve(current));
+    native.readChannelWindow.mockResolvedValue(current);
+    await act(async () => {
+      projection.resolve(current);
+      await reading;
+    });
+    expect(view.result.current.edges).toEqual({});
     expect(view.result.current.page?.posts).toEqual(current.posts);
   },
 );
 
 test.each([
-  { prepare: true, duringRead: true },
-  { prepare: false, duringRead: true },
-  { prepare: true, duringRead: false },
-  { prepare: false, duringRead: false },
+  { prepare: true, duringRead: true, saved: true },
+  { prepare: true, duringRead: true, saved: false },
+  { prepare: false, duringRead: true, saved: false },
+  { prepare: true, duringRead: false, saved: false },
+  { prepare: false, duringRead: false, saved: false },
 ])(
-  "a signed page advances past a live edit (prepared miss: $prepare, during SQLite read: $duringRead)",
-  async ({ prepare, duringRead }) => {
+  "a page advances past a live edit (prepare: $prepare, during read: $duringRead, saved: $saved)",
+  async ({ prepare, duringRead, saved }) => {
     const native = account();
     const rows = Array.from({ length: 60 }, (_, i) => ({
       ...root,
@@ -3344,9 +3350,9 @@ test.each([
     const combined = [edited, ...rows.slice(1), old];
     const held = deferred<LocalChannelWindow>();
     const started = deferred<void>();
-    let hold = duringRead;
+    let hold = duringRead && !saved;
     native.readChannelWindow
-      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(saved ? page(...rows, old) : initial)
       .mockImplementation(async (query) => {
         if (query.kind !== "around") throw Error("Unexpected read");
         if (hold) {
@@ -3360,18 +3366,18 @@ test.each([
           ? { ...page(...combined), older: { kind: "end" } }
           : page(...combined.slice(0, size));
       });
-    if (prepare)
-      expect(await reader.prepareEdge("older", old.id)).toBeUndefined();
+    if (prepare) await reader.prepareEdge("older", old.id);
     let loading: Promise<void>;
     act(() => {
       loading = reader.loadEdge("older", old.id);
     });
-    await waitFor(() =>
-      expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
-    );
+    if (!saved)
+      await waitFor(() =>
+        expect(native.refreshChannelHistory).toHaveBeenCalledOnce(),
+      );
     await act(async () => {
       signed.resolve({ kind: "applied" });
-      if (duringRead) await started.promise;
+      if (duringRead && !saved) await started.promise;
       native.notify(channelId, undefined, [{ ...edited, kind: "save" }]);
       held.resolve({ ...page(...rows, old), older: { kind: "end" } });
       await loading;
@@ -3379,6 +3385,43 @@ test.each([
     expect(view.result.current.page?.posts[0]).toEqual(edited);
     expect(view.result.current.page?.older.kind).toBe("end");
     expect(view.result.current.page?.posts.at(-1)).toEqual(old);
-    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+    expect(native.refreshChannelHistory).toHaveBeenCalledTimes(saved ? 0 : 1);
   },
 );
+
+test("a forward catch-up edit invalidates an entering row even after handoff", async () => {
+  const { native, posts, visit, hold, held, requests, save } =
+    catchUpHistory(5);
+  hold();
+  const view = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const source = native.refreshChannelHistory.mock.lastCall?.[1];
+  expect(source).toBeDefined();
+  const reader = view.result.current;
+  reader.viewport.current = viewport([posts[1].id], true);
+  save(3);
+  const apply = await reader.prepareEdge("newer", posts[2].id);
+  if (!apply) throw Error("Missing prepared neighbor");
+  const stale = posts[2];
+  const next = {
+    ...stale,
+    message: "From catch-up",
+    updateAt: stale.updateAt + 1,
+  };
+  const projection = deferred<LocalChannelWindow>();
+  native.readChannelWindow.mockReturnValueOnce(projection.promise);
+  let loading: Promise<void> | undefined;
+  await act(async () => {
+    loading = apply();
+    posts[2] = next;
+    native.notify(channelId, source, [{ ...next, kind: "save" }]);
+  });
+  expect(view.result.current.page?.posts).toEqual(posts.slice(0, 2).reverse());
+  await act(async () => {
+    projection.resolve(page(next, posts[1], posts[0]));
+    await loading;
+  });
+  expect(view.result.current.page?.posts[0]).toEqual(next);
+  expect(requests()).toEqual([posts[1].id]);
+  await act(async () => held.resolve());
+});
