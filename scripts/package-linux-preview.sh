@@ -5,15 +5,7 @@ set -eu
 CARGO_TARGET_DIR=$(cargo metadata --manifest-path src-tauri/Cargo.toml --locked --format-version 1 --no-deps |
   node -p "JSON.parse(require('node:fs').readFileSync(0, 'utf8')).target_directory")
 export CARGO_TARGET_DIR
-# The desktop sound service reads PCM WAV, including on libcanberra desktops.
-sounds=src-tauri/target/linux-notification-sounds
-mkdir -p "$sounds"
-for input in public/sounds/notifications/*.mp3; do
-    name=$(basename "$input" .mp3)
-    mpg123 -q -w "$sounds/$name.wav" "$input"
-done
-sh scripts/build-linux-pdf-worker.sh
-sh scripts/build-linux-image-reader.sh
+sh scripts/build-linux-resources.sh
 # The URI association belongs to the distribution package and its disposable runner.
 build_profile=debug
 case "${1:-}" in
