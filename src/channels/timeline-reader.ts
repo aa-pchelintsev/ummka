@@ -3,6 +3,7 @@ import {
   applyChannelReactionPublication,
   applyReactionPublication,
   type ReactionPublication,
+  retainNewestReaction,
 } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
@@ -297,6 +298,7 @@ export function createTimelineReader(
     | {
         controller: AbortController;
         request: "channel" | "unread" | "latest" | Edge;
+        reactions?: Map<string, ReactionPublication>;
       }
     | undefined;
   let savedEndCheck: AbortController | undefined;
@@ -775,7 +777,10 @@ export function createTimelineReader(
     };
   }
 
-  function publish(next: Snapshot) {
+  function publish(
+    next: Snapshot,
+    reactions?: ReadonlyMap<string, ReactionPublication>,
+  ) {
     // A channel-only recovery replaces the channel window, even while the
     // thread pane is still reading the linked reply.
     const detached =
@@ -800,9 +805,11 @@ export function createTimelineReader(
     if (next.page && state.page && next.page !== state.page) {
       const previous = new Map(state.page.posts.map((post) => [post.id, post]));
       const incoming = next.page.posts;
-      const posts = incoming.map((post) =>
-        preserveReactions(post, previous.get(post.id)),
-      );
+      const posts = incoming.map((post) => {
+        const row = preserveReactions(post, previous.get(post.id));
+        const reaction = reactions?.get(post.id);
+        return reaction ? applyReactionPublication(row, reaction) : row;
+      });
       if (posts.some((post, index) => post !== incoming[index]))
         next = { ...next, page: { ...next.page, posts } };
     }
@@ -955,7 +962,9 @@ export function createTimelineReader(
     retryChange = false;
     projection?.abort();
     const operation = new AbortController();
-    pending = { controller: operation, request: edge ?? "channel" };
+    // A claimed page can gain reactions on rows outside the mounted window.
+    const reactions = edge ? new Map<string, ReactionPublication>() : undefined;
+    pending = { controller: operation, request: edge ?? "channel", reactions };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
     if (preparedEdge)
@@ -964,6 +973,23 @@ export function createTimelineReader(
       });
     const before =
       edge && pane?.clientHeight ? measureTimeline(pane) : undefined;
+    function showPage(page: LocalChannelWindow) {
+      const edges = { ...state.edges };
+      if (edge) delete edges[edgeKey(edge)];
+      paged = true;
+      publish(
+        {
+          ...state,
+          page,
+          edges,
+          latest: page.newer.kind === "end",
+          status: "ready",
+          notice: null,
+          firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+        },
+        reactions,
+      );
+    }
     let savedWasShown = false;
     const revisit = {
       restrict: restrictHistory,
@@ -975,22 +1001,11 @@ export function createTimelineReader(
         if (!eligible(saved)) return false;
         const page = await preparePage(saved, signal, eligible);
         if (!eligible(page)) return false;
-        const edges = { ...state.edges };
-        if (edge) delete edges[edgeKey(edge)];
         // Once the saved page is visible, the count request no longer owns navigation.
         pending = undefined;
         checkingSavedCounts = operation;
         savedWasShown = true;
-        paged = true;
-        publish({
-          ...state,
-          page,
-          edges,
-          latest: page.newer.kind === "end",
-          status: "ready",
-          notice: null,
-          firstInaccessiblePostTime: page.firstInaccessiblePostTime,
-        });
+        showPage(page);
         return true;
       },
     };
@@ -1038,8 +1053,6 @@ export function createTimelineReader(
               ? await preparePage(result.page, signal, eligible)
               : null;
           if (signal.aborted || reprojectVisiblePage()) return;
-          const edges = { ...state.edges };
-          delete edges[edgeKey(edge)];
           if (!selected || !eligible(selected)) {
             // SQLite already has the requested page. Reproject the current
             // reading position instead of installing a window that evicts it.
@@ -1052,19 +1065,12 @@ export function createTimelineReader(
                 time: result.page.firstInaccessiblePostTime,
               });
             changed = true;
+            const edges = { ...state.edges };
+            delete edges[edgeKey(edge)];
             publish({ ...state, edges });
             return;
           }
-          paged = true;
-          publish({
-            ...state,
-            page: selected,
-            edges,
-            latest: selected.newer.kind === "end",
-            status: "ready",
-            notice: null,
-            firstInaccessiblePostTime: selected.firstInaccessiblePostTime,
-          });
+          showPage(selected);
         } else if (result.status === "inaccessible") {
           clearPage(result.status, result.firstInaccessiblePostTime);
         } else if (result.status === "missing") {
@@ -1334,6 +1340,8 @@ export function createTimelineReader(
               confirmedCutoff,
             );
           if (reaction) {
+            if (pending?.reactions)
+              retainNewestReaction(pending.reactions, reaction);
             applyReactions(reaction);
             return;
           }

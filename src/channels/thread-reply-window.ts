@@ -25,6 +25,7 @@ import type {
 import {
   applyReactionPublication,
   type ReactionPublication,
+  retainNewestReaction,
 } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
@@ -368,11 +369,9 @@ export function openThreadReplyWindow(
       result,
       reactions,
       observe(publication: ReactionPublication) {
-        const { postId, observation } = publication;
-        if (replies && !replies.some((row) => row.id === postId)) return;
-        const prior = reactions.get(postId);
-        if (!prior || BigInt(observation) > BigInt(prior.observation))
-          reactions.set(postId, publication);
+        if (replies && !replies.some((row) => row.id === publication.postId))
+          return;
+        retainNewestReaction(reactions, publication);
       },
     };
   }

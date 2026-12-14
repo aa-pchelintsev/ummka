@@ -3193,3 +3193,56 @@ test.each([true, false])(
     );
   },
 );
+
+test.each(["", "system_add_to_channel"])(
+  "a reaction committed after claiming a saved page reaches an entering row (type: %s)",
+  async (type) => {
+    const native = account();
+    native.readChannelWindow.mockResolvedValue(page(root));
+    const view = open(native, { visible: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    native.readChannelWindow.mockResolvedValue(
+      page(root, { ...old, type, reactionObservation: "10", reactions: [] }),
+    );
+    native.refreshChannelHistory.mockImplementation(
+      async (_request, _signal, confirm) => {
+        confirm?.(old.id);
+        return { kind: "applied" };
+      },
+    );
+    const apply = await view.result.current.prepareEdge("older", old.id);
+    if (!apply) throw Error("Missing prepared neighbor");
+    const reaction = {
+      channelId,
+      postId: old.id,
+      userId: root.userId,
+      emojiName: "eyes",
+      createAt: 1,
+      updateAt: 1,
+      deleteAt: 0,
+      remoteId: null,
+    };
+    const signal = new AbortController().signal;
+    await act(async () => {
+      const loading = apply();
+      native.notifyReaction(signal, {
+        channelId,
+        postId: old.id,
+        observation: "12",
+        reactions: [reaction],
+      });
+      native.notifyReaction(signal, {
+        channelId,
+        postId: old.id,
+        observation: "11",
+        reactions: [],
+      });
+      await loading;
+    });
+    expect(view.result.current.page?.posts[1]).toMatchObject({
+      id: old.id,
+      reactionObservation: "12",
+      reactions: [reaction],
+    });
+  },
+);
