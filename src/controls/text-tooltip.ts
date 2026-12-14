@@ -85,6 +85,8 @@ export function observeTextTooltips(target: Window) {
   );
   let source: HTMLElement | null = null;
   let suppressed: HTMLElement | null = null;
+  let pointerY = 0;
+  let shownAtY = 0;
   let pending = 0;
   let leaving = 0;
   let warmUntil = 0;
@@ -94,13 +96,20 @@ export function observeTextTooltips(target: Window) {
   let viewportFrame: number | null = null;
   const shown = () => !tip.hidden;
   const keyboard = () => tip.getAttribute(triggerAttribute) === "keyboard";
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((changes) => {
     if (!source) return;
     if (!source.isConnected || !source.getClientRects().length) {
       hide();
       return;
     }
-    if (!pending && hint(source) !== (shown() ? content.textContent : ""))
+    const dividerMoved = changes.some(
+      (change) =>
+        change.target === source && change.attributeName === "aria-valuenow",
+    );
+    if (
+      !pending &&
+      (dividerMoved || hint(source) !== (shown() ? content.textContent : ""))
+    )
       show(source);
   });
 
@@ -141,6 +150,7 @@ export function observeTextTooltips(target: Window) {
       return;
     }
     const scrollTop = shown() ? content.scrollTop : 0;
+    if (!shown()) shownAtY = pointerY;
     const host = next.closest("dialog[open]") ?? document.body;
     if (tip.parentElement !== host) host.append(tip);
     content.textContent = text;
@@ -155,6 +165,28 @@ export function observeTextTooltips(target: Window) {
     tip.style.maxWidth = `${Math.min(280, right - left - 2 * edge)}px`;
     content.style.maxHeight = "";
     const rect = next.getBoundingClientRect();
+    tip.style.padding = "0";
+    if (next.dataset.tooltipPlacement === "side") {
+      const roomLeft = rect.left - left - edge - gap;
+      const roomRight = right - rect.right - edge - gap;
+      const placeRight = roomRight >= roomLeft;
+      const room = Math.max(roomLeft, roomRight);
+      const verticalRoom = bottom - top - 2 * edge;
+      if (room <= 0 || verticalRoom <= 0) {
+        hide();
+        return;
+      }
+      tip.style.maxWidth = `${Math.min(280, room) + gap}px`;
+      // Include the gap between the grip and content in the hover area.
+      tip.style[placeRight ? "paddingLeft" : "paddingRight"] = `${gap}px`;
+      content.style.maxHeight = `${verticalRoom}px`;
+      content.scrollTop = scrollTop;
+      const y = keyboard() ? (rect.top + rect.bottom) / 2 : shownAtY;
+      const height = tip.offsetHeight;
+      tip.style.left = `${placeRight ? rect.right : rect.left - tip.offsetWidth}px`;
+      tip.style.top = `${Math.max(top + edge, Math.min(y - height / 2, bottom - edge - height))}px`;
+      return;
+    }
     const above = rect.top - top - edge - gap;
     const below = bottom - rect.bottom - edge - gap;
     const natural = content.offsetHeight;
@@ -180,8 +212,12 @@ export function observeTextTooltips(target: Window) {
     target.clearTimeout(leaving);
     const trigger = immediate ? "keyboard" : "mouse";
     if (next && next === source) {
+      const side = next.dataset.tooltipPlacement === "side";
+      const focused = keyboard();
+      if (side && focused && !immediate) return;
+      const moveToFocus = side && immediate && !focused;
       tip.setAttribute(triggerAttribute, trigger);
-      if (immediate && !shown()) {
+      if (immediate && (!shown() || moveToFocus)) {
         target.clearTimeout(pending);
         pending = 0;
         show(next);
@@ -204,6 +240,8 @@ export function observeTextTooltips(target: Window) {
       attributes: true,
       attributeFilter: [attribute, "hidden", "open"],
     });
+    if (next.dataset.tooltipPlacement === "side")
+      observer.observe(next, { attributeFilter: ["aria-valuenow"] });
     if (immediate || target.performance.now() < warmUntil) show(next);
     else
       pending = target.setTimeout(() => {
@@ -221,23 +259,23 @@ export function observeTextTooltips(target: Window) {
   }
   function followMouse(event: PointerEvent) {
     if (event.pointerType !== "mouse") return;
+    pointerY = event.clientY;
     overTip =
       (event.target instanceof Node && tip.contains(event.target)) ||
       containsPoint(tip, event);
     if (overTip) target.clearTimeout(leaving);
     else {
       const next = anchor(event.target);
+      if (next?.dataset.tooltipPlacement === "side" && event.buttons) return;
       if (next || !keyboard()) request(next);
     }
   }
   document.addEventListener(
     "pointermove",
     (event) => {
-      if (
-        event.pointerType === "mouse" &&
-        overTip !== containsPoint(tip, event)
-      )
-        followMouse(event);
+      if (event.pointerType !== "mouse") return;
+      pointerY = event.clientY;
+      if (overTip !== containsPoint(tip, event)) followMouse(event);
     },
     { signal, passive: true },
   );
@@ -362,8 +400,11 @@ export function observeTextTooltips(target: Window) {
       } else if (
         event.pointerType === "touch" ||
         !(event.target instanceof Node && tip.contains(event.target))
-      )
+      ) {
+        const grip = anchor(event.target);
+        if (grip?.dataset.tooltipPlacement === "side") suppressed = grip;
         hide();
+      }
     },
     { signal, capture: true },
   );

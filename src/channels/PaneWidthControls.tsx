@@ -157,6 +157,7 @@ export function PaneResizer({ pane, range, language, preview, save }: Props) {
       aria-valuemax={range.max}
       aria-valuenow={range.width}
       aria-valuetext={text.size(range.width)}
+      data-tooltip-placement="side"
       data-tooltip={text.drag}
       aria-description={text.drag}
       onPointerDown={(event) => {
