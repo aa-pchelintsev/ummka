@@ -13,7 +13,7 @@ import { WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import {
-  observeProfileViewport,
+  observeProfilePosition,
   placeProfileCard,
 } from "./place-profile-card.ts";
 import { ReactionParticipantProfile } from "./ReactionParticipantProfile.tsx";
@@ -158,10 +158,12 @@ export function ParticipantProfileDialog({
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element || isMobile) return;
-    const measure = () => {
-      const target = origin.isConnected
+    const source = () =>
+      origin.isConnected
         ? origin
         : (returnControl?.() ?? sourceRef?.current ?? fallback?.current);
+    const measure = () => {
+      const target = source();
       if (target?.isConnected)
         placeProfileCard(element, target.getBoundingClientRect());
     };
@@ -171,7 +173,7 @@ export function ParticipantProfileDialog({
         : undefined;
     measure();
     size?.observe(element);
-    const stop = observeProfileViewport(measure);
+    const stop = observeProfilePosition(measure, source);
     return () => {
       size?.disconnect();
       stop();

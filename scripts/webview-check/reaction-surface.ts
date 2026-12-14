@@ -1096,6 +1096,46 @@ try {
       );
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }
+    await viewport(1000, 790);
+    await load("light", address.port, { profile: "reader" });
+    const author = ".channel-timeline .timeline-author-profile";
+    const openAuthor = async () => {
+      await evaluate(
+        (selector) => document.querySelector<HTMLElement>(selector)?.click(),
+        author,
+      );
+      await waitFor(() => point(".profile-card-username"), "author profile");
+      await painted();
+      return point(".reaction-profile-dialog");
+    };
+    const authorBeforeEdit = await waitFor(
+      () => point(author),
+      "message author",
+    );
+    const start = await openAuthor();
+    assert.ok(start);
+    await evaluate(
+      () => window.dispatchEvent(new Event("edit-following-message")),
+      null,
+    );
+    await waitFor(async () => {
+      const row = await point(author);
+      return row && row.y < authorBeforeEdit.y - 100;
+    }, "author moved by edit");
+    await painted();
+    const movedAuthor = await point(".reaction-profile-dialog");
+    await key("Escape");
+    await waitFor(
+      async () => !(await point(".reaction-profile-dialog")),
+      "closed author profile",
+    );
+    const reopenedAuthor = await openAuthor();
+    assert.notDeepEqual(reopenedAuthor, start);
+    assert.deepEqual(
+      movedAuthor,
+      reopenedAuthor,
+      "a live edit and reopening must use the same author anchor",
+    );
     console.log(
       "The open profile follows the participant through resizing, live removal, a new address and zoom",
     );

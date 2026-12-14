@@ -30,7 +30,7 @@ import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import type { EmojiGridEntry } from "./emoji-grid-layout.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
-  observeProfileViewport,
+  observeProfilePosition,
   placeProfileCard,
 } from "./place-profile-card.ts";
 import {
@@ -1027,12 +1027,13 @@ function ReactionPeople({
   };
   const revoke = useEffectEvent(() => close(false));
   const release = useEffectEvent(() => dismiss(overlay.key));
+  const source = useEffectEvent(() =>
+    anchor.isConnected ? anchor : findSource(),
+  );
   const reflow = useEffectEvent(() => {
     const element = dialog.current;
     if (!element) return;
-    const bounds = (
-      anchor.isConnected ? anchor : (findSource() ?? anchor)
-    ).getBoundingClientRect();
+    const bounds = (source() ?? anchor).getBoundingClientRect();
     const roster = hiddenRoster.current;
     const visit = returnTo.current;
     if (profile && roster && visit) {
@@ -1043,6 +1044,8 @@ function ReactionPeople({
       placeProfileCard(element, (row ?? roster).getBoundingClientRect());
       return;
     }
+    element.removeAttribute("data-profile-compact");
+    element.removeAttribute("data-profile-tiny");
     element.style.removeProperty("width");
     element.style.removeProperty("max-height");
     if (profile || prefersActionSheet()) {
@@ -1064,7 +1067,7 @@ function ReactionPeople({
     element.showModal();
     const size = new ResizeObserver(reflow);
     size.observe(element);
-    const stop = observeProfileViewport(reflow);
+    const stop = observeProfilePosition(reflow, source);
     account.lifetime.addEventListener("abort", revoke, { once: true });
     return () => {
       size.disconnect();

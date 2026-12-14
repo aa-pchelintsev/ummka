@@ -8,6 +8,7 @@ import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import { CollectionChannelMenu } from "../../src/channels/CollectionChannelMenu.tsx";
 import { createChannelBookmarkWrites } from "../../src/channels/channel-bookmark-writes.ts";
 import { DisplayPreferences } from "../../src/channels/display-preferences.ts";
+import { PublishedMentionProfiles } from "../../src/channels/PublishedMention.tsx";
 import { PublishedLinkNavigation } from "../../src/channels/PublishedPostLink.tsx";
 import { workspaceWidthClass } from "../../src/channels/pane-widths.ts";
 import {
@@ -177,6 +178,9 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
 const account = fixtureAccount as WorkspaceConnection;
 const display = sidebarPreferences(userId, []).display;
 const author = () => ({
+  profile: params.has("profile")
+    ? channelProfile({ id: authorId, username: "reader" })
+    : undefined,
   name: params.has("longAuthor")
     ? "Infrastructure Release Coordination and Incident Response"
     : "Fixture author",
@@ -204,9 +208,26 @@ function Fixture() {
           },
         ],
       });
+    const edit = () =>
+      setPage((current) => ({
+        ...current,
+        posts: current.posts.map((item) =>
+          item.id === continuation.id
+            ? {
+                ...item,
+                message: "Edited line.\n".repeat(18),
+                editAt: createAt + 2000,
+                updateAt: createAt + 2000,
+              }
+            : item,
+        ),
+      }));
+    window.addEventListener("edit-following-message", edit);
     window.addEventListener("remove-own-reaction", removeReaction);
-    return () =>
+    return () => {
+      window.removeEventListener("edit-following-message", edit);
       window.removeEventListener("remove-own-reaction", removeReaction);
+    };
   }, []);
   const [root, openThread] = useState<LocalPost>();
   const eventReader =
@@ -254,40 +275,60 @@ function Fixture() {
     <DisplayPreferences value={display}>
       <PublishedReactions value={reactions}>
         <PostActionScope value={actions}>
-          <main
-            style={{
-              display: "grid",
-              gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)",
-              height: "100vh",
-            }}
+          <PublishedMentionProfiles
+            value={
+              params.has("profile")
+                ? {
+                    account,
+                    userId,
+                    route: channelId,
+                    online: true,
+                    destination: reactions.profileDestination,
+                    dialog: noChange,
+                    register: () => undefined,
+                    unmatched: () => false,
+                    groupChannel: undefined,
+                    person: () => undefined,
+                    group: () => undefined,
+                  }
+                : null
+            }
           >
-            <ChannelTimeline
-              channelId={channelId}
-              page={page}
-              locale="en"
-              offline={false}
-              author={author}
-              onOpenThread={openThread}
-            />
-            {root && (
-              <ThreadPane
-                connection={account}
-                userId={userId}
-                post={root}
-                collapsedThreads={false}
-                teamId=""
-                controlsHost={null}
-                confirmFollowing={noChange}
+            <main
+              style={{
+                display: "grid",
+                gridTemplateColumns: "minmax(0, 3fr) minmax(0, 2fr)",
+                height: "100vh",
+              }}
+            >
+              <ChannelTimeline
+                channelId={channelId}
+                page={page}
                 locale="en"
-                online
+                offline={false}
                 author={author}
-                nameFormat="username"
-                sessionIssue={noChange}
-                eventReader={eventReader}
-                renderComposer={() => null}
+                onOpenThread={openThread}
               />
-            )}
-          </main>
+              {root && (
+                <ThreadPane
+                  connection={account}
+                  userId={userId}
+                  post={root}
+                  collapsedThreads={false}
+                  teamId=""
+                  controlsHost={null}
+                  confirmFollowing={noChange}
+                  locale="en"
+                  online
+                  author={author}
+                  nameFormat="username"
+                  sessionIssue={noChange}
+                  eventReader={eventReader}
+                  renderComposer={() => null}
+                />
+              )}
+            </main>
+          </PublishedMentionProfiles>
         </PostActionScope>
       </PublishedReactions>
     </DisplayPreferences>

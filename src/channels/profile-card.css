@@ -12,7 +12,6 @@
   );
 }
 .reaction-profile-dialog[data-profile-anchor] {
-  container: person / inline-size;
   position: fixed;
   inset-inline-end: auto;
   bottom: auto;
@@ -273,65 +272,61 @@
 }
 
 /* The visual viewport can be much smaller than the desktop window at zoom. */
-@container person (max-width: 260px) {
-  .profile-card-dialog .profile-card-controls {
-    position: static;
-    flex: none;
-    margin: 2px 4px;
-  }
-  .profile-card-dialog .profile-card-identity {
-    margin: 0 8px;
-    padding: 0;
-    gap: 8px;
-  }
-  .profile-card-dialog .profile-card-details {
-    padding: 8px;
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .profile-card-dialog .profile-card-username {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-  .profile-card-role {
-    flex: initial;
-  }
-  .profile-card-role::before {
-    content: none;
-  }
-  .profile-card-dialog .profile-card-details > button {
-    overflow-wrap: anywhere;
-  }
+[data-profile-compact] .profile-card-controls {
+  position: static;
+  flex: none;
+  margin: 2px 4px;
 }
-@container person (max-width: 172px) {
-  .profile-card-identity .profile-card-portrait {
-    display: none;
-  }
-  .profile-card-body {
-    display: block;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .profile-card-dialog .profile-card-identity,
-  .profile-card-identity > div {
-    display: contents;
-  }
-  .profile-card-dialog .profile-card-identity h3 {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    padding-inline: 8px;
-    background: var(--canvas);
-    -webkit-line-clamp: 1;
-  }
-  .profile-card-dialog .profile-card-username {
-    margin-inline: 8px;
-    font-size: 0.75rem;
-  }
-  .profile-card-email {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .profile-card-email > svg {
-    display: none;
-  }
+[data-profile-compact] .profile-card-identity {
+  margin: 0 8px;
+  padding: 0;
+  gap: 8px;
+}
+[data-profile-compact] .profile-card-details {
+  padding: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-profile-compact] .profile-card-username {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+[data-profile-compact] .profile-card-role {
+  flex: initial;
+}
+[data-profile-compact] .profile-card-role::before {
+  content: none;
+}
+.profile-card-dialog[data-profile-compact] .profile-card-details > button {
+  overflow-wrap: anywhere;
+}
+[data-profile-tiny] .profile-card-identity .profile-card-portrait {
+  display: none;
+}
+[data-profile-tiny] .profile-card-body {
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+[data-profile-tiny] .profile-card-identity,
+[data-profile-tiny] .profile-card-identity > div {
+  display: contents;
+}
+[data-profile-tiny] .profile-card-identity h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-inline: 8px;
+  background: var(--canvas);
+  -webkit-line-clamp: 1;
+}
+[data-profile-tiny] .profile-card-username {
+  margin-inline: 8px;
+  font-size: 0.75rem;
+}
+[data-profile-tiny] .profile-card-email {
+  flex-direction: column;
+  align-items: flex-start;
+}
+[data-profile-tiny] .profile-card-email > svg {
+  display: none;
 }
