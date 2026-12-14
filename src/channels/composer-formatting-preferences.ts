@@ -87,7 +87,13 @@ export function observeComposerFormatting(account: Account) {
     for (const listener of listeners) listener();
   }
 
-  async function reload(version = ++readVersion) {
+  let latestRead: Promise<void>;
+  function reload() {
+    latestRead = readCache(++readVersion);
+    return latestRead;
+  }
+
+  async function readCache(version: number) {
     try {
       const saved = await account.readSavedComposerPreferences();
       if (signal.aborted) return;
@@ -116,17 +122,34 @@ export function observeComposerFormatting(account: Account) {
       return;
     }
 
-    // This read starts after native confirmation. Later reads can supersede
-    // it, but an earlier response must not undo the confirmed value.
-    const version = ++readVersion;
-    await reload(version);
+    await reconcile(key, hidden, settle);
+  }
+
+  async function reconcile(
+    key: FormattingBarContext,
+    hidden: boolean,
+    finish: (value: boolean) => void,
+  ) {
+    // Older directory reads cannot undo this snapshot. If a newer one starts
+    // before we resolve a queued click, compare the choice with that read too.
+    let read = reload();
+    const version = readVersion;
+    await read;
+    while (
+      !signal.aborted &&
+      preferences[key].attempt?.queued !== undefined &&
+      read !== latestRead
+    ) {
+      read = latestRead;
+      await read;
+    }
     if (signal.aborted) return;
     const current = preferences[key].hidden;
     if (publishedRead[key] >= version && current !== null) {
-      settle(current);
+      finish(current);
     } else {
       publishedRead[key] = version;
-      settle(hidden);
+      finish(hidden);
     }
   }
 
@@ -178,7 +201,8 @@ export function observeComposerFormatting(account: Account) {
           "online",
           () => {
             const current = preferences[key].hidden;
-            if (current !== null) settle(key, current);
+            if (current !== null)
+              void reconcile(key, current, (value) => settle(key, value));
           },
           { once: true, signal },
         );

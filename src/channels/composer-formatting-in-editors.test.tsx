@@ -456,10 +456,12 @@ test.each([
   { receipt: "reversed again", expected: [true], visible: false },
   { receipt: "updated elsewhere", expected: [true], visible: true },
   { receipt: "reversed after update", expected: [true, true], visible: false },
+  { receipt: "pending update", expected: [true, true], visible: false },
 ])(
   "a pending choice can be reversed offline with the first receipt $receipt",
   async ({ receipt, expected, visible }) => {
     let saved = false;
+    let releaseRead: (() => void) | undefined;
     const { account, publishWorkspacePreferences } = fixture({
       readFormatting: async () => ({
         formattingBarHidden: { ...base.formattingBarHidden, post: saved },
@@ -502,6 +504,17 @@ test.each([
         saved = false;
         await act(async () => publishWorkspacePreferences());
       }
+      if (receipt === "pending update") {
+        saved = false;
+        account.readSavedComposerPreferences.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              releaseRead = () => resolve(base);
+            }),
+        );
+        await act(async () => publishWorkspacePreferences());
+        expect(releaseRead).toBeDefined();
+      }
       if (!visible) {
         fireEvent.click(a());
         expect(a().getAttribute("aria-expanded")).toBe("false");
@@ -511,6 +524,7 @@ test.each([
       network.mockRestore();
       fireEvent(window, new Event("online"));
     }
+    await act(async () => releaseRead?.());
     if (receipt === "lost") {
       expect(writes).toHaveBeenCalledTimes(1);
       account.refreshComposerPreferences.mockResolvedValueOnce({
