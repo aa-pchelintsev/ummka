@@ -5,6 +5,16 @@ import { hasExplicitGroupMessageMention } from "../mattermost/explicit-group-mes
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 
+import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
+
+function Reader({ children }: { children: React.ReactNode }) {
+  return (
+    <PublishedReaderWindow value={{ limit: 3, open: vi.fn() }}>
+      {children}
+    </PublishedReaderWindow>
+  );
+}
+
 beforeEach(() => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -20,6 +30,16 @@ afterEach(() => {
 });
 
 test.each([
+  [
+    "visible mention under a quoted list starting at ten after prose",
+    "> Release notes\n> 10. Follow-up\n> \n>     @me",
+    false,
+  ],
+  [
+    "code under a quoted list starting at ten after prose",
+    "> Release notes\n> 10. Follow-up\n>     ~~~text\n>     @me\n>     ~~~",
+    true,
+  ],
   [
     "short indented code under a numbered item",
     "10. Notes\n  ~~~text\n  @me\n  ~~~",
@@ -125,15 +145,17 @@ test.each([
   const card = { fields: [field] };
   const body = render(
     <PublishedPostBody message={message} locale="en" authorName="Example" />,
+    { wrapper: Reader },
   );
   const attachment = render(
     <PublishedPostCards cards={[card]} locale="en" authorName="Example" />,
+    { wrapper: Reader },
   );
   for (const { container } of [body, attachment]) {
     expect(container.textContent?.includes("@me")).toBe(isCode !== "hidden");
-    const code = Array.from(container.querySelectorAll("pre code")).some(
-      (block) => block.textContent.includes("@me"),
-    );
+    const code = Array.from(
+      container.querySelectorAll("pre code, .post-code-preview code"),
+    ).some((block) => block.textContent.includes("@me"));
     expect(code).toBe(isCode === true);
   }
   const keys = [{ key: "@me" }];

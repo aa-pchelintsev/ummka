@@ -157,3 +157,52 @@ test("one tab under a three-digit number still introduces a sublist", () => {
     },
   ]);
 });
+
+test("an empty numbered parent can interrupt prose and contain a short sublist", () => {
+  expect(doc("Plan\n8. \n  - Child\n9. Done")).toMatchObject([
+    { kind: "paragraph", children: [{ text: "Plan" }] },
+    {
+      kind: "list",
+      start: 8,
+      items: [
+        { blocks: [{ kind: "list", items: [{}] }] },
+        { blocks: [{ children: [{ text: "Done" }] }] },
+      ],
+    },
+  ]);
+});
+
+test.each(["Deep", "[x] Deep"])(
+  "a shorter positive indent nests %s between siblings",
+  (child) => {
+    expect(
+      doc(`- Parent\n    - First\n   - ${child}\n    - Last`),
+    ).toMatchObject([
+      {
+        kind: "list",
+        items: [
+          {
+            blocks: [
+              { kind: "paragraph" },
+              {
+                kind: "list",
+                items: [
+                  {
+                    blocks: [
+                      { children: [{ text: "First" }] },
+                      {
+                        kind: "list",
+                        items: [{ blocks: [{ children: [{ text: "Deep" }] }] }],
+                      },
+                    ],
+                  },
+                  { blocks: [{ children: [{ text: "Last" }] }] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  },
+);

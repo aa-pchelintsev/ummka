@@ -108,12 +108,14 @@ const webAppQuoteLine = /^ *>[^\n]+/u;
 const webAppDefinitionLabel = /^ *\[/u;
 const webAppDefinitionDestination =
   /^\]: *<?(?:\w*?:(?:\/\/)?|\/|#)[^\s>]+>?(?: +["(][^\n]+[")])? *(?:\n+|$)/u;
-// WebApp lists can interrupt prose at any ordinal. Keep the remaining
-// paragraph lookaheads (including the HTML and fence boundaries) from Marked.
+// WebApp numbered items interrupt prose even when their only content is a
+// sublist. Keep Marked's other paragraph boundaries, including HTML and fences.
+const listInterruptsParagraph =
+  /^ {0,3}(?:\d{1,9}\.[ \t]|(?:[*+-]|1\))[ \t]+[^ \t\n])/u;
 const paragraph = new RegExp(
   Lexer.rules.block.normal.paragraph.source.replace(
-    "1[.)]",
-    String.raw`(?:\d{1,9}\.|1\))`,
+    /^ {0,3}(?:[*+-]|1[.)])[ \t]+[^ \t\n]/u.source.slice(1),
+    listInterruptsParagraph.source.slice(1),
   ),
 );
 
@@ -690,7 +692,9 @@ class PublishedPostTokenizer extends PostTokenizer {
       const content = line.search(/[^ \t]/u);
       const indent = indentationWidth(line);
       if (content < 0) continuation = false;
-      else if (indent > base) {
+      // Only equal indents are siblings. After the outer level is
+      // removed, a shorter but still indented line also belongs to this item.
+      else if (indent > 0 && indent !== base) {
         continuation = true;
         if (indent < column) {
           // Pad after tabs so they still expand from their original column.
@@ -940,9 +944,11 @@ function publishedListRules(tokenizer: PublishedPostTokenizer) {
   const mixed = other.listItemRegex(String.raw`(?:[*+-]|\d{1,9}\.)`);
   tokenizer.rules = {
     ...tokenizer.rules,
+    // Mattermost does not start a table inside an already open paragraph.
+    block: { ...tokenizer.rules.block, paragraph },
     other: {
       ...other,
-      listInterruptsParagraph: /^ {0,3}(?:[*+-]|\d{1,9}\.|1\))[ \t]+[^ \t\n]/u,
+      listInterruptsParagraph,
       listItemRegex: (bullet) =>
         bullet.endsWith(")") ? other.listItemRegex(bullet) : mixed,
     },
@@ -1009,20 +1015,15 @@ export function lexPostMarkdown(
     }),
   });
   if (projection === "channels") publishedListRules(tokenizer);
-  // Mattermost does not start a table inside an already open paragraph.
-  tokenizer.rules = {
-    ...tokenizer.rules,
-    block: {
-      ...tokenizer.rules.block,
-      ...(projection === "notification" && {
+  else
+    tokenizer.rules = {
+      ...tokenizer.rules,
+      block: {
+        ...tokenizer.rules.block,
         heading: notificationBlockRules.heading,
-      }),
-      paragraph:
-        projection === "notification"
-          ? notificationBlockRules.paragraph
-          : paragraph,
-    },
-  };
+        paragraph: notificationBlockRules.paragraph,
+      },
+    };
   // The pinned WebApp lexers normalize these three characters before parsing.
   const source =
     projection === "notification"
