@@ -820,7 +820,7 @@ test("restores focus to a thread when the retained Files pane is hidden", () => 
   }
 });
 
-test("moves focus into the single inbox thread and keeps the navigation resizer", () => {
+test("moves focus into the single inbox thread and keeps the navigation resizer", async () => {
   const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get");
   width.mockReturnValue(820);
   try {
@@ -850,6 +850,8 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
         thread={{
           id: "selected",
           title: "Replies",
+          subtitle: "# General",
+          openChannel: vi.fn(),
           content: <p>Reply content</p>,
           retainOpener: true,
           close: vi.fn(),
@@ -860,9 +862,15 @@ test("moves focus into the single inbox thread and keeps the navigation resizer"
     expect(document.activeElement).toBe(
       screen.getByRole("heading", { name: "Replies" }),
     );
-    expect(
+    await userEvent.tab({ shift: true });
+    expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Back to threads" }),
-    ).toBeTruthy();
+    );
+    await userEvent.tab();
+    const channel = screen.getByRole("button", { name: "# General" });
+    expect(document.activeElement).toBe(channel);
+    expect(channel.dataset.tooltip).toBe("# General");
+    expect(channel.dataset.tooltipOverflow).toBe("");
     expect(
       screen.queryByRole("button", { name: "Restore narrow panel" }),
     ).toBeNull();

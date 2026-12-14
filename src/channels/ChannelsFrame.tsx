@@ -131,6 +131,7 @@ type FrameProps = {
     id: string;
     title: string;
     subtitle?: string;
+    status?: string;
     openChannel?: (origin: HTMLButtonElement) => void;
     unavailable?: boolean;
     controlsRef?: (node: HTMLDivElement | null) => void;
@@ -294,7 +295,8 @@ export function ChannelsFrame({
   const headingId = useId();
   const navigationId = useId();
   const threadId = useId();
-  const threadContextId = thread?.subtitle ? `${threadId}-context` : undefined;
+  const threadContextId =
+    thread?.status || thread?.subtitle ? `${threadId}-context` : undefined;
   const overlay = usesMacOSOverlay;
   const chrome = useDesktopWindowChrome();
   const channelId = channel?.id;
@@ -633,6 +635,25 @@ export function ChannelsFrame({
     inboxSingle,
   ]);
 
+  // Keep the focused button mounted when it moves between Back and Close.
+  const threadClose = thread && (
+    <button
+      key="thread-close"
+      className="channels-icon-action pane-header-action thread-close"
+      type="button"
+      aria-label={threadCloseLabel}
+      onClick={thread.close}
+    >
+      <span className="thread-back-icon">
+        {inboxSingle ? (
+          <PaneActionIcon name="back" />
+        ) : (
+          <Chevron direction="back" />
+        )}
+      </span>
+      <PaneActionIcon name="close" className="thread-close-icon" />
+    </button>
+  );
   const spelling = useDeviceSpelling();
   return (
     <div
@@ -978,9 +999,10 @@ export function ChannelsFrame({
           {!showingPanel && thread && (
             <aside className="channels-thread" aria-labelledby={threadId}>
               <header className="channels-pane-head channels-thread-head">
+                {inboxSingle && threadClose}
                 <div className="thread-heading">
                   <div className="thread-heading-title">
-                    <ThreadMark />
+                    {!inboxSingle && <ThreadMark />}
                     <h2
                       id={threadId}
                       ref={threadHeading}
@@ -991,11 +1013,19 @@ export function ChannelsFrame({
                     </h2>
                   </div>
                   {threadContextId && (
-                    <p id={threadContextId} className="thread-heading-context">
-                      {thread.openChannel ? (
+                    <p
+                      id={threadContextId}
+                      className="thread-heading-context"
+                      data-status={thread.status ? true : undefined}
+                    >
+                      {thread.status ? (
+                        <bdi>{thread.status}</bdi>
+                      ) : thread.openChannel ? (
                         <button
                           className="message-metadata-link"
                           type="button"
+                          data-tooltip={thread.subtitle}
+                          data-tooltip-overflow=""
                           onClick={(event) =>
                             thread.openChannel?.(event.currentTarget)
                           }
@@ -1015,21 +1045,7 @@ export function ChannelsFrame({
                   />
                 )}
                 <PaneSizeToggle />
-                <button
-                  className="channels-icon-action pane-header-action thread-close"
-                  type="button"
-                  aria-label={threadCloseLabel}
-                  onClick={thread.close}
-                >
-                  <span className="thread-back-icon">
-                    {inboxSingle ? (
-                      <PaneActionIcon name="back" />
-                    ) : (
-                      <Chevron direction="back" />
-                    )}
-                  </span>
-                  <PaneActionIcon name="close" className="thread-close-icon" />
-                </button>
+                {!inboxSingle && threadClose}
               </header>
               {threadReturn ?? (returnInThread && resultReturn)}
               <div className="channels-pane-body">

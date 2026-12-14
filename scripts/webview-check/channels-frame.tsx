@@ -10,6 +10,7 @@ import {
 } from "../../src/build-platform.ts";
 import { ChannelsFrame } from "../../src/channels/ChannelsFrame.tsx";
 import { checkScrollbarColors } from "./scrollbar-colors.ts";
+import { checkSingleThreadHeader } from "./single-thread-header.tsx";
 
 import "../../src/channels/search.css";
 
@@ -170,6 +171,7 @@ export async function checkChannelsFrame() {
     }
     show();
     checkScrollbarColors(host);
+    await checkSingleThreadHeader();
     const draft = control("input");
     const main = control("main");
     const mainHead = control("main > .channels-pane-head");
