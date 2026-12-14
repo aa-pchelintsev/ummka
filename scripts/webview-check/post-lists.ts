@@ -1,6 +1,6 @@
 // The same short indent occurs in messages authored in Mattermost Web.
 export const listSample =
-  "99. Previous\n\n100. Current\n  - [x] Checked task\n  - [ ] Next task";
+  "99. Previous\n\n    Details\n\n100. Current\n  - [x] Checked task\n  - [ ] Next task";
 
 export function checkPostLists(host: HTMLElement) {
   const list = host.querySelector<HTMLOListElement>(
@@ -24,6 +24,13 @@ export function checkPostLists(host: HTMLElement) {
     getComputedStyle(nested).marginBlockEnd !== "0px"
   )
     throw Error("Extra space between list items or around nested tasks");
+
+  const details = list.querySelector(":scope > li:first-child > p + p");
+  if (!details) throw Error("Missing second paragraph of a loose list item");
+  const style = getComputedStyle(details);
+  const gap = Number.parseFloat(style.marginBlockStart);
+  if (!(Math.abs(gap - 0.48 * Number.parseFloat(style.fontSize)) < 0.1))
+    throw Error("Missing paragraph gap within a list item");
 
   // Measure the actual WebView font at the active text size.
   const marker = document.createElement("span");
