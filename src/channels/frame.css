@@ -171,6 +171,22 @@
   min-height: 0;
   min-width: 0;
 }
+/* Keep the platform track width and overlay policy. Descendant lists inherit
+   the colors of their column, including a custom navigation palette. */
+@media (forced-colors: none) {
+  .channels-frame:not([data-mobile]) .channels-panes {
+    scrollbar-color: color-mix(in srgb, var(--text) 60%, var(--canvas))
+      transparent;
+  }
+  .channels-frame:not([data-mobile]) .channels-sidebar {
+    scrollbar-color: color-mix(
+        in srgb,
+        var(--on-navigation) 60%,
+        var(--navigation)
+      )
+      transparent;
+  }
+}
 .channels-sidebar,
 .channels-conversation,
 .channels-thread {

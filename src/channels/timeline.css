@@ -16,6 +16,8 @@
   contain: size;
 }
 .timeline-scroll {
+  /* Keep the native overlay scrollbar above hovered posts in WebKit. */
+  isolation: isolate;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;

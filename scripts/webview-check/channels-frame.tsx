@@ -9,6 +9,7 @@ import {
   usesMacOSOverlay,
 } from "../../src/build-platform.ts";
 import { ChannelsFrame } from "../../src/channels/ChannelsFrame.tsx";
+import { checkScrollbarColors } from "./scrollbar-colors.ts";
 
 import "../../src/channels/search.css";
 
@@ -168,6 +169,7 @@ export async function checkChannelsFrame() {
         throw Error("frame-android-window-lacks-input-focus");
     }
     show();
+    checkScrollbarColors(host);
     const draft = control("input");
     const main = control("main");
     const mainHead = control("main > .channels-pane-head");

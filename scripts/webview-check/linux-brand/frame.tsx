@@ -1,6 +1,7 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelsFrame } from "../../../src/channels/ChannelsFrame.tsx";
+import { checkScrollbarColors } from "../scrollbar-colors.ts";
 
 async function check() {
   const host = document.getElementById("root");
@@ -30,6 +31,7 @@ async function check() {
       </ChannelsFrame>,
     ),
   );
+  checkScrollbarColors(host);
   const bear = host.querySelector<HTMLImageElement>(".channels-brand-mark");
   const lockup = host.querySelector<HTMLImageElement>(".channels-linux-lockup");
   if (!bear || !lockup) throw Error("Missing Linux brand images");
