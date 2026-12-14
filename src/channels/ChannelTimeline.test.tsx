@@ -2097,7 +2097,7 @@ test("user scrolling requests the approaching edge and leaves a failed edge for 
   setTimelineScrollTop(pane, 10);
   fireEvent.scroll(pane);
   expect(load).not.toHaveBeenCalled();
-  scroll(400);
+  scroll(350);
   fireEvent.wheel(pane, { deltaY: -300 });
   scroll(60);
   scroll(20);
@@ -2114,7 +2114,7 @@ test("user scrolling requests the approaching edge and leaves a failed edge for 
   scroll(10);
   expect(load.mock.calls.at(-1)).toEqual(["older", "before"]);
   rerender(view(false, true));
-  scroll(400);
+  scroll(350);
   fireEvent.keyDown(pane, { key: "PageUp" });
   scroll(10);
   expect(load).toHaveBeenCalledTimes(3);
@@ -2419,12 +2419,12 @@ test("a scrollbar drag continues through a live post edit", () => {
   const pane = screen.getByRole("region", { name: "Channel messages" });
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
-    scrollHeight: { value: 1000 },
+    scrollHeight: { value: 1800 },
   });
   pane.scrollTop = 500;
   fireEvent.scroll(pane);
   fireEvent.pointerDown(pane, { pointerType: "mouse", button: 0 });
-  pane.scrollTop = 300;
+  pane.scrollTop = 450;
   fireEvent.scroll(pane);
   rerender(view("After edit"));
   fireEvent.scroll(pane);
@@ -2510,7 +2510,7 @@ test("a held scrollbar can page again after the first page restores its position
   const pane = screen.getByRole("region", { name: "Channel messages" });
   Object.defineProperties(pane, {
     clientHeight: { value: 200 },
-    scrollHeight: { value: 1100 },
+    scrollHeight: { value: 1200 },
   });
   pane.scrollTop = 500;
   fireEvent.scroll(pane);
@@ -2941,3 +2941,92 @@ test("focuses the visible system event group when it contains the newest row", (
   fireEvent.click(button);
   expect(document.activeElement).toBe(event);
 });
+
+test.each(["older", "newer"] as const)(
+  "a prepared %s page can land early, but a reversal or a miss cannot publish it",
+  async (side) => {
+    const history = page(post("last", 20), post("first", 10));
+    history[side] = { kind: "more", postId: "cursor" };
+    const read = vi.fn();
+    const prepare = vi.fn<() => Promise<boolean>>();
+    render(
+      <ChannelTimeline
+        {...base}
+        page={history}
+        onReadEdge={read}
+        onPrepareEdge={prepare}
+      />,
+    );
+    const pane = screen.getByRole("region");
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 2200 },
+    });
+    const top = (distance: number) =>
+      side === "older" ? distance : 2000 - distance;
+    function move(distance: number) {
+      pane.scrollTop = top(distance);
+      fireEvent.scroll(pane);
+    }
+    setTimelineScrollTop(pane, top(1500));
+    fireEvent.scroll(pane);
+    expect(prepare).not.toHaveBeenCalled();
+    prepare.mockResolvedValueOnce(true);
+    move(1300);
+    expect(prepare).toHaveBeenCalledExactlyOnceWith(side, "cursor");
+    prepare.mockResolvedValueOnce(false);
+    await act(async () => move(750));
+    expect(read).not.toHaveBeenCalled();
+    let complete!: (ready: boolean) => void;
+    prepare.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        complete = resolve;
+      }),
+    );
+    move(670);
+    move(720);
+    await act(async () => complete(true));
+    expect(read).not.toHaveBeenCalled();
+    prepare.mockResolvedValueOnce(true);
+    await act(async () => move(600));
+    expect(read).toHaveBeenCalledExactlyOnceWith(side, "cursor");
+    move(360);
+    expect(read).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each(["older", "newer"] as const)(
+  "a %s server page starts two screens ahead and stays idle after an anchor correction",
+  (side) => {
+    const history = page(post("last", 20), post("first", 10));
+    history[side] = { kind: "more", postId: "cursor" };
+    const read = vi.fn();
+    const view = render(
+      <ChannelTimeline {...base} page={history} onReadEdge={read} />,
+    );
+    const pane = screen.getByRole("region");
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 2200 },
+    });
+    const top = (distance: number) =>
+      side === "older" ? distance : 2000 - distance;
+    setTimelineScrollTop(pane, top(1000));
+    pane.scrollTop = top(450);
+    fireEvent.scroll(pane);
+    expect(read).not.toHaveBeenCalled();
+    pane.scrollTop = top(390);
+    fireEvent.scroll(pane);
+    expect(read).toHaveBeenCalledExactlyOnceWith(side, "cursor");
+    view.rerender(
+      <ChannelTimeline
+        {...base}
+        page={{ ...history, [side]: { kind: "more", postId: "next" } }}
+        onReadEdge={read}
+      />,
+    );
+    setTimelineScrollTop(pane, top(180));
+    fireEvent.scroll(pane);
+    expect(read).toHaveBeenCalledTimes(1);
+  },
+);

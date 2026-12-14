@@ -97,6 +97,7 @@ import {
   type ReadingFragment,
   visibleCardPart,
 } from "./timeline-card-fragment.ts";
+import { timelinePageReach } from "./timeline-paging.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
@@ -1696,31 +1697,9 @@ function ThreadContent({
   );
 }
 
-// A queued outgoing post can extend well below the continuation. Measure
-// the actual marker in viewport pixels, including CSS zoom.
-function nearbyThreadEdge(
-  pane: Element,
-  direction: Direction,
-  heights: number,
-) {
-  const marker = pane
-    .querySelector(`[data-thread-edge="${direction}"]`)
-    ?.getBoundingClientRect();
-  if (!marker) return;
-  const view = pane.getBoundingClientRect();
-  const up = direction === "up";
-  const distance = up ? view.top - marker.bottom : marker.top - view.bottom;
-  if (distance <= 0.5) {
-    if (marker.bottom >= view.top - 0.5 && marker.top <= view.bottom + 0.5)
-      return { view, atEdge: true };
-    return;
-  }
-  // A queued reply can put the gap well before the physical end. Use
-  // scroll offsets for the nearer half and viewport pixels for proximity.
-  const top = pane.scrollTop;
-  const bottom = pane.scrollHeight - pane.clientHeight - top;
-  if ((up ? top <= bottom : bottom <= top) && distance <= view.height * heights)
-    return { view, atEdge: false };
+function nearbyThreadEdge(pane: Element, direction: Direction) {
+  const marker = pane.querySelector(`[data-thread-edge="${direction}"]`);
+  return marker ? timelinePageReach(pane, direction, marker) : undefined;
 }
 
 // Keep one fully hidden reply beyond the viewport. Without that buffer a
@@ -1732,9 +1711,10 @@ function localWindowCapacity(
 ) {
   // Measure again at publication. The user may have moved away while
   // SQLite was reading, including after an intersection at the boundary.
-  const position = nearbyThreadEdge(pane, direction, 4);
+  const position = nearbyThreadEdge(pane, direction);
   if (!position) return 0;
-  const { view, atEdge } = position;
+  const { atEdge } = position;
+  const view = pane.getBoundingClientRect();
   const { replies } = reader.getSnapshot();
   const overlap = localThreadWindowLimit / 2;
   // Find the shortest prefix (or suffix) that covers the viewport and
@@ -1768,7 +1748,7 @@ function approachThreadEdge(
 ) {
   if (reader.getSnapshot()[direction].status !== "ready") return;
   if (!reader.hasLocalEdge(direction)) {
-    if (online && nearbyThreadEdge(pane, direction, 2))
+    if (online && nearbyThreadEdge(pane, direction)?.remote)
       void reader.more(direction);
     return;
   }

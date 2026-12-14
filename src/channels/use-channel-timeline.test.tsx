@@ -3018,3 +3018,89 @@ test("a prefetch publication updates the body of a row already revealed from SQL
   expect(channel.result.current.page?.posts[0]?.message).toBe("Edited");
   await act(async () => held.resolve());
 });
+
+test.each(["older", "newer"] as const)(
+  "preparing %s shares one SQLite read with the foreground without requesting a server page",
+  async (direction) => {
+    const native = account();
+    const initial = page(root);
+    const next = direction === "older" ? page(root, old) : page(newer, root);
+    const id = direction === "older" ? old.id : newer.id;
+    const held = deferred<LocalChannelWindow>();
+    native.readChannelWindow.mockResolvedValue(initial);
+    const view = open(native, { visible: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    native.readChannelWindow.mockClear().mockReturnValueOnce(held.promise);
+    native.refreshChannelHistory.mockClear();
+    const reader = view.result.current;
+    const first = reader.prepareEdge(direction, id);
+    const second = reader.prepareEdge(direction, id);
+    expect(native.readChannelWindow).toHaveBeenCalledTimes(1);
+    expect(view.result.current.edges).toEqual({});
+    expect(view.result.current.page).toBe(initial);
+    await act(async () => {
+      const loading = reader.loadEdge(direction, id);
+      held.resolve(next);
+      await loading;
+    });
+    expect(await first).toBe(false);
+    expect(await second).toBe(false);
+    expect(view.result.current.page).toBe(next);
+    expect(native.readChannelWindow).toHaveBeenCalledTimes(1);
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+  },
+);
+
+test("reversing, leaving the channel or losing access cancels unpublished SQLite pages", async () => {
+  const native = account();
+  const initial = page(root);
+  const held = deferred<LocalChannelWindow>();
+  native.readChannelWindow
+    .mockResolvedValueOnce(initial)
+    .mockReturnValue(held.promise);
+  const props = { request: focus(), online: false, visible: true };
+  const view = open(native, props);
+  await waitFor(() => expect(view.result.current.page).toBe(initial));
+  const { prepareEdge } = view.result.current;
+  const signal = () => native.readChannelWindow.mock.calls.at(-1)?.[1]?.signal;
+  const first = prepareEdge("older", old.id);
+  const a = signal();
+  const second = prepareEdge("newer", newer.id);
+  const b = signal();
+  expect(a?.aborted).toBe(true);
+  expect(b?.aborted).toBe(false);
+  view.rerender({ ...props, visible: false });
+  expect(b?.aborted).toBe(true);
+  view.rerender(props);
+  const third = prepareEdge("older", old.id);
+  const c = signal();
+  act(() => view.result.current.denyAccess());
+  expect(c?.aborted).toBe(true);
+  held.resolve(page(root, old));
+  expect(await Promise.all([first, second, third])).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  expect(view.result.current.page).toBeNull();
+});
+
+test("a prepared miss joins the background after request only when paging reaches the server threshold", async () => {
+  const fixture = catchUpHistory(5);
+  fixture.hold();
+  const { native, posts, visit, requests, held } = fixture;
+  const view = open(native, { visit, visible: true });
+  await waitFor(() => expect(requests()).toEqual([posts[1].id]));
+  const reader = view.result.current;
+  expect(await reader.prepareEdge("newer", posts[2].id)).toBe(false);
+  expect(reader.edges).toEqual({});
+  const count = native.readChannelWindow.mock.calls.length;
+  await act(async () => {
+    const paging = reader.loadEdge("newer", posts[2].id);
+    expect(native.readChannelWindow).toHaveBeenCalledTimes(count);
+    held.resolve();
+    await paging;
+  });
+  expect(requests()).toEqual([posts[1].id]);
+  expect(view.result.current.page?.posts).toEqual([...posts].reverse());
+});

@@ -40,6 +40,7 @@ import {
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import type { ThreadPageRequest } from "../mattermost/thread-page.ts";
+import { timelinePreparation } from "./timeline-paging.ts";
 import { prepareSavedAuthors } from "./warm-author-profiles.ts";
 import {
   type HistoryPageFailure,
@@ -376,11 +377,7 @@ export function openThreadReplyWindow(
     };
   }
   const pendingLocal = new Map<Direction, ReturnType<typeof startLocal>>();
-  let ahead: ReturnType<typeof startLocal> | undefined;
-  function cancelAhead() {
-    ahead?.controller.abort();
-    ahead = undefined;
-  }
+  const ahead = timelinePreparation<ReturnType<typeof startLocal>>();
   function prepareLocal(direction: Direction) {
     const edge = localEdges[direction];
     const cursor = cursors[direction];
@@ -389,16 +386,17 @@ export function openThreadReplyWindow(
       requests[direction] ||
       state[direction].status !== "ready" ||
       !edge?.local ||
-      !cursor ||
-      (ahead?.direction === direction && ahead.cursor === cursor)
+      !cursor
     )
       return;
-    cancelAhead();
-    ahead = startLocal(direction, cursor, edge.local);
+    const local = edge.local;
+    ahead.prepare(direction, cursor, () =>
+      startLocal(direction, cursor, local),
+    );
   }
   function setLocalEdge(direction: Direction, edge?: RetainedEdge) {
     if (localEdges[direction] !== edge) {
-      if (ahead?.direction === direction) cancelAhead();
+      if (ahead.current?.direction === direction) ahead.cancel();
       pendingLocal.get(direction)?.controller.abort();
     }
     if (edge) localEdges[direction] = edge;
@@ -553,7 +551,7 @@ export function openThreadReplyWindow(
       for (const id of seen) archived.set(id, null);
     } else archived.clear();
     lifetime.abort();
-    cancelAhead();
+    ahead.cancel();
     pageReads.abort();
     awaitingBody.clear();
     seen.clear();
@@ -900,10 +898,8 @@ export function openThreadReplyWindow(
       const stamp = ++observation;
       if (!query && kind === "edge" && savedEdge?.local && cursor) {
         const local =
-          ahead?.direction === direction && ahead.cursor === cursor
-            ? ahead
-            : startLocal(direction, cursor, savedEdge.local);
-        if (local === ahead) ahead = undefined;
+          ahead.take(direction, cursor) ??
+          startLocal(direction, cursor, savedEdge.local);
         pendingLocal.set(direction, local);
         const part = await local.result;
         signal.throwIfAborted();
@@ -1225,7 +1221,7 @@ export function openThreadReplyWindow(
         row.channelId === channelId &&
         (row.postId === rootId || row.rootId === rootId),
     );
-    if (reconcile || relevant.length || changes.length) cancelAhead();
+    if (reconcile || relevant.length || changes.length) ahead.cancel();
     if (relevant.some(deleteRoot)) return;
     const changed = new Map(changes.map((row) => [row.id, row]));
     for (const row of relevant) {
@@ -1462,7 +1458,7 @@ export function openThreadReplyWindow(
   }
   function cancelPages() {
     servedEdges.clear();
-    cancelAhead();
+    ahead.cancel();
     pageReads.abort();
     pageReads = new AbortController();
     for (const side of ["up", "down"] as const) {
@@ -1614,7 +1610,7 @@ export function openThreadReplyWindow(
     applyReactionSnapshot(publication: ReactionPublication) {
       if (lifetime.signal.aborted || publication.channelId !== channelId)
         return;
-      ahead?.observe(publication);
+      ahead.current?.observe(publication);
       for (const local of pendingLocal.values()) local.observe(publication);
       const { postId } = publication;
       const row =
@@ -1642,7 +1638,7 @@ export function openThreadReplyWindow(
     },
     deleteRoot,
     restrictHistory(access: LiveHistoryAccess, rootCreatedAt?: number) {
-      cancelAhead();
+      ahead.cancel();
       if (lifetime.signal.aborted && !observedUnavailable) return;
       if (access.kind === "cutoff") {
         if (
@@ -1744,7 +1740,7 @@ export function openThreadReplyWindow(
     },
     confirmBodies(changes: readonly HistoryChange[]) {
       if (lifetime.signal.aborted) return;
-      if (changes.length) cancelAhead();
+      if (changes.length) ahead.cancel();
       const restored = [];
       let mentionsChanged = false;
       let removed = false;

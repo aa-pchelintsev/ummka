@@ -52,6 +52,7 @@ import {
   type ReadingFragment,
   visibleCardPart,
 } from "./timeline-card-fragment.ts";
+import { timelinePageReach } from "./timeline-paging.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type {
   TimelineDirection,
@@ -72,6 +73,7 @@ import {
   type TimelinePlace,
   type TimelineScrollCorrection,
   type TimelineViewport,
+  trackTimelineReader,
 } from "./timeline-viewport.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
@@ -143,6 +145,10 @@ export type TimelineProps = {
   address?: { requestId: number; anchorId: string; threadContext?: boolean };
   restoredPosition?: { requestId: number; place: TimelinePlace };
   edgeReads?: TimelineEdgeReads;
+  onPrepareEdge?: (
+    direction: TimelineDirection,
+    postId: string,
+  ) => Promise<boolean> | undefined;
   onReadEdge?: (direction: TimelineDirection, postId: string) => void;
   messages?: readonly TimelineMessage[];
   renderOutgoing?: (post: OutgoingRow) => ReactNode;
@@ -166,6 +172,7 @@ type ScrollProps = {
   historical: boolean;
   page: LocalChannelWindow | null;
   edgeReads: TimelineEdgeReads;
+  onPrepareEdge?: TimelineProps["onPrepareEdge"];
   onAutoPage?: TimelineProps["onReadEdge"];
   canReadNewer: boolean;
   messages: readonly TimelineMessage[];
@@ -236,19 +243,17 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!chainsToChannel(pane, target, direction)) return;
     this.props.onScrollIntent?.();
     this.finishFocusScroll();
-    this.requestNearEdge(pane, direction, 1, target);
+    this.requestNearEdge(pane, direction, target);
   }
 
   private requestNearEdge(
     pane: HTMLElement,
     direction: TimelineDirection,
-    threshold: number,
     inputTarget?: Node,
+    saved = false,
   ) {
-    const distance =
-      direction === "older"
-        ? pane.scrollTop
-        : pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+    const reach = timelinePageReach(pane, direction);
+    const near = inputTarget ? reach?.atEdge : saved ? !!reach : reach?.remote;
     if (edgeLoading(this.props.edgeReads)) return;
     const duplicate = (side: TimelineDirection, id: string) =>
       !inputTarget &&
@@ -257,7 +262,7 @@ class TimelineScroller extends Component<ScrollProps> {
     const edge = this.props.page?.[direction];
     let postId: string | undefined;
     if (
-      distance <= threshold &&
+      near &&
       (direction === "older" || this.props.canReadNewer) &&
       edge?.kind === "more" &&
       !this.props.edgeReads[direction] &&
@@ -280,12 +285,31 @@ class TimelineScroller extends Component<ScrollProps> {
       }
     }
     if (!postId) {
+      if (!inputTarget && !near && !this.props.page?.gapsBefore?.length)
+        this.lastScrollEdge = undefined;
       if (
         !inputTarget &&
-        distance > threshold &&
-        !this.props.page?.gapsBefore?.length
-      )
-        this.lastScrollEdge = undefined;
+        !saved &&
+        !near &&
+        edge?.kind === "more" &&
+        !this.props.edgeReads[direction] &&
+        (direction === "older" || this.props.canReadNewer)
+      ) {
+        const ready = this.props.onPrepareEdge?.(direction, edge.postId);
+        if (ready && reach) {
+          const stillHere = trackTimelineReader(pane);
+          const page = this.props.page;
+          void ready.then((local) => {
+            if (
+              local &&
+              this.pane.current === pane &&
+              page === this.props.page &&
+              stillHere()
+            )
+              this.requestNearEdge(pane, direction, undefined, true);
+          });
+        }
+      }
       return;
     }
     this.lastScrollEdge = { direction, postId };
@@ -526,11 +550,7 @@ class TimelineScroller extends Component<ScrollProps> {
   private handleReaderMovement(pane: HTMLElement, movement: number) {
     if (!movement || this.focusFrame !== undefined) return;
     this.props.onScrollIntent?.();
-    this.requestNearEdge(
-      pane,
-      movement < 0 ? "older" : "newer",
-      pane.clientHeight / 2,
-    );
+    this.requestNearEdge(pane, movement < 0 ? "older" : "newer");
   }
 
   private fitPane(pane: HTMLElement, { width, height }: DOMRectReadOnly) {
@@ -954,6 +974,7 @@ export function ChannelTimeline({
   address,
   restoredPosition,
   edgeReads = noEdgeReads,
+  onPrepareEdge,
   onReadEdge,
   messages,
   renderOutgoing,
@@ -1221,6 +1242,7 @@ export function ChannelTimeline({
         restoredPosition={restoredPosition}
         page={page}
         edgeReads={edgeReads}
+        onPrepareEdge={onPrepareEdge}
         onAutoPage={onReadEdge}
         canReadNewer={canReadNewer}
         onScrollIntent={cancelLatestJump}

@@ -18,6 +18,7 @@ import {
   type PreparedConversation,
   prepareFocusedConversation,
 } from "./prepare-focused-conversation.ts";
+import { timelinePreparation } from "./timeline-paging.ts";
 import {
   readCommittedTimeline,
   readRevisitedTimeline,
@@ -43,6 +44,7 @@ import {
   observeWorkspaceRead,
   readTimelineEdge,
   type StartedHistoryRead,
+  timelineEdgePlan,
   type WorkspaceRead,
   workspaceFailure,
 } from "./workspace-data.ts";
@@ -316,6 +318,50 @@ export function createTimelineReader(
   let projection: AbortController | undefined;
   let changed = false;
   let retryChange = false;
+
+  function startAdjacent(
+    page: LocalChannelWindow,
+    id: string,
+    collapsed: boolean,
+    direction: TimelineDirection,
+    cursor: string,
+  ) {
+    const controller = new AbortController();
+    const plan = timelineEdgePlan(id, collapsed, page, direction, cursor);
+    const result = plan
+      ? plan.readSaved(account, controller.signal)
+      : Promise.resolve(null);
+    // Keep an error for the normal edge action. Speculation has no UI.
+    const ready = result.then(
+      (value) => value !== null,
+      () => false,
+    );
+    return { direction, cursor, controller, result, ready };
+  }
+  const adjacent = timelinePreparation<ReturnType<typeof startAdjacent>>();
+  function prepareEdge(direction: TimelineDirection, cursor: string) {
+    const { page } = state;
+    const edge = page?.[direction];
+    if (
+      !page ||
+      !channelId ||
+      collapsedThreads === null ||
+      !visible ||
+      online === undefined ||
+      !state.canRetry ||
+      pending ||
+      changed ||
+      projection ||
+      edge?.kind !== "more" ||
+      edge.postId !== cursor ||
+      state.edges[direction]
+    )
+      return;
+    const read = adjacent.prepare(direction, cursor, () =>
+      startAdjacent(page, channelId, collapsedThreads, direction, cursor),
+    );
+    return read.ready.then((saved) => saved && adjacent.current === read);
+  }
 
   function checkSavedEnd() {
     savedEndCheck?.abort();
@@ -823,7 +869,10 @@ export function createTimelineReader(
       savedNewerEdge: !pageChanged && next.savedNewerEdge,
     };
     for (const listener of listeners) listener();
-    if (pageChanged) checkSavedEnd();
+    if (pageChanged) {
+      adjacent.cancel();
+      checkSavedEnd();
+    }
   }
 
   function applyReactions(reaction: ReactionPublication) {
@@ -885,18 +934,27 @@ export function createTimelineReader(
       online === undefined
     )
       return;
+    const preparedEdge = edge && adjacent.take(edge.direction, edge.postId);
+    adjacent.cancel();
     const resumesPrefetch = edge?.direction === "newer" && prefetchFailed;
     const after = interruptPrefetch(
       edge?.direction === "newer" ? state.page?.posts[0]?.id : undefined,
     );
     checkingSavedCounts?.abort();
     pending?.controller.abort();
+    // Paging can interrupt the SQLite projection of an unrelated live commit.
+    // Reconcile it at the current anchors when the edge read settles.
+    if (edge && projection) changed = true;
     retryChange = false;
     projection?.abort();
     const operation = new AbortController();
     pending = { controller: operation, request: edge ?? "channel" };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
+    if (preparedEdge)
+      signal.addEventListener("abort", () => preparedEdge.controller.abort(), {
+        once: true,
+      });
     const before =
       edge && pane?.clientHeight ? measureTimeline(pane) : undefined;
     let savedWasShown = false;
@@ -958,6 +1016,7 @@ export function createTimelineReader(
           revisit,
           before?.anchors.filter((row) => row.published).map((row) => row.id),
           after,
+          preparedEdge?.result,
         );
         if (signal.aborted) return;
         if (result.status === "ready") {
@@ -1227,17 +1286,20 @@ export function createTimelineReader(
     } else {
       if (!hidePost(unavailable, access)) return;
     }
+    adjacent.cancel();
     publish({ ...state, firstInaccessiblePostTime: confirmedCutoff });
     changed = true;
     void readChanges();
   }
   return {
     viewport,
+    prepareEdge,
     watchChanges() {
       if (!channelId || !eligible || collapsedThreads === null) return;
       return account.subscribeToChannelHistory(
         channelId,
         (source, posts, _order, _dispatch, reaction, access) => {
+          adjacent.cancel();
           for (const restriction of access ?? []) restrictHistory(restriction);
           if (posts)
             confirmedCutoff = confirmHistoryBodies(
@@ -1298,6 +1360,7 @@ export function createTimelineReader(
     },
     setVisible(next: boolean) {
       if (visible === next) return;
+      if (!next) adjacent.cancel();
       visible = next;
       checkSavedEnd();
       if (next) startPrefetch();
@@ -1307,6 +1370,7 @@ export function createTimelineReader(
     setOnline(next: boolean) {
       const first = online === undefined;
       if (online === next) return;
+      adjacent.cancel();
       online = next;
       if (!next) {
         checkingSavedCounts?.abort();
@@ -1358,6 +1422,7 @@ export function createTimelineReader(
       else if (next) startPrefetch();
     },
     stop() {
+      adjacent.cancel();
       online = undefined;
       interruptPrefetch();
       savedEndCheck?.abort();
@@ -1370,6 +1435,7 @@ export function createTimelineReader(
       pending = undefined;
     },
     denyAccess() {
+      adjacent.cancel();
       interruptPrefetch();
       savedEndCheck?.abort();
       changed = false;
@@ -1407,6 +1473,7 @@ export function createTimelineReader(
         pending?.request === "latest"
       )
         return null;
+      adjacent.cancel();
       const verifyOnline = online;
       interruptPrefetch();
       checkingSavedCounts?.abort();
@@ -1511,6 +1578,7 @@ export function createTimelineReader(
         !candidates.length
       )
         return false;
+      adjacent.cancel();
       interruptPrefetch();
       checkingSavedCounts?.abort();
       const operation = new AbortController();

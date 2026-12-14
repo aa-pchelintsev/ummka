@@ -306,20 +306,14 @@ export type EdgeResult =
   | { status: "inaccessible"; firstInaccessiblePostTime: number };
 
 // Keep part of the old screen in the new window, allowing the scroller to anchor actual rows.
-export async function readTimelineEdge(
-  connection: TimelineConnection,
+export function timelineEdgePlan(
   channelId: string,
   collapsedThreads: boolean,
   current: LocalChannelWindow,
   direction: "older" | "newer",
   edgeId: string,
-  online: boolean,
-  signal: AbortSignal,
-  observer?: RevisitedWindowObserver,
   visible: readonly string[] = [],
-  requested?: StartedHistoryRead,
-): Promise<EdgeResult> {
-  signal.throwIfAborted();
+) {
   const gapIndex =
     direction === "older" && current.gapsBefore?.includes(edgeId)
       ? current.posts.findIndex((post) => post.id === edgeId)
@@ -332,7 +326,7 @@ export async function readTimelineEdge(
       ? current.posts.at(-1)
       : current.posts[0];
   if (!boundary || (!gap && (edge.kind !== "more" || edge.postId !== edgeId)))
-    return { status: "unavailable" };
+    return;
   const scope = { channelId, collapsedThreads };
   // The pane can show more than twenty short messages. Keep the whole
   // visible span on the existing side, leaving room for at least one new post.
@@ -382,12 +376,47 @@ export async function readTimelineEdge(
       (direction === "older" ? index < page.posts.length - 1 : index > 0)
     );
   };
-  const cached = await connection.readChannelWindow(query, { signal });
+  async function readSaved(
+    connection: TimelineConnection,
+    signal: AbortSignal,
+  ) {
+    const cached = await connection.readChannelWindow(query, { signal });
+    signal.throwIfAborted();
+    return cached && advanced(cached) ? cached : null;
+  }
+  return { scope, boundary, query, advanced, anchorIndex, known, readSaved };
+}
+
+export async function readTimelineEdge(
+  connection: TimelineConnection,
+  channelId: string,
+  collapsedThreads: boolean,
+  current: LocalChannelWindow,
+  direction: "older" | "newer",
+  edgeId: string,
+  online: boolean,
+  signal: AbortSignal,
+  observer?: RevisitedWindowObserver,
+  visible: readonly string[] = [],
+  requested?: StartedHistoryRead,
+  prepared?: Promise<LocalChannelWindow | null>,
+): Promise<EdgeResult> {
   signal.throwIfAborted();
-  const saved =
-    cached && advanced(cached)
-      ? await readVisitedSpan(connection, scope, cached, current, signal)
-      : null;
+  const plan = timelineEdgePlan(
+    channelId,
+    collapsedThreads,
+    current,
+    direction,
+    edgeId,
+    visible,
+  );
+  if (!plan) return { status: "unavailable" };
+  const { scope, boundary, query, advanced, anchorIndex, known } = plan;
+  const cached = await (prepared ?? plan.readSaved(connection, signal));
+  signal.throwIfAborted();
+  const saved = cached
+    ? await readVisitedSpan(connection, scope, cached, current, signal)
+    : null;
   // A socket notice can precede its confirmed count. Recheck the newly
   // entered part of an event window in one ordinary channel page request.
   let events: string[] = [];

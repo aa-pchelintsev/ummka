@@ -76,6 +76,7 @@ export function useChannelTimeline(
     denyAccess: reader.denyAccess,
     restrictHistory: reader.restrictHistory,
     retry: reader.retry,
+    prepareEdge: reader.prepareEdge,
     loadEdge: reader.loadEdge,
     loadUnread: reader.loadUnread,
     loadLatest: reader.loadLatest,
