@@ -1596,11 +1596,18 @@ test.each(["up", "down", "both"])(
     const { account } = boot();
     const readThreadPage = account.readThreadPage.getMockImplementation();
     if (!readThreadPage) throw Error("Missing thread history fixture");
+    const release = deferred();
     account.readThreadPage.mockImplementation(async (query) => {
+      await release.promise;
       if (query.direction === failedDirection || failedDirection === "both")
         throw Error("Thread page unavailable");
       return readThreadPage(query);
     });
+
+    // Separate cold app startup from the signed reply and focus handoff.
+    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    expect(acks).toEqual([]);
+    await act(async () => release.resolve());
 
     if (failedDirection === "both") {
       await screen.findByText(/Couldn’t open the linked message/);
