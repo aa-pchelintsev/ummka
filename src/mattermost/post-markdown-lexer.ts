@@ -680,29 +680,32 @@ function listFence(
   const marker = fences.exec(body.slice(quote.length))?.[1];
   if (!marker) return;
   const depth = quote.replaceAll(" ", "").length;
-  const boundary = /^([ \t]*)((?:> ?)*)(`{3,}|~{3,})[ \t]*$|^([ \t]*)\S/gmu;
-  boundary.lastIndex = from;
+  const lines = /^([ \t]*)(\S[^\n]*)$/gmu;
+  lines.lastIndex = from;
   let sibling = false;
   let candidate: { end: number; depth: number } | undefined;
-  for (const match of source.matchAll(boundary)) {
-    const indent = indentationWidth(match[1] ?? match[4]);
-    const gap = indent < column && source.endsWith("\n\n", match.index);
-    if (
-      match[3]?.startsWith(marker) &&
-      match[2].replaceAll(" ", "").length === depth &&
-      indent < column + 4
-    ) {
+  for (const match of source.matchAll(lines)) {
+    const indent = indentationWidth(match[1]);
+    const gap = source.endsWith("\n\n", match.index);
+    // A separate indented code block starts after two empty lines.
+    if (indent >= 4 && source.endsWith("\n\n\n", match.index))
+      return candidate ?? { end: match.index, depth };
+    const prefix = listQuotePrefix(match[2]);
+    const text = match[2].slice(prefix.length);
+    const delimiter = indent < column + 4 ? fences.exec(text)?.[1] : undefined;
+    if (delimiter && prefix.replaceAll(" ", "").length === depth) {
       // A literal bullet can occur inside code, but a complete fence in
       // the following sibling belongs to that sibling.
-      if (candidate) return;
-      candidate = { end: match.index + match[0].length, depth };
-      if (!sibling && !gap) return candidate;
-    } else if (gap) {
-      return candidate;
-    } else if (
-      indent === base &&
-      webAppListBullet.test(source.slice(match.index))
-    ) {
+      if (sibling && delimiter !== text.trim()) return candidate;
+      if (delimiter.startsWith(marker) && delimiter === text.trim()) {
+        if (candidate) return;
+        candidate = { end: match.index + match[0].length, depth };
+        if (!sibling && !(gap && indent < column)) return candidate;
+        continue;
+      }
+    }
+    if (gap && indent === 0) return candidate;
+    if (indent === base && webAppListBullet.test(match[0])) {
       if (candidate) return candidate;
       sibling = true;
     }
@@ -755,7 +758,8 @@ class PublishedPostTokenizer extends PostTokenizer {
       const next = offset + line.length + (end < 0 ? 0 : 1);
       if (
         !inFence &&
-        ((source.endsWith("\n\n\n", offset) && (indent <= base || bullet)) ||
+        ((source.endsWith("\n\n\n", offset) &&
+          (indent <= base || indent >= 4 || bullet)) ||
           (outdented && indent === 0 && source.endsWith("\n\n", offset)) ||
           ((indent < column || indent >= 4) &&
             notificationDefinitionRule.test(line)) ||

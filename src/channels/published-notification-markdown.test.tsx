@@ -30,6 +30,26 @@ afterEach(() => {
 
 test.each([
   [
+    "indented code after two blank lines and an open list fence",
+    "1. Parent\n ~~~text\n sample\n\n\n    ~~~\n    @me",
+    true,
+  ],
+  [
+    "an extra space before a quoted closing delimiter",
+    "1. Parent\n  > ~~~text\n    @me\n  >  ~~~\n2. Next",
+    true,
+  ],
+  [
+    "a sibling with its own code language",
+    "1. Parent\n   ~~~\n   sample\n2. Next @me\n   ~~~js\n   x\n   ~~~",
+    false,
+  ],
+  [
+    "a short-indented code line after a blank and before an outdented closer",
+    "1. Parent\n  ~~~\n  sample\n\n  more\n~~~\n2. Next @me",
+    false,
+  ],
+  [
     "a separate code block after a blank line and unclosed list code",
     "1. Parent\n   ~~~\n   sample\n\n~~~\n@me\n~~~",
     true,
