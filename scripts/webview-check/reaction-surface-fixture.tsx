@@ -84,6 +84,14 @@ const post = {
     },
   ],
 } satisfies LocalPost;
+if (params.has("profile")) {
+  for (let index = 0; index < 20; index++) {
+    post.reactions.push({
+      ...post.reactions[1],
+      userId: String(index).padStart(26, "0"),
+    });
+  }
+}
 const continuation: LocalPost = {
   ...post,
   id: "f".repeat(26),

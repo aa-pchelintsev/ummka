@@ -920,13 +920,10 @@ try {
       await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
     }
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
-    await viewport(1000);
+    await viewport(1000, 400);
     await load("light", address.port, { profile: "reader" });
     const sourceBadge = badge(channel, "eyes");
-    const originalBadge = await waitFor(
-      () => point(sourceBadge),
-      "participant badge",
-    );
+    await waitFor(() => point(sourceBadge), "participant badge");
     await evaluate(
       (selector) =>
         document.querySelector(selector)?.dispatchEvent(
@@ -939,9 +936,15 @@ try {
       sourceBadge,
     );
     const openParticipant = async () => {
-      await waitFor(() => point("[data-reactor]"), "participant row");
+      await waitFor(
+        () => point("dialog[open] [data-reactor]"),
+        "participant row",
+      );
       await evaluate(
-        () => document.querySelector<HTMLElement>("[data-reactor]")?.click(),
+        () =>
+          document
+            .querySelector<HTMLElement>("dialog[open] [data-reactor]")
+            ?.click(),
         null,
       );
       return waitFor(
@@ -949,32 +952,52 @@ try {
         "anchored participant profile",
       );
     };
-    const originalCard = await openParticipant();
-    await viewport(800);
-    await waitFor(async () => {
-      const badge = await point(sourceBadge);
-      return badge && badge.x !== originalBadge.x;
-    }, "resized badge");
-    const moved = await waitFor(async () => {
-      const card = await point(".reaction-profile-dialog");
-      return card && card.x !== originalCard.x ? card : null;
-    }, "profile following the resized roster");
-    await evaluate(
-      () =>
-        document
-          .querySelector<HTMLElement>(
-            '.reaction-profile-dialog button[aria-label="Back"]',
-          )
-          ?.click(),
-      null,
+    await waitFor(
+      () => point(".post-reaction-people-rows"),
+      "scrollable participants",
     );
-    const reopened = await openParticipant();
     assert.ok(
-      Math.abs(moved.x - reopened.x) < 1,
-      "resizing and reopening must use the same participant anchor",
+      await evaluate(() => {
+        const rows = document.querySelector<HTMLElement>(
+          ".post-reaction-people-rows",
+        );
+        if (!rows) return false;
+        rows.scrollTop = 24;
+        return rows.scrollTop === 24;
+      }, null),
     );
+    let originalCard = await openParticipant();
+    for (const width of [800, 700]) {
+      const originalBadge = await point(sourceBadge);
+      assert.ok(originalBadge);
+      await viewport(width, 790);
+      await waitFor(async () => {
+        const badge = await point(sourceBadge);
+        return badge && badge.x !== originalBadge.x;
+      }, "resized badge");
+      const moved = await waitFor(async () => {
+        const card = await point(".reaction-profile-dialog");
+        return card && card.x !== originalCard.x ? card : null;
+      }, "profile following the resized roster");
+      await evaluate(
+        () =>
+          document
+            .querySelector<HTMLElement>(
+              '.reaction-profile-dialog button[aria-label="Back"]',
+            )
+            ?.click(),
+        null,
+      );
+      const reopened = await openParticipant();
+      assert.ok(
+        Math.abs(moved.x - reopened.x) < 1 &&
+          Math.abs(moved.y - reopened.y) < 1,
+        `resizing and reopening must use the same participant anchor: ${JSON.stringify({ moved, reopened })}`,
+      );
+      originalCard = reopened;
+    }
     console.log(
-      "The open profile follows the reaction badge across a desktop resize",
+      "The open profile follows its scrolled row across desktop height and compact width changes",
     );
     await viewport(900);
     await load("light", address.port, { menu: "topic" });

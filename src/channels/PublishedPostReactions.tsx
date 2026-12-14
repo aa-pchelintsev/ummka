@@ -944,20 +944,11 @@ function ReactionPalette({
   );
 }
 
-function rosterPosition(badge: DOMRect, size: DOMRect) {
-  const width = Math.min(size.width, window.innerWidth - 16);
-  const height = Math.min(size.height, window.innerHeight - 16);
+function placeRoster(element: HTMLElement, badge: DOMRect) {
+  const { width, height } = element.getBoundingClientRect();
   const above = badge.top > height + 16;
-  return {
-    left: Math.max(8, Math.min(badge.left, window.innerWidth - width - 8)),
-    top: Math.max(
-      8,
-      Math.min(
-        above ? badge.top - height - 6 : badge.bottom + 6,
-        window.innerHeight - height - 8,
-      ),
-    ),
-  };
+  element.style.left = `${Math.max(8, Math.min(badge.left, window.innerWidth - width - 8))}px`;
+  element.style.top = `${Math.max(8, Math.min(above ? badge.top - height - 6 : badge.bottom + 6, window.innerHeight - height - 8))}px`;
 }
 
 function ReactionPeople({
@@ -980,9 +971,8 @@ function ReactionPeople({
   const profileBack = useRef<HTMLButtonElement>(null);
   const selectedTab = useRef<HTMLButtonElement>(null);
   const pressedInDialog = useRef(false);
+  const hiddenRoster = useRef<HTMLDivElement>(null);
   const returnTo = useRef<{
-    roster: DOMRect;
-    row: DOMRect;
     id: string;
     name: string | undefined;
     index: number;
@@ -1040,17 +1030,14 @@ function ReactionPeople({
     const bounds = (
       anchor.isConnected ? anchor : (findSource() ?? anchor)
     ).getBoundingClientRect();
+    const roster = hiddenRoster.current;
     const visit = returnTo.current;
-    if (profile && !isMobile && visit) {
-      // The profile replaces the roster. Preserve the selected row's offset
-      // within it, but follow the live badge as the workspace resizes.
-      const { roster, row } = visit;
-      const { left, top } = rosterPosition(bounds, roster);
-      placeProfileCard(element, {
-        left: left + row.left - roster.left,
-        top: top + row.top - roster.top,
-        bottom: top + row.bottom - roster.top,
-      });
+    if (profile && roster && visit) {
+      // The list remains measurable across changes to the viewport, row
+      // heights and live membership. Use the same scrolled row as Back.
+      placeRoster(roster, bounds);
+      const row = participantTarget(visit);
+      placeProfileCard(element, (row ?? roster).getBoundingClientRect());
       return;
     }
     element.style.removeProperty("width");
@@ -1060,9 +1047,7 @@ function ReactionPeople({
       element.style.removeProperty("top");
       return;
     }
-    const position = rosterPosition(bounds, element.getBoundingClientRect());
-    element.style.left = `${position.left}px`;
-    element.style.top = `${position.top}px`;
+    placeRoster(element, bounds);
   });
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -1089,25 +1074,37 @@ function ReactionPeople({
       });
     };
   }, [account, anchor, register]);
+  function participantTarget(visit: typeof returnTo.current) {
+    if (!visit || visit.name !== name) return selectedTab.current;
+    const list = scroll.current;
+    if (!list) return null;
+    list.scrollTop = visit.scroll;
+    const rows = Array.from(
+      list.querySelectorAll<HTMLElement>("[data-reactor]"),
+    );
+    return (
+      rows.find((row) => row.dataset.reactor === visit.id) ??
+      rows[Math.min(visit.index, rows.length - 1)] ??
+      selectedTab.current
+    );
+  }
   const restoreRoster = useEffectEvent(() => {
     const visit = returnTo.current;
     returnTo.current = undefined;
-    if (visit && name === visit.name) {
-      const rows = Array.from(
-        dialog.current?.querySelectorAll<HTMLElement>("[data-reactor]") ?? [],
-      );
-      const target =
-        rows.find((row) => row.dataset.reactor === visit.id) ??
-        rows[Math.min(visit.index, rows.length - 1)] ??
-        selectedTab.current;
-      if (scroll.current) scroll.current.scrollTop = visit.scroll;
-      target?.focus({ preventScroll: true });
-    } else selectedTab.current?.focus({ preventScroll: true });
+    participantTarget(visit)?.focus({ preventScroll: true });
   });
   useLayoutEffect(() => {
     reflow();
-    if (profile) profileBack.current?.focus({ preventScroll: true });
-    else restoreRoster();
+    if (!profile) {
+      restoreRoster();
+      return;
+    }
+    profileBack.current?.focus({ preventScroll: true });
+    const roster = hiddenRoster.current;
+    if (!roster) return;
+    const observer = new ResizeObserver(reflow);
+    observer.observe(roster);
+    return () => observer.disconnect();
   }, [profile]);
   const emptyRoster = !profile && names.length === 0;
   const dismissEmpty = useEffectEvent(() => close());
@@ -1119,11 +1116,9 @@ function ReactionPeople({
     if (!profile || !names.length) close();
     else setProfile(undefined);
   }
-  function showProfile(id: string, index: number, source: HTMLElement) {
-    if (!dialog.current || authors.isDenied(id)) return;
+  function showProfile(id: string, index: number) {
+    if (authors.isDenied(id)) return;
     returnTo.current = {
-      roster: dialog.current.getBoundingClientRect(),
-      row: source.getBoundingClientRect(),
       id,
       index,
       name,
@@ -1145,198 +1140,211 @@ function ReactionPeople({
       ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
       [next]?.focus({ preventScroll: true });
   }
-  const Controls = profile ? "div" : "header";
-  return createPortal(
-    <WindowDialog
-      presentation={profile ? "task" : "actions"}
-      data-profile-anchor={(Boolean(profile) && !isMobile) || undefined}
-      ref={dialog}
-      className={
-        profile
-          ? "directory-join-dialog profile-card-dialog profile-card-dialog--with-back reaction-profile-dialog"
-          : "post-reaction-people"
-      }
-      aria-label={profile ? scope.text.profile : scope.text.participants}
-      onBackdropDismiss={() => close()}
-      onPointerDownCapture={() => {
-        pressedInDialog.current = true;
-      }}
-      onClickCapture={(event) => {
-        // The touch that opened the list may release over a new control.
-        if (event.detail === 0 || pressedInDialog.current) return;
-        event.preventDefault();
-        event.stopPropagation();
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        back();
-      }}
-    >
-      <Controls
-        className={
-          profile ? "profile-card-controls" : "post-reaction-people-heading"
-        }
-      >
-        {profile && (
-          <button
-            type="button"
-            ref={profileBack}
-            className="directory-join-close"
-            aria-label={scope.text.back}
-            onClick={back}
-          >
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M19 12H5m7-7-7 7 7 7" />
-            </svg>
-          </button>
-        )}
-        {!profile && <h2>{scope.text.participants}</h2>}
+  const roster = (
+    <>
+      <header className="post-reaction-people-heading">
+        <h2>{scope.text.participants}</h2>
         <button
           type="button"
-          className={profile ? "directory-join-close" : undefined}
           aria-label={scope.text.close}
           onClick={() => close()}
         >
-          {profile ? (
-            <svg
-              aria-hidden="true"
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              strokeLinecap="round"
-            >
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
-          ) : (
-            "×"
-          )}
+          ×
         </button>
-      </Controls>
-      {profile ? (
-        <ReactionParticipantProfile
-          key={profile}
-          account={scope.account}
-          userId={scope.userId}
-          language={scope.language}
-          id={profile}
-          online={scope.getAccess(post.channelId)?.online === true}
-          destination={{
-            ...scope.profileDestination,
-            choose: (room) => scope.profileDestination.choose(room, anchor),
-          }}
-          dismiss={() => close(false)}
-          revoke={() => close(false)}
-        />
-      ) : (
-        <>
-          <div
-            className="post-reaction-people-tabs"
-            role="tablist"
-            aria-label={scope.text.emojiTabs}
+      </header>
+      <div
+        className="post-reaction-people-tabs"
+        role="tablist"
+        aria-label={scope.text.emojiTabs}
+      >
+        {[...badges].map(([emoji, badge], index) => (
+          <button
+            type="button"
+            key={emoji}
+            role="tab"
+            id={`${key}-${index}`}
+            aria-controls={key}
+            aria-selected={emoji === name}
+            tabIndex={emoji === name ? 0 : -1}
+            ref={emoji === name ? selectedTab : undefined}
+            data-own={badge.own || undefined}
+            aria-label={`:${emoji}: (${badge.count})`}
+            onKeyDown={(event) => select(event, index)}
+            onClick={() => setSelected(emoji)}
           >
-            {[...badges].map(([emoji, badge], index) => (
+            <ReactionFace scope={scope} name={emoji} />
+            <b>{badge.count}</b>
+          </button>
+        ))}
+      </div>
+      <div
+        role="tabpanel"
+        className="post-reaction-people-rows"
+        ref={scroll}
+        id={key}
+        aria-labelledby={`${key}-${names.indexOf(name)}`}
+      >
+        <p className="post-reaction-current-name">:{name}:</p>
+        <ul>
+          {participants.map(({ id, person }, index) => {
+            if (!person)
+              return (
+                <li
+                  key={id}
+                  className="post-reaction-person-unavailable"
+                  data-reactor={id}
+                  tabIndex={-1}
+                >
+                  <span className="timeline-avatar" aria-hidden="true" />
+                  <strong>{scope.text.unavailableProfile}</strong>
+                </li>
+              );
+            const { name, username, initial, profile } = person;
+            return (
+              <li key={id}>
+                <button
+                  type="button"
+                  data-reactor={id}
+                  aria-label={username ? `${name} @${username}` : name}
+                  onClick={() => showProfile(id, index)}
+                >
+                  <span className="timeline-avatar" aria-hidden="true">
+                    <ProfileAvatar profile={profile}>
+                      {firstGrapheme(initial ?? name)}
+                    </ProfileAvatar>
+                  </span>
+                  <span>
+                    <strong>{name}</strong>
+                    {username && <small>@{username}</small>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {unknown > 0 && (
+            <li>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="30"
+                height="24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              >
+                <path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0m-2 14v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8m5 10v-2a4 4 0 0 0-3-4" />
+              </svg>
+              <span>
+                <strong>{scope.text.others(unknown)}</strong>
+                <small>{scope.text.unknownProfiles}</small>
+              </span>
+            </li>
+          )}
+        </ul>
+      </div>
+    </>
+  );
+  return createPortal(
+    <>
+      {profile && !isMobile && (
+        <div
+          className="window-dialog post-reaction-people"
+          ref={hiddenRoster}
+          aria-hidden="true"
+          inert
+        >
+          {roster}
+        </div>
+      )}
+      <WindowDialog
+        presentation={profile ? "task" : "actions"}
+        data-profile-anchor={(Boolean(profile) && !isMobile) || undefined}
+        ref={dialog}
+        className={
+          profile
+            ? "directory-join-dialog profile-card-dialog profile-card-dialog--with-back reaction-profile-dialog"
+            : "post-reaction-people"
+        }
+        aria-label={profile ? scope.text.profile : scope.text.participants}
+        onBackdropDismiss={() => close()}
+        onPointerDownCapture={() => {
+          pressedInDialog.current = true;
+        }}
+        onClickCapture={(event) => {
+          // The touch that opened the list may release over a new control.
+          if (event.detail === 0 || pressedInDialog.current) return;
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onCancel={(event) => {
+          event.preventDefault();
+          back();
+        }}
+      >
+        {profile ? (
+          <>
+            <div className="profile-card-controls">
               <button
                 type="button"
-                key={emoji}
-                role="tab"
-                id={`${key}-${index}`}
-                aria-controls={key}
-                aria-selected={emoji === name}
-                tabIndex={emoji === name ? 0 : -1}
-                ref={emoji === name ? selectedTab : undefined}
-                data-own={badge.own || undefined}
-                aria-label={`:${emoji}: (${badge.count})`}
-                onKeyDown={(event) => select(event, index)}
-                onClick={() => setSelected(emoji)}
+                ref={profileBack}
+                className="directory-join-close"
+                aria-label={scope.text.back}
+                onClick={back}
               >
-                <ReactionFace scope={scope} name={emoji} />
-                <b>{badge.count}</b>
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M19 12H5m7-7-7 7 7 7" />
+                </svg>
               </button>
-            ))}
-          </div>
-          <div
-            role="tabpanel"
-            className="post-reaction-people-rows"
-            ref={scroll}
-            id={key}
-            aria-labelledby={`${key}-${names.indexOf(name)}`}
-          >
-            <p className="post-reaction-current-name">:{name}:</p>
-            <ul>
-              {participants.map(({ id, person }, index) => {
-                if (!person)
-                  return (
-                    <li
-                      key={id}
-                      className="post-reaction-person-unavailable"
-                      data-reactor={id}
-                      tabIndex={-1}
-                    >
-                      <span className="timeline-avatar" aria-hidden="true" />
-                      <strong>{scope.text.unavailableProfile}</strong>
-                    </li>
-                  );
-                const { name, username, initial, profile } = person;
-                return (
-                  <li key={id}>
-                    <button
-                      type="button"
-                      data-reactor={id}
-                      aria-label={username ? `${name} @${username}` : name}
-                      onClick={(event) =>
-                        showProfile(id, index, event.currentTarget)
-                      }
-                    >
-                      <span className="timeline-avatar" aria-hidden="true">
-                        <ProfileAvatar profile={profile}>
-                          {firstGrapheme(initial ?? name)}
-                        </ProfileAvatar>
-                      </span>
-                      <span>
-                        <strong>{name}</strong>
-                        {username && <small>@{username}</small>}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-              {unknown > 0 && (
-                <li>
-                  <svg
-                    aria-hidden="true"
-                    viewBox="0 0 24 24"
-                    width="30"
-                    height="24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                  >
-                    <path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0m-2 14v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3a4 4 0 0 1 0 8m5 10v-2a4 4 0 0 0-3-4" />
-                  </svg>
-                  <span>
-                    <strong>{scope.text.others(unknown)}</strong>
-                    <small>{scope.text.unknownProfiles}</small>
-                  </span>
-                </li>
-              )}
-            </ul>
-          </div>
-        </>
-      )}
-    </WindowDialog>,
+              <button
+                type="button"
+                className="directory-join-close"
+                aria-label={scope.text.close}
+                onClick={() => close()}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                >
+                  <path d="m6 6 12 12M18 6 6 18" />
+                </svg>
+              </button>
+            </div>
+            <ReactionParticipantProfile
+              key={profile}
+              account={scope.account}
+              userId={scope.userId}
+              language={scope.language}
+              id={profile}
+              online={scope.getAccess(post.channelId)?.online === true}
+              destination={{
+                ...scope.profileDestination,
+                choose: (room) => scope.profileDestination.choose(room, anchor),
+              }}
+              dismiss={() => close(false)}
+              revoke={() => close(false)}
+            />
+          </>
+        ) : (
+          roster
+        )}
+      </WindowDialog>
+    </>,
     document.body,
   );
 }
