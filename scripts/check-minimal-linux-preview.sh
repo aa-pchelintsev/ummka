@@ -1,8 +1,14 @@
 #!/bin/sh
 # Run on the Docker host. Mattermost is reachable only on the private fixture network.
 set -eu
+desktop_image=ubuntu:24.04
+draft_photo=card-oriented.jpg
+gtk_test=
 upgrade=
-if [ "$1" = --upgrade-from ]; then
+if [ "$1" = --heic ]; then
+    desktop_image=ubuntu:26.04
+    draft_photo=card-oriented.heic
+elif [ "$1" = --upgrade-from ]; then
     upgrade=$(realpath "${3:?New Debian package}")
 else
     gtk_test=$(realpath "${1:?GTK test executable}")
@@ -105,19 +111,20 @@ docker run -d --name "$desktop" -v "$package:/tmp/ummka.deb:ro" \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
     -v "$PWD/scripts/native-http/fixtures/attachment-images/camera-size.heic:/tmp/ummka-camera-size.heic:ro" \
-    -v "$PWD/scripts/native-http/fixtures/attachment-images/card-oriented.jpg:/home/ubuntu/card-oriented.jpg:ro" \
+    -e PREVIEW_DRAFT_PHOTO="$draft_photo" \
+    -v "$PWD/scripts/native-http/fixtures/attachment-images/$draft_photo:/home/ubuntu/$draft_photo:ro" \
     -v "$PWD/scripts/native-http/fixtures/clip.mp4:/tmp/clip.mp4:ro" \
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
     -v "$PWD/scripts/check-linux-wayland-drop.sh:/tmp/check-wayland-drop.sh:ro" \
-    -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" ubuntu:24.04 sleep infinity >/dev/null
+    -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" "$desktop_image" sleep infinity >/dev/null
 if [ -n "$upgrade" ]; then
     docker cp "$upgrade" "$desktop:/tmp/update.deb"
-else
+elif [ -n "$gtk_test" ]; then
     docker cp "$gtk_test" "$desktop:/tmp/gtk-test"
 fi
 docker exec "$desktop" sh -ec '
     apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     update-ca-certificates
 '
 docker exec --user ubuntu "$desktop" sh -ec '
@@ -137,7 +144,7 @@ dbus-update-activation-environment DISPLAY XAUTHORITY XDG_RUNTIME_DIR
 if [ "$PREVIEW_STAGES" = sign-in ]; then
     touch /gate/closed
 fi
-if [ "$PREVIEW_STAGES" = sign-in ] && [ ! -f /tmp/update.deb ]; then
+if [ "$PREVIEW_STAGES" = sign-in ] && [ -f /tmp/gtk-test ]; then
     /tmp/gtk-test password_page::view::tests::maps_password_and_code_at_full_width_without_resizing --exact --ignored > /tmp/gtk.log || { cat /tmp/gtk.log; exit 1; }
     grep -F "1 passed; 0 failed" /tmp/gtk.log
 fi
@@ -257,9 +264,45 @@ done
 SESSION
 }
 
+wait_for_gallery() {
+    attempts=0
+    while [ ! -f "$fixture/gate/$1" ]; do
+        kill -0 "$gallery" || return 1
+        [ "$attempts" -lt 90 ] || return 1
+        sleep 1
+        attempts=$((attempts + 1))
+    done
+}
+
+check_draft_gallery() {
+    # Hold the private ingress only while choosing the file and reading its local pixels.
+    # The desktop signals each transition, so the test also works on a slow runner.
+    run_stages draft-gallery &
+    gallery=$!
+    wait_for_gallery chooser-open
+    compose pause lan
+    touch "$fixture/gate/upload-held"
+    if ! wait_for_gallery local-photo-visible; then
+        compose unpause lan
+        wait "$gallery" || true
+        exit 1
+    fi
+    compose unpause lan
+    wait "$gallery"
+}
+
 # The private network reaches Mattermost but supplies no default route.
 docker network disconnect bridge "$desktop"
 run_stages sign-in
+if [ "$1" = --heic ]; then
+    docker network connect bridge "$desktop"
+    run_stages choose-team
+    check_draft_gallery
+    mkdir -p artifacts/draft-gallery
+    cp "$fixture/gate/draft-gallery-1180.png" artifacts/draft-gallery/heic-1180.png
+    echo 'The installed Ubuntu 26.04 application displayed the oriented HEIC before upload.'
+    exit 0
+fi
 if [ -n "$upgrade" ]; then
     docker network connect bridge "$desktop"
     run_stages choose-team prepare-upgrade
@@ -332,29 +375,7 @@ test "$(cat "$fixture/gate/media-proxy.log")" = 502
 run_stages file-drop file-drop-thread photo-gallery pdf-card
 docker cp "$desktop:/tmp/saved-animation.gif" "$fixture/saved-animation.gif"
 cmp scripts/native-http/fixtures/attachment-images/two-frames.gif "$fixture/saved-animation.gif"
-# Hold the private ingress only while choosing the file and reading its local pixels.
-# The desktop signals each transition, so the test also works on a slow runner.
-run_stages draft-gallery &
-gallery=$!
-wait_for_gallery() {
-    attempts=0
-    while [ ! -f "$fixture/gate/$1" ]; do
-        kill -0 "$gallery" || return 1
-        [ "$attempts" -lt 90 ] || return 1
-        sleep 1
-        attempts=$((attempts + 1))
-    done
-}
-wait_for_gallery chooser-open
-compose pause lan
-touch "$fixture/gate/upload-held"
-if ! wait_for_gallery local-photo-visible; then
-    compose unpause lan
-    wait "$gallery" || true
-    exit 1
-fi
-compose unpause lan
-wait "$gallery"
+check_draft_gallery
 mkdir -p artifacts/draft-gallery
 cp "$fixture"/gate/draft-gallery-*.png artifacts/draft-gallery/
 docker network disconnect "${project}_default" "$desktop"

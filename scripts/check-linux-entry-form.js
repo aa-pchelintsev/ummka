@@ -901,7 +901,7 @@ switch (ARGV[1]) {
   }
   case "draft-gallery": {
     Gdk.init([]);
-    const name = "card-oriented.jpg";
+    const name = GLib.getenv("PREVIEW_DRAFT_PHOTO");
     const command = (...args) =>
       Gio.Subprocess.new(args, Gio.SubprocessFlags.NONE).wait_check(null);
     function logLines(log) {
@@ -1055,6 +1055,11 @@ switch (ARGV[1]) {
       );
     }
     gallery(1180, true);
+    if (name.endsWith(".heic")) {
+      // The HEIC check covers the local original while the upload is still held.
+      GLib.file_set_contents("/gate/local-photo-visible", "");
+      break;
+    }
     const previousImages = logLines("draft-images").length;
     const newImages = () => logLines("draft-images").slice(previousImages);
     GLib.file_set_contents("/gate/local-gallery-open", "");
