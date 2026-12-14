@@ -23,7 +23,7 @@ export function publishedLinkTarget(
 ): PublishedLinkTarget | null {
   const decoded = decodeHTMLStrict(source);
   const href =
-    /^(?:[\p{L}\p{M}\d-]+\.)+[\p{L}\p{M}][\p{L}\p{M}\d-]+(?::\d+)?(?:[/?#]|$)/u.test(
+    /^(?:[\p{L}\p{M}\d-]+[.。．｡])+[\p{L}\p{M}][\p{L}\p{M}\d-]+(?::\d+)?(?:[/?#]|$)/u.test(
       decoded,
     )
       ? `http://${decoded}`

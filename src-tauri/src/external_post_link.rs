@@ -66,6 +66,9 @@ fn dispatch<E>(href: &str, open: impl FnOnce(&str) -> Result<(), E>) -> Result<(
     open(url.as_str()).map_err(|_| OpenError::HandlerUnavailable)
 }
 
+#[cfg(all(test, desktop))]
+mod desktop;
+
 #[tauri::command]
 pub(crate) async fn open_external_post_link<R: Runtime>(
     app: AppHandle<R>,
@@ -73,7 +76,16 @@ pub(crate) async fn open_external_post_link<R: Runtime>(
 ) -> Result<(), OpenError> {
     // The desktop opener waits for the system launcher to accept or reject the request.
     tauri::async_runtime::spawn_blocking(move || {
-        dispatch(&href, |url| app.opener().open_url(url, None::<&str>))
+        dispatch(&href, |url| {
+            #[cfg(all(test, desktop))]
+            let handler = {
+                use tauri::Manager;
+                Some(app.state::<desktop::Receiver>().0.clone())
+            };
+            #[cfg(not(all(test, desktop)))]
+            let handler = None::<String>;
+            app.opener().open_url(url, handler)
+        })
     })
     .await
     .map_err(|_| OpenError::HandlerUnavailable)?

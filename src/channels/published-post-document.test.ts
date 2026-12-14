@@ -507,6 +507,33 @@ test.each([
     "plan",
     true,
   ],
+  [
+    "[read](docs.org/June (notes)/July)",
+    "web",
+    "http://docs.org/June%20(notes)/July",
+    "read",
+    true,
+  ],
+  [
+    "[read](docs.org/June (notes))",
+    "web",
+    "http://docs.org/June%20(notes)",
+    "read",
+    true,
+  ],
+  [
+    "[read](公司。中国/新闻)",
+    "web",
+    "http://xn--55qx5d.xn--fiqs8s/%E6%96%B0%E9%97%BB",
+    "read",
+    true,
+  ],
+  [
+    "<www12.docs.test/path>",
+    "web",
+    "http://www12.docs.test/path",
+    "www12.docs.test/path",
+  ],
   ["team.org/notes", "web", "http://team.org/notes", "team.org/notes"],
   ["http://[::1]:8020", "web", "http://[::1]:8020/", "http://[::1]:8020"],
   [
@@ -900,16 +927,19 @@ test("keeps spaces inside balanced paths and separates a final title", () => {
     }),
   ]);
 });
-test.each(["。", "，", "！"])("leaves %s after the phone address", (mark) => {
-  expect(doc("電話 tel:+1234" + mark)).toEqual([
-    paragraph(
-      text("電話 "),
-      {
-        kind: "linkLabel",
-        target: { kind: "phone", href: "tel:+1234" },
-        children: [text("tel:+1234")],
-      },
-      text(mark),
-    ),
-  ]);
-});
+test.each(["。", "，", "！", "」", "』", "】", "）", "］", "｝"])(
+  "leaves %s after the phone address",
+  (mark) => {
+    expect(doc("電話 tel:+1234" + mark)).toEqual([
+      paragraph(
+        text("電話 "),
+        {
+          kind: "linkLabel",
+          target: { kind: "phone", href: "tel:+1234" },
+          children: [text("tel:+1234")],
+        },
+        text(mark),
+      ),
+    ]);
+  },
+);
