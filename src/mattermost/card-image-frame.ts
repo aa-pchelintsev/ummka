@@ -1,3 +1,4 @@
+import { hash } from "@stablelib/sha256";
 import { invoke } from "@tauri-apps/api/core";
 import {
   type ImageSources,
@@ -35,13 +36,13 @@ const roles = new Set<CardImageRole>([
   "footerIcon",
 ]);
 
-async function markdownRole(url: string, active: AbortSignal) {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(url),
-  );
-  active.throwIfAborted();
-  return { markdown: Array.from(new Uint8Array(digest)) };
+// The packaged Android origin is not a secure context on every supported WebView.
+function nativeRole(role: CardImageRequest["role"]) {
+  return typeof role === "string"
+    ? role
+    : {
+        markdown: Array.from(hash(new TextEncoder().encode(role.markdown))),
+      };
 }
 
 const superseded = Object.freeze({ kind: "superseded" });
@@ -131,10 +132,7 @@ export async function openCardImageView(
           revisionSignal(place),
         ]);
         const { updateAt, card, maxWidth, maxHeight } = place;
-        const role =
-          typeof place.role === "string"
-            ? place.role
-            : await markdownRole(place.role.markdown, active);
+        const role = nativeRole(place.role);
         const address = await sources.acquire(
           { kind: "card", view, updateAt, card, role, maxWidth, maxHeight },
           active,
@@ -190,10 +188,7 @@ export async function openCardImageView(
       const active = AbortSignal.any([callerLifetime, revisionSignal(place)]);
       active.throwIfAborted();
 
-      const role =
-        typeof place.role === "string"
-          ? place.role
-          : await markdownRole(place.role.markdown, active);
+      const role = nativeRole(place.role);
       return readPreparedImage(
         {
           prepare: () =>

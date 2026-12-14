@@ -325,9 +325,14 @@ test("selects Markdown by a digest, never sending a destination to the native re
   const view = await signed.openCardImageView(target);
   const markdown = "https://images.example.test/Превью.png?x=A+B&y=%2F";
   ipc.mockResolvedValueOnce(17).mockResolvedValueOnce(new ArrayBuffer(0));
-  await expect(
-    view.readFrame({ ...request, role: { markdown } }),
-  ).resolves.toBeNull();
+  vi.stubGlobal("crypto", {});
+  try {
+    await expect(
+      view.readFrame({ ...request, role: { markdown } }),
+    ).resolves.toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(markdown),
