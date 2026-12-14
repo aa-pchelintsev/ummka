@@ -27,6 +27,51 @@ export function deliveredReply(
   };
 }
 
+export function holdDeliveredReply(
+  account: {
+    [K in "readThreadWindow" | "readThreadPage" | "readPendingPosts"]: Mock<
+      WorkspaceConnection[K]
+    >;
+  },
+  post: LocalPost,
+  prior: LocalPost | undefined,
+  own: LocalPost & { rootId: string },
+  held: Promise<void>,
+  joinedOlderRead: boolean,
+) {
+  const saved = prior ? [prior] : [];
+  const pending = deliveredReply(own, "local-stable-tail");
+  let complete = false;
+  account.readThreadWindow.mockImplementation(async () => ({
+    kind: "ready",
+    root: post,
+    replies: complete ? [...saved, own] : saved,
+    up: { kind: "end" },
+    down: complete
+      ? { kind: "end" }
+      : {
+          kind: "pendingTail",
+          cursor: prior ? { id: prior.id, createAt: prior.createAt } : null,
+        },
+  }));
+  account.readPendingPosts.mockImplementation(async ({ rootId }) =>
+    rootId === post.id ? [pending] : [],
+  );
+  let forward = 0;
+  account.readThreadPage.mockImplementation(async ({ direction }) => {
+    await held;
+    if (direction === "down") forward++;
+    complete = !joinedOlderRead || forward >= 2;
+    return {
+      kind: "page" as const,
+      next: null,
+      root: { ...post, rootId: "", messageSource: undefined },
+      replies: complete ? [{ ...own, messageSource: undefined }] : [],
+    };
+  });
+  return () => forward;
+}
+
 type Cursor = Pick<LocalPost, "id" | "createAt">;
 type Span = { lo: Cursor; hi: Cursor; ids: Set<string> };
 const first = { id: "", createAt: 0 };

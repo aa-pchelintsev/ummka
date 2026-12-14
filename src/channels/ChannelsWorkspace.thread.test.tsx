@@ -90,6 +90,7 @@ import { createScheduledPostList } from "./scheduled-post-list.ts";
 import * as standardEmojiLookup from "./standard-emoji-lookup.ts";
 import {
   deliveredReply,
+  holdDeliveredReply,
   threadHistoryFixture,
 } from "./thread-history.test-utils.ts";
 import * as threadInbox from "./thread-inbox.ts";
@@ -3377,6 +3378,7 @@ test.each(["receipt", "outbox"] as const)(
 );
 
 test.each([
+  ["retry", false],
   ["first", false],
   ["channel", false],
   ["threads", false],
@@ -3385,7 +3387,7 @@ test.each([
 ] as const)(
   "an outgoing reply stays visible during a silent tail check from %s (earlier empty response %s)",
   async (entry, joinedOlderRead) => {
-    const first = entry === "first";
+    const first = entry === "first" || entry === "retry";
     const account = mount(true, true, { second: first });
     const post = first
       ? { ...secondRoot, rootId: null, messageSource: null }
@@ -3398,7 +3400,6 @@ test.each([
       rootId: post.id,
       messageSource: null,
     };
-    const saved = first ? [] : [prior];
     const own = {
       ...prior,
       userId,
@@ -3406,39 +3407,19 @@ test.each([
       createAt: prior.createAt + 1,
       message: "My delivered reply",
     };
-    const pending = deliveredReply(own, "local-stable-tail");
     account.readFollowedThreads.mockResolvedValue({
       items: [{ ...inboxItem(post), unreadReplies: 0 }],
       nextBefore: null,
     });
     const held = deferred<void>();
-    let complete = false;
-    account.readThreadWindow.mockImplementation(async () => ({
-      kind: "ready",
-      root: post,
-      replies: complete ? [...saved, own] : saved,
-      up: { kind: "end" },
-      down: complete
-        ? { kind: "end" }
-        : {
-            kind: "pendingTail",
-            cursor: first ? null : { id: prior.id, createAt: prior.createAt },
-          },
-    }));
-    account.readPendingPosts.mockImplementation(async ({ rootId }) =>
-      rootId === post.id ? [pending] : [],
+    const forward = holdDeliveredReply(
+      account,
+      post,
+      first ? undefined : prior,
+      own,
+      held.promise,
+      joinedOlderRead,
     );
-    let forward = 0;
-    account.readThreadPage.mockImplementation(async ({ direction }) => {
-      await held.promise;
-      if (direction === "down") forward++;
-      complete = !joinedOlderRead || forward >= 2;
-      return {
-        ...page,
-        root: { ...post, rootId: "", messageSource: undefined },
-        replies: complete ? [{ ...own, messageSource: undefined }] : [],
-      };
-    });
     if (first) {
       fireEvent.click(await rowActions(post.message));
       fireEvent.click(screen.getByRole("button", { name: "Reply in thread" }));
@@ -3458,16 +3439,37 @@ test.each([
     expect(ownRow).toBeTruthy();
     await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
     const feed = pane.getByRole("region", { name: "Replies" });
-    const jump = () =>
-      pane.queryByRole("button", { name: "Jump to latest reply" });
+    const jump = { name: "Jump to latest reply" };
     Object.defineProperties(feed, {
       clientHeight: { value: 300 },
       scrollHeight: { value: 800 },
     });
+    if (entry === "retry") {
+      const latest = deferred<typeof page>();
+      account.readThreadPage.mockImplementationOnce(() => latest.promise);
+      feed.scrollTop = 320;
+      fireEvent.scroll(feed);
+      const button = pane.getByRole("button", jump);
+      button.focus();
+      fireEvent.click(button);
+      await act(async () => held.reject(Error("Tail failed")));
+      expect(pane.getByRole("button", jump)).toBe(button);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+      await act(async () => latest.reject(Error("Jump failed")));
+      await pane.findByText("Couldn’t load the latest replies.");
+      expect(pane.getByRole("button", jump)).toBe(button);
+      expect(document.activeElement).toBe(button);
+      const reads = account.readThreadPage.mock.calls.length;
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(account.readThreadPage).toHaveBeenCalledTimes(reads + 1),
+      );
+      return;
+    }
     for (const distance of [0, 180, 179]) {
       feed.scrollTop = 500 - distance;
       fireEvent.scroll(feed);
-      expect(!!jump()).toBe(distance === 180);
+      expect(!!pane.queryByRole("button", jump)).toBe(distance === 180);
     }
     expect(pane.queryByText("Loading replies…")).toBeNull();
     expect(
@@ -3479,7 +3481,7 @@ test.each([
     await waitFor(() =>
       expect(account.retireDeliveredPosts).toHaveBeenCalled(),
     );
-    if (joinedOlderRead) expect(forward).toBe(2);
+    if (joinedOlderRead) expect(forward()).toBe(2);
     expect(pane.getAllByText(own.message)).toHaveLength(1);
     expect(pane.getByText(own.message).closest("article")).toBe(ownRow);
   },

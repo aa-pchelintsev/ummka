@@ -2585,6 +2585,7 @@ class ThreadFeed extends Component<
       (online ||
         !this.lastSavedReply ||
         state.replies.at(-1)?.id !== this.lastSavedReply);
+    const retryJump = this.state.jump === "failed" && later;
     return (
       <div className="timeline-frame" ref={this.frame}>
         <section
@@ -2663,7 +2664,9 @@ class ThreadFeed extends Component<
             <span aria-hidden="true" className="timeline-range-marker" />
           </TimelineLayoutScrollOwner>
         </section>
-        {(state.replies.length > 0 ||
+        {(pending ||
+          retryJump ||
+          state.replies.length > 0 ||
           this.props.outgoingTail ||
           (later &&
             lastReplyAt > 0 &&
@@ -2679,7 +2682,7 @@ class ThreadFeed extends Component<
               buttonRef={this.jumpButton}
             />
           )}
-        {this.state.jump === "failed" && later && !state.unavailable && (
+        {retryJump && !state.unavailable && (
           <p className="timeline-jump-error" role="alert">
             {copy[locale].latestError}
           </p>
