@@ -1587,3 +1587,27 @@ test("TeX retains escaped pipes while code and prose use a literal table pipe", 
     [text("a|b "), { kind: "code", text: "c|d" }],
   ]);
 });
+
+test.each([true, false])(
+  "angle links keep their table pipe beside TeX (enabled %s)",
+  (enabled) => {
+    const expression = "$\\left\\|x\\right\\|$";
+    const message =
+      "| Formula | Link |\n|-|-|\n| " +
+      expression +
+      " | <https://example.test/a\\|b> |";
+    const [block] = publishedPostDocument({ message }, "channels", enabled);
+    const href = "https://example.test/a|b";
+    expect(block.kind === "table" && block.rows[0][1]).toMatchObject([
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href },
+        children: [text(href)],
+      },
+    ]);
+    if (enabled)
+      expect(block.kind === "table" && block.rows[0][0]).toEqual([
+        { kind: "formula", text: expression },
+      ]);
+  },
+);

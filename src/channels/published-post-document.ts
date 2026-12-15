@@ -492,6 +492,10 @@ function inline(
 ): PublishedInline[] {
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
+  // Marked handles Markdown escapes in prose, but leaves them intact
+  // inside code, HTML and angle autolinks. Only TeX needs the table escape.
+  const literal = (value: string) =>
+    tableCell ? value.replace(/\\\|/gu, "|") : value;
   const prose = new Map<TextNode, Prose[]>();
 
   function appendProse(source: string, token: MarkedToken, from: number) {
@@ -583,7 +587,7 @@ function inline(
     switch (token.type) {
       case "html":
         if ("inLink" in token) rawLink = token.inLink;
-        appendText(nodes, token.raw);
+        appendText(nodes, literal(token.raw));
         break;
       case "br":
         nodes.push({ kind: "lineBreak" });
@@ -591,10 +595,7 @@ function inline(
       case "codespan":
         nodes.push({
           kind: token.raw.startsWith("$") ? "formula" : "code",
-          text:
-            tableCell && !token.raw.startsWith("$")
-              ? token.text.replace(/\\\|/gu, "|")
-              : token.text,
+          text: token.raw.startsWith("$") ? token.text : literal(token.text),
         });
         break;
       case "strong":
@@ -615,9 +616,11 @@ function inline(
       }
       case "link":
         if (token.autolink && inQuotedEmail?.(token, 0)) {
-          appendText(nodes, token.text);
+          appendText(nodes, literal(token.text));
         } else {
-          const target = linked ? null : publishedLinkTarget(token.href);
+          const target = linked
+            ? null
+            : publishedLinkTarget(literal(token.href));
           nodes.push({
             kind: "linkLabel",
             target,
@@ -626,7 +629,7 @@ function inline(
                 ? true
                 : undefined,
             children: token.autolink
-              ? [{ kind: "text", text: token.text }]
+              ? [{ kind: "text", text: literal(token.text) }]
               : inline(
                   token.tokens,
                   undefined,
