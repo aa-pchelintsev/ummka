@@ -79,6 +79,12 @@ test("never repeats a command after losing its response or receiving an incomple
     () => Response.json({ status: "OK", trigger_id: "invalid" }),
     () => Response.json({ status: "error", trigger_id: triggerId }),
     () =>
+      Response.json({
+        status: "OK",
+        trigger_id: triggerId,
+        goto_location: null,
+      }),
+    () =>
       Response.json({ status: "OK", trigger_id: triggerId, goto_location: 42 }),
   ]) {
     const { posts, fetchApi } = fixture(reply);
@@ -87,4 +93,24 @@ test("never repeats a command after losing its response or receiving an incomple
     });
     expect(fetchApi).toHaveBeenCalledTimes(1);
   }
+});
+
+test("the generated client rejects invalid command bodies before invoking the integration", async () => {
+  const { posts, fetchApi } = fixture(() => Response.json({}));
+  for (const body of [
+    { selectedOption: "" },
+    { selectedOption: null },
+    { selectedOption: 42 },
+    { cookie: "private" },
+    { selectedOption: "a", extra: true },
+  ]) {
+    await expect(
+      posts.doPostAction({
+        postId,
+        actionId: "stage",
+        doPostActionRequest: body as { selectedOption?: string },
+      }),
+    ).rejects.toThrow(TypeError);
+  }
+  expect(fetchApi).not.toHaveBeenCalled();
 });

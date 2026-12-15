@@ -5107,10 +5107,13 @@ test("DoPostAction models the published attachment request and receipt on both p
   const schema = ["content", "application/json", "schema"];
   assert.deepEqual(at(operation, ["requestBody", ...schema]), {
     type: "object",
-    properties: { selected_option: { type: "string" } },
+    additionalProperties: false,
+    "x-typescript-fetch-closed-string-body": true,
+    properties: { selected_option: { type: "string", minLength: 1 } },
   });
   assert.deepEqual(at(operation, ["responses", "200", ...schema]), {
     type: "object",
+    "x-typescript-fetch-check-string-fields": true,
     required: ["status", "trigger_id"],
     properties: {
       status: { type: "string" },

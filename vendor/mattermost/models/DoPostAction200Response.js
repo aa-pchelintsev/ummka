@@ -12,6 +12,15 @@ export function DoPostAction200ResponseFromJSONTyped(json, ignoreDiscriminator) 
     if (json == null) {
         return json;
     }
+    if (typeof json['status'] !== 'string') {
+        throw new TypeError('Invalid DoPostAction200Response field status');
+    }
+    if (typeof json['trigger_id'] !== 'string') {
+        throw new TypeError('Invalid DoPostAction200Response field trigger_id');
+    }
+    if (json['goto_location'] !== undefined && typeof json['goto_location'] !== 'string') {
+        throw new TypeError('Invalid DoPostAction200Response field goto_location');
+    }
     return {
         'status': json['status'],
         'triggerId': json['trigger_id'],

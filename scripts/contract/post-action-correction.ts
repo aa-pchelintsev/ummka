@@ -37,7 +37,9 @@ export function correctPostAction(operation: Fields, newer: Fields) {
         "application/json": {
           schema: {
             type: "object",
-            properties: { selected_option: { type: "string" } },
+            additionalProperties: false,
+            "x-typescript-fetch-closed-string-body": true,
+            properties: { selected_option: { type: "string", minLength: 1 } },
           },
         },
       },
@@ -50,6 +52,7 @@ export function correctPostAction(operation: Fields, newer: Fields) {
           "application/json": {
             schema: {
               type: "object",
+              "x-typescript-fetch-check-string-fields": true,
               required: ["status", "trigger_id"],
               properties: {
                 status: { type: "string" },

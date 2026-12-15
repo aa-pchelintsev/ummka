@@ -1,0 +1,31 @@
+--- a/modelGeneric.mustache
++++ b/modelGeneric.mustache
+@@ -102,4 +102,11 @@
+     }
+ {{/vendorExtensions.x-typescript-fetch-wire-type}}
++    {{#vendorExtensions.x-typescript-fetch-check-string-fields}}
++    {{#vars}}
++    if ({{^required}}json['{{baseName}}'] !== undefined && {{/required}}typeof json['{{baseName}}'] !== 'string') {
++        throw new TypeError('Invalid {{classname}} field {{baseName}}');
++    }
++    {{/vars}}
++    {{/vendorExtensions.x-typescript-fetch-check-string-fields}}
+     {{#vendorExtensions.x-typescript-fetch-nonempty-object}}
+     const wireFields = [{{#vars}}'{{baseName}}', {{/vars}}];
+@@ -203,4 +210,16 @@
+     }
+     {{/vendorExtensions.x-typescript-fetch-nonempty-object}}
++    {{#vendorExtensions.x-typescript-fetch-closed-string-body}}
++    const fields: string[] = [{{#vars}}'{{name}}', {{/vars}}];
++    if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key))) {
++        throw new TypeError('Invalid {{classname}} model');
++    }
++    value = { {{#vars}}'{{name}}': value['{{name}}'], {{/vars}} };
++    {{#vars}}
++    if ({{^required}}value['{{name}}'] !== undefined && {{/required}}(typeof value['{{name}}'] !== 'string'{{#minLength}} || value['{{name}}'].length < {{minLength}}{{/minLength}})) {
++        throw new TypeError('Invalid {{classname}} field {{name}}');
++    }
++    {{/vars}}
++    {{/vendorExtensions.x-typescript-fetch-closed-string-body}}
+     {{#vendorExtensions.x-typescript-fetch-nonempty-object}}
+     const snapshot = snapshot{{classname}}(value);
