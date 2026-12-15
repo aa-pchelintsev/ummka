@@ -1,7 +1,57 @@
-.draft-box[data-file-hover] {
+:is(.channels-conversation, .channels-thread):has(> .composer-drop-column) {
+  position: relative;
+}
+.composer-drop-column {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  pointer-events: none;
+  z-index: 8;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+}
+.composer-drop-column > svg {
+  box-sizing: content-box;
+  width: 32px;
+  height: 32px;
+  padding: 16px;
+  opacity: 0.86;
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 2px solid var(--canvas);
+  border-radius: 50%;
+}
+@container (width < 320px) or (height < 240px) {
+  .composer-drop-column > svg {
+    width: 24px;
+    height: 24px;
+    padding: 12px;
+  }
+}
+@container (height < 120px) {
+  .composer-drop-column > svg {
+    display: none;
+  }
+}
+.own-post-editor[data-file-hover] {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent);
   background: var(--accent-tint);
+}
+@media (forced-colors: active) {
+  .composer-drop-column,
+  .own-post-editor[data-file-hover] {
+    border-color: Highlight;
+  }
+  .composer-drop-column > svg {
+    opacity: 1;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
 }
 .draft-attach {
   position: relative;

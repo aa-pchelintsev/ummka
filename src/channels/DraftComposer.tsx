@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { hasDocumentPicker, isAndroid, isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
@@ -230,7 +230,7 @@ function OpeningDraft({
   online,
   formattingKey = rootId ? "comment" : "post",
 }: FieldProps & { rootId?: string; channelId: string }) {
-  const { snapshot: formatting } = useComposerFormatting(formattingKey);
+  const formatting = useComposerFormatting(formattingKey);
   const files = useSyncExternalStore(
     attachments?.subscribe ?? ignoreFileUpdates,
     attachments?.snapshot ?? noFiles,
@@ -986,10 +986,20 @@ function DraftField({
       <div
         className="draft-box"
         ref={drop.box}
-        data-file-hover={drop.hovering || undefined}
         key="draft-box"
         onKeyDownCapture={tools.keyDown}
       >
+        {drop.hover &&
+          createPortal(
+            <div
+              className="composer-drop-column"
+              aria-hidden="true"
+              style={{ top: drop.hover.top }}
+            >
+              <DraftFileIcon name="attachment" />
+            </div>,
+            drop.hover.pane,
+          )}
         <ComposerFormatRow
           language={language}
           tools={tools}

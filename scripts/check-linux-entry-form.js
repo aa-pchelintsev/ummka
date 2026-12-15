@@ -656,7 +656,7 @@ switch (ARGV[1]) {
         const rect = field.get_extents(Atspi.CoordType.SCREEN);
         const idleColor = background(rect);
         const x = String(rect.x + Math.floor(rect.width / 2));
-        const y = String(rect.y + Math.floor(rect.height / 2));
+        const y = String(rect.y - 60);
         run(
           "mousemove",
           "--window",

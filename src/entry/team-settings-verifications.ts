@@ -1,4 +1,3 @@
-import { canonicalServerUrl } from "../mattermost/server-url.ts";
 import type { TeamAccessDraft } from "../mattermost/team-access.ts";
 
 export type TeamIconVerification = {
@@ -41,28 +40,5 @@ export function emptyTeamSettingsVerifications(): TeamSettingsVerifications {
     invitationLinks: new Map(),
     invalidatedInvitationLinks: new Map(),
     access: new Map(),
-  };
-}
-
-export function createTeamSettingsVerifications() {
-  const accounts = new Map<
-    string,
-    { userId: string; verifications: TeamSettingsVerifications }
-  >();
-  return {
-    bind(serverUrl: string, userId: string) {
-      const key = canonicalServerUrl(serverUrl);
-      const current = accounts.get(key);
-      if (current?.userId === userId) return current.verifications;
-      const verifications = emptyTeamSettingsVerifications();
-      accounts.set(key, { userId, verifications });
-      return verifications;
-    },
-    retire(serverUrl: string, userId?: string) {
-      const key = canonicalServerUrl(serverUrl);
-      const current = accounts.get(key);
-      if (current && (userId === undefined || current.userId === userId))
-        accounts.delete(key);
-    },
   };
 }

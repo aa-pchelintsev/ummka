@@ -25,7 +25,14 @@ type AttemptKind =
   | "unreachable"
   | "previous";
 
-type Attempt = { kind: AttemptKind; hidden: boolean; source: symbol };
+type Attempt = {
+  kind: AttemptKind;
+  source: symbol;
+  /** Value sent to Mattermost. */
+  hidden: boolean;
+  /** Last click after dispatch, even if it matches the original write. */
+  queued?: boolean;
+};
 
 export type FormattingPreference = {
   hidden: boolean | null;
@@ -42,12 +49,10 @@ export function formattingNeedsRead(attempt: Attempt | null) {
   return attempt?.kind === "unknown" || attempt?.kind === "unreachable";
 }
 
-export function formattingIsBusy(attempt: Attempt | null) {
-  return (
-    attempt?.kind === "saving" ||
-    attempt?.kind === "slow" ||
-    attempt?.kind === "checking"
-  );
+export function formattingIsSaving(
+  attempt: Attempt | null,
+): attempt is Attempt & { kind: "saving" | "slow" } {
+  return attempt?.kind === "saving" || attempt?.kind === "slow";
 }
 
 const keys: readonly FormattingBarContext[] = ["post", "comment", "edit"];
@@ -64,12 +69,28 @@ export const ComposerFormattingPreferences = createContext<ReturnType<
   typeof observeComposerFormatting
 > | null>(null);
 
-export function observeComposerFormatting(account: Account) {
+// Retain only the unverified choice for this login. The old connection and
+// its listeners are still closed when leaving a saved server.
+export type FormattingVerifications = Map<
+  FormattingBarContext,
+  Pick<Attempt, "hidden" | "queued">
+>;
+
+export function observeComposerFormatting(
+  account: Account,
+  pending: FormattingVerifications = new Map(),
+) {
   const preferences = {
     post: unknownFormatting,
     comment: unknownFormatting,
     edit: unknownFormatting,
   };
+  for (const [key, choice] of pending) {
+    preferences[key] = {
+      hidden: null,
+      attempt: { ...choice, kind: "unknown", source: Symbol() },
+    };
+  }
   const publishedRead = { post: 0, comment: 0, edit: 0 };
   const listeners = new Set<() => void>();
   const lifetime = new AbortController();
@@ -82,7 +103,15 @@ export function observeComposerFormatting(account: Account) {
     for (const listener of listeners) listener();
   }
 
-  async function reload(version = ++readVersion) {
+  const pendingReads = new Map<number, Promise<void>>();
+  function reload() {
+    const version = ++readVersion;
+    const read = readCache(version).finally(() => pendingReads.delete(version));
+    pendingReads.set(version, read);
+    return read;
+  }
+
+  async function readCache(version: number) {
     try {
       const saved = await account.readSavedComposerPreferences();
       if (signal.aborted) return;
@@ -98,30 +127,41 @@ export function observeComposerFormatting(account: Account) {
     }
   }
 
-  async function acceptReceipt(
+  async function reconcile(
     key: FormattingBarContext,
-    hidden: boolean,
-    before: number,
-    settle: (value: boolean) => void,
+    finish: (value: boolean) => void,
+    receipt?: { before: number; hidden: boolean },
   ) {
     if (signal.aborted) return;
-    if (before === readVersion) {
-      publishedRead[key] = before;
-      settle(hidden);
+    if (receipt?.before === readVersion) {
+      publishedRead[key] = readVersion;
+      finish(receipt.hidden);
       return;
     }
 
-    // This read starts after native confirmation. Later reads can supersede
-    // it, but an earlier response must not undo the confirmed value.
-    const version = ++readVersion;
-    await reload(version);
+    // A directory refresh can observe a newer value while the write receipt
+    // is still in transit. Only reads started before that write are obsolete.
+    const minimum = (receipt?.before ?? publishedRead[key]) + 1;
+    await reload();
+    while (!signal.aborted && preferences[key].attempt?.queued !== undefined) {
+      const pending = [...pendingReads]
+        .filter(([id]) => id >= minimum && id > publishedRead[key])
+        .map(([, read]) => read);
+      if (!pending.length) break;
+      await Promise.race(pending);
+    }
     if (signal.aborted) return;
-    const current = preferences[key].hidden;
-    if (publishedRead[key] >= version && current !== null) {
-      settle(current);
-    } else {
-      publishedRead[key] = version;
-      settle(hidden);
+    const { hidden, attempt } = preferences[key];
+    if (publishedRead[key] >= minimum && hidden !== null) {
+      finish(hidden);
+    } else if (attempt?.queued !== undefined) {
+      // Keep the choice for an explicit Check when no read succeeded.
+      publish(key, { hidden, attempt: { ...attempt, kind: "unreachable" } });
+    } else if (receipt) {
+      publishedRead[key] = receipt.before;
+      finish(receipt.hidden);
+    } else if (hidden !== null) {
+      finish(hidden);
     }
   }
 
@@ -130,31 +170,75 @@ export function observeComposerFormatting(account: Account) {
   });
   void reload();
 
-  async function toggle(
-    key: FormattingBarContext,
-    source: symbol,
-    online: boolean,
-  ) {
+  function toggle(key: FormattingBarContext, source: symbol, online: boolean) {
     const { hidden, attempt } = preferences[key];
     if (
       signal.aborted ||
       hidden === null ||
-      formattingIsBusy(attempt) ||
+      attempt?.kind === "checking" ||
       formattingNeedsRead(attempt)
     )
       return;
 
-    const change = { hidden: !hidden, source };
-    const show = (kind: AttemptKind) =>
+    if (formattingIsSaving(attempt)) {
       publish(key, {
-        hidden: preferences[key].hidden,
-        attempt: { ...change, kind },
+        hidden,
+        attempt: {
+          ...attempt,
+          source,
+          queued: !(attempt.queued ?? attempt.hidden),
+        },
       });
-    if (!online) {
-      show("offline");
       return;
     }
-    show("saving");
+    const change = { hidden: !hidden, source };
+    if (!online) {
+      publish(key, { hidden, attempt: { ...change, kind: "offline" } });
+      return;
+    }
+    return save(key, change, hidden);
+  }
+
+  // Both a receipt and an explicit Check can confirm the in-flight write.
+  function settle(key: FormattingBarContext, hidden: boolean) {
+    const { attempt } = preferences[key];
+    if (!attempt) return;
+    const { source, queued } = attempt;
+    if (queued !== undefined && queued !== hidden) {
+      if (!navigator.onLine) {
+        // The first write is confirmed. Keep the latest choice editable until
+        // reconnect, then compare it with the most recent account snapshot.
+        publish(key, { hidden, attempt: { ...attempt, kind: "slow" } });
+        window.addEventListener(
+          "online",
+          () => {
+            void reconcile(key, (value) => settle(key, value));
+          },
+          { once: true, signal },
+        );
+        return;
+      }
+      void save(key, { source, hidden: queued }, hidden);
+    } else if (
+      attempt.kind === "checking" &&
+      hidden !== (queued ?? attempt.hidden)
+    ) {
+      publish(key, { hidden, attempt: { ...attempt, kind: "previous" } });
+    } else {
+      publish(key, { hidden, attempt: null, announcement: { source, hidden } });
+    }
+  }
+
+  async function save(
+    key: FormattingBarContext,
+    change: Pick<Attempt, "hidden" | "source">,
+    confirmed: boolean,
+  ) {
+    const show = (kind: AttemptKind) => {
+      const { hidden, attempt } = preferences[key];
+      if (attempt) publish(key, { hidden, attempt: { ...attempt, kind } });
+    };
+    publish(key, { hidden: confirmed, attempt: { ...change, kind: "saving" } });
     const slow = setTimeout(() => show("slow"), 1000);
     const cancelSlow = () => clearTimeout(slow);
     signal.addEventListener("abort", cancelSlow, { once: true });
@@ -162,12 +246,9 @@ export function observeComposerFormatting(account: Account) {
     try {
       await account.updateFormattingBarPreference(key, change.hidden, signal);
       cancelSlow();
-      await acceptReceipt(key, change.hidden, version, (current) => {
-        publish(key, {
-          hidden: current,
-          attempt: null,
-          announcement: { source, hidden: current },
-        });
+      await reconcile(key, (current) => settle(key, current), {
+        before: version,
+        hidden: change.hidden,
       });
     } catch (error) {
       cancelSlow();
@@ -183,10 +264,22 @@ export function observeComposerFormatting(account: Account) {
       const result = await mutationFailure(error).catch((reason: unknown) => {
         return retired(reason) ? null : ({ kind: "unconfirmed" } as const);
       });
-      if (result === null) show("unauthorized");
-      else if (result.kind === "refused")
-        show(result.refusal.status === 403 ? "forbidden" : "refused");
-      else show(result.kind === "unconfirmed" ? "unknown" : result.kind);
+      if (signal.aborted) return;
+      if (result === null || result.kind === "unauthorized")
+        show("unauthorized");
+      else if (result.kind === "unconfirmed") show("unknown");
+      else if (result.refusal.status === 403) show("forbidden");
+      else {
+        // Only a later click can trigger another write after a refusal.
+        const refused = (current: boolean) => {
+          if (preferences[key].attempt?.queued !== undefined)
+            settle(key, current);
+          else show("refused");
+        };
+        if (publishedRead[key] === readVersion)
+          refused(preferences[key].hidden ?? confirmed);
+        else await reconcile(key, refused);
+      }
     } finally {
       cancelSlow();
       signal.removeEventListener("abort", cancelSlow);
@@ -214,20 +307,14 @@ export function observeComposerFormatting(account: Account) {
         if (signal.aborted) return;
         const confirmed = refreshed.formattingBarHidden[key];
         if (confirmed !== null) {
-          await acceptReceipt(key, confirmed, version, (hidden) => {
-            restoreFocus();
-            if (hidden === attempt.hidden)
-              publish(key, {
-                hidden,
-                attempt: null,
-                announcement: { source, hidden },
-              });
-            else
-              publish(key, {
-                hidden,
-                attempt: { ...attempt, source, kind: "previous" },
-              });
-          });
+          await reconcile(
+            key,
+            (hidden) => {
+              restoreFocus();
+              settle(key, hidden);
+            },
+            { before: version, hidden: confirmed },
+          );
           return;
         }
       } catch (error) {
@@ -257,6 +344,18 @@ export function observeComposerFormatting(account: Account) {
     toggle,
     verify,
     close() {
+      if (signal.aborted) return;
+      pending.clear();
+      for (const key of keys) {
+        const { attempt } = preferences[key];
+        if (
+          attempt &&
+          (formattingIsSaving(attempt) ||
+            formattingNeedsRead(attempt) ||
+            attempt.kind === "checking")
+        )
+          pending.set(key, { hidden: attempt.hidden, queued: attempt.queued });
+      }
       lifetime.abort("cancelled");
       unsubscribe();
       listeners.clear();

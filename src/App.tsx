@@ -15,15 +15,15 @@ import {
   type AccountDisplayLanguages,
   createAccountDisplayLanguages,
 } from "./entry/account-display-language.ts";
+import {
+  type AccountVerifications,
+  createAccountVerifications,
+} from "./entry/account-verifications.ts";
 import { EntryWindow } from "./entry/EntryWindow";
 import { type EntryLanguage, entryText } from "./entry/language";
 import { ServerSignIn } from "./entry/ServerSignIn";
 import type { SignedInPresentation } from "./entry/SignInMethods";
 import { deviceStorageIssue, sessionText } from "./entry/session-text";
-import {
-  createTeamSettingsVerifications,
-  type TeamSettingsVerifications,
-} from "./entry/team-settings-verifications.ts";
 import { useSystemPermalink } from "./entry/use-system-permalink";
 import { accountEventConnections } from "./mattermost/account-event-connections";
 import {
@@ -45,7 +45,7 @@ type Launch =
   | Exclude<DeviceLaunch, { status: "ready" }>
   | (Extract<DeviceLaunch, { status: "ready" }> & {
       claimConnection: ReturnType<typeof prepareAccountConnection>["claim"];
-      teamVerifications: TeamSettingsVerifications;
+      verifications: AccountVerifications;
     });
 
 type AccountConnections = ReturnType<typeof accountEventConnections>;
@@ -114,7 +114,7 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
   }, [notifications]);
   const [threadReads] = useState(createThreadReadCoordination);
   const [displayLanguages] = useState(createAccountDisplayLanguages);
-  const [teamSettings] = useState(createTeamSettingsVerifications);
+  const [accountVerifications] = useState(createAccountVerifications);
   useEffect(() => () => displayLanguages.close(), [displayLanguages]);
   const [entry, setEntry] = useState<{
     attempt: number;
@@ -122,10 +122,11 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
   }>({ attempt: 0 });
   const reopen = useCallback(
     (signedIn?: SignedInPresentation) => {
-      if (signedIn?.sessionReplaced) teamSettings.retire(signedIn.serverUrl);
+      if (signedIn?.sessionReplaced)
+        accountVerifications.retire(signedIn.serverUrl);
       setEntry(({ attempt }) => ({ attempt: attempt + 1, signedIn }));
     },
-    [teamSettings],
+    [accountVerifications],
   );
   const recheckPrepared = useCallback(() => {
     setEntry((current) =>
@@ -156,7 +157,7 @@ export function App({ language: deviceLanguage }: { language: EntryLanguage }) {
           signedIn={entry.signedIn}
           threadReads={threadReads}
           displayLanguages={displayLanguages}
-          teamSettings={teamSettings}
+          accountVerifications={accountVerifications}
         />
       </AppUpdates>
     </DesktopStatus>
@@ -173,7 +174,7 @@ function EntryRoute({
   signedIn,
   threadReads,
   displayLanguages,
-  teamSettings,
+  accountVerifications,
 }: {
   accounts: AccountConnections | null;
   registerReading?: RegisterNotificationReading;
@@ -185,7 +186,7 @@ function EntryRoute({
   signedIn?: SignedInPresentation;
   threadReads: ThreadReadCoordination;
   displayLanguages: AccountDisplayLanguages;
-  teamSettings: ReturnType<typeof createTeamSettingsVerifications>;
+  accountVerifications: ReturnType<typeof createAccountVerifications>;
 }) {
   const [requestAtStart] = useState(inbox.request);
   const [preparingServer, setPreparingServer] = useState<string | null>();
@@ -222,7 +223,7 @@ function EntryRoute({
             launch: {
               ...result,
               claimConnection: preparation.claim,
-              teamVerifications: teamSettings.bind(
+              verifications: accountVerifications.bind(
                 result.serverUrl,
                 result.userId,
               ),
@@ -232,7 +233,7 @@ function EntryRoute({
         } else {
           if (result.status === "sign_in_required") {
             displayLanguages.retire(result.serverUrl);
-            teamSettings.retire(result.serverUrl);
+            accountVerifications.retire(result.serverUrl);
           }
           setPrepared({ launch: result, routed: false });
         }
@@ -247,7 +248,7 @@ function EntryRoute({
       active = false;
       preparation?.discard();
     };
-  }, [accounts, displayLanguages, signedIn, teamSettings]);
+  }, [accounts, displayLanguages, signedIn, accountVerifications]);
   useEffect(() => {
     if (!inbox.ready || prepared?.routed) return;
     const launch = prepared?.launch;
@@ -400,13 +401,14 @@ function EntryRoute({
             openConnection={accounts?.acquire}
             registerReading={registerReading}
             claimPreparedConnection={launch.claimConnection}
+            formattingVerifications={launch.verifications.formatting}
             language={language}
             onDisplayLanguageChanged={onDisplayLanguageChanged}
             threadReads={threadReads}
             displayLanguages={displayLanguages}
             onSessionEnded={(connection) => {
               displayLanguages.retire(launch.serverUrl, launch.userId);
-              teamSettings.retire(launch.serverUrl, launch.userId);
+              accountVerifications.retire(launch.serverUrl, launch.userId);
               if (connection)
                 accounts?.retire(launch.serverUrl, connection.rid);
               reopen();
@@ -434,7 +436,7 @@ function EntryRoute({
                   installations: launch.installations,
                   select: inbox.selectSaved,
                 }}
-                teamVerifications={launch.teamVerifications}
+                teamVerifications={launch.verifications.teams}
                 language={language}
               />
             )}
