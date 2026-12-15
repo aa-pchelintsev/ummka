@@ -2,6 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <title>Ummka AppImage update flow</title>
+<link rel="stylesheet" href="../src/updates/updates.css">
 <style>
   body { color-scheme:light dark; background:Canvas; color:CanvasText; font:16px system-ui; margin:4rem auto; max-width:32rem }
   summary, button { cursor:pointer; color:LinkText }
@@ -59,10 +60,14 @@
   <button type="button" id="complete">Finish background update in 2 seconds</button>
   <label><input id="fail-restart" type="checkbox"> Fail the next restart</label>
   <div id="journey">
-    <aside>
-      <span role="status"></span>
-      <button type="button" id="restart">Restart</button>
-      <button type="button" aria-label="Hide until the next check" id="hide">×</button>
+    <aside class="app-update-card">
+      <div class="update-card-body">
+        <p role="status"></p>
+        <span class="update-card-actions">
+          <button type="button" id="restart"><span>Restart</span></button>
+          <button type="button" class="update-dismiss" aria-label="Hide until the next check" id="hide">×</button>
+        </span>
+      </div>
     </aside>
     <section>
       <label>Server address <input value="chat.example.org"></label>
@@ -82,8 +87,16 @@
   #settings[open] ~ #entry #journey aside { display:none }
   #journey { margin:1rem auto; max-width:440px }
   #journey aside:has([role="status"]:empty) { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-  #journey [role="status"]:empty ~ button { display:none }
-  #journey aside:has([role="status"]:not(:empty)) { padding:12px; border:1px solid GrayText; border-radius:10px; margin-bottom:12px }
+  #journey [role="status"]:empty ~ .update-card-actions { display:none }
+  #journey aside {
+    --surface:Canvas;
+    --text:CanvasText;
+    --divider:GrayText;
+    --muted:GrayText;
+    --link:LinkText;
+    position:static;
+    margin-bottom:12px;
+  }
   #journey section { padding:26px; border:1px solid GrayText; border-radius:18px }
   #journey section button { display:block; margin-top:1rem }
   #journey.workspace { display:flex; flex-direction:column-reverse; gap:1rem }
@@ -94,6 +107,7 @@
   const card = journey.querySelector("aside");
   const message = card.querySelector('[role="status"]');
   const restart = document.getElementById("restart");
+  const restartLabel = restart.querySelector("span");
   function focusStep() {
     journey.querySelector("section:not([hidden]) :is(input, button)").focus();
   }
@@ -130,7 +144,7 @@
     complete.hidden = true;
     card.hidden = false;
     message.textContent = installed.querySelector("p").textContent;
-    restart.textContent = "Restart";
+    restartLabel.textContent = "Restart";
   });
   document.getElementById("leave").onclick = event => {
     event.currentTarget.closest("details").open = false;
@@ -159,14 +173,14 @@
     message.textContent = blocked
       ? "Send or remove the attachments in your drafts"
       : "Restarting Ummka…";
-    restart.textContent = blocked ? "Retry" : "Restart";
+    restartLabel.textContent = blocked ? "Retry" : "Restart";
     if (blocked) return;
     lockRestart(true);
     if (failRestart.checked) {
       failRestart.checked = false;
       setTimeout(() => {
         message.textContent = "Couldn’t restart Ummka";
-        restart.textContent = "Retry restart";
+        restartLabel.textContent = "Retry restart";
         lockRestart(false);
       }, 600);
     }
