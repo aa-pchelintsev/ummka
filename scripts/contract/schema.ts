@@ -78,6 +78,7 @@ import { correctNullableList } from "./nullable-list-corrections.ts";
 import { type Fields, object } from "./objects.ts";
 import { checkPathParameters } from "./path-parameters.ts";
 import { correctPostAcknowledgement } from "./post-acknowledgement-correction.ts";
+import { correctPostAction } from "./post-action-correction.ts";
 import {
   checkPostInfoOperation,
   postInfoSchema,
@@ -176,7 +177,12 @@ function checkRequestBody(
       throw new Error(`Unexpected request body on ${id}`);
     return;
   }
-  if (kind !== "json" && kind !== "multipart" && kind !== "ownProfilePatch")
+  if (
+    kind !== "json" &&
+    kind !== "multipart" &&
+    kind !== "ownProfilePatch" &&
+    kind !== "postAction"
+  )
     throw new Error(`Unsupported catalog body on ${id}`);
   const mediaType =
     kind === "multipart" ? "multipart/form-data" : "application/json";
@@ -503,6 +509,11 @@ export function buildSpecification(
           object(read("scheduled_post-12.1.0.yaml")[path], path)[method],
           id,
         ),
+      );
+    else if (id === "DoPostAction")
+      operation = correctPostAction(
+        originalOperation,
+        object(object(read("posts-12.1.0.yaml")[path], path)[method], id),
       );
     else if (id === "SetPostUnread")
       operation = correctSetPostUnread(

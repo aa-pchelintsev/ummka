@@ -33,6 +33,8 @@ const PROFILE_WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_se
 #[serde(rename_all = "lowercase")]
 enum BodyKind {
     Json,
+    #[serde(rename = "postAction")]
+    PostAction,
     #[serde(rename = "ownProfilePatch")]
     OwnProfilePatch,
 }
@@ -83,6 +85,12 @@ impl Operation<'_> {
                 | "{bookmark_id}"
                 | "{emoji_id}"
                 | "{scheduled_post_id}" => is_mattermost_id(actual),
+                "{action_id}" => {
+                    !actual.is_empty()
+                        && actual
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+                }
                 "{name}" | "{team_name}" | "{channel_name}" => {
                     (1..=64).contains(&actual.len())
                         && actual
@@ -116,6 +124,13 @@ impl Operation<'_> {
         match self.body {
             None => request.body().is_none(),
             Some(BodyKind::Json) => request.body().is_some() && has_json_content_type(request),
+            Some(BodyKind::PostAction) => {
+                has_json_content_type(request)
+                    && request
+                        .body()
+                        .and_then(reqwest::Body::as_bytes)
+                        .is_some_and(valid_post_action)
+            }
             Some(BodyKind::OwnProfilePatch) => {
                 has_json_content_type(request)
                     && request
@@ -124,6 +139,35 @@ impl Operation<'_> {
                         .is_some_and(valid_own_profile_patch)
             }
         }
+    }
+}
+
+// Published controls are resolved on the selected installation. Do not allow
+// ephemeral cookies, alternate integration formats or a callback address here.
+fn valid_post_action(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Button {}
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Selection {
+        selected_option: String,
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Action {
+        Button(Button),
+        Selection(Selection),
+    }
+
+    // Serde also accepts positional arrays for structs. The endpoint requires an object.
+    if !bytes.trim_ascii_start().starts_with(b"{") {
+        return false;
+    }
+    match serde_json::from_slice::<Action>(bytes) {
+        Ok(Action::Button(_)) => true,
+        Ok(Action::Selection(selection)) => !selection.selected_option.is_empty(),
+        Err(_) => false,
     }
 }
 
@@ -924,6 +968,65 @@ mod tests {
         request.url_mut().set_query(None);
         *request.body_mut() = Some("{}".into());
         assert!(signed.check_request(&request).is_err());
+    }
+
+    #[tokio::test]
+    async fn published_actions_require_a_signed_post_and_only_an_optional_selection() {
+        let base = "https://fixture.test/team/chat";
+        let user = "u".repeat(26);
+        let sessions = AccountSessions::default();
+        sessions.activate(base, &user, "test-token").await.unwrap();
+        let anonymous = RestConnection::new(base).unwrap();
+        let signed = RestConnection::new(base)
+            .unwrap()
+            .for_account(&sessions, &user)
+            .await
+            .unwrap();
+        let path = "/api/v4/posts/pppppppppppppppppppppppppp/actions/";
+        let request = |id: &str, body: &str| {
+            let mut request = Request::new(
+                reqwest::Method::POST,
+                Url::parse(&format!("{base}{path}{id}")).unwrap(),
+            );
+            request
+                .headers_mut()
+                .insert(CONTENT_TYPE, "application/json".parse().unwrap());
+            *request.body_mut() = Some(reqwest::Body::from(body.to_owned()));
+            request
+        };
+        for (id, body) in [
+            ("1234", "{}"),
+            ("team_A-1", r#"{"selected_option":"Test 1"}"#),
+        ] {
+            let valid = request(id, body);
+            assert!(signed.check_request(&valid).is_ok());
+            assert_eq!(
+                anonymous.check_request(&valid),
+                Err(TransportError::OperationDenied)
+            );
+        }
+        for id in ["", "a/b", "a%2Fb", "a?secret=1", "a%20b", "a.1"] {
+            assert_eq!(
+                signed.check_request(&request(id, "{}")),
+                Err(TransportError::OperationDenied)
+            );
+        }
+        for body in [
+            "[]",
+            r#"["qa"]"#,
+            "null",
+            r#"{"cookie":"secret"}"#,
+            r#"{"integration_format":"mm_blocks"}"#,
+            r#"{"selected_option":""}"#,
+            r#"{"selected_option":1}"#,
+            r#"{"selected_option":"a","selected_option":"b"}"#,
+            r#"{"selected_option":"a","url":"https://example.test"}"#,
+        ] {
+            assert_eq!(
+                signed.check_request(&request("ok", body)),
+                Err(TransportError::OperationDenied)
+            );
+        }
     }
 
     #[tokio::test]

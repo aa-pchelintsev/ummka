@@ -82,6 +82,7 @@ import { correctNotificationProps } from "./notification-props.ts";
 import { correctNullableList } from "./nullable-list-corrections.ts";
 import { type Fields, object } from "./objects.ts";
 import { correctPostAcknowledgement } from "./post-acknowledgement-correction.ts";
+import { correctPostAction } from "./post-action-correction.ts";
 import {
   checkPostInfoOperation,
   postInfoSchema,
@@ -1737,6 +1738,11 @@ test("retains the catalog operations, security and transitive models", () => {
       );
     if (source.operationId === "AddChannelMember")
       expected = singleChannelMember(source, read("channels-12.1.0.yaml"));
+    if (source.operationId === "DoPostAction")
+      expected = correctPostAction(
+        source,
+        object(at(read("posts-12.1.0.yaml"), key), source.operationId),
+      );
     if (source.operationId === "SaveReaction")
       expected = correctSaveReaction(source, read("reactions-12.1.0.yaml"));
     if (path === "/api/v4/posts" && method === "POST")
@@ -4939,7 +4945,7 @@ test("channel archive and restore use only their channel ID and an empty body", 
   }
 });
 
-test("scopes special error handling to team settings, invitations, membership, own status mutations and an empty join request", () => {
+test("scopes special error handling to team settings, invitations, membership, own status mutations, post actions and an empty join request", () => {
   const marked = catalog.filter(
     (operation) => operation.errorBody !== undefined,
   );
@@ -5014,6 +5020,11 @@ test("scopes special error handling to team settings, invitations, membership, o
         "confirmMutationRefusal",
       ],
       [
+        "POST",
+        "/api/v4/posts/{post_id}/actions/{action_id}",
+        "confirmMutationRefusal",
+      ],
+      [
         "GET",
         "/api/v4/channels/{channel_id}/join_request",
         "preserveEmptyNotFound",
@@ -5083,4 +5094,31 @@ test("both pinned channel search autocomplete routes return channels for a team 
       },
     );
   }
+});
+
+test("DoPostAction models the published attachment request and receipt on both pins", () => {
+  const path = "/api/v4/posts/{post_id}/actions/{action_id}";
+  const operation = at(contract, ["paths", path, "post"]);
+  for (const file of ["posts.yaml", "posts-12.1.0.yaml"]) {
+    const source = at(read(file), [path, "post"]);
+    assert.deepEqual(at(operation, ["parameters"]), at(source, ["parameters"]));
+    assert.equal(Object.hasOwn(object(source, file), "requestBody"), false);
+  }
+  const schema = ["content", "application/json", "schema"];
+  assert.deepEqual(at(operation, ["requestBody", ...schema]), {
+    type: "object",
+    additionalProperties: false,
+    "x-typescript-fetch-closed-string-body": true,
+    properties: { selected_option: { type: "string", minLength: 1 } },
+  });
+  assert.deepEqual(at(operation, ["responses", "200", ...schema]), {
+    type: "object",
+    "x-typescript-fetch-check-string-fields": true,
+    required: ["status", "trigger_id"],
+    properties: {
+      status: { type: "string" },
+      trigger_id: { type: "string" },
+      goto_location: { type: "string" },
+    },
+  });
 });

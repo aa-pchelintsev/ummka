@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { accountPostCollections } from "../../../src/mattermost/account-post-collections.ts";
 import { accountSearch } from "../../../src/mattermost/account-search.ts";
+import { executeCardAction } from "../../../src/mattermost/execute-card-action.ts";
 import { receivedIntegrationCards } from "../../../src/mattermost/integration-cards.ts";
 import { accountCollectionActions } from "../../../src/mattermost/post-collection-actions.ts";
 import {
@@ -248,6 +249,55 @@ export async function checkIntegrationCards(
   const cleared = await posts.getPost({ postId: root.id });
   assert.equal(cleared.metadata?.embeds?.[0]?.type, "message_attachment");
   assert.deepEqual(receivedIntegrationCards(cleared, "complete"), []);
+  const endpoint = "http://images.example.test:8099/published-action";
+  const integration = { url: endpoint };
+  const actionId = version === "10.10.1" ? "1234" : "user_1-2";
+  const daily = await create("Daily", [
+    { actions: [{ type: "button", id: actionId, name: "Ann", integration }] },
+  ]);
+  assert.ok(daily.id);
+  const control = await create(
+    "Thread choice",
+    [
+      {
+        actions: [
+          {
+            type: "select",
+            id: "stage",
+            name: "Stage",
+            options: [{ text: "Test", value: "qa" }],
+            integration,
+          },
+        ],
+      },
+    ],
+    daily.id,
+  );
+  assert.ok(control.id);
+  assert.equal(
+    (await executeCardAction(posts, daily.id, actionId)).kind,
+    "accepted",
+  );
+  assert.equal((await posts.getPost({ postId: daily.id })).message, "Daily");
+  assert.equal(
+    (await executeCardAction(posts, control.id, "stage", "qa")).kind,
+    "accepted",
+  );
+  assert.equal(
+    (await posts.getPost({ postId: control.id })).message,
+    "Selection received",
+  );
+  assert.equal(
+    (await executeCardAction(posts, daily.id, "missing")).kind,
+    "unavailable",
+  );
+  assert.deepEqual(await (await fetch(endpoint)).json(), [
+    { user_id: reader.id, post_id: daily.id, type: "button" },
+    { user_id: reader.id, post_id: control.id, type: "select", selected: "qa" },
+  ]);
+  console.log(
+    `Mattermost ${version} verified a published button and a reply selection at the integration.`,
+  );
   console.log(
     `Mattermost ${version} verified ordered integration cards in history, thread, direct post, search, Saved and Pins as a normal user, including partial and cleared observations.`,
   );

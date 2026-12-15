@@ -3280,6 +3280,7 @@ test("opens a native account by installation and user ID", async () => {
     "dismissPendingPost",
     "draftImageFormats",
     "editPublishedPostMessage",
+    "executeCardAction",
     "executeServerCommand",
     "fetchApi",
     "forgetTeamSearch",

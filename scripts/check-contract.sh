@@ -93,6 +93,8 @@ patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/query-min-length.p
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/body-min-items.patch
 # Preserve and enforce a minimum of one typed field in selected request models.
 patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/nonempty-object.patch
+# Check closed string bodies before dispatch and receipt strings before null normalization.
+patch -s -F 0 -p1 -d "$work/templates" < contracts/mattermost/string-fields.patch
 "$JAVA_HOME/bin/java" -jar "$cache/$generator" generate -g typescript-fetch \
     -i "$work/openapi.json" -o "$work/client" -t "$work/templates" --additional-properties=importFileExtension=.js
 strict_tsc() {

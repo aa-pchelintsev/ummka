@@ -851,6 +851,16 @@
   {
     "file": "posts.yaml",
     "method": "POST",
+    "path": "/api/v4/posts/{post_id}/actions/{action_id}",
+    "id": "DoPostAction",
+    "body": "postAction",
+    "errorBody": "confirmMutationRefusal",
+    "selfOnly": true,
+    "noQuery": true
+  },
+  {
+    "file": "posts.yaml",
+    "method": "POST",
     "path": "/api/v4/posts/{post_id}/pin",
     "id": "PinPost"
   },
