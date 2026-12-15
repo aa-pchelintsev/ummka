@@ -91,6 +91,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   observers.clear();
   layoutObservers.clear();
 
@@ -1072,7 +1073,7 @@ test.each(["card", "viewer"])(
 
 test("inline illustration and linked thumbnail share a signed read and keep their destinations separate", async () => {
   const markdown = "https://images.test/weekly.png";
-  const message = `![Weekly](${markdown} =360 "Summary")\n\n[![Report](${markdown} =75x40 "Report title")](https://reports.test/weekly)`;
+  const message = `![Weekly](${markdown} \n=360 "Summary")\n\n[![Report](${markdown}\n=75x40 "Report title")](https://reports.test/weekly)`;
   const readImage = vi
     .fn()
     .mockResolvedValue({ ...sample(1), sourceWidth: 1200, sourceHeight: 640 });
@@ -1107,6 +1108,7 @@ test("inline illustration and linked thumbnail share a signed read and keep thei
   });
   expect(button.getAttribute("data-tooltip")).toBe("Summary");
   const link = screen.getByRole("link", { name: "Report" });
+  expect(link.querySelector(".markdown-image-sized img")).toBeTruthy();
   expect(link.querySelector("button")).toBeNull();
   link.focus();
   expect(link.getAttribute("data-tooltip")).toBe(
@@ -1122,7 +1124,7 @@ test("inline illustration and linked thumbnail share a signed read and keep thei
   expect(readImage.mock.calls[0][0].role.markdown).toBe(markdown);
   if (!isMobile) {
     fireEvent.click(screen.getByRole("button", { name: "Collapse Weekly" }));
-    expect(button.isConnected).toBe(false);
+    await waitFor(() => expect(button.isConnected).toBe(false));
     expect(JSON.stringify(localStorage)).not.toContain(markdown);
     fireEvent.click(screen.getByRole("button", { name: "Expand Weekly" }));
   }
@@ -1392,3 +1394,54 @@ test("same-source confirmations preserve the mounted portrait and its original g
   await waitFor(() => expect(image.getAttribute("src")).toBe(sample(3).url));
   expect(readImage.mock.calls[0][1].aborted).toBe(true);
 });
+
+test.skipIf(isMobile).each([true, false])(
+  "a short replacement transfers only the removed toggle's focus (focused %s)",
+  async (focused) => {
+    const readImage = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ...sample(1),
+        sourceWidth: 600,
+        sourceHeight: 300,
+      })
+      .mockResolvedValueOnce({
+        ...sample(2),
+        sourceWidth: 600,
+        sourceHeight: 40,
+        originalDigest: "short",
+      });
+    const connection = {
+      openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+    };
+    const page = (updateAt: number) => (
+      <CardImageConnection value={{ connection, modal() {} }}>
+        <button type="button">Other</button>
+        <MediaPreferences
+          value={{ scope: "replacement", collapsed: false, linkPreviews: true }}
+        >
+          <PublishedPostBody
+            message="![Roadmap](https://img.test/report)"
+            imagePost={{ ...post, updateAt }}
+            locale="en"
+            authorName="Bot"
+          />
+        </MediaPreferences>
+      </CardImageConnection>
+    );
+    const view = render(page(400));
+    show(true);
+    const toggle = await screen.findByRole("button", {
+      name: "Collapse Roadmap",
+    });
+    const other = screen.getByRole("button", { name: "Other" });
+    (focused ? toggle : other).focus();
+    view.rerender(page(401));
+    await waitFor(() => expect(toggle.isConnected).toBe(false));
+    expect(document.activeElement).toBe(
+      focused
+        ? screen.getByRole("button", { name: "Open image: Roadmap" })
+        : other,
+    );
+  },
+);
