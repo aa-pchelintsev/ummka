@@ -48,3 +48,29 @@ test("only trusted Tab and pointer input change keyboard focus presentation", ()
     remove.mockRestore();
   }
 });
+
+test("touch and mouse hide the keyboard ring without Pointer Events", () => {
+  vi.stubGlobal("PointerEvent", undefined);
+  const add = vi.spyOn(window, "addEventListener");
+  const remove = vi.spyOn(window, "removeEventListener");
+  const stop = observeKeyboardNavigation(window);
+  try {
+    for (const type of ["touchstart", "mousedown"]) {
+      const press = add.mock.calls.find(([name]) => name === type)?.[1];
+      if (typeof press !== "function") throw Error(`Missing ${type}`);
+      const root = document.documentElement;
+      root.setAttribute("data-keyboard-navigation", "");
+      press({ isTrusted: false } as Event);
+      expect(root.hasAttribute("data-keyboard-navigation")).toBe(true);
+      press({ isTrusted: true } as Event);
+      expect(root.hasAttribute("data-keyboard-navigation")).toBe(false);
+    }
+  } finally {
+    stop();
+    for (const type of ["touchstart", "mousedown"])
+      expect(remove).toHaveBeenCalledWith(type, expect.any(Function), true);
+    add.mockRestore();
+    remove.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

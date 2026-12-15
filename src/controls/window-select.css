@@ -142,7 +142,7 @@
 }
 
 :root[data-keyboard-navigation]
-  .window-select__list:focus-visible
+  .window-select__list:focus
   .window-select__option[data-active] {
   outline: 2px solid var(--keyboard-focus);
   outline-offset: -2px;
