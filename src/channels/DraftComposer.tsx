@@ -1,4 +1,5 @@
 import {
+  type PointerEvent,
   type RefObject,
   useCallback,
   useContext,
@@ -553,6 +554,11 @@ function DraftField({
   const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
   const checkingFiles = blockedByFiles === "checking";
   const pressedWhileChecking = useRef(false);
+  function trackSendPress(event: PointerEvent<HTMLButtonElement>) {
+    // When another mouse button is held, a left press arrives as pointermove.
+    if (event.isPrimary && event.button === 0 && (event.buttons & 1) !== 0)
+      pressedWhileChecking.current = checkingFiles;
+  }
   const visibleBlock = checkingFiles ? null : blockedByFiles;
   const command =
     state.message.startsWith("/") && state.recalled !== state.message;
@@ -1265,9 +1271,8 @@ function DraftField({
               )
                 announceFile(fileCopy.checking);
             }}
-            onPointerDown={(event) => {
-              if (event.isPrimary) pressedWhileChecking.current = checkingFiles;
-            }}
+            onPointerDown={trackSendPress}
+            onPointerMove={trackSendPress}
             onClick={(event) => {
               // A pointer click belongs to the press that started it, even if the read just finished.
               if (

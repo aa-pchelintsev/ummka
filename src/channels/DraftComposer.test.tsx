@@ -3102,11 +3102,13 @@ test.each([
       const pointer = {
         pointerType: rootId ? "mouse" : "touch",
         isPrimary: true,
+        button: 0,
+        buttons: 1,
       };
       fireEvent.pointerDown(send, pointer);
       await finish();
       await act(async () => {
-        fireEvent.pointerUp(send, pointer);
+        fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
         fireEvent.click(send, { detail: 1 });
       });
       expect(props.sendContext.route).toHaveBeenCalledTimes(1);
@@ -3162,11 +3164,17 @@ test.each([
       expect(native.startUpload).not.toHaveBeenCalled();
       expect(native.submit).toHaveBeenCalledTimes(1);
       expect(connection.submitDraft).not.toHaveBeenCalled();
+      const finishMouse = await holdRead();
+      const mouse = { pointerType: "mouse", isPrimary: true };
+      fireEvent.pointerDown(send, { ...mouse, button: 1, buttons: 4 });
+      await finishMouse();
       native.submit.mockRejectedValueOnce("files_changed");
       await act(async () => {
-        fireEvent.pointerDown(send, pointer);
-        fireEvent.pointerUp(send, pointer);
+        // With the middle button held, the new left press and release are pointermove events.
+        fireEvent.pointerMove(send, { ...mouse, button: 0, buttons: 5 });
+        fireEvent.pointerMove(send, { ...mouse, button: 0, buttons: 4 });
         fireEvent.click(send, { detail: 1 });
+        fireEvent.pointerUp(send, { ...mouse, button: 1, buttons: 0 });
       });
       expect(native.submit).toHaveBeenCalledTimes(2);
     } finally {
