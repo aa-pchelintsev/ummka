@@ -955,6 +955,9 @@ for (const surface of ["channel", "thread"] as const) {
     ["diagonal swipe before reveal inside code", 480],
     ["diagonal wheel before reveal inside code", 480],
     ["diagonal wheel then reveal inside code", 480],
+    ["diagonal wheel down then reveal inside code", 480],
+    ["diagonal swipe then reveal inside code", 480],
+    ["diagonal swipe then reveal", 480],
     ["diagonal wheel after native movement to top", 0],
     ["diagonal wheel after native movement down to bottom", 1700],
     ["diagonal wheel to top", 0],
@@ -1093,7 +1096,11 @@ for (const surface of ["channel", "thread"] as const) {
                 fireEvent.scroll(code);
                 code.remove();
               }
-              if (gesture.includes("then reveal")) pane.scrollTop = 1400;
+              if (gesture.includes("then reveal"))
+                pane.scrollTop =
+                  gesture.includes("down") || gesture.includes("swipe")
+                    ? 110
+                    : 1400;
               if (gesture.includes("reveal")) fireEvent.scroll(pane);
               if (gesture === "touch pinch" || gesture === "swipe") {
                 fireEvent.pointerDown(pane, {

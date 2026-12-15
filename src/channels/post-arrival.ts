@@ -1,3 +1,4 @@
+import type { MixedAxisInput } from "./timeline-scroll-input.ts";
 import {
   isTimelineScrollPosition,
   matchesTimelineWheel,
@@ -20,6 +21,15 @@ export function showPostArrival(row: HTMLElement) {
   return clear;
 }
 
+function nestedScroller(pane: HTMLElement, target: EventTarget) {
+  let item = target instanceof Element ? target : null;
+  while (item && item !== pane) {
+    if (item.scrollWidth > item.clientWidth)
+      return { item, left: item.scrollLeft };
+    item = item.parentElement;
+  }
+}
+
 // Cards commit their folded height after the first layout pass. Keep focus
 // synchronous, but measure the destination once those commits have landed.
 export class PostCentering {
@@ -28,36 +38,41 @@ export class PostCentering {
   private wheel?: AbortController;
   private gesture?: {
     start: ReturnType<typeof recordTimelineScroll>;
-    wheelDelta?: number;
+    nested: ReturnType<typeof nestedScroller>;
+    delta: number;
+    pixelWheel: boolean;
     onMove?: () => void;
   };
 
-  // A diagonal gesture may scroll only a nested code block. Check the
-  // feed itself at placement, independent of scroll event delivery.
-  watchGesture(pane: HTMLElement, wheelDelta?: number, onMove?: () => void) {
+  watchGesture(pane: HTMLElement, input: MixedAxisInput, onMove?: () => void) {
     if (!this.pending) return;
     if (!this.gesture) {
-      this.gesture = { start: recordTimelineScroll(pane), wheelDelta, onMove };
-    } else if (
-      this.gesture.wheelDelta !== undefined &&
-      wheelDelta !== undefined
-    ) {
-      this.gesture.wheelDelta += wheelDelta;
+      this.gesture = {
+        start: recordTimelineScroll(pane),
+        nested: nestedScroller(pane, input.target),
+        delta: input.delta,
+        pixelWheel: input.pixelWheel,
+        onMove,
+      };
+    } else if (this.gesture.pixelWheel && input.pixelWheel) {
+      this.gesture.delta += input.delta;
     }
   }
 
   private readerMoved(pane: HTMLElement) {
     if (!this.gesture) return false;
-    const { start, wheelDelta } = this.gesture;
+    const { start, nested, delta, pixelWheel } = this.gesture;
+    // The browser can reveal focus after a nested block has consumed
+    // the gesture. Even an equal vertical displacement can be unrelated.
+    if (nested && nested.item.scrollLeft !== nested.left) return false;
+    const movement = pane.scrollTop - start.top;
     if (
+      movement * delta <= 0 ||
       isTimelineScrollPosition(pane, start) ||
-      this.isZoomRounding(pane, pane.scrollTop - start.top)
+      this.isZoomRounding(pane, movement)
     )
       return false;
-    return (
-      wheelDelta === undefined ||
-      matchesTimelineWheel(pane, start.top, wheelDelta)
-    );
+    return !pixelWheel || matchesTimelineWheel(pane, start.top, delta);
   }
 
   // A zoom between scheduling and paint can snap the same offset to the

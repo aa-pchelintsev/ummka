@@ -61,9 +61,15 @@ function appliedWheel(pane: HTMLElement, event: WheelEvent<HTMLElement>) {
   );
 }
 
+export type MixedAxisInput = {
+  target: EventTarget;
+  delta: number;
+  pixelWheel: boolean;
+};
+
 export function createTimelineScrollInput(
   onScroll: (pane: HTMLElement, target: Node, delta: number) => void,
-  onMixedAxis: (pane: HTMLElement, wheelDelta?: number) => void,
+  onMixedAxis: (pane: HTMLElement, input: MixedAxisInput) => void,
 ) {
   let touchPoint: { x: number; y: number; scrolling: boolean } | undefined;
   function read(pane: HTMLElement, target: EventTarget, delta: number) {
@@ -93,7 +99,12 @@ export function createTimelineScrollInput(
         const { currentTarget: pane, target, deltaX, deltaY } = event;
         if (Math.abs(deltaY) > Math.abs(deltaX) || appliedWheel(pane, event))
           read(pane, target, deltaY);
-        else onMixedAxis(pane, event.deltaMode === 0 ? deltaY : undefined);
+        else
+          onMixedAxis(pane, {
+            target,
+            delta: deltaY,
+            pixelWheel: event.deltaMode === 0,
+          });
       },
       onTouchStartCapture({ touches }: TouchEvent<HTMLElement>) {
         const finger = touches[0];
@@ -125,7 +136,8 @@ export function createTimelineScrollInput(
           // A horizontal gesture cannot page a stationary edge, but
           // a diagonal swipe can still move the feed vertically.
           if (horizontal >= Math.abs(delta)) {
-            if (delta) onMixedAxis(currentTarget);
+            if (delta)
+              onMixedAxis(currentTarget, { target, delta, pixelWheel: false });
             touchPoint = undefined;
             return;
           }
