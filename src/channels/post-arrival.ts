@@ -1,4 +1,8 @@
-import { observeTimelineOffset } from "./timeline-viewport.ts";
+import {
+  observeTimelineOffset,
+  scrollRangeRounding,
+  timelinePixelScale,
+} from "./timeline-viewport.ts";
 
 export function showPostArrival(row: HTMLElement) {
   const reducedMotion = window.matchMedia?.(
@@ -17,6 +21,16 @@ export function showPostArrival(row: HTMLElement) {
 // synchronous, but measure the destination once those commits have landed.
 export class PostCentering {
   private frame?: number;
+  private scale = 1;
+
+  // A zoom between scheduling and paint can snap the same offset to the
+  // new device pixel grid. At unchanged scale even a small drag is input.
+  isZoomRounding(pane: HTMLElement, movement: number) {
+    const scale = timelinePixelScale(pane);
+    return (
+      scale !== this.scale && Math.abs(movement) <= scrollRangeRounding(pane)
+    );
+  }
 
   get pending() {
     return this.frame !== undefined;
@@ -26,6 +40,7 @@ export class PostCentering {
     this.cancel();
     // A zoom or previous route can still have an undelivered scroll event.
     observeTimelineOffset(pane);
+    this.scale = timelinePixelScale(pane);
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
       if (pane.contains(row)) center();

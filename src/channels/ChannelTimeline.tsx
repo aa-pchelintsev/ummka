@@ -357,7 +357,11 @@ class TimelineScroller extends Component<ScrollProps> {
     this.centering.schedule(pane, row, () => {
       // A linked reply keeps focus in the thread. No focus reveal can
       // account for a new channel offset before the scroll event arrives.
-      if (threadContext && pendingTimelineMovement(pane)) return;
+      if (threadContext) {
+        const movement = pendingTimelineMovement(pane);
+        if (movement && !this.centering.isZoomRounding(pane, movement)) return;
+        observeTimelineOffset(pane);
+      }
       const frame = this.frame.current;
       if (frame) this.fitPane(pane, frame.getBoundingClientRect());
       this.lastCorrection = undefined;
@@ -566,6 +570,8 @@ class TimelineScroller extends Component<ScrollProps> {
 
   private handleReaderMovement(pane: HTMLElement, movement: number) {
     if (!movement || this.focusFrame !== undefined) return;
+    if (this.centering.pending && this.centering.isZoomRounding(pane, movement))
+      return;
     this.centering.cancel();
     this.props.onScrollIntent?.();
     this.requestNearEdge(pane, movement < 0 ? "older" : "newer");

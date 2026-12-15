@@ -53,13 +53,17 @@ function timelineExtent(pane: HTMLElement) {
   return last - first - pane.getBoundingClientRect().height;
 }
 
+export function timelinePixelScale(pane: HTMLElement) {
+  return (
+    (pane.ownerDocument.defaultView?.devicePixelRatio ?? 1) *
+    (pane.currentCSSZoom ?? 1)
+  );
+}
+
 // The two integer CSSOM heights may differ from their exact difference by
 // one CSS pixel. Clamping can additionally quantize to a device pixel.
-function scrollRangeRounding(pane: HTMLElement) {
-  const scale =
-    (pane.ownerDocument.defaultView?.devicePixelRatio ?? 1) *
-    (pane.currentCSSZoom ?? 1);
-  return 1 + 1 / scale;
+export function scrollRangeRounding(pane: HTMLElement) {
+  return 1 + 1 / timelinePixelScale(pane);
 }
 
 // SQLite projection and the rendered list use the same pre-layout reading position.

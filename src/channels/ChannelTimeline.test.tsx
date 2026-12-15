@@ -1122,6 +1122,11 @@ test.each([
   ["zoom before request", 500],
   ["context drag", 75],
   ["context clamp", 500],
+  ["context zoom before scroll", 500],
+  ["context zoom after scroll", 500],
+  ["context browser zoom", 500],
+  ["context zoom rounded up", 500],
+  ["context zoom and drag", 75],
   ["superseded", 660],
   ["left", 50],
 ] as const)(
@@ -1155,12 +1160,15 @@ test.each([
       const { rerender } = render(view());
       const pane = screen.getByRole("region", { name: "Channel messages" });
       let height = 2400;
+      let scale = 1;
       Object.defineProperties(pane, {
+        currentCSSZoom: { get: () => scale },
         clientWidth: { value: action.startsWith("overlay") ? 360 : 344 },
         clientHeight: { value: 300 },
         scrollHeight: { get: () => height },
       });
-      pane.getBoundingClientRect = () => new DOMRect(0, 0, 360, 300);
+      pane.getBoundingClientRect = () =>
+        new DOMRect(0, 0, 360 * scale, 300 * scale);
       let top = 1500;
       for (const [id, delta] of [
         ["target", 0],
@@ -1169,7 +1177,12 @@ test.each([
         const row = screen.getByText(id).closest("article");
         if (!row) throw Error("missing post");
         row.getBoundingClientRect = () =>
-          new DOMRect(0, top + delta - pane.scrollTop, 360, 100);
+          new DOMRect(
+            0,
+            (top + delta - pane.scrollTop) * scale,
+            360 * scale,
+            100 * scale,
+          );
       }
       setTimelineScrollTop(pane, action === "context clamp" ? 1800 : 50);
       if (action === "zoom before request") {
@@ -1179,6 +1192,21 @@ test.each([
       rerender(view(1));
       if (action === "zoom before request") fireEvent.scroll(pane);
       if (action === "context drag") pane.scrollTop = 75;
+      if (
+        action.startsWith("context zoom") ||
+        action === "context browser zoom"
+      ) {
+        if (action === "context browser zoom")
+          vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(1.1);
+        else scale = 1.25;
+        pane.scrollTop =
+          action === "context zoom and drag"
+            ? 75
+            : action === "context zoom rounded up"
+              ? 51
+              : 50.4;
+        if (action === "context zoom after scroll") fireEvent.scroll(pane);
+      }
       if (action === "context clamp") {
         height = 1200;
         pane.scrollTop = height - pane.clientHeight;
