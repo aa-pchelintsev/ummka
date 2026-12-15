@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { hasDocumentPicker, isAndroid, isMobile } from "../build-platform.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
@@ -1067,7 +1068,7 @@ function DraftField({
             });
             if (decision.kind === "native") return;
             event.preventDefault();
-            if (decision.kind === "submit" && !pending)
+            if (decision.kind === "submit" && !pending && !event.repeat)
               submit(decision.message);
           }}
           onChange={(event) => {
@@ -1252,6 +1253,16 @@ function DraftField({
                 Boolean(visibleBlock) ||
                 (!state.message.trim() && !visibleFiles.length))
             }
+            onKeyDown={(event) => {
+              // Space activates on release, possibly after the current check ends.
+              guardButtonActivation(event, checkingFiles);
+              if (
+                checkingFiles &&
+                !event.repeat &&
+                (event.key === "Enter" || event.key === " ")
+              )
+                announceFile(fileCopy.checking);
+            }}
             onClick={() => submit()}
           >
             <SendIcon />
