@@ -337,6 +337,54 @@ async function acceptAndroidMedia(
   }
 }
 
+async function sendAfterRefresh(send: HTMLButtonElement, key: "Enter" | " ") {
+  const row = send.closest(".draft-send-row");
+  check(row, "Missing composer actions");
+  send.focus({ preventScroll: true });
+  const appearance = () => {
+    const style = getComputedStyle(send);
+    return [style.backgroundColor, style.color, style.opacity].join("/");
+  };
+  const before = appearance();
+  const height = row.getBoundingClientRect().height;
+  flushSync(() => window.dispatchEvent(new Event("focus")));
+  check(
+    send.getAttribute("aria-busy") === "true" &&
+      send.getAttribute("aria-disabled") === "true" &&
+      !send.disabled &&
+      document.activeElement === send &&
+      appearance() === before &&
+      !row.querySelector("small") &&
+      row.getBoundingClientRect().height === height,
+    "Refreshing the ready file changed the send row",
+  );
+  check(
+    !fireEvent.keyDown(send, { key }),
+    "Send accepted a press during the check",
+  );
+  await waitFor(() =>
+    check(
+      !send.hasAttribute("aria-disabled") &&
+        !send.disabled &&
+        document.activeElement === send &&
+        appearance() === before,
+      "Send lost focus, changed appearance or remained blocked after the refresh",
+    ),
+  );
+  check(
+    !fireEvent.keyDown(send, { key, repeat: true }),
+    "A held key activated Send after the check",
+  );
+  fireEvent.keyUp(send, { key });
+  // Synthetic keyboard events have no default action. Only a fresh press may click.
+  check(
+    fireEvent.keyDown(send, { key }),
+    "Send ignored a fresh press after the check",
+  );
+  fireEvent.keyUp(send, { key });
+  send.click();
+}
+
 export async function checkChannelFilePicker(
   field: HTMLTextAreaElement,
   server: string,
@@ -493,7 +541,7 @@ export async function checkChannelFilePicker(
         "Closing the image gallery didn’t restore focus",
       ),
     );
-    send.click();
+    await sendAfterRefresh(send, "Enter");
     await sent(server, field);
   } finally {
     await control.close();
@@ -560,7 +608,7 @@ export async function checkThreadFilePicker(
     );
     check(!send.disabled, "An uploaded file alone must enable Send");
   });
-  send.click();
+  await sendAfterRefresh(send, " ");
   await sent(server, field, systemRoot);
   // Keep the reply open until the ordinary acceptance handler reads the subscription.
   const control = await openNativeRestConnection(`https://127.0.0.1:${port}`);

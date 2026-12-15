@@ -3006,3 +3006,265 @@ test.each([
     expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each([
+  { rootId: undefined, event: "focus", count: 4 },
+  { rootId: "reply", event: "visibilitychange", count: 1 },
+])(
+  "a $event refresh keeps uploaded files and the send row stable",
+  async ({ rootId, event, count }) => {
+    const snapshot = {
+      channelDenial: null,
+      files: Array.from({ length: count }, (_, i) => ({
+        id: "local" + i,
+        document: { name: "notes.txt", size: "12", mimeType: "text/plain" },
+        upload: {
+          kind: "ready" as const,
+          id: "server" + i,
+          name: "notes.txt",
+          size: "12",
+        },
+      })),
+    };
+    const native = {
+      read: vi.fn().mockResolvedValue(snapshot),
+      startUpload: vi.fn(),
+      submit: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    const workspace = createComposerFileWorkspace(
+      async () =>
+        native as unknown as Awaited<
+          ReturnType<Parameters<typeof createComposerFileWorkspace>[0]>
+        >,
+      vi.fn(),
+      "t".repeat(26),
+    );
+    const attachments = workspace.draft({ channelId: "A", rootId });
+    await attachments.poll();
+    const { connection, rows } = storage();
+    rows.set("A/" + (rootId ?? ""), {
+      message: "Keep this draft",
+      revision: "1",
+    });
+    const props = inputs(connection);
+    const view = render(
+      <DraftComposer
+        {...props}
+        rootId={rootId}
+        attachments={attachments}
+        online
+      />,
+    );
+    try {
+      const input = await field();
+      const send = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Отправить сообщение",
+      });
+      await waitFor(() => expect(attachments.snapshot().busy).toBe(false));
+      native.submit.mockRejectedValueOnce("files_changed");
+      fireEvent.click(send);
+      const failure = "Не удалось отправить. Текст остался в поле.";
+      await screen.findByText(failure);
+      expect(native.submit).toHaveBeenCalledTimes(1);
+      expect(props.sendContext.route).toHaveBeenCalledTimes(1);
+      const refresh = () =>
+        fireEvent(event === "focus" ? window : document, new Event(event));
+      const holdRead = async () => {
+        let finish!: () => void;
+        native.read.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () => resolve(snapshot);
+            }),
+        );
+        send.focus();
+        await act(async () => {
+          refresh();
+        });
+        expect(send.getAttribute("aria-busy")).toBe("true");
+        return () => act(async () => finish());
+      };
+      const finish = await holdRead();
+      expect(screen.queryByText("Ждём загрузку файлов")).toBeNull();
+      expect(send.getAttribute("aria-disabled")).toBe("true");
+      expect(send.disabled).toBe(false);
+      expect(document.activeElement).toBe(send);
+      expect(attachments.prepareSubmission()).toBeUndefined();
+      const key = rootId ? " " : "Enter";
+      expect(fireEvent.keyDown(send, { key })).toBe(false);
+      expect(screen.getByText("Проверяем…")).toBeTruthy();
+      fireEvent.click(send);
+      expect(screen.getByText(failure)).toBeTruthy();
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(screen.getByText(failure)).toBeTruthy();
+      expect(props.sendContext.route).toHaveBeenCalledTimes(1);
+      const pointer = {
+        pointerType: "mouse",
+        isPrimary: true,
+        button: 0,
+        buttons: 1,
+      };
+      // Android 7 WebView delivers mouse events for both a tap and a physical mouse.
+      const mouseEvent = (
+        type: "mousedown" | "click",
+        firesTouchEvents: boolean,
+      ) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          button: 0,
+          detail: 1,
+        });
+        Object.defineProperty(event, "sourceCapabilities", {
+          value: { firesTouchEvents },
+        });
+        fireEvent(send, event);
+      };
+      const finishTap = () => {
+        // WebKit reports the compatibility click as a mouse click unless touchend is consumed.
+        expect(fireEvent.touchEnd(send, { touches: [] })).toBe(false);
+        // Also exercise a touch-originated click carrying Chromium's source capabilities.
+        mouseEvent("mousedown", true);
+        fireEvent.mouseUp(send);
+        mouseEvent("click", true);
+      };
+      if (rootId) fireEvent.pointerDown(send, pointer);
+      else fireEvent.pointerDown(send, { ...pointer, pointerType: "touch" });
+      await finish();
+      await act(async () => {
+        if (rootId) {
+          fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
+          fireEvent.click(send, { detail: 1 });
+        } else {
+          // The same tap's touchstart may arrive after the check completes.
+          fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
+          // A fresh mouse press cannot unlock a tap still in progress.
+          fireEvent.pointerDown(send, pointer);
+          mouseEvent("mousedown", false);
+          finishTap();
+        }
+      });
+      expect(props.sendContext.route).toHaveBeenCalledTimes(1);
+      expect(fireEvent.keyDown(send, { key, repeat: true })).toBe(false);
+      fireEvent.keyUp(send, { key });
+      fireEvent.keyDown(input, { key: "Enter", repeat: true });
+      expect(fireEvent.keyDown(send, { key })).toBe(true);
+      fireEvent.keyUp(send, { key });
+      expect(send.getAttribute("aria-disabled")).toBeNull();
+      expect(send.getAttribute("aria-busy")).toBeNull();
+      expect(document.activeElement).toBe(send);
+      expect(send.disabled).toBe(false);
+      expect(attachments.prepareSubmission()).toBeTypeOf("function");
+      expect(input.value).toBe("Keep this draft");
+      expect(screen.getByText(failure)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Предпросмотр" }));
+      const finishPreview = await holdRead();
+      const shortcut = {
+        key: "Enter",
+        ctrlKey: !rootId,
+        metaKey: Boolean(rootId),
+      };
+      fireEvent.keyDown(send, shortcut);
+      await finishPreview();
+      await act(async () => {
+        fireEvent.keyDown(send, { ...shortcut, repeat: true });
+        fireEvent.keyUp(send, shortcut);
+      });
+      expect(props.sendContext.route).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(failure)).toBeTruthy();
+      fireEvent.keyDown(send, { key: "Escape" });
+      fireEvent.change(input, { target: { value: "Edited draft" } });
+      expect(screen.queryByText(failure)).toBeNull();
+
+      native.read.mockRejectedValueOnce("ipc_interrupted");
+      await act(async () => {
+        refresh();
+      });
+      expect(
+        screen.getByText("Не удалось прочитать состояние файлов"),
+      ).toBeTruthy();
+      expect(send.getAttribute("aria-disabled")).toBe("true");
+      expect(attachments.prepareSubmission()).toBeUndefined();
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: "Проверить состояние файлов, без повторной загрузки",
+          }),
+        );
+      });
+      expect(send.getAttribute("aria-disabled")).toBeNull();
+      expect(attachments.prepareSubmission()).toBeTypeOf("function");
+      expect(native.startUpload).not.toHaveBeenCalled();
+      expect(native.submit).toHaveBeenCalledTimes(1);
+      expect(connection.submitDraft).not.toHaveBeenCalled();
+      const finishMouse = await holdRead();
+      const mouse = { pointerType: "mouse", isPrimary: true };
+      fireEvent.pointerDown(send, { ...mouse, button: 1, buttons: 4 });
+      await finishMouse();
+      native.submit.mockRejectedValueOnce("files_changed");
+      await act(async () => {
+        // With the middle button held, the new left press and release are pointermove events.
+        fireEvent.pointerMove(send, { ...mouse, button: 0, buttons: 5 });
+        fireEvent.pointerMove(send, { ...mouse, button: 0, buttons: 4 });
+        fireEvent.click(send, { detail: 1 });
+        fireEvent.pointerUp(send, { ...mouse, button: 1, buttons: 0 });
+      });
+      expect(native.submit).toHaveBeenCalledTimes(2);
+
+      vi.stubGlobal("PointerEvent", undefined);
+      try {
+        const finishLegacy = await holdRead();
+        if (rootId) mouseEvent("mousedown", false);
+        else {
+          fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
+          finishTap();
+        }
+        await finishLegacy();
+        if (rootId)
+          await act(async () => {
+            fireEvent.mouseUp(send);
+            fireEvent.click(send, { detail: 1 });
+          });
+        expect(native.submit).toHaveBeenCalledTimes(2);
+        native.submit.mockRejectedValueOnce("files_changed");
+        await act(async () => {
+          mouseEvent("mousedown", false);
+          fireEvent.mouseUp(send);
+          fireEvent.click(send, { detail: 1 });
+        });
+        expect(native.submit).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      const penDown = () => {
+        fireEvent.pointerDown(send, { ...pointer, pointerType: "pen" });
+        mouseEvent("mousedown", false);
+      };
+      const releaseMouse = async () => {
+        await act(async () => {
+          fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
+          fireEvent.click(send, { detail: 1 });
+        });
+      };
+      // The compatibility mousedown for a pen must never change a mouse press.
+      const finishPen = await holdRead();
+      fireEvent.pointerDown(send, pointer);
+      await finishPen();
+      penDown();
+      await releaseMouse();
+      expect(native.submit).toHaveBeenCalledTimes(3);
+
+      fireEvent.pointerDown(send, pointer);
+      const finishOverlap = await holdRead();
+      if (rootId) penDown();
+      else fireEvent.pointerDown(send, { ...pointer, pointerType: "touch" });
+      await finishOverlap();
+      native.submit.mockRejectedValueOnce("files_changed");
+      await releaseMouse();
+      expect(native.submit).toHaveBeenCalledTimes(4);
+    } finally {
+      view.unmount();
+      workspace.close();
+    }
+  },
+);

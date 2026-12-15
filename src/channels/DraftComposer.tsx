@@ -1,4 +1,6 @@
 import {
+  type DOMAttributes,
+  type PointerEvent,
   type RefObject,
   useCallback,
   useContext,
@@ -12,6 +14,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { hasDocumentPicker, isAndroid, isMobile } from "../build-platform.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFileSource } from "../mattermost/account-draft-files.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
@@ -457,8 +460,6 @@ function DraftField({
     if (editor.getSnapshot().changingFiles) return;
     const publishRecalled = state.recalled === state.message;
     suggestions.dismiss();
-    setPasteError("");
-    setSendError("");
     const block = tools.readingPaste
       ? "waiting"
       : fileSendBlock(attachments?.snapshot());
@@ -472,6 +473,8 @@ function DraftField({
       );
       return;
     }
+    setPasteError("");
+    setSendError("");
     const stageFiles = attachments?.prepareSubmission();
     void sending.begin(amended, textRevision, stageFiles, publishRecalled);
   }
@@ -550,7 +553,13 @@ function DraftField({
     submit: () => submit(),
   });
   const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
-  const blockReason = blockedByFiles && fileCopy[blockedByFiles];
+  const checkingFiles = blockedByFiles === "checking";
+  const sendActivation = useSendActivation(
+    checkingFiles,
+    () => announceFile(fileCopy.checking),
+    () => submit(),
+  );
+  const visibleBlock = checkingFiles ? null : blockedByFiles;
   const command =
     state.message.startsWith("/") && state.recalled !== state.message;
   const tooLong = state.message.length > limit;
@@ -1066,7 +1075,7 @@ function DraftField({
             });
             if (decision.kind === "native") return;
             event.preventDefault();
-            if (decision.kind === "submit" && !pending)
+            if (decision.kind === "submit" && !pending && !event.repeat)
               submit(decision.message);
           }}
           onChange={(event) => {
@@ -1224,8 +1233,8 @@ function DraftField({
               )
             }
           />
-          {blockedByFiles && !holdId && (
-            <small id={fileStateId}>{blockReason}</small>
+          {visibleBlock && !holdId && (
+            <small id={fileStateId}>{fileCopy[visibleBlock]}</small>
           )}
           {!online && <small>{copy.offline}</small>}
           <button
@@ -1233,11 +1242,12 @@ function DraftField({
             type="button"
             aria-label={labelSend}
             aria-describedby={
-              [blockedByFiles && fileStateId, quiet && quietId]
+              [visibleBlock && fileStateId, quiet && quietId]
                 .filter(Boolean)
                 .join(" ") || undefined
             }
-            aria-disabled={Boolean(holdId) || undefined}
+            aria-disabled={Boolean(holdId || checkingFiles) || undefined}
+            aria-busy={checkingFiles || undefined}
             data-tooltip={labelSend}
             disabled={
               !holdId &&
@@ -1247,10 +1257,10 @@ function DraftField({
                 state.changingFiles ||
                 Boolean(pending) ||
                 state.conflict ||
-                Boolean(blockedByFiles) ||
+                Boolean(visibleBlock) ||
                 (!state.message.trim() && !visibleFiles.length))
             }
-            onClick={() => submit()}
+            {...sendActivation}
           >
             <SendIcon />
           </button>
@@ -1302,6 +1312,76 @@ function DraftField({
   );
 }
 
+type SendMouseEvent = MouseEvent & {
+  pointerType?: string;
+  sourceCapabilities?: { firesTouchEvents: boolean } | null;
+};
+
+function pressSource(event: SendMouseEvent) {
+  if (event.pointerType === "pen") return "pen";
+  return event.pointerType === "touch" ||
+    event.sourceCapabilities?.firesTouchEvents
+    ? "touch"
+    : "mouse";
+}
+
+// A release may follow the end of the read. A concurrent input cannot unlock that press.
+function useSendActivation(
+  checking: boolean,
+  announce: () => void,
+  submit: () => void,
+): DOMAttributes<HTMLButtonElement> {
+  const blocked = useRef({ mouse: false, touch: false, pen: false });
+  // Only legacy WebViews need touchstart and mousedown. On newer engines
+  // they may follow the same press's pointerdown after the check completes.
+  const legacyInput = typeof window.PointerEvent !== "function";
+  function trackPress(event: PointerEvent<HTMLButtonElement>) {
+    // When another mouse button is held, a left press arrives as pointermove.
+    if (event.isPrimary && event.button === 0 && (event.buttons & 1) !== 0)
+      blocked.current[pressSource(event.nativeEvent)] = checking;
+  }
+  return {
+    onKeyDown(event) {
+      if (event.defaultPrevented) return;
+      // Space activates on release, possibly after the current check ends.
+      guardButtonActivation(event, checking);
+      if (
+        checking &&
+        !event.repeat &&
+        (event.key === "Enter" || event.key === " ")
+      )
+        announce();
+    },
+    onPointerDown: trackPress,
+    onPointerMove: trackPress,
+    onTouchStart(event) {
+      if (legacyInput && event.touches.length === 1)
+        blocked.current.touch = checking;
+    },
+    onTouchEnd(event) {
+      // WebKit would turn this tap into a mouse click with no touch identity.
+      if (!blocked.current.touch || !event.cancelable) return;
+      event.preventDefault();
+      if (checking) announce();
+    },
+    onMouseDown(event) {
+      if (!legacyInput) return;
+      const { sourceCapabilities } = event.nativeEvent as SendMouseEvent;
+      if (event.button === 0 && sourceCapabilities?.firesTouchEvents === false)
+        blocked.current.mouse = checking;
+    },
+    onClick(event) {
+      if (
+        event.detail > 0 &&
+        !checking &&
+        blocked.current[pressSource(event.nativeEvent)]
+      )
+        return;
+      submit();
+    },
+  };
+}
+
 function SendIcon() {
   return (
     <svg
@@ -1327,10 +1407,18 @@ function fileSendBlock(
   files?: ReturnType<ComposerDraftFiles["snapshot"]> | null,
 ) {
   if (files?.syncFailed) return files.syncFailed;
-  if (files?.busy || files?.files.some(isFileTransferring)) return "waiting";
-  return files?.files.some(
-    (file) => file.upload.kind === "failed" || file.upload.kind === "selected",
+  if (
+    (files?.busy && !files.refreshing) ||
+    files?.files.some(isFileTransferring)
   )
-    ? "failed"
-    : null;
+    return "waiting";
+  if (
+    files?.files.some(
+      (file) =>
+        file.upload.kind === "failed" || file.upload.kind === "selected",
+    )
+  )
+    return "failed";
+  // A local read still gates submission, but it doesn't start an upload.
+  return files?.refreshing ? "checking" : null;
 }

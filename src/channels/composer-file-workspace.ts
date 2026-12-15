@@ -37,6 +37,7 @@ type View = {
   retainedFileIds?: readonly string[];
   denied: boolean;
   busy: boolean;
+  refreshing: boolean;
   syncFailed: ReadFailure | null;
   notice: DraftNotice | null;
 };
@@ -128,6 +129,7 @@ export function createComposerFileWorkspace(
       files: [],
       ...(edit && { retainedFileIds: edit.retained }),
       busy: false,
+      refreshing: false,
       syncFailed: null,
       denied: denied.has(place.channelId),
       notice: null,
@@ -311,7 +313,7 @@ export function createComposerFileWorkspace(
         if (closed || retired || view.busy) return;
         const recovering = Boolean(view.syncFailed);
         if (!recovering && (edit || !view.files.length)) return;
-        publish({ busy: true });
+        publish({ busy: true, refreshing: true });
         try {
           await read(
             recovering
@@ -322,7 +324,7 @@ export function createComposerFileWorkspace(
               : undefined,
           );
         } finally {
-          publish({ busy: false });
+          publish({ busy: false, refreshing: false });
         }
       },
       choose(

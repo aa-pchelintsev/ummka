@@ -463,7 +463,7 @@ export function useComposerTools({
       togglePreview();
     } else if (preview && modifier && key === "enter") {
       event.preventDefault();
-      if (!disabled) submit();
+      if (!disabled && !event.repeat) submit();
     } else if (
       event.target === field.current &&
       !disabled &&
