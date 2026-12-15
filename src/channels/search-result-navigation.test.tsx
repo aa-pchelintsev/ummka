@@ -4173,6 +4173,7 @@ test("resuming all-team results over Saved keeps the labels of both sets", async
 });
 
 test("steps between a saved channel post and reply, then Back opens the same selected row without rereading the list", async () => {
+  resizeWorkspace(947, ".workspace-window, .channels-frame");
   const { account } = fixture();
   const trigger = await screen.findByRole("button", { name: "Saved messages" });
   fireEvent.click(trigger);
@@ -4193,6 +4194,9 @@ test("steps between a saved channel post and reply, then Back opens the same sel
   fireEvent.click(group().getByRole("button", { name: "Previous in list" }));
   const thread = await screen.findByRole("complementary", { name: "Thread" });
   await within(thread).findByText(reply.message);
+  expect(
+    within(thread).getByRole("group", { name: "Saved messages" }),
+  ).toBeTruthy();
   expect(group().getByRole("status").textContent).toBe("1 of 2");
   fireEvent.click(group().getByRole("button", { name: "Next in list" }));
   await waitFor(() =>
@@ -5057,28 +5061,61 @@ test("leaving a channel aborts the pending file read before a late row can appea
   expect(screen.queryByText("old-file.txt")).toBeNull();
 });
 
-function resizeWorkspace(initialWidth: number) {
+function resizeWorkspace(initialWidth: number, target = ".workspace-window") {
   let width = initialWidth;
-  let resize = () => {};
+  const observers = new Set<() => void>();
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(private readonly callback: () => void) {}
       observe(node: HTMLElement) {
-        if (!node.classList.contains("workspace-window")) return;
-        Object.defineProperty(node, "clientWidth", { get: () => width });
-        resize = this.callback;
-        resize();
+        if (!node.matches(target)) return;
+        Object.defineProperty(node, "clientWidth", {
+          configurable: true,
+          get: () => width,
+        });
+        observers.add(this.callback);
+        this.callback();
       }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        observers.delete(this.callback);
+      }
     },
   );
   return (nextWidth: number) => {
     width = nextWidth;
-    act(resize);
+    act(() => {
+      for (const resize of [...observers]) resize();
+    });
   };
 }
+
+test("search controls follow the visible pane and restore the selected reply across the split", async () => {
+  const resize = resizeWorkspace(947, ".workspace-window, .channels-frame");
+  fixture({ collapsed: true });
+  const results = await search();
+  const action = { name: "Search reply snippet" };
+  fireEvent.click(await results.findByRole("button", action));
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  await within(thread).findByText(reply.message);
+  const back = { name: /^Back to results/ };
+  expect(within(thread).getByRole("button", back)).toBeTruthy();
+  resize(976);
+  expect(
+    within(screen.getByRole("main")).getByRole("button", back),
+  ).toBeTruthy();
+  resize(975);
+  fireEvent.click(
+    within(thread).getByRole("button", { name: "Previous result" }),
+  );
+  await waitFor(() => expect(thread.isConnected).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Next result" }));
+  const reopened = await screen.findByRole("complementary", { name: "Thread" });
+  fireEvent.click(await within(reopened).findByRole("button", back));
+  const selected = await screen.findByRole("button", action);
+  await waitFor(() => expect(document.activeElement).toBe(selected));
+});
 
 test.skipIf(isMobile)(
   "zoom keeps focus in the default notification panel",

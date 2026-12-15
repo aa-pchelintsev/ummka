@@ -73,6 +73,8 @@ Review the real entry point in Android, iPhone and narrow desktop prototype mode
 
 ## Interaction and motion
 
+- Keep Search and collection navigation controls in the visible reading pane. When a thread replaces the channel on desktop or tablet, put the controls above the thread. Resize across the split in both directions with a reply open, step between results and return to the selected row.
+
 - When a transition suspends input in the outgoing workspace, block window and document shortcuts that open dialogs too. Test the shortcut while the write is pending and again after a rejected write.
 - For background notices, keep an empty polite status region in the accessibility tree before the result arrives. Update its text in place and preserve focus in the current field. If a native modal covers the notice, present the result in the active surface or defer both its announcement and its timeout until the workspace is visible again. An account operation can finish after a team switch. Show its result in the active team on that account.
 - Record an unconfirmed account write before sending it and keep it with the signed-in session across saved-server switches. Withhold a shareable value from all entry points as soon as a write could invalidate it. Keep the prior value for comparison and keep the verification control in place. Show a replacement confirmed by the write response immediately. For an uncertain result, a replica returning the pre-write value leaves verification pending. Treat an attempt as unapplied only when the server confirms a refusal before the write or another authoritative result proves the value stayed the same. Keep filtering known invalidated values from later reads during the same session.

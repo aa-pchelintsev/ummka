@@ -5577,7 +5577,7 @@ export function ChannelsWorkspace({
       {collectionLabels.savedBack}
     </CollectionReturnButton>
   );
-  const readingBar = readingShown && !statusInCollection && (
+  const readingBar = (includeSaved: boolean) => (
     <PublishedReadingReturn
       previous={Boolean(readingSource)}
       source={readingLabel}
@@ -5586,7 +5586,7 @@ export function ChannelsWorkspace({
       blocked={readingBlocked || !settings}
       back={backToReading}
     >
-      {(!readingInThread || compact) && savedLinkButton}
+      {includeSaved && savedLinkButton}
     </PublishedReadingReturn>
   );
   const readingMainBar =
@@ -6208,7 +6208,9 @@ export function ChannelsWorkspace({
             />
           ) : null
         }
-        threadReturn={readingInThread ? readingBar : undefined}
+        threadReturn={
+          readingInThread && !statusInCollection ? readingBar : undefined
+        }
         resultReturn={
           draftSection?.kind === "editor" ? (
             <CollectionReturnBar className="collection-result-steps--wide">
@@ -6228,7 +6230,7 @@ export function ChannelsWorkspace({
             readingInThread ? (
               readingMainBar
             ) : (
-              readingBar
+              readingBar(true)
             )
           ) : (
             position && (
@@ -6345,7 +6347,6 @@ export function ChannelsWorkspace({
             )
           )
         }
-        returnInThread={compact && Boolean(activeThread)}
         accountRef={accountButton}
         bearRef={bearButton}
         draftRef={

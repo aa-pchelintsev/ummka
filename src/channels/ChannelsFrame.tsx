@@ -118,8 +118,7 @@ type FrameProps = {
   informationButton?: ReactNode;
   conversationNotice?: ReactNode;
   resultReturn?: ReactNode;
-  threadReturn?: ReactNode;
-  returnInThread?: boolean;
+  threadReturn?: (single: boolean) => ReactNode;
   composer?: ReactNode;
   draftRef?: RefObject<HTMLElement | null>;
   focusConversation?: () => boolean;
@@ -242,7 +241,6 @@ export function ChannelsFrame({
   conversationNotice,
   resultReturn,
   threadReturn,
-  returnInThread,
   composer,
   draftRef,
   focusConversation,
@@ -437,13 +435,15 @@ export function ChannelsFrame({
         : "closed";
   const panes = usePaneWidths(root, paneMode);
   const geometry = panes.geometry;
-  const singleThread = geometry?.single;
+  const singleThread = Boolean(geometry?.single);
   const mentions = useContext(PublishedMentionProfiles);
   const conversationVisible =
     !(showingPanel && standalonePanel) &&
     (compact
       ? visiblePage === "conversation"
       : !(singleThread && visiblePage === "thread"));
+  const returnInThread =
+    Boolean(openThread) && (compact || singleThread) && !conversationBack;
   const adjustable =
     paneMode !== "closed" &&
     geometry &&
@@ -1053,7 +1053,9 @@ export function ChannelsFrame({
                 <PaneSizeToggle />
                 {!singleThread && threadClose}
               </header>
-              {threadReturn ?? (returnInThread && resultReturn)}
+              {threadReturn
+                ? threadReturn(returnInThread)
+                : returnInThread && resultReturn}
               <div className="channels-pane-body">
                 <PublishedMentionProfiles
                   value={!compact || visiblePage === "thread" ? mentions : null}
