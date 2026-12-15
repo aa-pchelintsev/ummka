@@ -1254,6 +1254,7 @@ function DraftField({
                 (!state.message.trim() && !visibleFiles.length))
             }
             onKeyDown={(event) => {
+              if (event.defaultPrevented) return;
               // Space activates on release, possibly after the current check ends.
               guardButtonActivation(event, checkingFiles);
               if (
