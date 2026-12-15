@@ -125,3 +125,14 @@ it("accepts a sequence exactly at the connection limit", () => {
   });
   expect(frame).toHaveProperty("svg");
 });
+
+it("counts activated sequence arrows without charging activation, notes or control directives", () => {
+  const source =
+    "sequenceDiagram\nautonumber\nloop check\nNote over A,B: Waiting\n" +
+    "A->>+B: Ping\nB-->>-A: Pong\n".repeat(250) +
+    "end\n";
+  expect(drawDiagram({ ...request, text: source })).toHaveProperty("svg");
+  expect(drawDiagram({ ...request, text: source + "B->>A: More" })).toEqual({
+    error: "limit",
+  });
+});

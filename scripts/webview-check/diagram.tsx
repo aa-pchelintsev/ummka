@@ -3,6 +3,33 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PublishedPostBody } from "../../src/channels/PublishedPostBody.tsx";
 
+// SVG dimensions still decode when CSP strips the original palette and
+// turns both text and backgrounds black. Sample the painted result.
+function checkColors(image: HTMLImageElement) {
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d");
+  if (!context) throw Error("Missing pixel buffer");
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+  let labels = 0,
+    nodes = 0,
+    lines = 0;
+  const dark = document.documentElement.dataset.appearance === "dark";
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i],
+      g = data[i + 1],
+      b = data[i + 2];
+    if (data[i + 3] < 80) continue;
+    if (dark ? r > 100 && g - r > 40 : g - r > 40) labels++;
+    if (dark ? r < 40 && g - r > 28 : r > 200 && g - r > 7) nodes++;
+    if (r > 100 && r < 190 && b - r > 15 && b - r < 37) lines++;
+  }
+  if (labels < 100 || nodes < 500 || lines < 100)
+    throw Error(`Missing diagram colors: ${labels}/${nodes}/${lines}`);
+}
+
 export async function checkDiagram() {
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;inset:0;overflow:auto";
@@ -33,6 +60,7 @@ export async function checkDiagram() {
         !img.getBoundingClientRect().width
       )
         throw Error("Diagram did not load");
+      checkColors(img);
       within(host).getByText("Invalid Mermaid syntax");
     });
     fireEvent.click(button);

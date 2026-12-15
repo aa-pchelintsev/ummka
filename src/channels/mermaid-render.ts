@@ -27,7 +27,13 @@ function connectionCount(model: DiagramModel): number {
   if ("relations" in model) return model.relations.length;
   switch (model.type) {
     case "sequence":
-      return model.messages.length;
+      // Notes may have two actors too. Unlike arrows they have a placement.
+      return model.messages.filter(
+        (message) =>
+          message.from !== undefined &&
+          message.to !== undefined &&
+          message.placement === undefined,
+      ).length;
     case "c4":
       return model.rels.length;
     case "sankey":

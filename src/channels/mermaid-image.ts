@@ -51,8 +51,15 @@ export function diagramImage(source: string, mode: PaletteMode) {
     border: dark ? "#445564" : "#cbdad9",
     radius: "12px",
   };
-  for (const [key, value] of Object.entries(tokens))
-    root.style.setProperty(`--pele-${key}`, value);
+  // Under the app CSP the detached document's CSSOM omits inline styles.
+  // Preserve Pele's original variable definitions verbatim for the image.
+  const paletteStyle = Object.entries(tokens)
+    .map(([key, value]) => `--pele-${key}:${value}`)
+    .join(";");
+  root.setAttribute(
+    "style",
+    `${root.getAttribute("style") ?? ""};${paletteStyle}`,
+  );
   if (root.classList.contains("pele-flowchart")) {
     root.querySelector(".pele-edges")?.setAttribute("stroke-width", "1.25");
     for (const node of root.querySelectorAll(".pele-node, .pele-edge-label"))
