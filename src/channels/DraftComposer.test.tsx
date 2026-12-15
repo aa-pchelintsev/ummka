@@ -3100,15 +3100,18 @@ test.each([
       expect(screen.getByText(failure)).toBeTruthy();
       expect(props.sendContext.route).toHaveBeenCalledTimes(1);
       const pointer = {
-        pointerType: rootId ? "mouse" : "touch",
+        pointerType: "mouse",
         isPrimary: true,
         button: 0,
         buttons: 1,
       };
-      fireEvent.pointerDown(send, pointer);
+      // Android 7 WebView can deliver only touch events before the click.
+      if (rootId) fireEvent.pointerDown(send, pointer);
+      else fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
       await finish();
       await act(async () => {
-        fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
+        if (rootId) fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
+        else fireEvent.touchEnd(send, { touches: [] });
         fireEvent.click(send, { detail: 1 });
       });
       expect(props.sendContext.route).toHaveBeenCalledTimes(1);

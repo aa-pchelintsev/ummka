@@ -1271,6 +1271,11 @@ function DraftField({
               )
                 announceFile(fileCopy.checking);
             }}
+            onTouchStart={(event) => {
+              // Android 7 WebView can report touchstart without pointerdown.
+              if (event.touches.length === 1)
+                pressedWhileChecking.current = checkingFiles;
+            }}
             onPointerDown={trackSendPress}
             onPointerMove={trackSendPress}
             onClick={(event) => {
