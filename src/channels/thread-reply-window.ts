@@ -448,7 +448,22 @@ export function openThreadReplyWindow(
     StoredChannelMentions & Pick<LocalPost, "createAt" | "message" | "updateAt">
   >();
   const cardEdits = new Map<string, Pick<LocalPost, "createAt"> & PostCards>();
-  const committedEdits = [reminderEdits, channelMentionEdits, cardEdits];
+  // Only overlapping page reads can still admit a stale body. Keep full
+  // confirmations until those reads finish, including author preparation.
+  const pendingBodies = new Map<string, LocalPost>();
+  let activeReads = 0;
+  function trackRead<T>(read: Promise<T>) {
+    activeReads++;
+    return read.finally(() => {
+      if (--activeReads === 0) pendingBodies.clear();
+    });
+  }
+  const committedEdits = [
+    reminderEdits,
+    channelMentionEdits,
+    cardEdits,
+    pendingBodies,
+  ];
   const storedReactions = new Map<string, bigint>();
   for (const row of [state.root, ...state.replies])
     if (row?.reactionObservation !== undefined)
@@ -766,7 +781,14 @@ export function openThreadReplyWindow(
       : row;
   }
   function withCommittedEdits(row: LocalPost) {
-    const current = withCommittedCards(withCommittedChannelMentions(row));
+    const saved = pendingBodies.get(row.id);
+    const body =
+      saved && saved.updateAt > row.updateAt
+        ? mergePostObservation(row, saved, "keep", {
+            allowEqualReactions: false,
+          })
+        : row;
+    const current = withCommittedCards(withCommittedChannelMentions(body));
     const edit = reminderEdits.get(row.id);
     return edit ? mergePostReminder(current, current, edit) : current;
   }
@@ -1191,14 +1213,16 @@ export function openThreadReplyWindow(
     const failed = status === "error" ? failedReads[direction] : undefined;
     delete failedReads[direction];
     const { signal } = pageReads;
-    const pending = Promise.resolve().then(() =>
-      read(
-        signal,
-        direction,
-        failed?.kind ?? kind,
-        failed?.query,
-        true,
-        windowCapacity,
+    const pending = trackRead(
+      Promise.resolve().then(() =>
+        read(
+          signal,
+          direction,
+          failed?.kind ?? kind,
+          failed?.query,
+          true,
+          windowCapacity,
+        ),
       ),
     );
     requests[direction] = pending;
@@ -1615,7 +1639,8 @@ export function openThreadReplyWindow(
       return opensAtEnd;
     },
     signal: lifetime.signal,
-    refreshEvents,
+    refreshEvents: (...args: Parameters<typeof refreshEvents>) =>
+      trackRead(refreshEvents(...args)),
     applyReactionSnapshot(publication: ReactionPublication) {
       if (lifetime.signal.aborted || publication.channelId !== channelId)
         return;
@@ -1749,7 +1774,7 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       if (changes.length) ahead.cancel();
       const restored = [];
-      const bodies = new Map<string, LocalPost>();
+      const bodies = activeReads ? pendingBodies : new Map<string, LocalPost>();
       let fieldsChanged = false;
       let removed = false;
       let root = state.root;
@@ -1784,7 +1809,12 @@ export function openThreadReplyWindow(
         // The card may already be visible from an anchor projection while
         // the complete body is still waiting for its own confirmation.
         rememberCards(change);
-        if (cardEdits.has(change.id)) bodies.set(change.id, change);
+        const previous = bodies.get(change.id);
+        if (
+          cardEdits.has(change.id) &&
+          (!previous || previous.updateAt < change.updateAt)
+        )
+          bodies.set(change.id, change);
         fieldsChanged = rememberChannelMentions(change) || fieldsChanged;
         if (change.id === rootId) continue;
         verified.add(change.id);
@@ -1861,7 +1891,8 @@ export function openThreadReplyWindow(
       };
     },
     hasReadPage: () => readReplies,
-    jumpToLatest,
+    jumpToLatest: (...args: Parameters<typeof jumpToLatest>) =>
+      trackRead(jumpToLatest(...args)),
     verifyEnd() {
       if (
         requests.down ||

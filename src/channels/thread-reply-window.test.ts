@@ -3113,8 +3113,8 @@ test("committed card edits reach a mounted root and reply without socket events"
   reader.close();
 });
 
-test.each(["visible", "opening", "older"] as const)(
-  "a committed clear wins during author preparation (%s reply)",
+test.each(["visible", "opening", "older", "verified"] as const)(
+  "a committed card wins during author preparation (%s reply)",
   async (position) => {
     const parent = { ...local("r", 120), rootId: null };
     const empty = {
@@ -3177,9 +3177,34 @@ test.each(["visible", "opening", "older"] as const)(
         ),
       ).toBe(true),
     );
-    reader.confirmBodies([
-      { ...empty, kind: "save", cardRevision: { updateAt: 160, dispatch: 3 } },
-    ]);
+    const verified =
+      position === "verified"
+        ? {
+            ...empty,
+            message: "Anna checked in",
+            updateAt: 170,
+            cards: [
+              {
+                fields: [],
+                actions: [
+                  {
+                    kind: "button" as const,
+                    id: "next",
+                    name: "Nikita",
+                    disabled: false,
+                  },
+                ],
+              },
+            ],
+          }
+        : empty;
+    const change = {
+      ...verified,
+      kind: "save" as const,
+      cardRevision: { updateAt: verified.updateAt, dispatch: 3 },
+    };
+    reader.confirmBodies([{ ...change, cachedProjection: true }]);
+    reader.confirmBodies([change]);
     reader.confirmBodies([{ ...button, kind: "save" }]);
     if (position !== "visible")
       expect(
@@ -3189,8 +3214,10 @@ test.each(["visible", "opening", "older"] as const)(
     await loading;
     expect(reader.getSnapshot().replies[0]).toMatchObject({
       id: empty.id,
-      cards: [],
-      cardRevision: { updateAt: 160, dispatch: 3 },
+      message: verified.message,
+      updateAt: verified.updateAt,
+      cards: verified.cards,
+      cardRevision: change.cardRevision,
     });
     reader.close();
   },

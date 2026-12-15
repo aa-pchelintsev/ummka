@@ -683,3 +683,33 @@ test("two missing receipts are cleared independently, even after a label edit", 
     "Nikita",
   );
 });
+
+test("a refusal does not resolve an earlier lost receipt when the action returns", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  const removed = { ...bot, updateAt: 42, cards: [] };
+  const restored = { ...bot, updateAt: 43 };
+  account.executeCardAction
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({ kind: "unavailable" });
+  account.readPermalinkPost
+    .mockResolvedValueOnce(bot)
+    .mockResolvedValueOnce(removed);
+  const view = render(<Timeline fixture={fixture} />);
+  const press = async () =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    });
+  await press();
+  expect(screen.getByText(/Pressing again/)).toBeTruthy();
+  await press();
+  expect(screen.getByText(/no longer available/)).toBeTruthy();
+  view.rerender(<Timeline fixture={fixture} post={removed} />);
+  view.unmount();
+  render(<Timeline fixture={fixture} post={restored} />);
+  expect(screen.getByText(/Pressing again/).textContent).toContain("Anna");
+  expect(
+    screen.getByRole("button", { name: "Anna" }).getAttribute("aria-disabled"),
+  ).toBe("false");
+  expect(account.executeCardAction).toHaveBeenCalledTimes(2);
+});

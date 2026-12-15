@@ -141,7 +141,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       // The lock belongs to the message, but a receipt settles only its action.
       const unresolved = new Set(prior?.unresolved);
       if (outcome === "unconfirmed") unresolved.add(action);
-      else unresolved.delete(action);
+      else if (outcome === "accepted") unresolved.delete(action);
       publish(id, { target, action, phase, before, unresolved });
     } catch (error) {
       const issue = workspaceFailure(error, "network");

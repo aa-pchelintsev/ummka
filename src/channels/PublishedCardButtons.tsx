@@ -10,7 +10,7 @@ const text = {
     sending: "Sending…",
     checking: "Checking the card…",
     accepted: "The bot accepted the command.",
-    unavailable: "This action is no longer available.",
+    unavailable: "This action was no longer available on the last attempt.",
     offline: "Offline. The command was not sent.",
     unconfirmed:
       "The bot may have run the command. Pressing again will send it again.",
@@ -27,7 +27,7 @@ const text = {
     sending: "Отправляем…",
     checking: "Проверяем карточку…",
     accepted: "Бот принял команду.",
-    unavailable: "Действие больше недоступно.",
+    unavailable: "При последней попытке действие было недоступно.",
     offline: "Нет связи. Команда не отправлена.",
     unconfirmed:
       "Бот мог выполнить действие. Повторное нажатие отправит команду ещё раз.",
@@ -141,10 +141,11 @@ export function usePublishedCardButtons(
           (action) => action.kind === "button" && unresolved.has(action.id),
         ) ?? [],
     );
-    if (visible.some((action) => action.id !== displayed?.action)) {
+    const refused = displayed?.phase === "unavailable";
+    if (visible.some((action) => refused || action.id !== displayed?.action)) {
       const warning = copy.unresolved(visible.map((action) => action.name));
       message =
-        displayed && unresolved.has(displayed.action) && !checking
+        displayed && unresolved.has(displayed.action) && !checking && !refused
           ? warning
           : [message, warning].filter(Boolean).join(" ");
     }
