@@ -1,5 +1,6 @@
 import {
   type RefObject,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -16,6 +17,7 @@ import { isMobile, usesCommandKey } from "../build-platform";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog";
 import { WindowSelect } from "../controls/WindowSelect";
 import { DesktopStatusSettings } from "../desktop/DesktopStatus";
+import { zoomLabels } from "../desktop/DesktopZoom";
 import { saveDeviceSpelling, useDeviceSpelling } from "../device/spelling";
 import { AccountSecuritySettings } from "../entry/AccountSecuritySettings";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow";
@@ -163,8 +165,11 @@ export default function WorkspaceSettings({
   const dialog = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLElement>(null);
   const focusSection = () => panel.current?.focus({ preventScroll: true });
-  const [selected, select] = useState<Section | null>(null);
-  const active = selected ?? (compact ? null : "notifications");
+  const [active, select] = useState<Section | null>(
+    compact ? null : "notifications",
+  );
+  // Widening the section list opens Notifications. Keep it when narrowing again.
+  if (!compact && !active) select("notifications");
   const displayTimezone = workspace.displayTimezone;
   const appearance = useSyncExternalStore(
     windowAppearance.subscribe,
@@ -218,7 +223,7 @@ export default function WorkspaceSettings({
       button?.focus({ preventScroll: true });
     };
   }, [opener, returnFocus]);
-  useLayoutEffect(() => {
+  const focusNavigation = useCallback(() => {
     if (compact && active) backButton.current?.focus();
     else
       nav.current
@@ -227,12 +232,22 @@ export default function WorkspaceSettings({
         )
         ?.focus();
   }, [compact, active]);
+  const previousCompact = useRef(compact);
+  useLayoutEffect(() => {
+    const resized = previousCompact.current !== compact;
+    previousCompact.current = compact;
+    if (resized && dialog.current?.contains(document.activeElement)) return;
+    focusNavigation();
+  }, [compact, focusNavigation]);
   return (
     <WindowDialog
       presentation="screen"
       className="appearance-dialog workspace-settings modal-layout"
       ref={dialog}
       aria-labelledby={id}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) focusNavigation();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         back();
@@ -498,8 +513,12 @@ export default function WorkspaceSettings({
 function KeyboardShortcuts({ language }: { language: EntryLanguage }) {
   const ru = language === "ru",
     mod = usesCommandKey ? "⌘" : "Ctrl";
+  const labels = zoomLabels(ru);
   const items = [
     [ru ? "Открыть настройки" : "Open settings", mod + " ,"],
+    [labels["zoom-in"], mod + " +"],
+    [labels["zoom-out"], mod + " −"],
+    [labels["zoom-reset"], mod + " 0"],
     [
       ru ? "Искать в текущем канале" : "Search this channel",
       "Shift " + mod + " F",

@@ -124,9 +124,13 @@ test("a channel editor and its published root edit share post, while a right-pan
   fireEvent.click(editing.a());
   expect(document.activeElement).toBe(editing.a());
   expect(normal.a().getAttribute("aria-busy")).toBe("true");
-  expect(normal.a().getAttribute("aria-expanded")).toBe("true");
+  expect(normal.a().getAttribute("aria-expanded")).toBe("false");
   expect(editing.a().getAttribute("aria-busy")).toBe("true");
+  expect(editing.a().getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(normal.a());
+  expect(editing.a().getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(editing.a());
+  expect(normal.a().getAttribute("aria-expanded")).toBe("false");
   expect(account.updateFormattingBarPreference).toHaveBeenCalledExactlyOnceWith(
     "post",
     true,
@@ -184,6 +188,7 @@ test("a channel editor and its published root edit share post, while a right-pan
     new TypeError("no acknowledgment"),
   );
   fireEvent.click(inline.a());
+  expect(inline.a().getAttribute("aria-expanded")).toBe("true");
   const check = await inline.ui.findByRole("button", { name: "Check" });
   expect(account.updateFormattingBarPreference).toHaveBeenNthCalledWith(
     3,
@@ -366,5 +371,347 @@ test.each([false, true])(
       ["comment", false],
     ]);
     expect(account.refreshJoinedTeams).toHaveBeenCalledTimes(3);
+  },
+);
+
+test("a second click reverses the panel immediately and saves only after the first receipt", async () => {
+  const { account } = fixture({ readFormatting: async () => base });
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #Home…",
+  });
+  const { a, ui } = controls(field);
+  await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+  const writes = account.updateFormattingBarPreference;
+  let done!: (value: "confirmed") => void;
+  writes
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          done = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 })),
+    );
+  fireEvent.click(a());
+  expect(ui.queryByRole("group", { name: "Formatting" })).toBeNull();
+  fireEvent.click(a());
+  expect(ui.getByRole("group", { name: "Formatting" })).toBeTruthy();
+  expect(writes).toHaveBeenCalledTimes(1);
+  await act(async () => done("confirmed"));
+  expect(writes.mock.calls.map(([key, hidden]) => [key, hidden])).toEqual([
+    ["post", true],
+    ["post", false],
+  ]);
+  expect(a().getAttribute("aria-expanded")).toBe("false");
+  expect(a().hasAttribute("aria-busy")).toBe(false);
+});
+
+test.each([true, false])(
+  "Check preserves a later click when a lost write was applied: %s",
+  async (applied) => {
+    const { account } = fixture({ readFormatting: async () => base });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a, ui } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+    const writes = account.updateFormattingBarPreference;
+    let loseResponse!: (error: Error) => void;
+    writes
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            loseResponse = reject;
+          }),
+      )
+      .mockResolvedValueOnce("confirmed");
+    fireEvent.click(a());
+    fireEvent.click(a());
+    expect(a().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => loseResponse(new TypeError("response lost")));
+    const check = await ui.findByRole("button", { name: "Check" });
+    expect(writes).toHaveBeenCalledTimes(1);
+    account.refreshComposerPreferences
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce({
+        formattingBarHidden: { ...base.formattingBarHidden, post: applied },
+      });
+    fireEvent.click(check);
+    await ui.findByText("Couldn't check: no connection", { selector: "p" });
+    expect(writes).toHaveBeenCalledTimes(1);
+    fireEvent.click(check);
+    await waitFor(() => expect(check.isConnected).toBe(false));
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(
+      applied ? [true, false] : [true],
+    );
+    expect(a().getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(field);
+  },
+);
+
+test.each([
+  { receipt: "lost", expected: [true, false], visible: true },
+  { receipt: "confirmed", expected: [true, false], visible: true },
+  { receipt: "reversed again", expected: [true], visible: false },
+  { receipt: "updated elsewhere", expected: [true], visible: true },
+  { receipt: "reversed after update", expected: [true, true], visible: false },
+  { receipt: "pending update", expected: [true, true], visible: false },
+  { receipt: "failed reconnect read", expected: [true, true], visible: false },
+  { receipt: "both reads failed", expected: [true, true], visible: false },
+])(
+  "a pending choice can be reversed offline with the first receipt $receipt",
+  async ({ receipt, expected, visible }) => {
+    let saved = false;
+    let releaseRead: (() => void) | undefined;
+    const { account, publishWorkspacePreferences } = fixture({
+      readFormatting: async () => ({
+        formattingBarHidden: { ...base.formattingBarHidden, post: saved },
+      }),
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a, ui } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+    const writes = account.updateFormattingBarPreference;
+    let finish!: () => void;
+    writes
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () => {
+              if (receipt === "lost") return reject(new TypeError("lost"));
+              saved = true;
+              resolve("confirmed");
+            };
+          }),
+      )
+      .mockImplementationOnce(async (_key, hidden) => {
+        saved = hidden;
+        return "confirmed" as const;
+      });
+    fireEvent.click(a());
+    const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      fireEvent(window, new Event("offline"));
+      fireEvent.click(a());
+      expect(a().getAttribute("aria-expanded")).toBe("true");
+      await act(async () => finish());
+      expect(a().getAttribute("aria-expanded")).toBe("true");
+      if (
+        receipt === "updated elsewhere" ||
+        receipt === "reversed after update"
+      ) {
+        saved = false;
+        await act(async () => publishWorkspacePreferences());
+      }
+      if (
+        receipt === "pending update" ||
+        receipt === "failed reconnect read" ||
+        receipt === "both reads failed"
+      ) {
+        saved = false;
+        account.readSavedComposerPreferences.mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              releaseRead = () =>
+                receipt === "both reads failed"
+                  ? reject(new Error("publication unavailable"))
+                  : resolve(base);
+            }),
+        );
+        await act(async () => publishWorkspacePreferences());
+        expect(releaseRead).toBeDefined();
+        if (receipt !== "pending update")
+          account.readSavedComposerPreferences.mockRejectedValue(
+            new Error("cache unavailable"),
+          );
+      }
+      if (!visible) {
+        fireEvent.click(a());
+        expect(a().getAttribute("aria-expanded")).toBe("false");
+      }
+      expect(writes).toHaveBeenCalledTimes(1);
+    } finally {
+      network.mockRestore();
+      await act(async () => {
+        fireEvent(window, new Event("online"));
+      });
+    }
+    await act(async () => releaseRead?.());
+    if (receipt === "both reads failed") {
+      expect(writes).toHaveBeenCalledTimes(1);
+      account.refreshComposerPreferences.mockResolvedValueOnce(base);
+      fireEvent.click(await ui.findByRole("button", { name: "Check" }));
+    }
+    if (receipt === "lost") {
+      expect(writes).toHaveBeenCalledTimes(1);
+      account.refreshComposerPreferences.mockResolvedValueOnce({
+        formattingBarHidden: { ...base.formattingBarHidden, post: true },
+      });
+      fireEvent.click(await ui.findByRole("button", { name: "Check" }));
+    }
+    await waitFor(() => expect(a().hasAttribute("aria-busy")).toBe(false));
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(expected);
+    expect(a().getAttribute("aria-expanded")).toBe(String(visible));
+  },
+);
+
+test.each([
+  { status: 400, clicks: 1, changed: false, expected: [true] },
+  { status: 400, clicks: 2, changed: true, expected: [true, false] },
+  { status: 400, clicks: 3, changed: false, expected: [true, true] },
+  { status: 400, clicks: 3, changed: true, expected: [true] },
+  { status: 401, clicks: 3, changed: false, expected: [true] },
+  { status: 403, clicks: 3, changed: false, expected: [true] },
+  { status: 400, clicks: 2, changed: false, expected: [true] },
+  { status: 403, clicks: 2, changed: true, expected: [true] },
+])(
+  "a $status refusal only rolls back the failed write after $clicks clicks (account changed: $changed)",
+  async ({ status, clicks, changed, expected }) => {
+    let saved = false;
+    const { account, publishWorkspacePreferences } = fixture({
+      readFormatting: async () => ({
+        formattingBarHidden: { ...base.formattingBarHidden, post: saved },
+      }),
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+    const writes = account.updateFormattingBarPreference;
+    let refuse!: (error: Error) => void;
+    writes
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            refuse = reject;
+          }),
+      )
+      .mockImplementationOnce(async (_key, hidden) => {
+        saved = hidden;
+        return "confirmed" as const;
+      });
+    fireEvent.click(a());
+    if (changed) {
+      saved = true;
+      await act(async () => publishWorkspacePreferences());
+    }
+    for (let i = 1; i < clicks; i++) fireEvent.click(a());
+    expect(a().getAttribute("aria-expanded")).toBe(String(clicks % 2 === 0));
+    await act(async () =>
+      refuse(
+        new ResponseError(
+          Response.json(
+            { id: "api.preference.refused", status_code: status },
+            { status },
+          ),
+        ),
+      ),
+    );
+    await waitFor(() => expect(a().hasAttribute("aria-busy")).toBe(false));
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(expected);
+    expect(a().getAttribute("aria-expanded")).toBe(String(!saved));
+  },
+);
+
+test.each([true, false])(
+  "a refused Formatting expansion restores only focus inside the closing panel: %s",
+  async (inside) => {
+    const { account } = fixture({
+      readFormatting: async () => ({
+        formattingBarHidden: { ...base.formattingBarHidden, post: true },
+      }),
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a, ui } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-disabled")).toBeNull());
+    let refuse!: (error: Error) => void;
+    account.updateFormattingBarPreference.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    fireEvent.click(a());
+    const bold = ui.getByRole("button", { name: "Bold" });
+    bold.focus();
+    expect(document.activeElement).toBe(bold);
+    if (!inside) field.focus();
+    await act(async () =>
+      refuse(
+        new ResponseError(
+          Response.json(
+            { id: "api.preference.refused", status_code: 400 },
+            { status: 400 },
+          ),
+        ),
+      ),
+    );
+    expect(bold.isConnected).toBe(false);
+    expect(document.activeElement).toBe(inside ? a() : field);
+  },
+);
+
+test.each(["shown", "hidden", "unavailable"])(
+  "a queued hide waits for an overlapping publication when the receipt read fails (saved: %s)",
+  async (saved) => {
+    const { account, publishWorkspacePreferences } = fixture({
+      readFormatting: async () => base,
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a, ui } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+    const writes = account.updateFormattingBarPreference;
+    let confirm!: () => void;
+    writes
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            confirm = () => resolve("confirmed");
+          }),
+      )
+      .mockResolvedValueOnce("confirmed");
+    fireEvent.click(a());
+    fireEvent.click(a());
+    let release!: () => void;
+    account.readSavedComposerPreferences
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            release = () =>
+              saved === "unavailable"
+                ? reject(new Error("publication unavailable"))
+                : resolve({
+                    formattingBarHidden: {
+                      ...base.formattingBarHidden,
+                      post: saved === "hidden",
+                    },
+                  });
+          }),
+      )
+      .mockRejectedValue(new Error("cache unavailable"));
+    await act(async () => publishWorkspacePreferences());
+    fireEvent.click(a());
+    await act(async () => confirm());
+    expect(writes).toHaveBeenCalledOnce();
+    expect(a().getAttribute("aria-busy")).toBe("true");
+    await act(async () => release());
+    if (saved === "unavailable") {
+      expect(writes).toHaveBeenCalledOnce();
+      account.refreshComposerPreferences.mockResolvedValueOnce(base);
+      fireEvent.click(await ui.findByRole("button", { name: "Check" }));
+    }
+    await waitFor(() => expect(a().hasAttribute("aria-busy")).toBe(false));
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(
+      saved === "hidden" ? [true] : [true, true],
+    );
+    expect(a().getAttribute("aria-expanded")).toBe("false");
   },
 );

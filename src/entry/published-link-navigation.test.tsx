@@ -30,7 +30,7 @@ vi.mock("../mattermost/system-channels-links");
 const server = "https://community.example/mm";
 const nested = server + "/other";
 const post = "p".repeat(26);
-const message = `[**post**](/mm/team/pl/${post}) [outside](https://web.example/page?q=x#fragment) [mail](mailto:user@example.org) [![picture](https://images.example/a.png)](/mm/other/team/pl/${post}) [bad](file:///private/test)`;
+const message = `[**post**](/mm/team/pl/${post}) [outside](https://web.example/page?q=x#fragment) [mail](mailto:user@example.org) [phone](tel:+15550101001) [![picture](https://images.example/a.png)](/mm/other/team/pl/${post}) [bad](file:///private/test)`;
 const reopen = vi.fn();
 let receive: Parameters<typeof watchSystemChannelsLinks>[0];
 let osLife: AbortSignal;
@@ -127,7 +127,7 @@ test("Tab and Enter activate the exact signed permalink; dismissal restores the 
   render(<Window />);
   const anchor = screen.getByRole("link", { name: "post" });
   expect(anchor.getAttribute("href")).toBe(`${server}/team/pl/${post}`);
-  expect(screen.getAllByRole("link")).toHaveLength(4);
+  expect(screen.getAllByRole("link")).toHaveLength(5);
   expect(listInstallations).not.toHaveBeenCalled();
   await user.tab();
   expect(document.activeElement).toBe(anchor);
@@ -171,7 +171,7 @@ test("a linked image routes once through the matching nested installation", asyn
   expect(getCurrentAccountId).toHaveBeenCalledExactlyOnceWith(nested);
   expect(openExternalPostLink).not.toHaveBeenCalled();
 });
-test("external handler failure offers retry with the original URL and mail skips installation lookup", async () => {
+test("external handler failure offers retry with the original URL and mail and phone skip installation lookup", async () => {
   const user = userEvent.setup();
   vi.mocked(openExternalPostLink)
     .mockRejectedValueOnce("handler_unavailable")
@@ -188,6 +188,13 @@ test("external handler failure offers retry with the original URL and mail skips
   await user.click(screen.getByRole("link", { name: "mail" }));
   expect(openExternalPostLink).toHaveBeenLastCalledWith(
     "mailto:user@example.org",
+  );
+  const phone = screen.getByRole("link", { name: "phone" });
+  expect(phone.getAttribute("aria-description")).toBe("tel:+15550101001");
+  phone.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(openExternalPostLink).toHaveBeenLastCalledWith("tel:+15550101001"),
   );
   expect(listInstallations).not.toHaveBeenCalled();
 });

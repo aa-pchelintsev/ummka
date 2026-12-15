@@ -1,3 +1,4 @@
+import type { ZoomAction } from "../desktop/zoom-key";
 import type { openCachedPdf } from "../mattermost/cached-pdf.ts";
 
 export type PdfDocument = Awaited<ReturnType<typeof openCachedPdf>>;
@@ -14,6 +15,13 @@ export const beginning: PdfPlace = {
   zoom: 1,
   horizontal: 0,
 };
+export function pdfZoomStep(zoom: number, action: ZoomAction) {
+  if (action === "zoom-reset") return 1;
+  return Math.min(
+    3,
+    Math.max(0.5, zoom + (action === "zoom-in" ? 0.25 : -0.25)),
+  );
+}
 export const maxPixels = 4_194_304;
 const gap = 16;
 type Paper = {

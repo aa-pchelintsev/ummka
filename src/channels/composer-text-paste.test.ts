@@ -175,6 +175,9 @@ test("copied GitHub source uses the exact plain-text body and a fence long enoug
   const code = "if (ok) {\n    write('```');\n}";
   const html =
     '<table class="highlight js-file-line-container"><tr><td>12</td><td>other text</td></tr></table>';
+  expect(composerPasteText(clipboard("code\n", html), "", 0, 0)).toBe(
+    "```\ncode\n\n```",
+  );
   expect(composerPasteText(clipboard(code, html), "ab", 1, 1)).toBe(
     "\n````\n" + code + "\n````\n",
   );

@@ -17,7 +17,12 @@ export type ImageTarget =
       view: number;
       updateAt: number;
       card: number;
-      role: "authorIcon" | "thumbnail" | "image" | "footerIcon";
+      role:
+        | "authorIcon"
+        | "thumbnail"
+        | "image"
+        | "footerIcon"
+        | { markdown: number[] };
       maxWidth: number;
       maxHeight: number;
     };

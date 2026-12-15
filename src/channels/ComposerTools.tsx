@@ -172,7 +172,11 @@ export function ComposerFormatRow({
   if (!visible) return null;
   const text = copy[language];
   return (
-    <fieldset className="composer-format-row" aria-label={text.format}>
+    <fieldset
+      ref={tools?.formattingRow}
+      className="composer-format-row"
+      aria-label={text.format}
+    >
       {formats.map((action) => (
         <button
           type="button"
@@ -380,6 +384,7 @@ export function ComposerToolButtons({
             type="button"
             aria-label={text.format}
             data-tooltip={text.format}
+            ref={tools?.formattingButton}
             aria-expanded={tools?.formatting}
             aria-busy={tools?.formattingBusy || undefined}
             aria-disabled={tools?.formattingBlocked || undefined}

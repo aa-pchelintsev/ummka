@@ -81,7 +81,7 @@ test("Linux keeps verified bytes across installer cancellation and guards drafts
   installed = version;
   fireEvent.focus(window);
   await click("Перезапустить");
-  await screen.findByText("Завершите редактирование сообщения");
+  await screen.findByText("Завершите правку сообщения");
   expect(calls("restart_app_update")).toHaveLength(0);
   await click("Повторить");
   await waitFor(() =>
@@ -224,7 +224,7 @@ test("retrying a rejected AppImage restart checks workspace drafts again", async
   await click("Перезапустить");
   await screen.findByText("Не удалось перезапустить Ummka");
   await click("Перезапустить ещё раз");
-  await screen.findByText("Завершите редактирование сообщения");
+  await screen.findByText("Завершите правку сообщения");
   expect(save).toHaveBeenCalledTimes(2);
   expect(calls("restart_app_update")).toHaveLength(1);
   expect(calls("install_app_update")).toHaveLength(1);

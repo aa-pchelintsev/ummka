@@ -4,6 +4,7 @@ import {
   type MouseEvent,
   type ReactNode,
   useContext,
+  useState,
 } from "react";
 import {
   publishedLinkHref,
@@ -53,12 +54,27 @@ export function PublishedInlineLink({
   );
 }
 
+// A linked picture follows its enclosing anchor. Keep retry outside that anchor.
+export const LinkActions = createContext<HTMLSpanElement | null | undefined>(
+  undefined,
+);
+function IllustratedLink({ children }: { children: ReactNode }) {
+  const [actions, setActions] = useState<HTMLSpanElement | null>(null);
+  return (
+    <LinkActions value={actions}>
+      {children}
+      <span ref={setActions} />
+    </LinkActions>
+  );
+}
+
 export function PublishedPostLink({
   target,
   label,
   children,
   className,
   description,
+  illustrated,
   showAddress,
   prepareOrigin,
 }: {
@@ -67,18 +83,23 @@ export function PublishedPostLink({
   children: ReactNode;
   className?: string;
   description?: string;
+  illustrated?: boolean;
   showAddress?: boolean;
   prepareOrigin?: () => HTMLAnchorElement | null;
 }) {
   const navigation = useContext(PublishedLinkNavigation);
   const href = publishedLinkHref(target, navigation?.serverUrl);
   if (!href || !navigation) return children;
-  const hint = showAddress ? href : description;
+  const hint = showAddress
+    ? description
+      ? `${description} · ${href}`
+      : href
+    : description;
   const open = (anchor: HTMLAnchorElement) => {
     const origin = prepareOrigin ? prepareOrigin() : anchor;
     if (origin) navigation.open(href, origin);
   };
-  return (
+  const link = (
     <PublishedInlineLink
       href={href}
       className={className}
@@ -91,4 +112,5 @@ export function PublishedPostLink({
       {children}
     </PublishedInlineLink>
   );
+  return illustrated ? <IllustratedLink>{link}</IllustratedLink> : link;
 }

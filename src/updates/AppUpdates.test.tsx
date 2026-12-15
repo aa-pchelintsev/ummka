@@ -59,7 +59,7 @@ function mount(saveDrafts?: SaveUpdateDrafts) {
     <AppUpdates language="ru">
       <UpdateNotice saveDrafts={saveDrafts} />
       <textarea aria-label="Черновик" />
-      <button type="button" data-update-focus-target>
+      <button type="button" data-window-focus-target>
         Профиль
       </button>
       <button
@@ -303,7 +303,7 @@ test("installation waits for channel and thread drafts, keeping a failed write a
   click("Установить");
   await waitFor(() => expect(store.saveDraft).toHaveBeenCalledTimes(2));
   click("Скрыть до следующей проверки");
-  expect(screen.getByText("Устанавливаем обновление…")).toBeTruthy();
+  expect(screen.getByText("Идёт установка…")).toBeTruthy();
   expect(installUpdate).not.toHaveBeenCalled();
   await act(async () => {
     ack();

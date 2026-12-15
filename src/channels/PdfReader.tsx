@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { onDocumentZoom } from "../desktop/zoom-key";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CachedPdfError } from "../mattermost/cached-pdf.ts";
@@ -18,7 +19,12 @@ import { FileOpenError } from "./FileOpenError.tsx";
 import { MediaHeader } from "./MediaViewer.tsx";
 import { PdfPages } from "./PdfPages.tsx";
 import { pdfCopy } from "./pdf-copy.ts";
-import type { PdfDocument, PdfPlace } from "./pdf-layout.ts";
+import {
+  beginning,
+  type PdfDocument,
+  type PdfPlace,
+  pdfZoomStep,
+} from "./pdf-layout.ts";
 import { attachmentSize } from "./post-attachment-cards.ts";
 
 export type ReaderConnection = Pick<
@@ -290,6 +296,27 @@ export function PdfReader({
   const receiving =
     state.status === "receiving" || state.status === "cancelling";
   const visible = state.status === "ready" && opened && !failure;
+  // Own shortcuts from the moment the modal opens. Do not write a reading
+  // position for a canceled download or intercept keys for an inline card.
+  const [openingPlace, setOpeningPlace] = useState<PdfPlace>();
+  useLayoutEffect(() => {
+    if (visible) {
+      setOpeningPlace(undefined);
+      return;
+    }
+    return onDocumentZoom((action) => {
+      const saved = places.get(fileId) ?? beginning;
+      setOpeningPlace((pending) => {
+        const current = pending ?? saved;
+        const zoom = pdfZoomStep(current.zoom, action);
+        return {
+          ...current,
+          zoom,
+          horizontal: (current.horizontal * zoom) / current.zoom,
+        };
+      });
+    }, content.current);
+  }, [visible, places, fileId]);
   const canRetry =
     state.status === "failed" ||
     state.status === "cancelled" ||
@@ -444,6 +471,7 @@ export function PdfReader({
           <PdfPages
             onPresent={onPresent}
             document={opened}
+            openingPlace={openingPlace}
             fileId={fileId}
             name={name}
             places={places}

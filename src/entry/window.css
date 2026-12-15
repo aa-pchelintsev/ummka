@@ -22,6 +22,9 @@ body {
 .entry-window:where([data-macos-overlay], :has(.entry-back)) {
   --bar-height: 46px;
 }
+.entry-window[data-macos-overlay] {
+  --bar-height: calc(46px / var(--desktop-zoom, 1));
+}
 .entry-bar {
   position: relative;
   box-sizing: border-box;
@@ -34,7 +37,7 @@ body {
   user-select: none;
 }
 .entry-window[data-macos-overlay] .entry-bar {
-  padding-inline-start: 86px;
+  padding-inline-start: calc(86px / var(--desktop-zoom, 1));
 }
 .entry-back {
   display: grid;

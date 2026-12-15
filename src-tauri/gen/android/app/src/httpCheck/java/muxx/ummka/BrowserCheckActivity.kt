@@ -18,6 +18,7 @@ class BrowserCheckActivity : Activity() {
         val external = when (intent.dataString) {
             "https://external.ummka.invalid/post/@bear?value=a%2Fb#anchor" -> "web"
             "mailto:probe@ummka.invalid" -> "mail"
+            "tel:+15550101001" -> "phone"
             "https://external.ummka.invalid/team/channels/town-square?action=open_invitation_modal" -> "incoming query"
             "https://external.ummka.invalid/team/channels/town-square#anchor" -> "incoming fragment"
             else -> null

@@ -11,7 +11,16 @@ export async function retryFromTimeline(
   post: PendingPost,
 ) {
   const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
+  // An uncaught render error unmounts the timeline. Report its cause in
+  // the native fixture instead of timing out on an empty host.
+  let renderError: Error | undefined;
+  const root = createRoot(host, {
+    onUncaughtError(error, info) {
+      renderError = new Error(
+        `Outgoing timeline failed: ${String(error)} ${info.componentStack?.slice(0, 360)}`,
+      );
+    },
+  });
   const observed: { retry?: ReturnType<typeof connection.resendPost> } = {};
   const account = {
     ...connection,
@@ -95,8 +104,11 @@ export async function retryFromTimeline(
       saved.retryRefusal?.status !== 403
     )
       throw Error("The visible retry did not persist its own refusal");
+  } catch (error) {
+    throw renderError ?? error;
   } finally {
     flushSync(() => root.unmount());
     host.remove();
   }
+  if (renderError) throw renderError;
 }

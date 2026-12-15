@@ -55,10 +55,11 @@
   user-select: none;
 }
 .channels-frame[data-macos-overlay] {
-  --compact-window-controls-inset: 88px;
+  --compact-window-controls-inset: calc(88px / var(--desktop-zoom, 1));
 }
 .channels-frame[data-macos-overlay] .channels-bar {
-  --bar-inset: 80px;
+  --bar-inset: calc(80px / var(--desktop-zoom, 1));
+  flex-basis: calc(46px / var(--desktop-zoom, 1));
 }
 .channels-bar-brand {
   display: flex;
@@ -68,11 +69,11 @@
 }
 .channels-fullscreen-brand {
   position: absolute;
-  inset-inline-start: 15px;
-  inset-block-start: calc(50% - 5px);
+  inset-inline-start: calc(15px / var(--desktop-zoom, 1));
+  inset-block-start: calc(50% - 5px / var(--desktop-zoom, 1));
   transform: translateY(-50%);
-  inline-size: 74px;
-  block-size: 22px;
+  inline-size: calc(74px / var(--desktop-zoom, 1));
+  block-size: calc(22px / var(--desktop-zoom, 1));
   pointer-events: none;
   opacity: 0;
 }
@@ -506,7 +507,6 @@
   }
   .channels-frame[data-macos-overlay] .channels-bar {
     --bar-inset: var(--compact-window-controls-inset);
-    flex-basis: 46px;
   }
   .channels-frame:has(.channels-panes[data-page="navigation"]) .channels-bar {
     background:

@@ -17,7 +17,10 @@ import {
   usesMacOSOverlay,
 } from "../build-platform";
 import { openDialog } from "../controls/open-dialog";
-import { useFocusOnRemoval } from "../controls/use-focus-on-removal";
+import {
+  returnWindowFocus,
+  useFocusOnRemoval,
+} from "../controls/use-focus-on-removal";
 import type { EntryLanguage } from "../entry/language";
 import {
   checkUpdate,
@@ -48,14 +51,14 @@ const words = {
     installed: (v: string) => `Ummka ${v} установлена`,
     restart: "Перезапустить",
     install: "Установить",
-    applying: "Устанавливаем обновление…",
-    restarting: "Перезапускаем Ummka…",
+    applying: "Идёт установка…",
+    restarting: "Запуск…",
     failedRestart: "Не удалось перезапустить Ummka",
     retryRestart: "Перезапустить ещё раз",
     moveApp:
       "Закройте Ummka, перенесите её в «Программы» через Finder и откройте снова",
     files: "Отправьте или удалите вложения из черновиков",
-    editing: "Завершите редактирование сообщения",
+    editing: "Завершите правку сообщения",
     failedDraft: "Не удалось сохранить черновик",
     failedCheck: "Не удалось проверить обновления",
     failedDownload: "Не удалось скачать обновление",
@@ -343,10 +346,6 @@ export function UpdateNotice({
         : null;
     let content: HTMLElement | null = null;
     const measure = () => {
-      card.toggleAttribute(
-        "data-narrow",
-        card.clientWidth <= (targetPlatform === "linux" ? 285 : 207),
-      );
       if (content) {
         card.style.setProperty(
           "--update-room",
@@ -439,12 +438,7 @@ export function UpdateNotice({
       const previous = previousFocus.current;
       previousFocus.current = null;
       if (!strip.contains(document.activeElement)) return;
-      previous?.focus({ preventScroll: true });
-      if (!previous || document.activeElement !== previous) {
-        strip.parentElement
-          ?.querySelector<HTMLElement>("[data-update-focus-target]")
-          ?.focus({ preventScroll: true });
-      }
+      returnWindowFocus(previous, strip.parentElement);
     };
   }, []);
   const close = useRef<HTMLButtonElement>(null);
@@ -472,17 +466,10 @@ export function UpdateNotice({
       data-reading-overlay={
         (!foregroundOverlay && Boolean(anchor)) || undefined
       }
-      data-action-below={
-        Boolean(anchor && notice?.action && !update.offeredVersion) || undefined
-      }
-      data-android={isAndroid || undefined}
       aria-label={notice ? w.area : undefined}
     >
       <div className="update-card-body">
         <p role="status">
-          <svg className="update-glyph" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M5 16v3.5h14V16" />
-          </svg>
           {notice && update.offeredVersion ? (
             <>
               {update.language === "ru" && (
@@ -506,7 +493,7 @@ export function UpdateNotice({
                 aria-disabled={!notice.run || undefined}
                 onClick={() => notice.run?.(saveDrafts)}
               >
-                {notice.action}
+                <span>{notice.action}</span>
               </button>
             )}
             <button

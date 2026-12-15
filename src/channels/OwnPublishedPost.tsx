@@ -62,6 +62,7 @@ import {
   setTimelineScrollTop,
   trackTimelineReader,
 } from "./timeline-viewport.ts";
+import { useComposerFileDrop } from "./use-composer-file-drop.ts";
 import { useComposerSuggestions } from "./use-composer-suggestions.tsx";
 import { useComposerTools } from "./use-composer-tools.ts";
 import {
@@ -452,7 +453,7 @@ export function OwnPostInlineEditor({
       ? fileReading.files
       : (attachmentPost.attachments?.files ?? []);
   const hidden = form.kind === "delete";
-  const canPasteImage = !!(
+  const canAddFiles = !!(
     files &&
     upload.kind === "allowed" &&
     actions.online &&
@@ -462,7 +463,7 @@ export function OwnPostInlineEditor({
     !fileView?.syncFailed &&
     !fileView?.denied
   );
-  const pasteBlock = canPasteImage
+  const pasteBlock = canAddFiles
     ? ""
     : fileView?.denied || upload.kind === "denied"
       ? fileText.denied
@@ -572,7 +573,7 @@ export function OwnPostInlineEditor({
   ];
   const tools = useComposerTools({
     attach: async (images, signal) => {
-      if (files && upload.kind === "allowed" && canPasteImage) {
+      if (files && upload.kind === "allowed" && canAddFiles) {
         setPasteError("");
         await files.choose(upload, { images, signal });
       } else setPasteError(pasteBlock);
@@ -588,6 +589,13 @@ export function OwnPostInlineEditor({
     readyFiles: !unavailable && previewFiles.length > 0,
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
+  });
+  const drop = useComposerFileDrop<HTMLFormElement>(canAddFiles, (token) => {
+    if (!files || upload.kind !== "allowed") return;
+    setPasteError("");
+    if (tools.preview) tools.togglePreview();
+    else field.current?.focus({ preventScroll: true });
+    void files.choose(upload, token);
   });
   useEffect(() => {
     if (!files) return;
@@ -634,6 +642,8 @@ export function OwnPostInlineEditor({
   return (
     <form
       className="own-post-editor"
+      ref={drop.box}
+      data-file-hover={drop.hover ? true : undefined}
       hidden={hidden}
       aria-busy={form.busy || undefined}
       onKeyDownCapture={unavailable ? undefined : tools.keyDown}

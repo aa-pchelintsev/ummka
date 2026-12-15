@@ -17,8 +17,17 @@ import { textEmoticons } from "./post-emoticons.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 
 type Destination = ReturnType<typeof publishedLinkTarget>;
+export type InlineIllustration = {
+  index: number;
+  markdown: string;
+  width?: number;
+  height?: number;
+  title?: string;
+};
+
 export type PublishedInline =
   | { kind: "text" | "code"; text: string }
+  | { kind: "formula"; text: string }
   | {
       kind: "emoji";
       name: string;
@@ -28,7 +37,12 @@ export type PublishedInline =
     }
   | { kind: "hashtag"; text: string; mail?: string }
   | { kind: "mention"; handle: string; text: string }
-  | { kind: "imageDescription"; text: string; target: Destination }
+  | {
+      kind: "imageDescription";
+      text: string;
+      target: Destination;
+      illustration?: InlineIllustration;
+    }
   | {
       kind: "linkLabel";
       children: PublishedInline[];
@@ -45,7 +59,13 @@ export type PublishedBlock =
   | { kind: "paragraph"; children: PublishedInline[] }
   | { kind: "heading"; level: number; children: PublishedInline[] }
   | { kind: "quote"; blocks: PublishedBlock[] }
-  | { kind: "codeBlock"; language: string | null; text: string }
+  | {
+      kind: "codeBlock";
+      language: string | null;
+      info?: string;
+      formulaSource?: string;
+      text: string;
+    }
   | { kind: "rule" }
   | { kind: "literal"; text: string }
   | {
@@ -456,11 +476,18 @@ function renderProse(
 }
 
 // Marked also types optional extension nodes. Our shared lexer uses only its built-in grammar.
+function imageDimension(value?: string) {
+  const size = Number(value);
+  return size > 0 && Number.isSafeInteger(size) ? size : undefined;
+}
+
 function inline(
   tokens: Token[],
   channelMentions?: PostChannelMentions,
   insideLink = false,
   inQuotedEmail = quotedEmailAt(tokens),
+  images = { next: 0 },
+  tableCell = false,
 ): PublishedInline[] {
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
@@ -561,7 +588,15 @@ function inline(
         nodes.push({ kind: "lineBreak" });
         break;
       case "codespan":
-        nodes.push({ kind: "code", text: token.text });
+        nodes.push({
+          kind: token.raw.startsWith("$") ? "formula" : "code",
+          // Every pipe inside a cell had one table escape removed by the
+          // splitter. Restore it only for TeX, where it is an operator.
+          text:
+            tableCell && token.raw.startsWith("$")
+              ? token.text.replaceAll("|", "\\|")
+              : token.text,
+        });
         break;
       case "strong":
       case "em":
@@ -573,6 +608,8 @@ function inline(
             channelMentions,
             linked,
             inQuotedEmail,
+            images,
+            tableCell,
           ),
         });
         break;
@@ -591,17 +628,39 @@ function inline(
                 : undefined,
             children: token.autolink
               ? [{ kind: "text", text: token.text }]
-              : inline(token.tokens, undefined, true),
+              : inline(
+                  token.tokens,
+                  undefined,
+                  true,
+                  undefined,
+                  images,
+                  tableCell,
+                ),
           });
         }
         break;
-      case "image":
+      case "image": {
+        const size = /[ \t\n]+=(\d+|(?=x\d))(?:x(\d*))?$/iu.exec(token.href);
+        const address = token.href.slice(0, size?.index);
+        const target = publishedLinkTarget(address);
+        const illustration =
+          target?.kind === "web" || target?.kind === "sitePath"
+            ? {
+                index: images.next++,
+                markdown: decodeHTMLStrict(address),
+                width: imageDimension(size?.[1]),
+                height: imageDimension(size?.[2]),
+                title: token.title ? decodeHTMLStrict(token.title) : undefined,
+              }
+            : undefined;
         nodes.push({
           kind: "imageDescription",
-          target: linked ? null : publishedLinkTarget(token.href),
+          illustration,
+          target: linked ? null : target,
           text: publishedInlineText(inline(token.tokens, undefined, true)),
         });
         break;
+      }
       case "checkbox":
         // Its list item already owns the task marker.
         break;
@@ -625,11 +684,16 @@ function taskMarker(item: Tokens.ListItem): string | null {
 function blocks(
   tokens: Token[],
   channelMentions?: PostChannelMentions,
+  images = { next: 0 },
 ): PublishedBlock[] {
-  const readInline = (tokens: Token[]) =>
+  const readInline = (tokens: Token[], tableCell = false) =>
     inline(
       channelMentions ? channelMentionTokens(tokens) : tokens,
       channelMentions,
+      false,
+      undefined,
+      images,
+      tableCell,
     );
   const nodes: PublishedBlock[] = [];
   for (const token of tokens as MarkedToken[]) {
@@ -651,22 +715,30 @@ function blocks(
       case "blockquote":
         nodes.push({
           kind: "quote",
-          blocks: blocks(token.tokens, channelMentions),
+          blocks: blocks(token.tokens, channelMentions, images),
         });
         break;
       case "hr":
         nodes.push({ kind: "rule" });
         break;
-      case "code":
+      case "code": {
+        const language = token.lang?.split(/\s/u, 1)[0] || null;
         nodes.push({
           kind: "codeBlock",
-          language: token.lang?.split(/\s/u, 1)[0] || null,
+          language,
+          // Syntax highlighting uses the first word. TeX and quoting
+          // need the entire fence info string.
+          formulaSource: /^(?:tex|latex)$/iu.test(token.lang ?? "")
+            ? token.raw.trimEnd()
+            : undefined,
+          info: token.lang && token.lang !== language ? token.lang : undefined,
           text: token.text,
         });
         break;
+      }
       case "table": {
         const row = (cells: Tokens.TableCell[]) =>
-          cells.map((cell) => readInline(cell.tokens));
+          cells.map((cell) => readInline(cell.tokens, true));
         nodes.push({
           kind: "table",
           align: token.align,
@@ -682,7 +754,7 @@ function blocks(
           loose: token.loose,
           items: token.items.map((item: Tokens.ListItem) => ({
             taskMarker: taskMarker(item),
-            blocks: blocks(item.tokens, channelMentions),
+            blocks: blocks(item.tokens, channelMentions, images),
           })),
         });
         break;
@@ -706,6 +778,7 @@ const documents = new WeakMap<
   {
     message: string;
     channelMentions?: PostChannelMentions;
+    inlineMath: boolean;
     document: PublishedBlock[];
   }
 >();
@@ -714,22 +787,27 @@ const documents = new WeakMap<
 export function publishedPostDocument(
   post: DisplayedPost,
   projection: Parameters<typeof lexPostMarkdown>[1] = "channels",
+  inlineMath = false,
 ): PublishedBlock[] {
   const { message, channelMentions } = post;
   if (projection !== "channels")
     return blocks(lexPostMarkdown(message, projection));
   const cached = documents.get(post);
-  if (cached?.message === message && cached.channelMentions === channelMentions)
+  if (
+    cached?.message === message &&
+    cached.channelMentions === channelMentions &&
+    cached.inlineMath === inlineMath
+  )
     return cached.document;
   const grammar =
     channelMentions && Object.keys(channelMentions).length
       ? channelMentionGrammar(channelMentions)
       : undefined;
   const document = blocks(
-    lexPostMarkdown(message, projection, grammar),
+    lexPostMarkdown(message, projection, grammar, inlineMath),
     channelMentions,
   );
-  documents.set(post, { message, channelMentions, document });
+  documents.set(post, { message, channelMentions, inlineMath, document });
   return document;
 }
 

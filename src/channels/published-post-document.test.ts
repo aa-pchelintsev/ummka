@@ -221,7 +221,7 @@ test("preserves block hierarchy, list numbering, tasks and the distinct code blo
       ],
     },
     { kind: "rule" },
-    { kind: "codeBlock", language: "ts", text: "A < B && C" },
+    { kind: "codeBlock", language: "ts", info: "ts info", text: "A < B && C" },
     { kind: "codeBlock", language: null, text: "&amp; indented" },
   ]);
   expect(doc("0. a\n\n1. b")[0]).toMatchObject({
@@ -313,12 +313,14 @@ test("retains only the outer destination for an image description", () => {
       {
         kind: "imageDescription",
         text: "a * b and &copy;",
+        illustration: { index: 0, markdown: "https://example.test/escaped" },
         target: { kind: "web", href: "https://example.test/escaped" },
       },
       text(" "),
       {
         kind: "imageDescription",
         text: "bold old and literal &amp; inner €",
+        illustration: { index: 1, markdown: "https://example.test/outer" },
         target: { kind: "web", href: "https://example.test/outer" },
       },
     ),
@@ -340,12 +342,20 @@ test("preserves reference destinations, image descriptions and the author’s au
       {
         kind: "imageDescription",
         text: "sky & sea",
+        illustration: {
+          index: 0,
+          markdown: "https://images.example.test/file",
+        },
         target: { kind: "web", href: "https://images.example.test/file" },
       },
       text(" "),
       {
         kind: "imageDescription",
         text: "",
+        illustration: {
+          index: 1,
+          markdown: "https://images.example.test/empty",
+        },
         target: { kind: "web", href: "https://images.example.test/empty" },
       },
       { kind: "lineBreak" },
@@ -416,7 +426,12 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   lex.mockClear();
   const post = { message };
   const display = publishedPostDocument(post);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels", undefined);
+  expect(lex).toHaveBeenCalledExactlyOnceWith(
+    message,
+    "channels",
+    undefined,
+    false,
+  );
   lex.mockClear();
   publishedPostDocument(post, "notification");
   expect(lex).toHaveBeenCalledExactlyOnceWith(message, "notification");
@@ -492,6 +507,74 @@ test.each([
     true,
   ],
   ["<a@example.test>", "mail", "mailto:a@example.test", "a@example.test"],
+  ["www12.docs.test", "web", "http://www12.docs.test/", "www12.docs.test"],
+  [
+    '[news](example.org "the "latest" news")',
+    "web",
+    "http://example.org/",
+    "news",
+    true,
+  ],
+  [
+    "[plan](docs.org/June  plan)",
+    "web",
+    "http://docs.org/June%20%20plan",
+    "plan",
+    true,
+  ],
+  [
+    "[read](docs.org/June (notes)/July)",
+    "web",
+    "http://docs.org/June%20(notes)/July",
+    "read",
+    true,
+  ],
+  [
+    "[read](docs.org/June (notes))",
+    "web",
+    "http://docs.org/June%20(notes)",
+    "read",
+    true,
+  ],
+  [
+    "[read](公司。中国/新闻)",
+    "web",
+    "http://xn--55qx5d.xn--fiqs8s/%E6%96%B0%E9%97%BB",
+    "read",
+    true,
+  ],
+  [
+    "<www12.docs.test/path>",
+    "web",
+    "http://www12.docs.test/path",
+    "www12.docs.test/path",
+  ],
+  ["team.org/notes", "web", "http://team.org/notes", "team.org/notes"],
+  ["http://[::1]:8020", "web", "http://[::1]:8020/", "http://[::1]:8020"],
+  [
+    "https://пример.рф",
+    "web",
+    "https://xn--e1afmkfd.xn--p1ai/",
+    "https://пример.рф",
+  ],
+  [
+    '[read](docs.test/June notes "Title")',
+    "web",
+    "http://docs.test/June%20notes",
+    "read",
+    true,
+  ],
+  [
+    "[read](https://docs.test/June notes)",
+    "web",
+    "https://docs.test/June%20notes",
+    "read",
+    true,
+  ],
+  ["[read]([::1]:8020/notes)", "web", "http://[::1]:8020/notes", "read", true],
+  ["[team](team.org)", "web", "http://team.org/", "team", true],
+  ["tel:+15550101001", "phone", "tel:+15550101001", "tel:+15550101001"],
+  ["[call](tel:1234)", "phone", "tel:1234", "call", true],
   ["www.example.test", "web", "http://www.example.test/", "www.example.test"],
   [
     "[a](HTTPS://EXAMPLE.TEST/путь%2Fu?note=&amp;amp;#x)",
@@ -520,7 +603,30 @@ test.each([
   },
 );
 
+test("recognizes bare links inside prose without taking punctuation, email or code", () => {
+  const [block] = doc(
+    "See team.org/page, www12.docs.test, or tel:+1234. Mail a@team.org or type `team.org/demo`.",
+  );
+  if (block.kind !== "paragraph") throw Error("Missing paragraph");
+  expect(
+    block.children.flatMap((node) =>
+      node.kind === "linkLabel" ? [node.target?.href] : [],
+    ),
+  ).toEqual([
+    "http://team.org/page",
+    "http://www12.docs.test/",
+    "tel:+1234",
+    "mailto:a@team.org",
+  ]);
+});
+
 test.each([
+  "tel:+",
+  "tel:1234%23",
+  "tel://1234",
+  "tel:+1234;ext=456",
+  "tel:123?call=1",
+  "tel:*123#",
   "java&#x73;cript:run",
   "data:text/plain,hi",
   "custom://room",
@@ -558,7 +664,17 @@ test("a linked image, even inside emphasis, has only the outer destination", () 
       children: [
         {
           kind: "strong",
-          children: [{ kind: "imageDescription", text: "map", target: null }],
+          children: [
+            {
+              kind: "imageDescription",
+              text: "map",
+              target: null,
+              illustration: {
+                index: 0,
+                markdown: "https://img.test/map",
+              },
+            },
+          ],
         },
       ],
     }),
@@ -600,6 +716,7 @@ test("preserves extra and short rows, empty cells, inline content and optional a
             {
               kind: "imageDescription",
               text: "polar",
+              illustration: { index: 0, markdown: "https://example.test/p" },
               target: { kind: "web", href: "https://example.test/p" },
             },
           ],
@@ -805,3 +922,799 @@ test("links only whole authored hashtags at visible text boundaries", () => {
     paragraph(text("("), { kind: "hashtag", text: "#road" }, text(":next")),
   ]);
 });
+
+test.each([
+  ["50x76", 50, 76],
+  ["50X76", 50, 76],
+  ["50x", 50, undefined],
+  ["50X", 50, undefined],
+  ["X76", undefined, 76],
+  ["50", 50, undefined],
+  ["x76", undefined, 76],
+])(
+  "keeps image sizing %s separate from title and address",
+  (size, width, height) => {
+    const markdown = "https://images.test/день.png";
+    for (const address of [markdown, `<${markdown}>`])
+      for (const gap of ["   ", "\t", " \t "])
+        expect(
+          doc(`![Plan](${address}${gap}=${size} "Day &amp; night")`),
+        ).toEqual([
+          paragraph({
+            kind: "imageDescription",
+            text: "Plan",
+            target: { kind: "web", href: new URL(markdown).href },
+            illustration: {
+              index: 0,
+              markdown,
+              width,
+              height,
+              title: "Day & night",
+            },
+          }),
+        ]);
+  },
+);
+
+test.each([
+  "www12.✪df.ws/1234",
+  "कंपनी.भारत/समाचार",
+  "www12.example.xn--p1ai/path",
+])("opens international domains under a label and in prose: %s", (address) => {
+  const href = new URL("http://" + address).href;
+  expect(doc(`[site](${address})`)).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      showAddress: true,
+      children: [text("site")],
+    }),
+  ]);
+  expect(doc(`See ${address}`)).toEqual([
+    paragraph(text("See "), {
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      children: [text(address)],
+    }),
+  ]);
+});
+test("keeps spaces inside balanced paths and separates a final title", () => {
+  expect(doc('[read](docs.org/(June notes) "title")')).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/(June%20notes)" },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});
+test.each([
+  "。次へ",
+  "，次へ",
+  "。",
+  "，",
+  "！",
+  "」",
+  "』",
+  "】",
+  "）",
+  "］",
+  "｝",
+])("leaves %s after the phone address", (mark) => {
+  expect(doc("電話 tel:+1234" + mark)).toEqual([
+    paragraph(
+      text("電話 "),
+      {
+        kind: "linkLabel",
+        target: { kind: "phone", href: "tel:+1234" },
+        children: [text("tel:+1234")],
+      },
+      text(mark),
+    ),
+  ]);
+});
+
+test.each([
+  ['"', '"'],
+  ["[", "]"],
+  ["«", "»"],
+  ["（", "）。"],
+  ["(", "),then"],
+  ["：", "。"],
+  ["“", "”"],
+])("keeps %s around phone links as prose", (left, right) => {
+  expect(doc("Call " + left + "tel:+1234" + right)).toEqual([
+    paragraph(
+      text("Call " + left),
+      {
+        kind: "linkLabel",
+        target: { kind: "phone", href: "tel:+1234" },
+        children: [text("tel:+1234")],
+      },
+      text(right),
+    ),
+  ]);
+});
+test.each(["”", "！", "】", "，", "。"])(
+  "keeps trailing %s outside web paths",
+  (mark) => {
+    expect(doc("See www12.docs.test/page" + mark)).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: "http://www12.docs.test/page" },
+          children: [text("www12.docs.test/page")],
+        },
+        text(mark),
+      ),
+    ]);
+  },
+);
+test.each(["www.info@example.org", "www12.info@example.org"])(
+  "keeps %s an email autolink",
+  (address) => {
+    expect(doc("Write <" + address + ">")).toEqual([
+      paragraph(text("Write "), {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:" + address },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+test("retains apostrophes inside the single quoted title", () => {
+  expect(doc("[read](docs.org/June notes 'John's notes')")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/June%20notes" },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});
+
+test.each(["www.info@example.org", "www12.info@example.org"])(
+  "keeps bare %s an email autolink",
+  (address) => {
+    expect(doc("Write " + address)).toEqual([
+      paragraph(text("Write "), {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:" + address },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+test.each(["alpha[beta", "alpha]beta"])(
+  "preserves internal brackets in %s",
+  (path) => {
+    const href = "https://example.test/" + path;
+    expect(doc(href)).toEqual([
+      paragraph({
+        kind: "linkLabel",
+        target: { kind: "web", href },
+        children: [text(href)],
+      }),
+    ]);
+  },
+);
+test.each([
+  "custom://example.com/team.org/page",
+  "custom://example.com/(team.org/page)",
+  "See custom://example.com/(team.org/page)",
+  "custom://www12.example.com/team.org/page",
+  "custom:team.org/page",
+  "See xmpp:reader@example.org/(team.org/path)",
+  "See custom://example.org/[team.org/path]",
+  "See custom://example.org/[[team.org/path]]",
+  "See xmpp:reader@example.org/[[team.org/path]]",
+  "See xmpp:reader@example.org/[team.org/path]",
+  "See ftp://example.org/a（term.org/path）",
+  "https://reader！:password@example.org/path",
+  "custom:/example.com/(team.org/page)",
+  "custom:example.com/(team.org/page)",
+  "See custom:/foo(team.org/page)",
+  "See custom:foo(team.org/page)",
+])("does not promote part of %s to HTTP", (source) => {
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+test.each([
+  ["June '24/report", "June%20'24/report"],
+  ['June "notes"/July', "June%20%22notes%22/July"],
+  ["June (notes)", "June%20(notes)"],
+])("preserves %s without a final quoted title", (path, encoded) => {
+  expect(doc("[read](docs.org/" + path + ")")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/" + encoded },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});
+
+test.each([
+  [
+    "https://example.test/area(甲，乙)/next",
+    "https://example.test/area(%E7%94%B2%EF%BC%8C%E4%B9%99)/next",
+  ],
+  [
+    "https://example.test/area((a(b)))/next",
+    "https://example.test/area((a(b)))/next",
+  ],
+  ["https://example。org/path", "https://example.org/path"],
+  ["https://example．org/path", "https://example.org/path"],
+  [
+    "https://example.org/a/affaire-d’hier/details",
+    "https://example.org/a/affaire-d%E2%80%99hier/details",
+  ],
+])("keeps Unicode punctuation inside %s", (source, href) => {
+  expect(doc(source)).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      children: [text(source)],
+    }),
+  ]);
+});
+
+test("a backslash cannot balance an unmatched destination parenthesis", () => {
+  expect(doc("[read](docs.org/a \\(b)")).toEqual([
+    paragraph(text("[read](docs.org/a (b)")),
+  ]);
+});
+
+test.each([
+  "tel:+1234;ext=456",
+  "tel:123?call=1",
+  "tel:+123.456",
+  "tel:1234%23",
+])("does not split a phone prefix out of %s", (source) => {
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+
+test("allows a symbol in a numbered www autolink", () => {
+  expect(doc("<www12.✪df.ws/1234>")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://www12.xn--df-oiy.ws/1234" },
+      children: [text("www12.✪df.ws/1234")],
+    }),
+  ]);
+});
+
+test.each(["", " 'title\"", " \"title'"])(
+  "shares spaced destinations and quoted titles with headings %s",
+  (title) => {
+    const source = `[plan](docs.org/June notes${title})`;
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/June%20notes" },
+      showAddress: true,
+      children: [text("plan")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+  },
+);
+
+test.each(["tel:+1234)456", "tel:+1234（456）", "tel:+1234］７"])(
+  "keeps digits on both sides of punctuation inert in %s",
+  (source) => {
+    expect(doc("Call " + source)).toEqual([paragraph(text("Call " + source))]);
+  },
+);
+test("keeps Markdown after a colon in prose", () => {
+  expect(doc("Task:run`npm`")).toEqual([
+    paragraph(text("Task:run"), { kind: "code", text: "npm" }),
+  ]);
+  expect(doc("Status:ready[plan](https://example.org)")).toEqual([
+    paragraph(text("Status:ready"), {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.org/" },
+      showAddress: true,
+      children: [text("plan")],
+    }),
+  ]);
+});
+
+test("keeps balanced nested parentheses in a final title", () => {
+  const source = '[read](https://example.org/a "Title (draft (1))")';
+  const link = {
+    kind: "linkLabel",
+    target: { kind: "web", href: "https://example.org/a" },
+    showAddress: true,
+    children: [text("read")],
+  };
+  expect(doc(source)).toEqual([paragraph(link)]);
+  expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+  expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+    tokens: [{ title: "Title (draft (1))" }],
+  });
+});
+
+test("preserves Markdown escapes and images beside colon-delimited prose", () => {
+  expect(doc("Task:ready\\*more")).toEqual([
+    paragraph(text("Task:ready*more")),
+  ]);
+  expect(doc("Status:ready![plan](https://example.org/plan.png)")).toEqual([
+    paragraph(text("Status:ready"), {
+      kind: "imageDescription",
+      illustration: { index: 0, markdown: "https://example.org/plan.png" },
+      target: { kind: "web", href: "https://example.org/plan.png" },
+      text: "plan",
+    }),
+  ]);
+});
+
+test.each(["。次へ", "！次へ", "）次へ"])(
+  "leaves %s after a URL with nested parentheses",
+  (rest) => {
+    const href = "https://example.org/area((甲，乙))/path";
+    expect(doc("See " + href + rest)).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: new URL(href).href },
+          children: [text(href)],
+        },
+        text(rest),
+      ),
+    ]);
+  },
+);
+
+test.each([
+  "https://example.org/?x=[a[b]c]",
+  "https://e.test/a[甲，乙]/next",
+  "https://www12。✪df.ws/1234",
+  "https://www12．✪df.ws/1234",
+])("preserves %s within surrounding prose", (href) => {
+  expect(doc("See [" + href + "], now")).toEqual([
+    paragraph(
+      text("See ["),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL(href).href },
+        children: [text(href)],
+      },
+      text("], now"),
+    ),
+  ]);
+});
+test("preserves a domain in ordinary prose brackets", () => {
+  expect(doc("See [team.org/path]")).toEqual([
+    paragraph(
+      text("See ["),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "http://team.org/path" },
+        children: [text("team.org/path")],
+      },
+      text("]"),
+    ),
+  ]);
+});
+test.each(["Title ) note", "Title ( note", "title\\"])(
+  "keeps literal characters in quoted title %s",
+  (title) => {
+    const source = '[read](https://example.test/a "' + title + '")';
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.test/a" },
+      showAddress: true,
+      children: [text("read")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+    expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+      tokens: [{ title }],
+    });
+  },
+);
+test("uses the WebApp depth limit for spaced destinations", () => {
+  const source = "[read](docs.org/June notes (((draft))))";
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+
+test("keeps a second link separate from a quoted path segment", () => {
+  const [block] = doc(
+    '[one](docs.org/June "notes"/day) [two](docs.org/foo "title")',
+  );
+  expect(block).toMatchObject({
+    children: [
+      {
+        kind: "linkLabel",
+        target: { href: "http://docs.org/June%20%22notes%22/day" },
+      },
+      text(" "),
+      { kind: "linkLabel", target: { href: "http://docs.org/foo" } },
+    ],
+  });
+});
+
+test.each(["before ) [after]", "title [x](y)", "](a)", "(')"])(
+  "allows literal Markdown in the title %s",
+  (title) => {
+    const source = '[read](https://example.test/a "' + title + '")';
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.test/a" },
+      showAddress: true,
+      children: [text("read")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+    expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+      tokens: [{ title }],
+    });
+  },
+);
+test.each([
+  "https://example.test/area{a，b}/next",
+  "https://example.org/?q=東京，横浜&area=all",
+])(
+  "keeps punctuation inside %s and leaves the sentence ending outside",
+  (href) => {
+    expect(doc("See " + href + "。")).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: new URL(href).href },
+          children: [text(href)],
+        },
+        text("。"),
+      ),
+    ]);
+  },
+);
+test.each(["tel:+1234)456", "tel:+1234（456）"])(
+  "does not partially link %s in a card heading",
+  (phone) => {
+    expect(publishedHeadingDocument("Call " + phone)).toEqual([
+      text("Call " + phone),
+    ]);
+  },
+);
+test("retains underscore delimiters after a colon", () => {
+  expect(doc("Status:ready(_note_)")).toEqual([
+    paragraph(
+      text("Status:ready("),
+      { kind: "emphasis", children: [text("note")] },
+      text(")"),
+    ),
+  ]);
+  expect(doc("Status:ready!__bold__")).toEqual([
+    paragraph(text("Status:ready!"), {
+      kind: "strong",
+      children: [text("bold")],
+    }),
+  ]);
+});
+
+test.each([
+  ["Call ", "; then send a message"],
+  ["予約、", "。"],
+  ["連絡，", "。"],
+])("matches complete phone links between %s and %s", (before, after) => {
+  const href = "tel:+1234";
+  const source = before + href + after;
+  const parts = [
+    text(before),
+    {
+      kind: "linkLabel",
+      target: { kind: "phone", href },
+      children: [text(href)],
+    },
+    text(after),
+  ];
+  expect(doc(source)).toEqual([paragraph(...parts)]);
+  expect(publishedHeadingDocument(source)).toEqual(parts);
+});
+test("does not send a prefix of a phone number with parameters from a heading", () => {
+  const source = "Call tel:+1234;ext=456";
+  expect(publishedHeadingDocument(source)).toEqual([text(source)]);
+});
+
+test("consumes ordinary spaces and emoji in the outgoing timeline", () => {
+  expect(doc("Response lost")).toEqual([paragraph(text("Response lost"))]);
+  const first = markdown.lexPostMarkdown("  **First** 🐻‍❄️\n");
+  expect(first[0]).toMatchObject({
+    type: "paragraph",
+    tokens: expect.arrayContaining([
+      { type: "text", raw: " 🐻‍❄️", text: " 🐻‍❄️", escaped: false },
+    ]),
+  });
+});
+
+test("a tab before image dimensions does not change ordinary links", () => {
+  const url = "https://images.test/plan.png";
+  expect(doc(`[Plan](${url}\t=75x40)`)).toEqual([
+    paragraph(
+      text("[Plan]("),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: url },
+        children: [text(url)],
+      },
+      text("\t=75x40)"),
+    ),
+  ]);
+});
+
+test("a size does not change Markdown escapes in the source URL", () => {
+  const message = String.raw`![Chart](https://img.test/plot\(x =20x20)`;
+  expect(doc(message)).toMatchObject([
+    {
+      children: [
+        {
+          kind: "imageDescription",
+          illustration: {
+            markdown: "https://img.test/plot(x",
+            width: 20,
+            height: 20,
+          },
+        },
+      ],
+    },
+  ]);
+});
+
+test("server-controlled inline TeX keeps Markdown syntax literal inside math", () => {
+  const post = { message: "Area $a_b^2 + *x* + @name$ and $z$." };
+  const ordinary = publishedPostDocument(post);
+  expect(publishedPostDocument(post, "channels", true)).toEqual([
+    paragraph(
+      text("Area "),
+      { kind: "formula", text: "$a_b^2 + *x* + @name$" },
+      text(" and "),
+      { kind: "formula", text: "$z$" },
+      text("."),
+    ),
+  ]);
+  expect(publishedPostDocument(post)).toEqual(ordinary);
+  for (const message of [
+    "\\$x$",
+    "abc$x$",
+    "ada@example.com$x$",
+    "$x$abc",
+    "$a\nb$",
+    "`$x$`",
+    "https://example.test/$a$/",
+    "[site](https://example.test/$x$)",
+  ]) {
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+  }
+});
+
+test.each([
+  ["__", "strong"],
+  ["_", "emphasis"],
+  ["**", "strong"],
+])("allows TeX after a complete %s span", (marker, kind) => {
+  const post = { message: marker + "Area" + marker + "$x^2$." };
+  expect(publishedPostDocument(post, "channels", true)).toEqual([
+    paragraph(
+      { kind, children: [text("Area")] },
+      { kind: "formula", text: "$x^2$" },
+      text("."),
+    ),
+  ]);
+});
+test("keeps a bare mailto query literal before the next formula", () => {
+  const address = "mailto:ada@example.test?subject=$x$&body=$z$ now ";
+  const message = address + "$a$";
+  const parsed = publishedPostDocument({ message }, "channels", true);
+  expect(parsed).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:ada@example.test" },
+        children: [text("mailto:ada@example.test")],
+      },
+      text("?subject=$x$&body=$z$ now "),
+      { kind: "formula", text: "$a$" },
+    ),
+  ]);
+});
+
+test.each([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+])("resumes inline math after %s-delimited email URLs", (open, close) => {
+  const message = open + "mailto:ada@example.test?subject=$x$" + close + "$a$";
+  const blocks = publishedPostDocument({ message }, "channels", true);
+  expect(
+    blocks[0].kind === "paragraph" &&
+      blocks[0].children.filter((node) => node.kind === "formula"),
+  ).toEqual([{ kind: "formula", text: "$a$" }]);
+});
+
+test("nested mail query parentheses do not disable normal Markdown or expose TeX", () => {
+  for (const query of [
+    "a(b(c)d)&body=$x$",
+    "**bold**",
+    "`code`",
+    "\\*",
+    "**bold**&body=$x$",
+    "**$x$**",
+    "`$x$ now`",
+    "**$x$ now**",
+    "**$x$**&body=*$z$*",
+  ]) {
+    const message = "(mailto:a@b.co?subject=" + query + ")";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+    const [block] = publishedPostDocument(
+      { message: message + "$a$" },
+      "channels",
+      true,
+    );
+    expect(
+      block.kind === "paragraph" &&
+        block.children.filter((node) => node.kind === "formula"),
+    ).toEqual([{ kind: "formula", text: "$a$" }]);
+  }
+});
+
+test("opens TeX after whitespace following a bare email", () => {
+  const [block] = publishedPostDocument(
+    { message: "ada@example.com $x$" },
+    "channels",
+    true,
+  );
+  expect(block.kind === "paragraph" && block.children.at(-1)).toEqual({
+    kind: "formula",
+    text: "$x$",
+  });
+});
+
+test("TeX retains escaped pipes while code and prose use a literal table pipe", () => {
+  const expression = "$\\left\\|x\\right\\|$";
+  const message =
+    "| Formula | Text |\n|-|-|\n| " + expression + " | a\\|b `c\\|d` |";
+  const [block] = publishedPostDocument({ message }, "channels", true);
+  expect(block.kind === "table" && block.rows[0]).toEqual([
+    [{ kind: "formula", text: expression }],
+    [text("a|b "), { kind: "code", text: "c|d" }],
+  ]);
+});
+
+test.each([true, false])(
+  "angle links keep their table pipe beside TeX (enabled %s)",
+  (enabled) => {
+    const expression = "$\\left\\|x\\right\\|$";
+    const message =
+      "| Formula | Link |\n|-|-|\n| " +
+      expression +
+      " | <https://example.test/a\\|b> |";
+    const [block] = publishedPostDocument({ message }, "channels", enabled);
+    const href = "https://example.test/a|b";
+    expect(block.kind === "table" && block.rows[0][1]).toMatchObject([
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href },
+        children: [text(href)],
+      },
+    ]);
+    if (enabled)
+      expect(block.kind === "table" && block.rows[0][0]).toEqual([
+        { kind: "formula", text: expression },
+      ]);
+  },
+);
+
+test.each([
+  "ftp://example.test/~$x$",
+  "xmpp:ada@example.test?subject=~$x$",
+  "xmpp:ada@example.com?subject=**$x$**",
+  "ftp:example.com/?subject=**$x$**",
+  "mailto:ada@example.test,bob@example.test?subject=$x$",
+])("keeps dollar pairs in %s literal", (address) => {
+  expect(publishedPostDocument({ message: address }, "channels", true)).toEqual(
+    doc(address),
+  );
+  const [block] = publishedPostDocument(
+    { message: address + " and $a$" },
+    "channels",
+    true,
+  );
+  expect(
+    block.kind === "paragraph" &&
+      block.children.filter((n) => n.kind === "formula"),
+  ).toEqual([{ kind: "formula", text: "$a$" }]);
+});
+test("formula operators cannot close a surrounding strong span", () => {
+  expect(
+    publishedPostDocument(
+      { message: "**Formula $x*_i$ now**" },
+      "channels",
+      true,
+    ),
+  ).toEqual([
+    paragraph({
+      kind: "strong",
+      children: [
+        text("Formula "),
+        { kind: "formula", text: "$x*_i$" },
+        text(" now"),
+      ],
+    }),
+  ]);
+});
+
+test.each(["*", "**", "_", "__"])(
+  "a currency symbol does not consume closing %s",
+  (marker) => {
+    const message = marker + "Price $5" + marker + " and the symbol $.";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+  },
+);
+test.each([true, false])(
+  "table references and TeX use their own escapes (enabled %s)",
+  (enabled) => {
+    const expression = "$\\left\\|x\\right\\|$";
+    const message =
+      "| Formula | Link | Picture |\n|-|-|-|\n| " +
+      expression +
+      " | [name][a\\|b] | ![sample][a\\|b] |\n\n[a|b]: https://example.test/";
+    const [block] = publishedPostDocument({ message }, "channels", enabled);
+    const target = { kind: "web", href: "https://example.test/" };
+    if (block.kind !== "table") throw Error("missing table");
+    expect(block.rows[0][1]).toMatchObject([{ kind: "linkLabel", target }]);
+    expect(block.rows[0][2]).toMatchObject([
+      { kind: "imageDescription", target },
+    ]);
+    if (enabled)
+      expect(block.rows[0][0]).toEqual([{ kind: "formula", text: expression }]);
+  },
+);
+
+test.each(["*", "**", "_", "__"])(
+  "punctuation and adjacent formulas keep closing %s",
+  (marker) => {
+    const price = marker + "Total $5" + marker;
+    const message = price + ", then symbol $.";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+    const expr = "$\\frac{a}{b}$";
+    const [block] = publishedPostDocument(
+      { message: price + expr },
+      "channels",
+      true,
+    );
+    expect(block.kind === "paragraph" && block.children).toEqual([
+      {
+        kind: marker.length === 1 ? "emphasis" : "strong",
+        children: [text("Total $5")],
+      },
+      { kind: "formula", text: expr },
+    ]);
+  },
+);
+test.each(["*", "**"])(
+  "a spaced multiplication operator stays inside %s",
+  (marker) => {
+    const message = marker + "Formula $x* y$ shows" + marker;
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual([
+      paragraph({
+        kind: marker.length === 1 ? "emphasis" : "strong",
+        children: [
+          text("Formula "),
+          { kind: "formula", text: "$x* y$" },
+          text(" shows"),
+        ],
+      }),
+    ]);
+  },
+);

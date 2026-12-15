@@ -15,10 +15,12 @@ import {
   PostActionScope,
   usePostActionScope,
 } from "../../src/channels/post-action-scope.ts";
+import { ProfileCardSettings } from "../../src/channels/profile-card-settings.ts";
 import {
   type SidebarCommandContext,
   SidebarCommands,
 } from "../../src/channels/SidebarCommands.tsx";
+import { SidebarConversationRow } from "../../src/channels/SidebarConversationRow.tsx";
 import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
 import {
   PublishedReactions,
@@ -26,9 +28,12 @@ import {
 } from "../../src/channels/use-published-reactions.ts";
 import type { WorkspaceConnection } from "../../src/channels/use-workspace-read.ts";
 import { observeTextTooltips } from "../../src/controls/text-tooltip.ts";
+import type { TeamWorkspace } from "../../src/entry/AccountTeamWindow.tsx";
+import { accountPresence } from "../../src/mattermost/account-presence.ts";
 import { channelProfile } from "../../src/mattermost/channel-profiles.ts";
 import type { LocalPost } from "../../src/mattermost/local-history.ts";
 import { sidebarPreferences } from "../../src/mattermost/workspace-preferences.ts";
+import { Configuration } from "../../vendor/mattermost/index.js";
 import "../../src/appearance/base.css";
 import "../../src/channels/sidebar-custom-categories.css";
 import "../../src/controls/text-tooltip.css";
@@ -378,6 +383,78 @@ const commandContext: SidebarCommandContext = {
   sessionIssue: noChange,
 };
 
+function DirectRows() {
+  const peerId = "e".repeat(26);
+  const [current, setCurrent] = useState("");
+  const [picked, setPicked] = useState(false);
+  const [workspace] = useState(() => {
+    const presence = accountPresence(
+      new Configuration({
+        fetchApi: async (_, init) =>
+          Response.json(
+            (JSON.parse(String(init?.body)) as string[]).map((id) => ({
+              user_id: id,
+              status: id === authorId ? "online" : "offline",
+              manual: false,
+              last_activity_at: 0,
+              dnd_end_time: 0,
+            })),
+          ),
+      }),
+      userId,
+    );
+    return {
+      online: true,
+      userId,
+      connection: { ...account, presence },
+      policy: { server: { value: { userStatusesEnabled: true } } },
+    } as TeamWorkspace;
+  });
+  useLayoutEffect(() => {
+    const presence = workspace.connection.presence;
+    presence?.setActive(true);
+    return () => presence?.setActive(false);
+  }, [workspace]);
+  return (
+    <ProfileCardSettings value={{ workspace }}>
+      <div style={{ background: "var(--navigation)", width: 240 }}>
+        {[authorId, peerId].map((id) => {
+          const title = id === authorId ? "Vera" : "Egor";
+          return (
+            <SidebarConversationRow
+              key={id}
+              language="en"
+              row={{
+                id,
+                kind: "D",
+                title,
+                displayName: title,
+                profile: channelProfile({ id, username: title.toLowerCase() }),
+                current: current === id,
+                archived: false,
+                muted: false,
+                messages: 0,
+                mentions: 0,
+                unread: false,
+                urgent: false,
+                self: false,
+                bot: false,
+                guest: false,
+                deactivated: false,
+              }}
+              picked={picked}
+              choose={(id, event) => {
+                setPicked(event.shiftKey);
+                if (!event.shiftKey) setCurrent(id);
+              }}
+            />
+          );
+        })}
+      </div>
+    </ProfileCardSettings>
+  );
+}
+
 function Menus({ menu }: { menu: string }) {
   const topic = useCompactChannelField(
     menu === "topic"
@@ -404,6 +481,7 @@ function Menus({ menu }: { menu: string }) {
   const quickTrigger = useRef<HTMLButtonElement>(null);
   const [writes] = useState(createChannelBookmarkWrites);
 
+  if (menu === "presence") return <DirectRows />;
   if (menu === "category")
     return (
       <>

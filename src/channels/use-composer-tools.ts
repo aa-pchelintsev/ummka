@@ -22,7 +22,7 @@ import {
 } from "./composer-format.ts";
 import {
   ComposerFormattingPreferences,
-  formattingIsBusy,
+  formattingIsSaving,
   formattingNeedsRead,
   unknownFormatting,
 } from "./composer-formatting-preferences.ts";
@@ -43,7 +43,10 @@ export function useComposerFormatting(formattingKey: FormattingBarContext) {
     preferences?.subscribe ?? noFormattingSubscription,
     () => preferences?.snapshot(formattingKey) ?? unknownFormatting,
   );
-  return { preferences, snapshot };
+  const hidden = formattingIsSaving(snapshot.attempt)
+    ? (snapshot.attempt.queued ?? snapshot.attempt.hidden)
+    : snapshot.hidden;
+  return { preferences, snapshot, hidden };
 }
 
 export function useComposerTools({
@@ -77,13 +80,23 @@ export function useComposerTools({
   linkLabel: string;
   submit: () => void;
 }) {
-  const { preferences, snapshot } = useComposerFormatting(formattingKey);
+  const { preferences, snapshot, hidden } =
+    useComposerFormatting(formattingKey);
   const [source] = useState(() => Symbol());
   const formattingStatusId = useId();
-  const formattingBusy = formattingIsBusy(snapshot.attempt);
+  const formattingButton = useRef<HTMLButtonElement>(null);
+  const formattingRow = useCallback((row: HTMLFieldSetElement | null) => {
+    if (!row) return;
+    return () => {
+      if (row.contains(document.activeElement))
+        formattingButton.current?.focus({ preventScroll: true });
+    };
+  }, []);
+  const checking = snapshot.attempt?.kind === "checking";
+  const formattingBusy = formattingIsSaving(snapshot.attempt) || checking;
   const formattingBlocked =
     snapshot.hidden === null ||
-    formattingBusy ||
+    checking ||
     formattingNeedsRead(snapshot.attempt);
   const plainPaste = useRef(false);
   const [clipboardReads, setClipboardReads] = useState(0);
@@ -472,10 +485,12 @@ export function useComposerTools({
     resetHistory: () => {
       history.current = null;
     },
-    formatting: snapshot.hidden === false && !preview,
+    formatting: hidden === false && !preview,
     formattingUnknown: snapshot.hidden === null,
     formattingAttempt: snapshot.attempt,
     formattingStatusId,
+    formattingButton,
+    formattingRow,
     formattingResult:
       snapshot.announcement?.source === source ? snapshot.announcement : null,
     formattingAnnouncement: snapshot.attempt?.source === source,

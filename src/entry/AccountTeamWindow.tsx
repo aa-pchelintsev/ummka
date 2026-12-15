@@ -16,6 +16,7 @@ import {
 import { channelVisitsFor } from "../channels/channel-visit.ts";
 import {
   ComposerFormattingPreferences,
+  type FormattingVerifications,
   observeComposerFormatting,
 } from "../channels/composer-formatting-preferences.ts";
 import { directConversationNavigation } from "../channels/direct-conversation-navigation.ts";
@@ -128,6 +129,7 @@ type Props = {
   userId: string;
   openConnection?: typeof openAccountRestConnection;
   registerReading?: RegisterNotificationReading;
+  formattingVerifications?: FormattingVerifications;
   claimPreparedConnection?: () => Promise<Connection>;
   threadReads: ThreadReadCoordination;
   displayLanguages: AccountDisplayLanguages;
@@ -184,6 +186,7 @@ function AccountWindow({
   serverUrl,
   userId,
   claimPreparedConnection,
+  formattingVerifications,
   openConnection = openAccountRestConnection,
   registerReading,
   threadReads,
@@ -476,7 +479,10 @@ function AccountWindow({
           reportRead,
           verifyRoster,
         );
-        formatting.current = observeComposerFormatting(acquired);
+        formatting.current = observeComposerFormatting(
+          acquired,
+          formattingVerifications,
+        );
         readScope.current = threadReads.bind(serverUrl, userId, acquired);
         initial = await read(acquired);
       } catch (error) {
@@ -608,6 +614,7 @@ function AccountWindow({
     serverUrl,
     userId,
     claimPreparedConnection,
+    formattingVerifications,
     openConnection,
     reportRead,
     read,

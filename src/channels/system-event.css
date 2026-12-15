@@ -68,3 +68,26 @@
   inset: 0;
   pointer-events: none;
 }
+
+.system-event__byline {
+  display: inline-block;
+  max-inline-size: 100%;
+}
+@media (pointer: coarse) {
+  .timeline-post:has(.system-event__link.reading-disclosure-action)
+    > .system-event__icon {
+    margin-top: 13.5px;
+  }
+}
+.system-event__version {
+  margin-block-start: 0.48em;
+}
+.system-event__version > strong {
+  font-weight: 600;
+}
+.system-event__version .published-post {
+  margin-block-start: 0.2em;
+}
+.system-event__version[data-version="after"] .published-post {
+  color: var(--text);
+}

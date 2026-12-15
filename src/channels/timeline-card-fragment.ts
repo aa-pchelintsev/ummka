@@ -14,12 +14,13 @@ export function captureCardFragment(
   const firstCard = cards?.querySelector(
     "[data-published-card], .message-link-card",
   );
-  if (!cards || !firstCard) return;
+  const image = row.querySelector(
+    ":scope > .timeline-post-body .post-body-disclosure [data-markdown-image]",
+  );
+  if (!firstCard && !image) return;
   const bounds = pane.getBoundingClientRect();
   const top = bounds.top + entranceY,
     bottom = bounds.bottom + entranceY;
-  // Before the first card, keep the post's own reading position.
-  if (firstCard.getBoundingClientRect().top > top) return;
   const parts: ReadingFragment["parts"] = [];
   const includeVisible = (node: Element) => {
     if (!(node instanceof HTMLElement)) return;
@@ -32,6 +33,21 @@ export function captureCardFragment(
     )
       parts.push({ node, offset: bounds.top - top });
   };
+  // A signed image can change height above the reading line while the
+  // next paragraph in this same post stays on screen.
+  if (image && image.getBoundingClientRect().top <= top) {
+    const body = image.closest(".published-post");
+    if (body) {
+      // The list top is fixed even when a pending caption moves later items.
+      for (const block of body.querySelectorAll(
+        ":scope > :not(ul,ol,blockquote), li, blockquote > p",
+      ))
+        includeVisible(block);
+    }
+    if (parts.length) return { row, parts };
+  }
+  if (!cards || !firstCard || firstCard.getBoundingClientRect().top > top)
+    return;
   for (const child of cards.querySelectorAll(
     ":scope > [data-published-card-origin] > *, :scope > .message-link-card",
   )) {

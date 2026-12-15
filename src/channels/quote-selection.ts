@@ -31,6 +31,7 @@ format.escape = (value) => {
   }
   return (markdown + escapeText(value.slice(offset)))
     .replaceAll("@", "&#64;")
+    .replaceAll("$", "&#36;")
     .replace(/:(?=[\p{L}\d_%/+\\-])/gu, "&#58;")
     .replace(/(www\d{0,3})\./giu, "$1&#46;")
     .replace(/\.(?=\p{L}{2,4}\/)/gu, "&#46;");
@@ -50,10 +51,10 @@ function preMarkdown(pre: HTMLElement): string {
     return "\n\n" + lines.join("\n") + "\n\n";
   }
   const code = pre.querySelector("code");
-  const language = code?.className.replace(/^language-/u, "");
-  // The parser retains the closing newline after a blank code line. The fence supplies it.
-  const text = (pre.textContent ?? "").replace(/\n$/u, "");
-  return "\n\n" + fencedMarkdown(text, language) + "\n\n";
+  const language =
+    code?.dataset.fenceInfo ?? code?.className.replace(/^language-/u, "");
+  const text = pre.textContent ?? "";
+  return "\n\n" + fencedMarkdown(text, language, "post") + "\n\n";
 }
 
 format
@@ -104,7 +105,8 @@ format
       "\n\n",
   });
 
-const controls = ".post-code-copy,.post-code-preview,.post-table-preview";
+const controls =
+  ".post-code-copy,.post-code-preview,.post-table-preview,.published-card-image-retry,[data-image-status]";
 export function elementAt(node: Node | null) {
   return node instanceof Element ? node : node?.parentElement;
 }
@@ -120,6 +122,20 @@ function clippedNode(node: Node, range: Range): Node {
     const end = node === range.endContainer ? range.endOffset : node.length;
     return document.createTextNode(node.data.slice(start, end));
   }
+  // A partial KaTeX DOM selection cannot be converted back to partial TeX.
+  if (node instanceof HTMLElement && node.hasAttribute("data-formula")) {
+    const formula = node.cloneNode(false);
+    // Keep delimiters in the selection clone so Turndown never moves
+    // whitespace outside an atomic formula or discards a blank fence.
+    formula.textContent = node.dataset.quoteSource?.trim() ?? "";
+    return formula;
+  }
+  if (
+    node instanceof HTMLElement &&
+    node.dataset.markdownImage !== undefined &&
+    node.dataset.state === "ready"
+  )
+    return document.createTextNode(node.dataset.markdownImage);
   const copy = node.cloneNode(false);
   for (const child of node.childNodes) {
     if (range.intersectsNode(child))
@@ -173,7 +189,13 @@ export function quoteSelection(range: Range, body: HTMLElement) {
     return "";
   const root = document.createElement("div");
   root.appendChild(clippedNode(body, range));
-  for (const control of root.querySelectorAll(controls)) control.remove();
+  for (const control of root.querySelectorAll(controls)) {
+    const formula = control.querySelector(
+      ".post-formula-preview > [data-formula]",
+    );
+    if (formula) control.replaceWith(formula);
+    else control.remove();
+  }
   // Preserve the whitespace of pre-wrapped literal HTML through Turndown's
   // DOM normalization. The rule above escapes it as ordinary Markdown text.
   for (const literal of root.querySelectorAll(".post-literal")) {

@@ -725,8 +725,9 @@ export function TimelinePost({
               author={author}
               locale={locale}
               eventGroup={eventGroup}
+              timestamp={timestamp}
+              inThread={inThread}
             />
-            {timestamp && <> {timestamp}</>}
           </div>
         ) : (
           editor ||
@@ -735,6 +736,7 @@ export function TimelinePost({
           ) : (
             <PostBodyDisclosure locale={locale}>
               <PublishedPostBody
+                imagePost={post.outgoing ? undefined : post}
                 quoteVersion={quotable ? post.updateAt : undefined}
                 message={post.message}
                 source={post}

@@ -149,7 +149,7 @@ pub enum ChannelEventDetails {
         member_name: String,
         actor_name: String,
     },
-    Rename {
+    Change {
         before: String,
         after: String,
         actor_name: String,

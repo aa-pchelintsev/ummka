@@ -691,10 +691,10 @@ async function openSystemLink(
 
 export function assertExternalPostLinks(log: string, pid: string) {
   const receipts = Array.from(
-    log.matchAll(/UMMKA_EXTERNAL_LINK (web|mail) pid=(\d+)\r?$/gmu),
+    log.matchAll(/UMMKA_EXTERNAL_LINK (web|mail|phone) pid=(\d+)\r?$/gmu),
     ([, kind, owner]) => ({ kind, owner }),
   );
-  for (const kind of ["web", "mail"]) {
+  for (const kind of ["web", "mail", "phone"]) {
     assert.deepEqual(
       receipts.filter((receipt) => receipt.kind === kind),
       [{ kind, owner: pid }],
@@ -723,6 +723,8 @@ export async function checkWebviewProcesses(
     "android.app.role.BROWSER",
     app,
   );
+  // Only the disposable API 36 emulator. Keep the system dialer out of the chooser.
+  await adb("shell", "pm", "disable-user", "--user", "0", "com.android.dialer");
   // These synthetic addresses may only reach the test activity or have no receiver.
   const resolve = (href: string) =>
     adb(
@@ -739,6 +741,7 @@ export async function checkWebviewProcesses(
   for (const href of [
     "https://external.ummka.invalid",
     "mailto:probe@ummka.invalid",
+    "tel:+15550101001",
   ])
     assert(
       (await resolve(href)).trim().endsWith(`${component}BrowserCheckActivity`),

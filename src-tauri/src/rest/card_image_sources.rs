@@ -10,7 +10,9 @@ use futures_util::future::{BoxFuture, FutureExt, Shared};
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fmt,
     sync::{
         Arc, Mutex,
@@ -36,25 +38,15 @@ pub enum CardImageRole {
     Thumbnail,
     Image,
     FooterIcon,
+    Markdown([u8; 32]),
 }
 
-impl CardImageRole {
-    const ALL: [Self; 4] = [
-        Self::AuthorIcon,
-        Self::Thumbnail,
-        Self::Image,
-        Self::FooterIcon,
-    ];
-
-    fn field(self) -> &'static str {
-        match self {
-            Self::AuthorIcon => "author_icon",
-            Self::Thumbnail => "thumb_url",
-            Self::Image => "image_url",
-            Self::FooterIcon => "footer_icon",
-        }
-    }
-}
+const CARD_FIELDS: [(CardImageRole, &str); 4] = [
+    (CardImageRole::AuthorIcon, "author_icon"),
+    (CardImageRole::Thumbnail, "thumb_url"),
+    (CardImageRole::Image, "image_url"),
+    (CardImageRole::FooterIcon, "footer_icon"),
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardImageDimensions {
@@ -82,11 +74,14 @@ pub struct CardImagePlace {
     pub role: CardImageRole,
 }
 
-type Card = [Option<CardImageSource>; CardImageRole::ALL.len()];
+type Card = [Option<CardImageSource>; CARD_FIELDS.len()];
 
 // Each object in the projected attachment list reserves its position.
 #[derive(Clone, PartialEq, Eq)]
-struct SignedCardImages(Vec<Card>);
+struct SignedCardImages {
+    cards: Vec<Card>,
+    markdown: HashMap<[u8; 32], CardImageSource>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CardImageError {
@@ -386,7 +381,13 @@ fn check_version(visibility: &CardImageVisibility, update_at: i64) -> Result<(),
 
 impl SignedCardImages {
     fn at(&self, place: CardImagePlace) -> Option<&CardImageSource> {
-        self.0.get(place.card)?.get(place.role as usize)?.as_ref()
+        if let CardImageRole::Markdown(digest) = place.role {
+            return self.markdown.get(&digest);
+        }
+        let index = CARD_FIELDS
+            .iter()
+            .position(|(role, _)| *role == place.role)?;
+        self.cards.get(place.card)?[index].as_ref()
     }
 }
 
@@ -430,14 +431,14 @@ fn post_images(
         _ => return Err(CardImageError::UnexpectedPost),
     }
     let metadata = &post["metadata"];
+    let images = &metadata["images"];
     let mut cards = Vec::new();
     if metadata["embeds"][0]["type"].as_str() == Some("message_attachment")
         && let Some(attachments) = post["props"]["attachments"].as_array()
     {
-        let images = &metadata["images"];
         for card in attachments.iter().filter(|value| value.is_object()) {
-            cards.push(CardImageRole::ALL.map(|role| {
-                let url = card[role.field()].as_str().filter(|url| !url.is_empty())?;
+            cards.push(CARD_FIELDS.map(|(_, field)| {
+                let url = card[field].as_str().filter(|url| !url.is_empty())?;
                 Some(CardImageSource {
                     url: url.to_owned(),
                     dimensions: dimensions(&images[url]),
@@ -447,7 +448,6 @@ fn post_images(
     }
     if post["props"]["remove_link_preview"] != "true" {
         let embed = &metadata["embeds"][0];
-        let images = &metadata["images"];
         let uri = match embed["type"].as_str() {
             Some("image") => embed["url"].as_str(),
             Some("opengraph") => embed["data"]["images"]
@@ -492,7 +492,23 @@ fn post_images(
             ]);
         }
     }
-    Ok(SignedCardImages(cards))
+    // Inline images have no stable card index. Match the requested digest
+    // against this signed post only, regardless of metadata key order.
+    let mut markdown = HashMap::new();
+    if let Some(entries) = images.as_object() {
+        for (url, entry) in entries {
+            if !url.is_empty() && entry.is_object() {
+                markdown.insert(
+                    Sha256::digest(url.as_bytes()).into(),
+                    CardImageSource {
+                        url: url.clone(),
+                        dimensions: dimensions(entry),
+                    },
+                );
+            }
+        }
+    }
+    Ok(SignedCardImages { cards, markdown })
 }
 
 impl RestConnection {

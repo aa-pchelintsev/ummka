@@ -3,6 +3,8 @@ import {
   createContext,
   Fragment,
   memo,
+  type ReactNode,
+  type RefObject,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -27,6 +29,11 @@ import {
   useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
+import {
+  formulaLabels,
+  MarkdownMath,
+  PublishedFormula,
+} from "./PublishedFormula.tsx";
 import { PublishedHashtag } from "./PublishedHashtag.tsx";
 import {
   PublishedInlineEmoji,
@@ -50,6 +57,7 @@ import {
 } from "./PublishedReaderWindow.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import {
+  type InlineIllustration,
   publishedInlineText,
   publishedPostDocument,
 } from "./published-post-document.ts";
@@ -84,6 +92,8 @@ function useHorizontalRegion<T extends HTMLElement>(label: string) {
     // WebKit needs an explicit keyboard target for an overflowing block.
     const fit = () => setScrollable(element.scrollWidth > element.clientWidth);
     fit();
+    // Android 7 WebView can measure the region but has no resize observer.
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(fit);
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);
@@ -117,6 +127,7 @@ function DesktopCode({
     <div className="post-code-desktop">
       <pre {...region}>
         <code
+          data-fence-info={block.info}
           className={block.language ? "language-" + block.language : undefined}
         >
           <CodeSyntax {...block} clipText={clipText} />
@@ -127,20 +138,122 @@ function DesktopCode({
   );
 }
 
-function MobileCode({
+function InlineFormula({ text, locale }: { text: string; locale: Locale }) {
+  const region = useHorizontalRegion<HTMLSpanElement>(
+    formulaLabels[locale].title,
+  );
+  return (
+    <span className="post-formula-inline" {...region}>
+      <PublishedFormula text={text} />
+    </span>
+  );
+}
+
+function DesktopFormula({
   block,
   locale,
 }: {
   block: Extract<Block, { kind: "codeBlock" }>;
   locale: Locale;
 }) {
+  const region = useHorizontalRegion<HTMLDivElement>(
+    formulaLabels[locale].title,
+  );
+  return (
+    <div className="post-code-desktop">
+      <div className="post-formula-view" {...region}>
+        <PublishedFormula {...block} />
+      </div>
+      <CodeCopy kind="formula" source={block.text} locale={locale} />
+    </div>
+  );
+}
+
+function CodeBlock({
+  block,
+  locale,
+  options,
+}: {
+  options: BlockOptions;
+  block: Extract<Block, { kind: "codeBlock" }>;
+  locale: Locale;
+}) {
   const origin = useContext(PostReaderOrigin);
+  const formula = !!useContext(MarkdownMath) && !!block.formulaSource;
+  if (!isAndroid || options.inlineBlocks)
+    return formula ? (
+      <DesktopFormula block={block} locale={locale} />
+    ) : (
+      <DesktopCode block={block} locale={locale} clipText={options.clipText} />
+    );
   if (!origin) throw Error("Mobile code requires its post");
-  return <CodePreview source={block} locale={locale} origin={origin} />;
+  return (
+    <CodePreview
+      source={formula ? { ...block, formula } : block}
+      locale={locale}
+      origin={origin}
+    />
+  );
 }
 
 function bodyText(text: string, clipText?: boolean) {
   return clipText ? <CardBodyText>{text}</CardBodyText> : text;
+}
+
+type ImagePost = Parameters<typeof useVisibleCardImages>[1];
+const InlineImages =
+  createContext<ReturnType<typeof useVisibleCardImages>>(null);
+
+function MarkdownImages({
+  body,
+  post,
+  children,
+}: {
+  body: RefObject<HTMLDivElement | null>;
+  post: ImagePost;
+  children: ReactNode;
+}) {
+  const images = useVisibleCardImages(body, post, "markdown");
+  return <InlineImages value={images}>{children}</InlineImages>;
+}
+
+function InlinePicture({
+  node,
+  locale,
+  clipText,
+}: {
+  node: Extract<Inline, { kind: "imageDescription" }>;
+  locale: Locale;
+  clipText?: boolean;
+}) {
+  const images = useContext(InlineImages);
+  const label = node.text || labels[locale].image;
+  const description = (
+    <PublishedPostLink target={node.target} label={label}>
+      {bodyText(label, clipText)}
+    </PublishedPostLink>
+  );
+  const source = node.illustration;
+  if (!images || !source) return description;
+  return (
+    <PublishedCardImage
+      key={JSON.stringify([images.postKey, source.markdown])}
+      images={images}
+      card={0}
+      role={source}
+      label={label}
+      locale={locale}
+      description={description}
+    />
+  );
+}
+
+function linkImages(nodes: Inline[]): InlineIllustration[] {
+  return nodes.flatMap((node): InlineIllustration[] => {
+    if (node.kind === "imageDescription" && node.illustration)
+      return [node.illustration];
+    return "children" in node ? linkImages(node.children) : [];
+  });
 }
 
 function inlineNode(
@@ -172,34 +285,35 @@ function inlineNode(
       ) : (
         <PublishedInlineEmoji name={node.name} literal={node.text} />
       );
+    case "formula":
+      return <InlineFormula text={node.text.slice(1, -1)} locale={locale} />;
     case "code":
       return <code>{bodyText(node.text, clipText)}</code>;
     case "lineBreak":
       return <br />;
-    case "imageDescription": {
-      const label = node.text || labels[locale].image;
-      return (
-        <PublishedPostLink target={node.target} label={label}>
-          {bodyText(label, clipText)}
-        </PublishedPostLink>
-      );
-    }
+    case "imageDescription":
+      return <InlinePicture node={node} locale={locale} clipText={clipText} />;
     case "emphasis":
       return <em>{inlines(node.children, locale, clipText)}</em>;
     case "strong":
       return <strong>{inlines(node.children, locale, clipText)}</strong>;
     case "strike":
       return <del>{inlines(node.children, locale, clipText)}</del>;
-    case "linkLabel":
+    case "linkLabel": {
+      const pictures = linkImages(node.children);
+      const titles = pictures.map((picture) => picture.title).filter(Boolean);
       return (
         <PublishedPostLink
+          illustrated={pictures.length > 0}
           target={node.target}
           label={publishedInlineText(node.children)}
           showAddress={node.showAddress}
+          description={titles.join(" · ") || undefined}
         >
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>
       );
+    }
   }
 }
 
@@ -208,6 +322,16 @@ function inlines(nodes: Inline[], locale: Locale, clipText?: boolean) {
     // biome-ignore lint/suspicious/noArrayIndexKey: Document nodes are positional and carry no identity across edits.
     <Fragment key={index}>{inlineNode(node, locale, clipText)}</Fragment>
   ));
+}
+
+export function PublishedParagraphText({
+  nodes,
+  locale,
+}: {
+  nodes: Inline[];
+  locale: Locale;
+}) {
+  return <span className="published-post">{inlines(nodes, locale)}</span>;
 }
 
 type TableBlock = Extract<Block, { kind: "table" }>;
@@ -325,12 +449,14 @@ function TablePreview({ table, locale, clipText }: TableProps) {
         <PublishedLinkNavigation.Provider value={null}>
           <PublishedMentionActions value={false}>
             <DisclosureMentionVisibility value={permits}>
-              <TableGrid
-                table={table}
-                locale={locale}
-                limit={limit}
-                clipText={clipText}
-              />
+              <InlineImages value={null}>
+                <TableGrid
+                  table={table}
+                  locale={locale}
+                  limit={limit}
+                  clipText={clipText}
+                />
+              </InlineImages>
             </DisclosureMentionVisibility>
           </PublishedMentionActions>
         </PublishedLinkNavigation.Provider>
@@ -440,11 +566,7 @@ function blockNode(
         <InlineTable table={block} locale={locale} clipText={clipText} />
       );
     case "codeBlock":
-      return isAndroid && !inlineBlocks ? (
-        <MobileCode block={block} locale={locale} />
-      ) : (
-        <DesktopCode block={block} locale={locale} clipText={clipText} />
-      );
+      return <CodeBlock block={block} locale={locale} options={options} />;
     case "rule":
       return <hr />;
     case "literal":
@@ -540,8 +662,9 @@ function PublishedIntegrationCard({
   images: ReturnType<typeof useVisibleCardImages>;
 }) {
   const navigation = useContext(PublishedLinkNavigation);
+  const inlineMath = useContext(MarkdownMath) === "inline";
   const pretext = card.pretext?.trim()
-    ? publishedPostDocument({ message: card.pretext })
+    ? publishedPostDocument({ message: card.pretext }, "channels", inlineMath)
     : [];
   const hasIntroduction = pretext.some(
     (block) =>
@@ -549,9 +672,9 @@ function PublishedIntegrationCard({
   );
   const author = card.authorName?.trim();
   const heading = integrationCardHeading(card);
-  const body = integrationCardBody(card);
+  const body = integrationCardBody(card, inlineMath);
   const footer = card.footer?.trim();
-  const fields = integrationCardFields(card);
+  const fields = integrationCardFields(card, inlineMath);
   const color =
     card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
   const label = heading.text || cardLabel[locale](index, count);
@@ -727,8 +850,12 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   authorName,
   inThread,
   inlineBlocks,
+  documentSpacing,
   quoteVersion,
+  imagePost,
 }: {
+  documentSpacing?: boolean;
+  imagePost?: ImagePost;
   quoteVersion?: number;
   message: string;
   source?: Parameters<typeof publishedPostDocument>[0];
@@ -739,6 +866,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
 } & ReaderOrigin) {
   const channelMentions =
     source?.message === message ? source.channelMentions : undefined;
+  const inlineMath = useContext(MarkdownMath) === "inline";
   // biome-ignore lint/correctness/useExhaustiveDependencies: The post is a cache key shared with mention discovery. Syntax depends on the text and channel mentions.
   const document = useMemo(
     () =>
@@ -747,10 +875,13 @@ export const PublishedPostBody = memo(function PublishedPostBody({
           source?.message === message
           ? source
           : { message },
+        "channels",
+        inlineMath,
       ),
-    [message, channelMentions],
+    [message, channelMentions, inlineMath],
   );
   const body = useRef<HTMLDivElement>(null);
+
   useLayoutEffect(() => {
     if (
       !highlight ||
@@ -787,15 +918,24 @@ export const PublishedPostBody = memo(function PublishedPostBody({
     };
   }, [document, highlight]);
   if (!document.length) return null;
-  const contents = (
+  const messageBody = (
     <div
       className="published-post"
+      data-document-spacing={documentSpacing ? "" : undefined}
       data-quote-version={quoteVersion}
       ref={body}
     >
       {blocks(document, locale, { inlineBlocks })}
     </div>
   );
+  const contents =
+    imagePost && message.includes("![") ? (
+      <MarkdownImages post={imagePost} body={body}>
+        {messageBody}
+      </MarkdownImages>
+    ) : (
+      messageBody
+    );
   const profiles = mentionProfiles;
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>

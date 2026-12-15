@@ -2,7 +2,18 @@ import { isMattermostId } from "./model-fields.ts";
 
 export type ChannelEventDetails =
   | { kind: "member"; memberId: string; memberName: string; actorName: string }
-  | { kind: "rename"; before: string; after: string; actorName: string };
+  | { kind: "change"; before: string; after: string; actorName: string };
+
+export function channelChangeField(type: string) {
+  switch (type) {
+    case "system_displayname_change":
+      return "displayname";
+    case "system_header_change":
+      return "header";
+    case "system_purpose_change":
+      return "purpose";
+  }
+}
 
 export function isChannelSystemEvent(type: string) {
   return type.startsWith("system_") && type !== "system_auto_responder";
@@ -55,18 +66,17 @@ export function channelEventDetails(
         };
       break;
     }
-    case "system_displayname_change": {
-      const before: unknown = field("old_displayname");
-      const after: unknown = field("new_displayname");
-      if (
-        typeof before === "string" &&
-        typeof after === "string" &&
-        before &&
-        after
-      )
-        return { kind: "rename", before, after, actorName };
-    }
   }
+  const key = channelChangeField(type);
+  if (!key) return;
+  const before: unknown = field(`old_${key}`);
+  const after: unknown = field(`new_${key}`);
+  if (
+    typeof before === "string" &&
+    typeof after === "string" &&
+    (key === "displayname" ? before && after : before || after)
+  )
+    return { kind: "change", before, after, actorName };
 }
 
 export function eventProfileIds(post: {

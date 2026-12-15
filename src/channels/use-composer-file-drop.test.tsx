@@ -2,6 +2,8 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useComposerFileDrop } from "./use-composer-file-drop.ts";
 
+const zoom = vi.hoisted(() => ({ percent: 100 }));
+vi.mock("../desktop/zoom.ts", () => ({ currentZoom: () => zoom }));
 const events = vi.hoisted(
   () => new Set<(event: { payload: object }) => void>(),
 );
@@ -25,7 +27,12 @@ function Box({
 }) {
   const drop = useComposerFileDrop(enabled, accept);
   return (
-    <div ref={drop.box} data-hover={drop.hovering}>
+    <div
+      className={name === "edit" ? "own-post-editor" : "draft-box"}
+      ref={drop.box}
+      data-hover={Boolean(drop.hover)}
+      data-top={drop.hover?.top}
+    >
       <textarea aria-label={name} />
     </div>
   );
@@ -33,57 +40,95 @@ function Box({
 
 afterEach(() => {
   events.clear();
+  zoom.percent = 100;
   Reflect.deleteProperty(document, "elementFromPoint");
 });
 
-test("only the topmost enabled composer receives the drop in window coordinates", () => {
+test("a drop goes to the visible editor under the pointer, independent of hover and focus", () => {
   const channel = vi.fn(),
-    thread = vi.fn();
+    thread = vi.fn(),
+    edit = vi.fn();
   const ui = (enabled: boolean) => (
     <>
-      <Box name="channel" enabled accept={channel} />
-      <Box name="thread" enabled={enabled} accept={thread} />
+      <main className="channels-conversation">
+        <header className="channels-pane-head">Channel</header>
+        <p>Message</p>
+        <Box name="channel" enabled accept={channel} />
+      </main>
+      <aside className="channels-thread">
+        <header className="channels-pane-head">Thread</header>
+        <p>Reply</p>
+        <Box name="edit" enabled={enabled} accept={edit} />
+        <Box name="thread" enabled={enabled} accept={thread} />
+        <div role="listbox" aria-label="Suggestions">
+          Suggestions
+        </div>
+      </aside>
       <button type="button">Overlay</button>
     </>
   );
   const view = render(ui(true));
-  const field = screen.getByRole("textbox", { name: "thread" });
-  const box = field.parentElement;
-  if (!box) throw new Error("Missing reply composer");
-  vi.spyOn(box, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(700, 220, 100, 100),
-  );
-  let hit: Element = field;
-  const hitTest = vi.fn(() => hit);
+  const main = screen.getByRole("main");
+  const side = screen.getByRole("complementary");
+  const field = (name: string) => screen.getByRole("textbox", { name });
+  const rect = (node: Element, x: number, y: number, height: number) =>
+    vi
+      .spyOn(node, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(x, y, 400, height));
+  rect(main, 0, 0, 600);
+  rect(side, 400, 0, 600);
+  rect(screen.getByText("Thread"), 400, 0, 70);
+  const channelBox = field("channel").parentElement;
+  const replyBox = field("thread").parentElement;
+  const editBox = field("edit").parentElement;
+  if (!channelBox || !replyBox || !editBox) throw Error("Missing editor");
+  const draft = rect(channelBox, 0, 500, 100);
+  rect(replyBox, 400, 500, 100);
+  rect(editBox, 400, 200, 100);
+
+  let hit: Element;
   Object.defineProperty(document, "elementFromPoint", {
     configurable: true,
-    value: hitTest,
+    value: () => hit,
   });
   const send = (payload: object) =>
     act(() => {
       for (const receive of events) receive({ payload });
     });
-  send({ kind: "hover", x: 703, y: 242 });
-  expect(hitTest).toHaveBeenCalledWith(703, 242);
-  expect(field.parentElement?.dataset.hover).toBe("true");
+  const point = (node: Element, x: number, y: number, token?: string) => {
+    hit = node;
+    send({ kind: token ? "drop" : "hover", x, y, token });
+  };
+
+  field("channel").focus();
+  point(screen.getByText("Message"), 150, 180);
+  expect(channelBox.dataset.hover).toBe("true");
+  point(screen.getByText("Reply"), 600, 120);
+  expect(channelBox.dataset.hover).toBe("false");
+  expect(replyBox.dataset.hover).toBe("true");
+  expect(replyBox.dataset.top).toBe("70");
   send({ kind: "leave" });
-  expect(field.parentElement?.dataset.hover).toBe("false");
-  send({ kind: "drop", x: 703, y: 242, token: "reply" });
-  expect(thread).toHaveBeenCalledExactlyOnceWith("reply");
-  expect(channel).not.toHaveBeenCalled();
-  hit = field; // A popup can extend outside the bounds of its composer.
-  send({ kind: "drop", x: 703, y: 180, token: "suggestion" });
-  hit = screen.getByRole("button", { name: "Overlay" });
-  send({ kind: "hover", x: 703, y: 242 });
-  expect(box.dataset.hover).toBe("false");
-  send({ kind: "drop", x: 703, y: 242, token: "covered" });
-  expect(thread).toHaveBeenCalledTimes(1);
-  expect(channel).not.toHaveBeenCalled();
-  hit = document.body;
-  send({ kind: "drop", x: 50, y: 20, token: "outside" });
-  hit = field;
+  expect(replyBox.dataset.hover).toBe("false");
+  point(field("thread"), 600, 540);
+  point(screen.getByText("Message"), 150, 180, "channel-file");
+  expect(channel).toHaveBeenCalledExactlyOnceWith("channel-file");
+  expect(thread).not.toHaveBeenCalled();
+  zoom.percent = 125;
+  point(screen.getByText("Reply"), 950, 150, "reply-file");
+  zoom.percent = 100;
+  point(field("edit"), 600, 240, "edit-file");
+  expect(edit).toHaveBeenCalledExactlyOnceWith("edit-file");
+  expect(thread).toHaveBeenCalledExactlyOnceWith("reply-file");
+
+  point(screen.getByText("Thread"), 600, 25, "header");
+  point(screen.getByText("Suggestions"), 600, 450, "popup");
+  point(screen.getByText("Overlay"), 600, 120, "covered");
+  draft.mockReturnValue(new DOMRect());
+  point(screen.getByText("Message"), 150, 180, "hidden");
   view.rerender(ui(false));
-  send({ kind: "drop", x: 703, y: 242, token: "blocked" });
+  point(field("thread"), 600, 540, "disabled");
+  point(field("edit"), 600, 240, "disabled-edit");
+  expect(channel).toHaveBeenCalledTimes(1);
   expect(thread).toHaveBeenCalledTimes(1);
-  expect(channel).not.toHaveBeenCalled();
+  expect(edit).toHaveBeenCalledTimes(1);
 });

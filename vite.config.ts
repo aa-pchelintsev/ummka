@@ -10,6 +10,8 @@ export default defineConfig(({ command }) => {
   }
   return {
     plugins: [react()],
+    // Keep media queries readable by the system WebView on macOS 11.
+    build: { cssTarget: ["safari14", "chrome111"] },
     define: {
       "import.meta.env.UMMKA_POSTHOG_PROJECT_TOKEN": JSON.stringify(
         token ?? "",

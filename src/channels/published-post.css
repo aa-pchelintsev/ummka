@@ -24,10 +24,24 @@
 .published-post :where(p, h1, h2, h3, h4, h5, h6, blockquote, pre, ol, ul, hr) {
   margin: 0;
 }
+/* Message list items own their block spacing. Reset both sides of
+   sublist boundaries.
+   Physical margins also apply on the Android 7 WebView. */
+.published-post:not([data-document-spacing]) li > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.published-post:not([data-document-spacing])
+  .post-loose-list
+  > li
+  > :not(ul):not(ol)
+  + :not(ul):not(ol) {
+  margin-top: 0.48em;
+}
 .published-post > :not(:first-child),
 .published-post blockquote > :not(:first-child),
-.published-post .post-loose-list > li + li,
-.published-post .post-loose-list > li > * + * {
+.published-post[data-document-spacing] .post-loose-list > li + li,
+.published-post[data-document-spacing] .post-loose-list > li > * + * {
   margin-block-start: 0.48em;
 }
 .published-post :is(h1, h2, h3, h4, h5, h6) {
@@ -166,6 +180,10 @@
 .published-post > :last-child,
 .published-post > .post-code-desktop:last-child > pre {
   margin-block-end: 0;
+}
+.published-post:not([data-document-spacing]) li > .post-code-desktop > pre {
+  margin-top: 0;
+  margin-bottom: 0;
 }
 @media (max-width: 740px) {
   :root {

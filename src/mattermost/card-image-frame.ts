@@ -1,3 +1,4 @@
+import { hash } from "@stablelib/sha256";
 import { invoke } from "@tauri-apps/api/core";
 import {
   type ImageSources,
@@ -23,7 +24,7 @@ type CardImageRole = "authorIcon" | "thumbnail" | "image" | "footerIcon";
 interface CardImageRequest {
   updateAt: number;
   card: number;
-  role: CardImageRole;
+  role: CardImageRole | { markdown: string };
   maxWidth: number;
   maxHeight: number;
 }
@@ -34,6 +35,15 @@ const roles = new Set<CardImageRole>([
   "image",
   "footerIcon",
 ]);
+
+// The packaged Android origin is not a secure context on every supported WebView.
+function nativeRole(role: CardImageRequest["role"]) {
+  return typeof role === "string"
+    ? role
+    : {
+        markdown: Array.from(hash(new TextEncoder().encode(role.markdown))),
+      };
+}
 
 const superseded = Object.freeze({ kind: "superseded" });
 
@@ -74,7 +84,9 @@ export async function openCardImageView(
       !Number.isInteger(card) ||
       card < 0 ||
       card > 0xffffffff ||
-      !roles.has(role)
+      !(typeof role === "string"
+        ? roles.has(role)
+        : typeof role?.markdown === "string" && role.markdown.length > 0)
     )
       throw new TypeError("Invalid card image place");
     if (!positiveDimension(maxWidth) || !positiveDimension(maxHeight))
@@ -119,7 +131,8 @@ export async function openCardImageView(
           attempt.signal,
           revisionSignal(place),
         ]);
-        const { updateAt, card, role, maxWidth, maxHeight } = place;
+        const { updateAt, card, maxWidth, maxHeight } = place;
+        const role = nativeRole(place.role);
         const address = await sources.acquire(
           { kind: "card", view, updateAt, card, role, maxWidth, maxHeight },
           active,
@@ -167,7 +180,7 @@ export async function openCardImageView(
     },
     close,
     async readFrame(place: CardImageRequest, caller?: AbortSignal) {
-      const { updateAt, card, role, maxWidth, maxHeight } = place;
+      const { updateAt, card, maxWidth, maxHeight } = place;
       const callerLifetime = caller
         ? AbortSignal.any([lifetime.signal, caller])
         : lifetime.signal;
@@ -175,6 +188,7 @@ export async function openCardImageView(
       const active = AbortSignal.any([callerLifetime, revisionSignal(place)]);
       active.throwIfAborted();
 
+      const role = nativeRole(place.role);
       return readPreparedImage(
         {
           prepare: () =>

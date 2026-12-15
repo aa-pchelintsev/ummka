@@ -95,6 +95,7 @@ export function compactPostText(
         case "mention":
           write(node.text, styles, mentions === "resolve" ? node : undefined);
           break;
+        case "formula":
         case "code":
           write(node.text, [...styles, "code"]);
           break;

@@ -884,6 +884,69 @@ try {
     await checkWideMore("touch", theme);
   }
   if (androidVite) {
+    // Aurora light deliberately uses the same green for online and selection.
+    await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await viewport(1180);
+    await load("light", address.port, { menu: "presence" });
+    const direct = (status: string) =>
+      `.sidebar-conversation-row__initial[data-presence="${status}"]`;
+    const mark = (selector: string) =>
+      evaluate((selector) => {
+        const avatar = document.querySelector(selector);
+        const row = avatar?.closest("button");
+        if (!avatar || !row) return null;
+        const style = getComputedStyle(avatar, "::after");
+        return {
+          current: row.hasAttribute("aria-current"),
+          picked: row.hasAttribute("data-picked"),
+          fill: style.backgroundColor,
+          edge: style.borderColor,
+          ring: style.boxShadow,
+        };
+      }, selector);
+    const online = await waitFor(() => mark(direct("online")), "online badge");
+    const offline = await waitFor(
+      () => mark(direct("offline")),
+      "offline badge",
+    );
+    for (const status of ["online", "offline"]) {
+      for (const picked of [false, true]) {
+        const opposite = status === "online" ? "offline" : "online";
+        await evaluate(
+          ({ selector, picked }) => {
+            document
+              .querySelector(selector)
+              ?.dispatchEvent(
+                new MouseEvent("click", { bubbles: true, shiftKey: picked }),
+              );
+          },
+          { selector: direct(picked ? opposite : status), picked },
+        );
+        for (const state of picked ? [status, opposite] : [status]) {
+          const badge = await waitFor(async () => {
+            const actual = await mark(direct(state));
+            return actual?.current === (state === status) &&
+              actual.picked === picked
+              ? actual
+              : null;
+          }, `${state} highlighted badge`);
+          assert.equal(badge.edge, online.edge);
+          if (state === "online") assert.equal(badge.fill, online.fill);
+          else {
+            assert.equal(badge.fill, online.edge);
+            assert.notEqual(badge.fill, offline.edge);
+            assert.ok(
+              badge.ring.includes("inset") && badge.ring.includes(offline.edge),
+              "Missing offline ring on a highlighted DM",
+            );
+          }
+        }
+      }
+    }
+    console.log(
+      "Direct conversation badges keep their fill and hollow ring on selection and multi-selection",
+    );
+
     for (const [input, width, height] of [
       ["mouse", 650, 750],
       ["mouse", 400, 450],

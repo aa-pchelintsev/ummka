@@ -169,12 +169,47 @@ it("reads the subject of channel events separately from their author", () => {
       },
     })[0],
   ).toMatchObject({
-    channelEvent: { kind: "rename", before: "Design", after: "Studio" },
+    channelEvent: { kind: "change", before: "Design", after: "Studio" },
   });
   expect(changes({ [root]: { ...source, type: "" } })[0]).not.toHaveProperty(
     "channelEvent",
   );
 });
+
+it.each(["header", "purpose"])(
+  "keeps both %s values independently of the server language",
+  (field) => {
+    const read = (before: unknown, after: unknown) =>
+      changes({
+        [root]: {
+          ...post,
+          type: `system_${field}_change`,
+          message: "opaque server text",
+          props: {
+            username: "vera",
+            [`old_${field}`]: before,
+            [`new_${field}`]: after,
+          },
+        },
+      })[0];
+    const value = "from: 🐻 to: #tag\n- item";
+    for (const [before, after] of [
+      ["", value],
+      [value, ""],
+      [value, "New"],
+    ])
+      expect(read(before, after)).toMatchObject({
+        message: "opaque server text",
+        channelEvent: { kind: "change", before, after, actorName: "vera" },
+      });
+    for (const [before, after] of [
+      [undefined, value],
+      [value, 42],
+      ["", ""],
+    ])
+      expect(read(before, after)).not.toHaveProperty("channelEvent");
+  },
+);
 
 it("accepts flat event counts only from a request that asked the server to count replies", () => {
   const page = PostListFromJSON({

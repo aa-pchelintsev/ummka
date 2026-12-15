@@ -182,6 +182,7 @@ function MarkdownDocument({
       )}
       <RenderPostEmoticons value={false}>
         <PublishedPostBody
+          documentSpacing
           message={text.slice(yaml?.length ?? 0)}
           locale={language}
           authorName=""

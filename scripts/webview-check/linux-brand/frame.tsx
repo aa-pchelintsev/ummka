@@ -1,6 +1,7 @@
 import "../../../src/appearance/base.css";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { ChannelFieldText } from "../../../src/channels/ChannelFieldText.tsx";
 import { ChannelsFrame } from "../../../src/channels/ChannelsFrame.tsx";
 import { PublishedPostBody } from "../../../src/channels/PublishedPostBody.tsx";
 import { checkPostLists, listSample } from "../post-lists.ts";
@@ -36,10 +37,34 @@ async function check() {
           locale="en"
           authorName="Alex"
         />
+        <ChannelFieldText
+          source={"1. Parent\n\n   - Child\n2. Next"}
+          locale="en"
+          channel="General"
+          inDialog
+        />
       </ChannelsFrame>,
     ),
   );
   checkScrollbarColors(host);
+  const nested = host.querySelector(
+    ".channel-field-text .post-loose-list > li > ul",
+  );
+  const next = nested?.parentElement?.nextElementSibling;
+  if (!nested || !next) throw Error("Missing list in channel information");
+  const font = Number.parseFloat(getComputedStyle(nested).fontSize);
+  if (
+    Math.abs(
+      Number.parseFloat(getComputedStyle(next).marginTop) - 0.48 * font,
+    ) > 0.1 ||
+    Math.abs(
+      Number.parseFloat(getComputedStyle(nested).marginTop) - 0.48 * font,
+    ) > 0.1 ||
+    Math.abs(
+      Number.parseFloat(getComputedStyle(nested).marginBottom) - 0.18 * font,
+    ) > 0.1
+  )
+    throw Error("Changed list spacing in channel information");
   checkPostLists(host);
   if (host.querySelector("pre code .syntax-keyword")?.textContent !== "const")
     throw Error("Missing highlighted code in the Linux timeline");
