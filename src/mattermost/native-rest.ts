@@ -3164,25 +3164,31 @@ export async function openAccountRestConnection(
               return { postId, channelId, post: null };
             case "superseded":
               throw new PostObservationSuperseded();
-            case "cached":
-              if (accepted.changed) historyChanges.notify(channelId, signal);
-              return {
-                ...anchor,
-                post: {
-                  ...post,
-                  ...committedCards(accepted.cards),
-                  acknowledgements: accepted.acknowledgements ?? undefined,
-                  channelMentions:
-                    accepted.channelMentions ?? post.channelMentions,
-                  channelMentionsObservation:
-                    accepted.channelMentionsObservation,
-                  ...(post.type === "reminder" && {
-                    reminderTarget: accepted.reminderTarget,
-                    reminderObservation: accepted.reminderObservation,
-                    reminderUpdateAt: accepted.reminderUpdateAt,
-                  }),
-                },
+            case "cached": {
+              const projected = {
+                ...post,
+                ...committedCards(accepted.cards),
+                acknowledgements: accepted.acknowledgements ?? undefined,
+                channelMentions:
+                  accepted.channelMentions ?? post.channelMentions,
+                channelMentionsObservation: accepted.channelMentionsObservation,
+                ...(post.type === "reminder" && {
+                  reminderTarget: accepted.reminderTarget,
+                  reminderObservation: accepted.reminderObservation,
+                  reminderUpdateAt: accepted.reminderUpdateAt,
+                }),
               };
+              // A point observation can advance cards independently of the body.
+              if (accepted.changed)
+                historyChanges.notify(
+                  channelId,
+                  signal,
+                  accepted.cards
+                    ? [{ ...projected, kind: "save", cachedProjection: true }]
+                    : undefined,
+                );
+              return { ...anchor, post: projected };
+            }
           }
         });
       }, signal);

@@ -182,6 +182,7 @@ export function usePublishedCardButtons(
               data-danger={action.style === "danger" || undefined}
               aria-describedby={hint}
               data-tooltip={action.tooltip}
+              data-tooltip-tap={action.disabled && hint ? "" : undefined}
               aria-disabled={disabled}
               aria-busy={
                 (!checking && state?.action === action.id && busy) || undefined

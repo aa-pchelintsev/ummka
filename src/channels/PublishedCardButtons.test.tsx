@@ -123,6 +123,8 @@ test("a button-only attachment locks both views and only a new post removes a bu
   const [first, other] = screen.getAllByRole("button", { name: "Anna" });
   const later = screen.getAllByRole("button", { name: "Later" })[0];
   expect(later.dataset.tooltip).toBe("Expired");
+  expect(later.hasAttribute("data-tooltip-tap")).toBe(true);
+  expect(first.hasAttribute("data-tooltip-tap")).toBe(false);
   expect(
     screen.getAllByRole("button", { name: "Later", description: "Expired" }),
   ).toHaveLength(2);

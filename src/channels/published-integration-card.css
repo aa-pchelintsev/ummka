@@ -215,10 +215,6 @@
 .published-command[data-danger][aria-disabled="false"] {
   color: var(--error);
 }
-.published-command:focus {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
 @media (any-pointer: coarse) {
   .published-commands {
     --half-gap: 4px;

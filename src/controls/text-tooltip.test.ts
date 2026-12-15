@@ -511,3 +511,30 @@ test("repositions the hint after a keyboard resize without moving focus", async 
   expect(tip.hidden).toBe(true);
   expect(document.activeElement).toBe(grip);
 });
+
+test("only an opted-in touch activation opens a hint, and the next press dismisses it", () => {
+  const ordinary = button("Ordinary");
+  const disabled = button("Check-in closed");
+  disabled.setAttribute("data-tooltip-tap", "");
+  pointer(ordinary, "pointerdown", undefined, "touch");
+  ordinary.click();
+  expect(tip.hidden).toBe(true);
+  pointer(disabled, "pointerdown", undefined, "touch");
+  expect(tip.hidden).toBe(true);
+  disabled.click();
+  expect(tip.hidden).toBe(false);
+  expect(tip.textContent).toBe("Check-in closed");
+  expect(tip.dataset.tooltipTrigger).toBe("touch");
+  pointer(content, "pointerdown", undefined, "touch");
+  expect(tip.hidden).toBe(false);
+  content.click();
+  expect(tip.hidden).toBe(true);
+  pointer(disabled, "pointerdown", undefined, "touch");
+  disabled.click();
+  expect(tip.hidden).toBe(false);
+  pointer(ordinary, "pointerdown", undefined, "touch");
+  expect(tip.hidden).toBe(true);
+  pointer(disabled, "pointerdown");
+  disabled.click();
+  expect(tip.hidden).toBe(true);
+});

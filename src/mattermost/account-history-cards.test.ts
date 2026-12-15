@@ -299,7 +299,7 @@ test.each(["up", "down"] as const)(
   },
 );
 
-test.each(["thread", "channel"] as const)(
+test.each(["thread", "channel", "anchor"] as const)(
   "a background %s read publishes the winning empty card to an open reply",
   async (source) => {
     const account = await reader();
@@ -334,6 +334,9 @@ test.each(["thread", "channel"] as const)(
       ...wire,
       order: [replyId, rootId],
     });
+    vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue(
+      wire.posts[replyId],
+    );
     const stored = {
       kind: "thread",
       confirmed: [rootId, replyId],
@@ -349,11 +352,13 @@ test.each(["thread", "channel"] as const)(
       .mockResolvedValueOnce(
         source === "thread"
           ? { ...stored, cards: [null, removed] }
-          : {
-              kind: "applied",
-              confirmed: [rootId, replyId],
-              cardSnapshots: { [replyId]: removed },
-            },
+          : source === "anchor"
+            ? { kind: "cached", changed: true, cards: removed }
+            : {
+                kind: "applied",
+                confirmed: [rootId, replyId],
+                cardSnapshots: { [replyId]: removed },
+              },
       );
     const window = openThreadReplyWindow(account, scope);
     await window.open();
@@ -364,6 +369,7 @@ test.each(["thread", "channel"] as const)(
     try {
       if (source === "thread")
         await account.readThreadPage({ ...scope, direction: "down" });
+      else if (source === "anchor") await account.readPostAnchor(replyId);
       else
         await account.refreshChannelHistory({
           channelId,

@@ -1750,7 +1750,7 @@ export function openThreadReplyWindow(
       if (changes.length) ahead.cancel();
       const restored = [];
       const cards = new Map<string, LocalPost>();
-      let mentionsChanged = false;
+      let fieldsChanged = false;
       let removed = false;
       let root = state.root;
       for (const change of changes) {
@@ -1777,9 +1777,12 @@ export function openThreadReplyWindow(
           change.threadSummaryObservation !== undefined
         )
           root = withStoredDiscussion(root, change);
-        if (change.cachedProjection) continue;
+        if (change.cachedProjection) {
+          if (canShow(change) && rememberCards(change)) fieldsChanged = true;
+          continue;
+        }
         if (rememberCards(change)) cards.set(change.id, change);
-        mentionsChanged = rememberChannelMentions(change) || mentionsChanged;
+        fieldsChanged = rememberChannelMentions(change) || fieldsChanged;
         if (change.id === rootId) continue;
         verified.add(change.id);
         const wasHidden = !canShow(change);
@@ -1796,7 +1799,7 @@ export function openThreadReplyWindow(
         !cards.size &&
         !restored.length &&
         !removed &&
-        !mentionsChanged &&
+        !fieldsChanged &&
         root === state.root
       )
         return;
@@ -1808,7 +1811,7 @@ export function openThreadReplyWindow(
         return saved &&
           compareCardRevisions(saved.cardRevision, row.cardRevision) > 0
           ? merge(row, saved, "keep", 0)
-          : withCommittedChannelMentions(row);
+          : withCommittedEdits(row);
       };
       if (root) root = project(root);
       const replies = (

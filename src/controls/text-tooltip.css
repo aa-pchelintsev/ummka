@@ -26,6 +26,7 @@
   white-space: pre-line;
 }
 
+.text-tooltip[data-tooltip-trigger="touch"] > .text-tooltip__content,
 .text-tooltip:not([data-tooltip-pass-through]) > .text-tooltip__content {
   pointer-events: auto;
 }
