@@ -126,7 +126,9 @@ function clippedNode(node: Node, range: Range): Node {
   // A partial KaTeX DOM selection cannot be converted back to partial TeX.
   if (node instanceof HTMLElement && node.hasAttribute("data-formula")) {
     const formula = node.cloneNode(false);
-    formula.textContent = node.dataset.formula ?? "";
+    // Keep delimiters in the selection clone so Turndown never moves
+    // whitespace outside an atomic formula or discards a blank fence.
+    formula.textContent = node.dataset.quoteSource?.trim() ?? "";
     return formula;
   }
   if (

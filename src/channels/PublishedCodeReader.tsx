@@ -99,6 +99,7 @@ export function CodePreview({
   return (
     <button
       className="post-code-preview"
+      data-preview-formula={formula || undefined}
       type="button"
       aria-label={
         formula

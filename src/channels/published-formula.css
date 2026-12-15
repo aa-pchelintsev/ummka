@@ -44,9 +44,10 @@
 }
 .post-formula-preview {
   display: block;
+  max-height: 7em;
   overflow: hidden;
   mask-image: linear-gradient(to left, transparent, black 28px);
 }
-.post-code-preview:has(.post-formula-preview) {
+.post-code-preview[data-preview-formula] {
   min-height: 44px;
 }

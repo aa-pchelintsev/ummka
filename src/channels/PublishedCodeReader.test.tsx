@@ -727,6 +727,11 @@ test("searches an entire phrase through an inline formula", () => {
 });
 test.each([
   ["Use \\$x$ literally.", "> Use &#36;x&#36; literally.\n\n"],
+  ["Area ($ x $) now.", "> Area ($ x $) now.\n\n"],
+  [
+    "Before\n\n~~~tex\n \n~~~\n\nAfter",
+    "> Before\n>\n> ```tex\n>  \n> ```\n>\n> After\n\n",
+  ],
   ["~~~tex\nx^2\n\n~~~", "> ```tex\n> x^2\n>\n> ```\n\n"],
 ])("quotes the literal source in %s", (message, expected) => {
   environment.android = false;
