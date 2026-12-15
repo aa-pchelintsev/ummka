@@ -26,7 +26,10 @@ export function useDiagram(host: RefObject<HTMLElement | null>, text: string) {
     size.observe(node);
     const sight = new IntersectionObserver(
       (entries) => setVisible(entries[entries.length - 1].isIntersecting),
-      { rootMargin: "300px" },
+      {
+        root: node.closest(".media-doc-body, .timeline-scroll, .thread-feed"),
+        rootMargin: "300px 0px",
+      },
     );
     sight.observe(node);
     return () => {

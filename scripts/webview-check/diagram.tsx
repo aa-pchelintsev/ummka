@@ -40,11 +40,14 @@ export async function checkDiagram() {
   try {
     flushSync(() =>
       root.render(
-        <PublishedPostBody
-          message={`~~~mermaid\n${source}\n~~~\n\n~~~mermaid\ngraph LR\nA-->B[\n~~~`}
-          locale="en"
-          authorName="Ada"
-        />,
+        <div className="media-doc-body" style={{ height: 140, padding: 0 }}>
+          <div style={{ height: 290 }} />
+          <PublishedPostBody
+            message={`~~~mermaid\n${source}\n~~~\n\n~~~mermaid\ngraph LR\nA-->B[\n~~~`}
+            locale="en"
+            authorName="Ada"
+          />
+        </div>,
       ),
     );
     const button = await within(host).findByRole(
@@ -52,6 +55,14 @@ export async function checkDiagram() {
       { name: "Open diagram" },
       { timeout: 5000 },
     );
+    const pane = host.querySelector(".media-doc-body");
+    if (
+      !pane ||
+      button.getBoundingClientRect().top <
+        pane.getBoundingClientRect().bottom + 140
+    )
+      throw Error("Expected diagram prefetch below the document viewport");
+    button.scrollIntoView({ block: "start" });
     await waitFor(() => {
       const img = button.querySelector("img");
       if (
