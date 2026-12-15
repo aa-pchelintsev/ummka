@@ -98,12 +98,12 @@ import {
   visibleCardPart,
 } from "./timeline-card-fragment.ts";
 import { timelinePageReach } from "./timeline-paging.ts";
-import {
-  createTimelinePostTouch,
-  isTimelineWheel,
-  startsTimelineDrag,
-} from "./timeline-post-touch.ts";
+import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
+import {
+  createTimelineScrollInput,
+  startsTimelineDrag,
+} from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
   isReadingVisible,
@@ -2013,6 +2013,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   };
   private readonly frame = createRef<HTMLDivElement>();
   private readonly postTouch = createTimelinePostTouch();
+  private readonly scrollInput = createTimelineScrollInput(() =>
+    this.markUserScroll(),
+  );
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
   private readingPlace?: FeedPlace;
@@ -2628,35 +2631,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
             if (startsTimelineDrag(event, this.centering.pending))
               this.markUserScroll();
           }}
-          onTouchMove={({ touches }) => {
-            if (touches.length === 1) this.markUserScroll();
-          }}
-          onWheel={(event) => {
-            if (isTimelineWheel(event)) this.markUserScroll();
-          }}
-          onKeyDown={(event) => {
-            if (
-              !event.defaultPrevented &&
-              event.target instanceof Element &&
-              !event.target.closest(
-                "input, textarea, select, [contenteditable]:not([contenteditable=false])",
-              ) &&
-              !(
-                event.key === " " &&
-                event.target.closest("button, summary, [role=button]")
-              ) &&
-              [
-                "ArrowUp",
-                "ArrowDown",
-                "PageUp",
-                "PageDown",
-                "Home",
-                "End",
-                " ",
-              ].includes(event.key)
-            )
-              this.markUserScroll();
-          }}
+          {...this.scrollInput.handlers}
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;

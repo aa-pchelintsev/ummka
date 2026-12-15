@@ -53,15 +53,15 @@ import {
   visibleCardPart,
 } from "./timeline-card-fragment.ts";
 import { timelinePageReach } from "./timeline-paging.ts";
-import {
-  createTimelinePostTouch,
-  isTimelineWheel,
-  startsTimelineDrag,
-} from "./timeline-post-touch.ts";
+import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type {
   TimelineDirection,
   TimelineEdgeReads,
 } from "./timeline-reader.ts";
+import {
+  createTimelineScrollInput,
+  startsTimelineDrag,
+} from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
   isReadingVisible,
@@ -200,41 +200,12 @@ type ScrollSnapshot = ReadingSnapshot & {
   edge?: { direction: TimelineDirection; gapId?: string };
 };
 
-// A stationary channel edge receives no native scroll event. Honor scroll
-// chaining from the input target before interpreting the gesture there.
-function chainsToChannel(
-  pane: HTMLElement,
-  target: Node,
-  direction: TimelineDirection,
-) {
-  let item = target instanceof Element ? target : target.parentElement;
-  while (item && item !== pane) {
-    if (item instanceof HTMLElement && item.clientHeight > 0) {
-      const style = getComputedStyle(item);
-      if (["auto", "scroll", "overlay"].includes(style.overflowY)) {
-        const remaining =
-          direction === "older"
-            ? item.scrollTop
-            : item.scrollHeight - item.clientHeight - item.scrollTop;
-        if (
-          remaining > 0 ||
-          ["contain", "none"].includes(style.overscrollBehaviorY)
-        )
-          return false;
-      }
-    }
-    item = item.parentElement;
-  }
-  return true;
-}
-
 class TimelineScroller extends Component<ScrollProps> {
   private readonly pane = createRef<HTMLElement>();
   getScrollPane() {
     return this.pane.current;
   }
   private lastScrollEdge?: { direction: TimelineDirection; postId: string };
-  private touchPoint?: { x: number; y: number; scrolling: boolean };
 
   private focusFrame?: number;
 
@@ -245,16 +216,15 @@ class TimelineScroller extends Component<ScrollProps> {
     if (this.pane.current) observeTimelineOffset(this.pane.current);
   };
 
-  private readAtRest(target: EventTarget | null, delta: number) {
-    const pane = this.pane.current;
-    if (!pane || !(target instanceof Node) || !pane.contains(target)) return;
-    const direction = delta < 0 ? "older" : "newer";
-    if (!chainsToChannel(pane, target, direction)) return;
-    this.centering.cancel();
-    this.props.onScrollIntent?.();
-    this.finishFocusScroll();
-    this.requestNearEdge(pane, direction, target);
-  }
+  private readonly scrollInput = createTimelineScrollInput(
+    (pane, target, delta, vertical) => {
+      this.centering.cancel();
+      this.props.onScrollIntent?.();
+      this.finishFocusScroll();
+      if (vertical)
+        this.requestNearEdge(pane, delta < 0 ? "older" : "newer", target);
+    },
+  );
 
   private requestNearEdge(
     pane: HTMLElement,
@@ -873,7 +843,7 @@ class TimelineScroller extends Component<ScrollProps> {
             // A modal can take focus before the held finger leaves its original post.
             this.finishFocusScroll();
             if (!currentTarget.contains(target)) {
-              this.touchPoint = undefined;
+              this.scrollInput.resetTouch();
               return;
             }
             observeTimelineOffset(currentTarget);
@@ -882,73 +852,7 @@ class TimelineScroller extends Component<ScrollProps> {
               this.focusFrame = requestAnimationFrame(this.finishFocusScroll);
             }
           }}
-          onWheel={(event) => {
-            if (isTimelineWheel(event))
-              this.readAtRest(event.target, event.deltaY);
-          }}
-          onTouchStartCapture={({ touches }) => {
-            const finger = touches[0];
-            this.touchPoint =
-              touches.length === 1
-                ? {
-                    x: finger.clientX,
-                    y: finger.clientY,
-                    scrolling: false,
-                  }
-                : undefined;
-          }}
-          onTouchMoveCapture={({ touches, target }) => {
-            const previous = this.touchPoint;
-            if (touches.length !== 1) {
-              this.touchPoint = undefined;
-              return;
-            }
-            if (!previous) return;
-            const finger = touches[0];
-            const delta = previous.y - finger.clientY;
-            const horizontal = Math.abs(previous.x - finger.clientX);
-            if (!previous.scrolling) {
-              if (Math.max(Math.abs(delta), horizontal) <= 8) return;
-              // A horizontal gesture keeps its axis even at a code block's
-              // limit, where the browser cannot emit a nested scroll event.
-              if (horizontal >= Math.abs(delta)) {
-                this.touchPoint = undefined;
-                return;
-              }
-            }
-            this.touchPoint = {
-              x: finger.clientX,
-              y: finger.clientY,
-              scrolling: true,
-            };
-            if (Math.abs(delta) > horizontal) this.readAtRest(target, delta);
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.defaultPrevented ||
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey
-            )
-              return;
-            const target = event.target as HTMLElement;
-            if (
-              target.isContentEditable ||
-              target.closest(
-                "input, textarea, select, [contenteditable=true], audio[controls], video[controls]",
-              ) ||
-              (event.key === " " &&
-                target.closest("button, [role=button], summary"))
-            )
-              return;
-            if (
-              ["ArrowUp", "PageUp", "Home"].includes(event.key) ||
-              (event.key === " " && event.shiftKey)
-            )
-              this.readAtRest(target, -1);
-            else if (["ArrowDown", "PageDown", "End", " "].includes(event.key))
-              this.readAtRest(target, 1);
-          }}
+          {...this.scrollInput.handlers}
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;
