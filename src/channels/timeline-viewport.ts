@@ -137,6 +137,24 @@ export function observeTimelineContent(
   return next;
 }
 
+// A mixed-axis wheel may scroll the feed, a nested block, or both.
+// Match the vertical displacement the available range actually permits.
+export function matchesTimelineWheel(
+  pane: HTMLElement,
+  start: number,
+  delta: number,
+) {
+  const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  // Wheel pixels use viewport coordinates. scrollTop uses the pane's
+  // local coordinates, including when CSS zoom scales the workspace.
+  const localDelta = delta / (pane.currentCSSZoom ?? 1);
+  const target = Math.min(end, Math.max(0, start + localDelta));
+  return (
+    (pane.scrollTop - start) * delta > 0 &&
+    Math.abs(pane.scrollTop - target) <= scrollRangeRounding(pane)
+  );
+}
+
 // Layout may see a reader offset before the browser delivers scroll.
 // Leave the direction for the handler that decides whether to page.
 export function pendingTimelineMovement(pane: HTMLElement) {

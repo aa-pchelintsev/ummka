@@ -954,6 +954,11 @@ for (const surface of ["channel", "thread"] as const) {
     ["horizontal swipe before reveal", 480],
     ["diagonal swipe before reveal inside code", 480],
     ["diagonal wheel before reveal inside code", 480],
+    ["diagonal wheel then reveal inside code", 480],
+    ["diagonal wheel after native movement to top", 0],
+    ["diagonal wheel after native movement down to bottom", 1700],
+    ["diagonal wheel to top", 0],
+    ["diagonal wheel down to bottom", 1700],
     ["diagonal wheel after small reveal inside code", 480],
     ["diagonal wheel after equal reveal inside code", 480],
     ["Ctrl+Home", 0],
@@ -997,7 +1002,19 @@ for (const surface of ["channel", "thread"] as const) {
                 clientHeight: { value: 300 },
                 scrollHeight: { value: 2000 },
               });
-              pane.scrollTop = top;
+              const edge = gesture.endsWith("to top")
+                ? 0
+                : gesture.endsWith("to bottom")
+                  ? 1700
+                  : undefined;
+              pane.scrollTop =
+                edge === 0
+                  ? 60
+                  : edge === 1700
+                    ? 1640
+                    : gesture.includes("then reveal")
+                      ? 0
+                      : top;
               if (!gesture.includes("before reveal")) fireEvent.scroll(pane);
               top = 600;
               if (gesture.startsWith("Ctrl+")) {
@@ -1031,7 +1048,7 @@ for (const surface of ["channel", "thread"] as const) {
                 }
                 const target = code ?? active;
                 if (gesture.includes("after native movement"))
-                  pane.scrollTop = 1290;
+                  pane.scrollTop = edge ?? 1290;
                 if (gesture.includes("small reveal")) pane.scrollTop = 1340;
                 if (gesture.includes("equal reveal")) pane.scrollTop = 1290;
                 if (gesture.includes("swipe")) {
@@ -1044,15 +1061,16 @@ for (const surface of ["channel", "thread"] as const) {
                 } else
                   fireEvent.wheel(target, {
                     cancelable: !gesture.includes("after native movement"),
-                    deltaX: 135,
-                    deltaY: gesture.includes("down") ? 110 : -110,
+                    // A 110 px local scroll at 125% takes 137.5 wheel pixels.
+                    deltaX: 135 * zoom,
+                    deltaY: (gesture.includes("down") ? 110 : -110) * zoom,
                   });
                 if (code) {
                   code.scrollLeft = 135;
                   fireEvent.scroll(code);
                   code.remove();
                 } else {
-                  pane.scrollTop = 1290;
+                  pane.scrollTop = edge ?? 1290;
                   if (gesture.endsWith("after scroll")) fireEvent.scroll(pane);
                 }
               }
@@ -1075,6 +1093,7 @@ for (const surface of ["channel", "thread"] as const) {
                 fireEvent.scroll(code);
                 code.remove();
               }
+              if (gesture.includes("then reveal")) pane.scrollTop = 1400;
               if (gesture.includes("reveal")) fireEvent.scroll(pane);
               if (gesture === "touch pinch" || gesture === "swipe") {
                 fireEvent.pointerDown(pane, {

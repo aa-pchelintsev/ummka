@@ -223,7 +223,7 @@ class TimelineScroller extends Component<ScrollProps> {
       this.finishFocusScroll();
       this.requestNearEdge(pane, delta < 0 ? "older" : "newer", target);
     },
-    (pane) => this.centering.watchGesture(pane),
+    (pane, delta) => this.centering.watchGesture(pane, delta),
   );
 
   private requestNearEdge(

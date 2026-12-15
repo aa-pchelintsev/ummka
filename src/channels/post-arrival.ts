@@ -1,5 +1,6 @@
 import {
   isTimelineScrollPosition,
+  matchesTimelineWheel,
   observeTimelineOffset,
   recordTimelineScroll,
   scrollRangeRounding,
@@ -25,22 +26,38 @@ export class PostCentering {
   private frame?: number;
   private scale = 1;
   private wheel?: AbortController;
-  private gesture?: () => boolean;
+  private gesture?: {
+    start: ReturnType<typeof recordTimelineScroll>;
+    wheelDelta?: number;
+    onMove?: () => void;
+  };
 
   // A diagonal gesture may scroll only a nested code block. Check the
   // feed itself at placement, independent of scroll event delivery.
-  watchGesture(pane: HTMLElement, onMove?: () => void) {
-    if (!this.pending || this.gesture) return;
-    const start = recordTimelineScroll(pane);
-    this.gesture = () => {
-      if (
-        isTimelineScrollPosition(pane, start) ||
-        this.isZoomRounding(pane, pane.scrollTop - start.top)
-      )
-        return false;
-      onMove?.();
-      return true;
-    };
+  watchGesture(pane: HTMLElement, wheelDelta?: number, onMove?: () => void) {
+    if (!this.pending) return;
+    if (!this.gesture) {
+      this.gesture = { start: recordTimelineScroll(pane), wheelDelta, onMove };
+    } else if (
+      this.gesture.wheelDelta !== undefined &&
+      wheelDelta !== undefined
+    ) {
+      this.gesture.wheelDelta += wheelDelta;
+    }
+  }
+
+  private readerMoved(pane: HTMLElement) {
+    if (!this.gesture) return false;
+    const { start, wheelDelta } = this.gesture;
+    if (
+      isTimelineScrollPosition(pane, start) ||
+      this.isZoomRounding(pane, pane.scrollTop - start.top)
+    )
+      return false;
+    return (
+      wheelDelta === undefined ||
+      matchesTimelineWheel(pane, start.top, wheelDelta)
+    );
   }
 
   // A zoom between scheduling and paint can snap the same offset to the
@@ -82,12 +99,15 @@ export class PostCentering {
       focused === row || focused === row.closest("article[data-post-id]");
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
-      const moved = this.gesture;
+      const moved = this.readerMoved(pane);
+      const onMove = this.gesture?.onMove;
       this.cancel();
       // Following an inline link can move focus before placement. Keep
       // that source in view. A reply's channel context never took focus.
       if (ownsFocus && pane.ownerDocument.activeElement !== focused) return;
-      if (pane.contains(row) && !moved?.()) center();
+      if (!pane.contains(row)) return;
+      if (moved) onMove?.();
+      else center();
     });
   }
 

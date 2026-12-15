@@ -2015,7 +2015,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   private readonly postTouch = createTimelinePostTouch();
   private readonly scrollInput = createTimelineScrollInput(
     () => this.markUserScroll(),
-    (pane) => this.centering.watchGesture(pane, this.markUserScroll),
+    (pane, delta) =>
+      this.centering.watchGesture(pane, delta, this.markUserScroll),
   );
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();

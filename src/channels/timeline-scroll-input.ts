@@ -5,8 +5,8 @@ import type {
   WheelEvent,
 } from "react";
 import {
+  matchesTimelineWheel,
   pendingTimelineMovement,
-  scrollRangeRounding,
 } from "./timeline-viewport.ts";
 
 export function startsTimelineDrag(
@@ -56,14 +56,14 @@ function appliedWheel(pane: HTMLElement, event: WheelEvent<HTMLElement>) {
   if (event.cancelable || event.deltaMode !== 0) return false;
   const movement = pendingTimelineMovement(pane);
   return (
-    movement * event.deltaY > 0 &&
-    Math.abs(movement - event.deltaY) <= scrollRangeRounding(pane)
+    !!movement &&
+    matchesTimelineWheel(pane, pane.scrollTop - movement, event.deltaY)
   );
 }
 
 export function createTimelineScrollInput(
   onScroll: (pane: HTMLElement, target: Node, delta: number) => void,
-  onMixedAxis: (pane: HTMLElement) => void,
+  onMixedAxis: (pane: HTMLElement, wheelDelta?: number) => void,
 ) {
   let touchPoint: { x: number; y: number; scrolling: boolean } | undefined;
   function read(pane: HTMLElement, target: EventTarget, delta: number) {
@@ -93,7 +93,7 @@ export function createTimelineScrollInput(
         const { currentTarget: pane, target, deltaX, deltaY } = event;
         if (Math.abs(deltaY) > Math.abs(deltaX) || appliedWheel(pane, event))
           read(pane, target, deltaY);
-        else onMixedAxis(pane);
+        else onMixedAxis(pane, event.deltaMode === 0 ? deltaY : undefined);
       },
       onTouchStartCapture({ touches }: TouchEvent<HTMLElement>) {
         const finger = touches[0];
