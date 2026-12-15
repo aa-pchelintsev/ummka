@@ -19,7 +19,7 @@ Currently **in alpha**.
 - Open Mattermost links directly in the app
 - Customizable light and dark themes
 - Reply to a message or quote part of it in your reply
-- Preview images, CSV files, Markdown, and PDFs
+- Preview images, CSV files, Markdown, and PDFs. Open Mermaid diagrams in messages and Markdown files to zoom in or view the source.
 
 Client-side Mattermost plugins are outside the project scope.
 
