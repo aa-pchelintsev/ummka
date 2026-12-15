@@ -1431,6 +1431,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: PROFILE_TIME_ZONE_OBJECTS,
     },
+    // Format 98 allows published controls in the strict card JSON.
+    Migration {
+        statements: &[],
+        objects: PROFILE_TIME_ZONE_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");

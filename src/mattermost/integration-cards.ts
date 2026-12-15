@@ -21,6 +21,18 @@ type IntegrationCardImage = Readonly<{
   }>;
 }>;
 
+type CardActionBase = Readonly<{ id: string; name: string; disabled: boolean }>;
+type CardAction = CardActionBase &
+  (
+    | Readonly<{ kind: "button"; style?: string; tooltip?: string }>
+    | Readonly<{
+        kind: "options";
+        options: readonly Readonly<{ text: string; value: string }>[];
+        defaultOption?: string;
+      }>
+    | Readonly<{ kind: "users" | "channels" }>
+  );
+
 export type LinkPreview =
   | { kind: "image" }
   | { kind: "opengraph"; href: string }
@@ -44,6 +56,7 @@ export type IntegrationCard = Readonly<{
   titleLink?: string;
   text?: string;
   fields: readonly IntegrationCardField[];
+  actions?: readonly CardAction[];
   image?: IntegrationCardImage;
   thumbnail?: IntegrationCardImage;
   footer?: string;
@@ -72,6 +85,185 @@ function records(value: unknown): Record<string, unknown>[] | undefined {
 
 function attachmentRecords(post: Pick<Post, "props">) {
   return records(record(post.props)?.attachments);
+}
+
+// WebApp resolves status names and theme colors before considering hex colors.
+// https://github.com/mattermost/mattermost/blob/v12.1.0/webapp/channels/src/packages/mattermost-redux/src/selectors/entities/preferences.ts
+const buttonColors = new Set([
+  "default",
+  "primary",
+  "success",
+  "good",
+  "warning",
+  "danger",
+  "sidebarBg",
+  "sidebarText",
+  "sidebarUnreadText",
+  "sidebarTextHoverBg",
+  "sidebarTextActiveBorder",
+  "sidebarTextActiveColor",
+  "sidebarHeaderBg",
+  "sidebarTeamBarBg",
+  "sidebarHeaderTextColor",
+  "onlineIndicator",
+  "awayIndicator",
+  "dndIndicator",
+  "mentionBg",
+  "mentionBj",
+  "mentionColor",
+  "centerChannelBg",
+  "centerChannelColor",
+  "newMessageSeparator",
+  "linkColor",
+  "buttonBg",
+  "buttonColor",
+  "errorTextColor",
+  "mentionHighlightBg",
+  "mentionHighlightLink",
+]);
+
+function cardAction(raw: Record<string, unknown>): CardAction | undefined {
+  const id = sourceText(raw.id);
+  const name = sourceText(raw.name);
+  if (!id || !/^[a-zA-Z0-9_-]+$/u.test(id) || !name?.trim()) return;
+
+  const base = { id, name, disabled: raw.disabled === true };
+  if (raw.type === "select") {
+    const source = raw.data_source;
+    if (source === "users" || source === "channels")
+      return { ...base, kind: source };
+    if (source !== undefined && source !== "") return;
+    const options = (records(raw.options) ?? []).flatMap((item) => {
+      const text = sourceText(item.text);
+      const value = sourceText(item.value);
+      return text && value ? [{ text, value }] : [];
+    });
+    if (options.length === 0) return;
+    const defaultOption = options.find(
+      (item) => item.value === raw.default_option,
+    )?.value;
+    return { ...base, kind: "options", options, defaultOption };
+  }
+  // Legacy buttons can omit the type. Don't turn a new control into a button.
+  if (raw.type !== undefined && raw.type !== "" && raw.type !== "button")
+    return;
+  const style = sourceText(raw.style);
+  return {
+    ...base,
+    kind: "button",
+    style:
+      style &&
+      (buttonColors.has(style) || /^#(?:[0-9a-fA-F]{3}){1,2}$/u.test(style))
+        ? style
+        : undefined,
+    tooltip: sourceText(raw.tooltip),
+  };
+}
+
+// Post.Attachments decodes each complete attachment into a Go struct before
+// GetAction searches for an ID. A type mismatch invalidates the whole group,
+// whereas absent fields, null pointers and unknown fields are permitted.
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L1338-L1370
+function stringFields(item: Record<string, unknown>, keys: string[]) {
+  return keys.every(
+    (key) => item[key] == null || typeof item[key] === "string",
+  );
+}
+function objectList(
+  value: unknown,
+  accepts: (item: Record<string, unknown>) => boolean,
+) {
+  return (
+    value == null ||
+    (Array.isArray(value) &&
+      value.every((item) => item === null || (record(item) && accepts(item))))
+  );
+}
+// SlackCompatibleBool.UnmarshalJSON accepts both literal and quoted booleans.
+// Explicit null is invalid here, unlike an omitted field.
+function decodableShort(value: unknown) {
+  return (
+    value === undefined ||
+    typeof value === "boolean" ||
+    (typeof value === "string" && /^(?:true|false)$/iu.test(value))
+  );
+}
+function decodableAttachment(item: Record<string, unknown>) {
+  return (
+    // This int64 is never used as a key. The largest int64 rounds to 2**63
+    // when the response is decoded as a JavaScript number.
+    (item.id == null ||
+      (typeof item.id === "number" &&
+        Number.isInteger(item.id) &&
+        Math.abs(item.id) <= 2 ** 63)) &&
+    stringFields(item, [
+      "fallback",
+      "color",
+      "pretext",
+      "author_name",
+      "author_link",
+      "author_icon",
+      "title",
+      "title_link",
+      "text",
+      "image_url",
+      "thumb_url",
+      "footer",
+      "footer_icon",
+    ]) &&
+    objectList(
+      item.fields,
+      (field) => stringFields(field, ["title"]) && decodableShort(field.short),
+    ) &&
+    objectList(item.actions, (action) => {
+      const integration = record(action.integration);
+      return (
+        stringFields(action, [
+          "id",
+          "name",
+          "type",
+          "style",
+          "tooltip",
+          "data_source",
+          "default_option",
+          "cookie",
+        ]) &&
+        (action.disabled == null || typeof action.disabled === "boolean") &&
+        (action.integration == null ||
+          Boolean(
+            integration &&
+              stringFields(integration, ["url"]) &&
+              (integration.context == null || record(integration.context)),
+          )) &&
+        objectList(action.options, (option) =>
+          stringFields(option, ["text", "value"]),
+        )
+      );
+    })
+  );
+}
+
+// Mattermost resolves the first matching ID across the entire post, even if
+// that action is malformed or invisible here. Never offer an ambiguous ID.
+function postActionGroups(attachments: Record<string, unknown>[]) {
+  const counts = new Map<string, number>();
+  const groups = attachments.map((attachment) =>
+    attachment.actions && decodableAttachment(attachment)
+      ? (records(attachment.actions) ?? [])
+      : [],
+  );
+  for (const group of groups) {
+    for (const { id } of group) {
+      if (typeof id === "string") counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return groups.map((group) => {
+    const actions = group.flatMap((raw) => {
+      const action = cardAction(raw);
+      return action && counts.get(action.id) === 1 ? [action] : [];
+    });
+    return actions.length ? actions : undefined;
+  });
 }
 
 function cardFields(value: unknown): readonly IntegrationCardField[] {
@@ -257,8 +449,10 @@ export function receivedIntegrationCards(post: Post, coverage: EmbedCoverage) {
 
   const images = post.metadata.images;
   const cards: IntegrationCard[] = [];
-  for (const card of attachments) {
+  const groups = postActionGroups(attachments);
+  for (const [index, card] of attachments.entries()) {
     cards.push({
+      actions: groups[index],
       fallback: sourceText(card.fallback),
       color: sourceText(card.color),
       authorName: sourceText(card.author_name),

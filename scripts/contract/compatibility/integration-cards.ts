@@ -64,11 +64,21 @@ export async function checkIntegrationCards(
       {
         id: "details",
         name: "Details",
+        style: "buttonBg",
+        disabled: true,
         type: "button",
         integration: {
           url: "http://images.example.test:8099/callback",
           context: { marker: "private fixture value" },
         },
+      },
+      {
+        id: "pick",
+        type: "select",
+        name: "Stage",
+        options: [{ text: "Staging", value: "stg" }],
+        default_option: "stg",
+        integration: { url: "http://images.example.test:8099/callback" },
       },
     ],
   };
@@ -111,9 +121,27 @@ export async function checkIntegrationCards(
       { title: "Ошибки", value: "0", short: false },
       { title: "Ожидается", value: undefined, short: false },
     ]);
+    assert.deepEqual(card.actions, [
+      {
+        id: "details",
+        name: "Details",
+        kind: "button",
+        disabled: true,
+        style: "buttonBg",
+        tooltip: undefined,
+      },
+      {
+        id: "pick",
+        name: "Stage",
+        kind: "options",
+        disabled: false,
+        options: [{ text: "Staging", value: "stg" }],
+        defaultOption: "stg",
+      },
+    ]);
     assert.doesNotMatch(
       JSON.stringify(card),
-      /actions|\/callback|private fixture value|cookie/u,
+      /integration|\/callback|private fixture value|cookie/u,
     );
     if (post.id === root.id) {
       assert.equal(secondCard.title, second.title);

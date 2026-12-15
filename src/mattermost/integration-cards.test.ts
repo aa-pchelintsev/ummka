@@ -180,3 +180,244 @@ test("persists only the quote reference, even if the server provided the whole s
   ).toEqual([]);
   expect(receivedIntegrationCards({}, "partial")).toBeUndefined();
 });
+
+test("projects published controls in order without integration credentials or button options", () => {
+  const post = PostFromJSON({
+    metadata: { embeds: [embed] },
+    props: {
+      attachments: [
+        {
+          actions: [
+            {
+              id: "1234",
+              name: "Ann",
+              cookie: "secret",
+              integration: { url: "private", context: { value: "private" } },
+              options: [{ text: "private", value: "private" }],
+            },
+            {
+              id: "qa-2",
+              type: "button",
+              name: "Approve",
+              disabled: true,
+              style: "success",
+              tooltip: "Already approved",
+            },
+            {
+              id: "stage_3",
+              type: "select",
+              name: "Stage",
+              options: [
+                { text: "Alpha", value: "a", cookie: "private" },
+                null,
+                { value: "a" },
+                { text: "Beta", value: "b" },
+              ],
+              default_option: "b",
+            },
+          ],
+        },
+        {
+          actions: [
+            {
+              id: "who",
+              type: "select",
+              name: "Assignee",
+              data_source: "users",
+            },
+            {
+              id: "where",
+              type: "select",
+              name: "Channel",
+              data_source: "channels",
+              disabled: true,
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const cards = receivedIntegrationCards(post, "complete");
+  expect(cards.map((card) => card.actions)).toEqual([
+    [
+      { id: "1234", name: "Ann", kind: "button", disabled: false },
+      {
+        id: "qa-2",
+        name: "Approve",
+        kind: "button",
+        disabled: true,
+        style: "success",
+        tooltip: "Already approved",
+      },
+      {
+        id: "stage_3",
+        name: "Stage",
+        kind: "options",
+        disabled: false,
+        options: [
+          { text: "Alpha", value: "a" },
+          { text: "Beta", value: "b" },
+        ],
+        defaultOption: "b",
+      },
+    ],
+    [
+      { id: "who", name: "Assignee", kind: "users", disabled: false },
+      { id: "where", name: "Channel", kind: "channels", disabled: true },
+    ],
+  ]);
+  expect(JSON.stringify(cards)).not.toMatch(
+    /secret|cookie|integration|private/u,
+  );
+});
+
+test("drops ambiguous and unusable controls without losing their neighbors", () => {
+  const cards = receivedIntegrationCards(
+    PostFromJSON({
+      metadata: { embeds: [embed] },
+      props: {
+        attachments: [
+          {
+            text: "Note",
+            actions: [
+              null,
+              { name: "Missing ID" },
+              { id: "same" },
+              { id: "../x", name: "Invalid" },
+              { id: "unknown", type: "other", name: "Unknown" },
+              {
+                id: "empty",
+                type: "select",
+                name: "Empty",
+                options: [{ text: "No value" }],
+              },
+              {
+                id: "source",
+                type: "select",
+                name: "Source",
+                data_source: "other",
+              },
+            ],
+          },
+          {
+            actions: [
+              { id: "same", name: "Wrong target" },
+              { id: "ok", name: "Okay", style: "url(https://example.test)" },
+              { id: "other", name: "Other", style: "#abc" },
+              {
+                id: "option",
+                type: "select",
+                name: "Choose",
+                options: [{ text: "One", value: "1" }],
+                default_option: "One",
+              },
+            ],
+          },
+        ],
+      },
+    }),
+    "complete",
+  );
+  expect(cards[0].text).toBe("Note");
+  expect(cards[0].actions).toBeUndefined();
+  expect(cards[1].actions).toEqual([
+    { id: "ok", name: "Okay", kind: "button", disabled: false },
+    {
+      id: "other",
+      name: "Other",
+      kind: "button",
+      disabled: false,
+      style: "#abc",
+    },
+    {
+      id: "option",
+      name: "Choose",
+      kind: "options",
+      disabled: false,
+      options: [{ text: "One", value: "1" }],
+    },
+  ]);
+});
+
+test.each([
+  { actions: [{ disabled: "true" }] },
+  { actions: [{ options: [{ value: 1 }] }] },
+  { actions: [{ integration: { context: "wrong" } }] },
+  { title: 123 },
+  { fields: [{ title: 42 }] },
+  { fields: [{ short: 1 }] },
+  { fields: [{ short: null }] },
+  { id: 2 ** 64 },
+  { id: 0.5 },
+])(
+  "rejects an undecodable attachment before counting action IDs (%j)",
+  (malformed) => {
+    const { actions = [], ...fields } = malformed as { actions?: unknown[] };
+    const cards = receivedIntegrationCards(
+      PostFromJSON({
+        metadata: { embeds: [embed] },
+        props: {
+          attachments: [
+            {
+              text: "Keep the text",
+              ...fields,
+              actions: [
+                { id: "duplicate", name: "Not available" },
+                { id: "bad", name: "Unreachable" },
+                ...actions,
+              ],
+            },
+            {
+              actions: [
+                { id: "duplicate", name: "Available", style: "buttonBg" },
+                { id: "two", name: "Later", style: "notAColor" },
+              ],
+            },
+          ],
+        },
+      }),
+      "complete",
+    );
+    expect(cards[0].text).toBe("Keep the text");
+    expect(cards[0].actions).toBeUndefined();
+    expect(cards[1].actions).toEqual([
+      {
+        id: "duplicate",
+        kind: "button",
+        name: "Available",
+        style: "buttonBg",
+        disabled: false,
+      },
+      { id: "two", kind: "button", name: "Later", disabled: false },
+    ]);
+  },
+);
+
+test("a large attachment ID still owns its actions and shadows duplicate IDs", () => {
+  const cards = receivedIntegrationCards(
+    PostFromJSON({
+      metadata: { embeds: [embed] },
+      props: {
+        attachments: [
+          {
+            id: 2 ** 53,
+            fields: [
+              { short: "TrUe" },
+              { short: "FALSE" },
+              { short: false },
+              {},
+            ],
+            actions: [
+              { id: "keep", name: "Keep" },
+              { id: "same", name: "First" },
+            ],
+          },
+          { text: "Other", actions: [{ id: "same", name: "Second" }] },
+        ],
+      },
+    }),
+    "complete",
+  );
+  expect(cards[0].actions?.map((action) => action.id)).toEqual(["keep"]);
+  expect(cards[1].actions).toBeUndefined();
+});
