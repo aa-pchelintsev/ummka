@@ -94,7 +94,6 @@ export async function checkPublishedPostDocument(
             width: undefined,
             height: undefined,
             title: undefined,
-            linked: undefined,
           },
           target: { kind: "web", href: proxy.href },
         },
