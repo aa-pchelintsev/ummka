@@ -69,6 +69,12 @@ wait_for_unmount() {
 }
 cleanup() {
     kill "$pid" 2>/dev/null || true
+    # The replacement is not a child of this shell. Keep its temporary
+    # home and session alive until the process has stopped writing.
+    timeout 10 sh -c 'while test -e "/proc/$1/exe"; do sleep 0.1; done' sh "$pid" || {
+        echo "Replacement AppImage did not exit" >&2
+        return 1
+    }
     if [ "$UMMKA_TEST_MODE" = fuse ]; then
         wait "$runtime" || true
         wait_for_unmount "${exe%/usr/bin/ummka}"
