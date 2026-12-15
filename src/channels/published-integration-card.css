@@ -169,30 +169,39 @@
 }
 .published-command[aria-busy="true"] {
   position: relative;
+  isolation: isolate;
   color: var(--link);
+  border-color: var(--focus);
+  background: var(--accent-tint);
 }
-.published-command[aria-busy="true"]::after {
+.published-command[aria-busy="true"]::before {
   content: "";
   position: absolute;
-  bottom: 1px;
-  left: 30%;
-  width: 40%;
-  height: 2px;
-  border-radius: 2px;
-  background: currentColor;
+  z-index: -1;
+  inset: 0;
+  border-radius: 5px;
   pointer-events: none;
+  background-image: linear-gradient(
+    110deg,
+    transparent 22%,
+    var(--accent) 50%,
+    transparent 78%
+  );
+  background-size: 200% 100%;
+  background-position: 50% 0;
+  opacity: 0.19;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .published-command[aria-busy="true"]::after {
-    animation: published-command-wait 850ms ease-in-out infinite alternate;
+  .published-command[aria-busy="true"]::before {
+    animation: published-command-pending 1.68s linear infinite;
   }
 }
-@keyframes published-command-wait {
+@keyframes published-command-pending {
   from {
-    transform: translateX(-45%);
+    background-position: 100% 0;
   }
   to {
-    transform: translateX(45%);
+    background-position: -100% 0;
   }
 }
 .published-command[data-primary][aria-disabled="false"] {
