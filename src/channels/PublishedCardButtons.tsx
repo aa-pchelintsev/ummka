@@ -117,6 +117,7 @@ export function usePublishedCardButtons(
   const note = commands && id && (
     <>
       <div className="published-command-note" role="status">
+        {state?.offlinePress && !scope?.online && `${copy.offline} `}
         {message}
       </div>
       {state?.phase === "failed" && (
@@ -139,7 +140,7 @@ export function usePublishedCardButtons(
     return (
       <div className="published-commands">
         {buttons.map((action) => {
-          const disabled = action.disabled || commands.blocked(post);
+          const disabled = action.disabled || commands.blocked(post, action.id);
           const hint = action.tooltip ? `${prefix}-${action.id}` : undefined;
           const primary = action.style === "primary";
           return (

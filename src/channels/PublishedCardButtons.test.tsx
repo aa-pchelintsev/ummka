@@ -412,3 +412,60 @@ test("returning after an uncertain command still warns about resubmission", asyn
   expect(screen.getByText(/Pressing again will send it again/)).toBeTruthy();
   expect(account.executeCardAction).toHaveBeenCalledOnce();
 });
+
+test("an offline press cannot erase an earlier lost-receipt warning", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.executeCardAction.mockResolvedValueOnce({ kind: "unconfirmed" });
+  const view = render(<Timeline fixture={fixture} />);
+  const press = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  press();
+  await screen.findByText(/Pressing again/);
+  view.rerender(<Timeline fixture={fixture} online={false} />);
+  press();
+  expect(screen.getByText(/Offline. The command/).textContent).toContain(
+    "Pressing again",
+  );
+  view.unmount();
+  render(<Timeline fixture={fixture} />);
+  expect(screen.getByText(/Pressing again/).textContent).not.toContain(
+    "Offline",
+  );
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+});
+
+test.each([true, false])(
+  "same-timestamp button removal guards both stale views, remount=%s",
+  async (remount) => {
+    const fixture = setup();
+    const { account, commands } = fixture;
+    const edited = { ...bot, cards: [] };
+    let finish!: () => void;
+    account.readPermalinkPost.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(edited);
+      }),
+    );
+    const view = render(
+      <>
+        <Timeline fixture={fixture} />
+        <Timeline fixture={fixture} />
+      </>,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "Anna" })[0]);
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    if (remount) view.unmount();
+    await act(async () => finish());
+    if (remount) render(<Timeline fixture={fixture} />);
+    for (const stale of screen.getAllByRole("button", { name: "Anna" })) {
+      expect(stale.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(stale);
+    }
+    await commands.send(bot, button.id, true);
+    expect(account.executeCardAction).toHaveBeenCalledOnce();
+    expect(commands.blocked({ ...bot, updateAt: 42 }, button.id)).toBe(false);
+  },
+);

@@ -18,6 +18,7 @@ type State = {
   action: string;
   target: Target;
   outcome?: Outcome;
+  offlinePress?: boolean;
 };
 
 function pending(state?: State) {
@@ -54,11 +55,19 @@ export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
 
 function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   const states = new Map<string, State>();
-  // Only keep the verified timestamp, never the post or its controls. An
-  // inactive team can paint a retained older row before reading the new one.
-  const verified = new Map<string, number>();
-  function blocked({ id, updateAt }: Target) {
-    return pending(states.get(id)) || (verified.get(id) ?? 0) > updateAt;
+  // SQLite can accept a new card observation without changing the post
+  // timestamp. Keep only the IDs executable at that revision, not the post.
+  const verified = new Map<
+    string,
+    { updateAt: number; enabled: Set<string> }
+  >();
+  function blocked({ id, updateAt }: Target, action: string) {
+    if (pending(states.get(id))) return true;
+    const latest = verified.get(id);
+    if (!latest) return false;
+    return latest.updateAt === updateAt
+      ? !latest.enabled.has(action)
+      : latest.updateAt > updateAt;
   }
   const listeners = new Map<string, Set<() => void>>();
   function publish(id: string, state?: State) {
@@ -78,16 +87,23 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       );
       // A history write notifies each surface before its async projection has
       // necessarily caught up. Older rows must not execute a second command.
+      const enabled = new Set<string>();
+      for (const card of current?.cards ?? []) {
+        for (const item of card.actions ?? []) {
+          if (item.kind === "button" && !item.disabled) enabled.add(item.id);
+        }
+      }
+      const updateAt = current?.updateAt ?? target.updateAt;
+      if (updateAt >= (verified.get(id)?.updateAt ?? 0))
+        verified.set(id, { updateAt, enabled });
       const phase =
         !current || outcome === "unavailable"
           ? "unavailable"
           : outcome === "accepted"
             ? "accepted"
-            : current.updateAt === target.updateAt
+            : updateAt === target.updateAt && enabled.has(action)
               ? "unchanged"
               : "changed";
-      if (current)
-        verified.set(id, Math.max(current.updateAt, verified.get(id) ?? 0));
       publish(id, { target, action, phase });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
@@ -123,9 +139,16 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       online: boolean,
     ) {
       const target = { id, channelId, updateAt };
-      if (account.lifetime.aborted || blocked(target)) return;
+      if (account.lifetime.aborted || blocked(target, action)) return;
       if (!online) {
-        publish(id, { target, action, phase: "offline" });
+        // An offline press sends nothing and cannot resolve an earlier receipt.
+        const prior = states.get(id);
+        publish(
+          id,
+          prior && retain(prior)
+            ? { ...prior, offlinePress: true }
+            : { target, action, phase: "offline" },
+        );
         return;
       }
       publish(id, { target, action, phase: "sending" });
