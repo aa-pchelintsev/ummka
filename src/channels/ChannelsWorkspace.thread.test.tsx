@@ -20790,13 +20790,13 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.skipIf(!buildPlatform.targetPlatform)(
-  "the sidebar Drafts entry opens an exact reply, then restores its source row and the badge",
-  async () => {
-    if (!isAndroid)
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
-        1180,
-      );
+test.skipIf(!buildPlatform.targetPlatform).each(["header", "keyboard"])(
+  "the sidebar Drafts entry opens a reply and %s Back restores its row and badge",
+  async (via) => {
+    const header = via === "header";
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
+      header || isAndroid ? 700 : 1180,
+    );
     const { account, replyDraft, adopt } = mountVersionedReplyDraft();
     const draftsEntry = await screen.findByRole("button", { name: /^Drafts/ });
     await waitFor(() => expect(draftsEntry.textContent).toBe("Drafts2"));
@@ -20838,18 +20838,20 @@ test.skipIf(!buildPlatform.targetPlatform)(
       root.id,
     );
     expect(adopt).not.toHaveBeenCalled();
-    if (usesMacOSOverlay) {
-      const bar = document.querySelector<HTMLElement>(
-        ".channels-conversation > .collection-result-steps",
+    if (usesMacOSOverlay && !header) {
+      const buttons = document.querySelectorAll(
+        ".channels-conversation > .collection-result-steps button",
       );
-      if (!bar) throw Error("Missing shared outcomes bar for Drafts");
-      expect(
-        within(bar)
-          .getAllByRole("button")
-          .map((button) => button.textContent),
-      ).toEqual(["Back to drafts"]);
+      expect(Array.from(buttons, (button) => button.textContent)).toEqual([
+        "Back to drafts",
+      ]);
     }
-    if (isAndroid) {
+    if (header) {
+      const pane = screen.getByRole("complementary", { name: "Thread" });
+      fireEvent.click(
+        within(pane).getByRole("button", { name: "Back to drafts" }),
+      );
+    } else if (isAndroid) {
       await waitFor(() => expect(androidBack).toBeTypeOf("function"));
       act(() => androidBack?.());
     } else fireEvent.keyDown(editor, { key: "Escape" });

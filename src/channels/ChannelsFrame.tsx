@@ -460,14 +460,18 @@ export function ChannelsFrame({
     (inboxSplit ||
       panes.expanded ||
       geometry.right.expanded > geometry.right.max);
-  const threadBack = singleThread ? thread?.back : undefined;
-  const threadCloseLabel = !singleThread
-    ? labels.closeThread
-    : inboxSplit
-      ? workspaceCopy[language].backToThreads
-      : (threadBack?.label ??
-        conversationBack?.label ??
-        workspaceCopy[language].backToChannel);
+  const threadBack = singleThread
+    ? (thread?.back ?? conversationBack)
+    : compact
+      ? conversationBack
+      : undefined;
+  const threadCloseLabel =
+    threadBack?.label ??
+    (!singleThread
+      ? labels.closeThread
+      : inboxSplit
+        ? workspaceCopy[language].backToThreads
+        : workspaceCopy[language].backToChannel);
   const widthStyles =
     geometry &&
     ({
