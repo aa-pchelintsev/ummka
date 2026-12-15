@@ -286,13 +286,29 @@
   font-weight: 400;
 }
 
-.window-select__heading[data-command] {
+/* Let the title yield to the scrollable choices at large text sizes. */
+.window-select__panel[data-sheet] .window-select__heading[data-command] {
+  flex: 0 1 auto;
+  min-height: 1.25rem;
   overflow-wrap: anywhere;
   max-height: 3.75rem;
   overflow: hidden;
 }
 
-@media (max-height: 200px) {
+.window-select__panel[data-sheet]
+  .window-select__heading[data-command]
+  + .window-select__list {
+  min-height: 44px;
+}
+@supports (min-height: max(44px, 1em)) {
+  .window-select__panel[data-sheet]
+    .window-select__heading[data-command]
+    + .window-select__list {
+    min-height: max(44px, calc(1.25rem + 8px));
+  }
+}
+
+@media (max-height: 440px) {
   .window-select__panel[data-sheet] .window-select__heading[data-command] {
     max-height: 1.25rem;
     padding: 4px 8px;

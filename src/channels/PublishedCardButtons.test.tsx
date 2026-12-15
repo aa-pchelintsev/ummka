@@ -1020,3 +1020,33 @@ test("committed observations retire restored choices while both views are closed
     "Stage: Test",
   );
 });
+
+test("choosing from a matching older projection preserves the latest committed order", async () => {
+  const fixture = setup();
+  const post = withStage({ ...stage, defaultOption: "dev" });
+  const version = (dispatch: number, cards = post.cards) => ({
+    ...post,
+    cards,
+    cardRevision: { updateAt: post.updateAt, dispatch },
+  });
+  const edited = version(3, withStage({ ...stage, defaultOption: "qa" }).cards);
+  const restored = version(4);
+  const { commands, account, changes } = fixture;
+  account.readPermalinkPost.mockResolvedValueOnce(version(2));
+  await commands.send(version(1), stage.id, true, 2);
+  for (const row of [edited, restored])
+    changes.notify(post.channelId, undefined, [{ ...row, kind: "save" }]);
+  expect(commands.selection(restored, stage.id)).toBeUndefined();
+  let confirm!: () => void;
+  account.readPermalinkPost.mockReturnValueOnce(
+    new Promise((resolve) => {
+      confirm = () => resolve(restored);
+    }),
+  );
+  const pending = commands.send(version(2), stage.id, true, 2);
+  commands.observe(edited);
+  commands.observe(restored);
+  confirm();
+  await pending;
+  expect(commands.selection(restored, stage.id)).toBe(2);
+});

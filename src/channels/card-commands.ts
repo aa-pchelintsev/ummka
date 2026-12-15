@@ -290,7 +290,11 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         // Start observing before the first send. A different snapshot retires
         // this map even when the bot restores the original before our read.
         watch(channelId);
-        verified.set(id, { ...before, selections: new Map() });
+        // An older row with identical contents may still launch the choice.
+        // Never move the observation back to that row's dispatch.
+        const latest = verified.get(id);
+        const snapshot = latest && order(post, latest) < 0 ? latest : before;
+        verified.set(id, { ...snapshot, selections: new Map() });
       }
       publish(id, {
         target,
