@@ -304,9 +304,25 @@ export function ImageStage({
       paint();
     };
     const wheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      setScale(scale * Math.exp(-event.deltaY * 0.01), {
+      const unit = (page: number) =>
+        event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? page
+          : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? 16
+            : 1;
+      const dy = event.deltaY * unit(box.clientHeight);
+      if (!event.ctrlKey && !event.metaKey) {
+        const dx = event.deltaX * unit(box.clientWidth);
+        if (event.shiftKey && !dx) x -= dy;
+        else {
+          x -= dx;
+          y -= dy;
+        }
+        paint();
+        return;
+      }
+      setScale(scale * Math.exp(-dy * 0.01), {
         x: event.clientX,
         y: event.clientY,
       });

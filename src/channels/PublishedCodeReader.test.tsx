@@ -1113,7 +1113,7 @@ test.each([
     expect(fit.textContent).toBe(width === 360 ? "51%" : "38%");
   },
 );
-test("wheel zoom keeps an off-center diagram point anchored", async () => {
+test("wheel zoom anchors the pointer and ordinary scrolling pans within the diagram bounds", async () => {
   environment.android = false;
   observeMermaid();
   render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
@@ -1140,6 +1140,10 @@ test("wheel zoom keeps an off-center diagram point anchored", async () => {
     deltaY: -Math.log(2) * 100,
   });
   expect(img.style.transform).toBe("translate(-100px, -25px) scale(2.5)");
+  fireEvent.wheel(stage, { deltaX: 45, deltaY: 30 });
+  expect(img.style.transform).toBe("translate(-145px, -55px) scale(2.5)");
+  fireEvent.wheel(stage, { deltaX: -900, deltaY: 500 });
+  expect(img.style.transform).toBe("translate(300px, -106.25px) scale(2.5)");
 });
 
 test("the diagram owns Android Back without another workspace destination", async () => {
