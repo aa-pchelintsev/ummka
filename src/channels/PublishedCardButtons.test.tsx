@@ -614,3 +614,72 @@ test("a body-only edit does not count as a card edit after a lost receipt", asyn
   expect(screen.getByText(/The card is unchanged/)).toBeTruthy();
   expect(fixture.commands.blocked(updated)).toBe(false);
 });
+
+test("a second action cannot settle an earlier lost receipt on the same post", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  const other = { ...button, id: "other", name: "Nikita" };
+  const both = { ...bot, cards: [{ fields: [], actions: [button, other] }] };
+  account.readPermalinkPost.mockResolvedValue(both);
+  account.executeCardAction.mockResolvedValueOnce({ kind: "unconfirmed" });
+  const first = render(<Timeline fixture={fixture} post={both} />);
+  const press = async (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+  await press("Anna");
+  expect(screen.getByText(/Pressing again/)).toBeTruthy();
+  await press("Nikita");
+  expect(screen.getByText(/Pressing again/).textContent).toContain("Anna");
+  first.unmount();
+  const view = render(<Timeline fixture={fixture} post={both} />);
+  expect(screen.getByText(/Pressing again/).textContent).toContain("Anna");
+  view.rerender(
+    <Timeline
+      fixture={fixture}
+      post={{ ...both, cards: [{ fields: [], actions: [other] }] }}
+    />,
+  );
+  expect(screen.queryByText(/Pressing again/)).toBeNull();
+  view.rerender(<Timeline fixture={fixture} post={both} />);
+  expect(screen.getByText(/Pressing again/).textContent).toContain("Anna");
+  await press("Anna");
+  expect(screen.queryByText(/Pressing again/)).toBeNull();
+  expect(account.executeCardAction.mock.calls).toEqual([
+    [bot.id, button.id],
+    [bot.id, other.id],
+    [bot.id, button.id],
+  ]);
+});
+
+test("two missing receipts are cleared independently, even after a label edit", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  const other = { ...button, id: "other", name: "Nikita" };
+  const both = { ...bot, cards: [{ fields: [], actions: [button, other] }] };
+  account.readPermalinkPost.mockResolvedValue(both);
+  account.executeCardAction
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({ kind: "unconfirmed" });
+  const view = render(<Timeline fixture={fixture} post={both} />);
+  const press = async (name: string) =>
+    act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+  await press("Anna");
+  await press("Nikita");
+  expect(screen.getByText(/Pressing again/).textContent).toContain(
+    "“Anna”, “Nikita”",
+  );
+  await press("Nikita");
+  const renamed = {
+    ...both,
+    updateAt: 42,
+    cards: [{ fields: [], actions: [{ ...button, name: "Anya" }, other] }],
+  };
+  view.rerender(<Timeline fixture={fixture} post={renamed} />);
+  expect(screen.getByText(/Pressing again/).textContent).toContain("“Anya”");
+  expect(screen.getByText(/Pressing again/).textContent).not.toContain(
+    "Nikita",
+  );
+});

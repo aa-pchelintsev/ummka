@@ -53,8 +53,9 @@ type State = {
   outcome?: Outcome;
   before?: Version;
   offlinePress?: boolean;
+  unresolved?: ReadonlySet<string>;
   // Preserve the last visible notice while the next request is pending.
-  previous?: Pick<State, "phase" | "before">;
+  previous?: Pick<State, "phase" | "before" | "action" | "unresolved">;
 };
 
 function pending(state?: State) {
@@ -66,12 +67,7 @@ function pending(state?: State) {
 }
 
 function retain(state?: State) {
-  return (
-    pending(state) ||
-    state?.phase === "unconfirmed" ||
-    state?.phase === "changed" ||
-    state?.phase === "unchanged"
-  );
+  return pending(state) || Boolean(state?.unresolved?.size);
 }
 
 // One owner per account connection. The thread and channel can show the same
@@ -108,6 +104,8 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   }
   const listeners = new Map<string, Set<() => void>>();
   function publish(id: string, state?: State) {
+    if (state && !state.unresolved)
+      state.unresolved = states.get(id)?.unresolved;
     if (state && (listeners.has(id) || retain(state))) states.set(id, state);
     else states.delete(id);
     for (const notify of listeners.get(id) ?? []) notify();
@@ -140,7 +138,11 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
             ? "changed"
             : "unchanged"
           : outcome;
-      publish(id, { target, action, phase, before });
+      // The lock belongs to the message, but a receipt settles only its action.
+      const unresolved = new Set(prior?.unresolved);
+      if (outcome === "unconfirmed") unresolved.add(action);
+      else unresolved.delete(action);
+      publish(id, { target, action, phase, before, unresolved });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
       if (account.lifetime.aborted) {

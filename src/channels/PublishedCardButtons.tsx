@@ -20,6 +20,8 @@ const text = {
       "The card is unchanged. The bot may have run the command. Pressing again will send it again.",
     failed: "Couldn’t check the card. Try again.",
     check: "Check card",
+    unresolved: (names: string[]) =>
+      `No confirmation for ${names.map((name) => `“${name}”`).join(", ")}. Pressing again will send it again.`,
   },
   ru: {
     sending: "Отправляем…",
@@ -35,6 +37,8 @@ const text = {
       "Карточка прежняя. Бот мог выполнить действие. Повторное нажатие отправит команду ещё раз.",
     failed: "Не удалось проверить карточку. Попробуйте ещё раз.",
     check: "Проверить карточку",
+    unresolved: (names: string[]) =>
+      `Без подтверждения — ${names.map((name) => `«${name}»`).join(", ")}. Повторное нажатие отправит команду ещё раз.`,
   },
 };
 
@@ -119,7 +123,7 @@ export function usePublishedCardButtons(
   const checking = displayed?.phase === "failed";
   const edited =
     post && displayed?.before && cardChanged(post, displayed.before);
-  const message =
+  let message =
     displayed &&
     (displayed.phase !== "accepted" ||
       (!edited && post?.updateAt === displayed.before?.updateAt))
@@ -129,6 +133,22 @@ export function usePublishedCardButtons(
             : displayed.phase
         ]
       : "";
+  const unresolved = displayed?.unresolved;
+  if (unresolved?.size && post?.cards) {
+    const visible = post.cards.flatMap(
+      (card) =>
+        card.actions?.filter(
+          (action) => action.kind === "button" && unresolved.has(action.id),
+        ) ?? [],
+    );
+    if (visible.some((action) => action.id !== displayed?.action)) {
+      const warning = copy.unresolved(visible.map((action) => action.name));
+      message =
+        displayed && unresolved.has(displayed.action) && !checking
+          ? warning
+          : [message, warning].filter(Boolean).join(" ");
+    }
+  }
   const note = commands && id && (
     <>
       <div
