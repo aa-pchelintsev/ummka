@@ -21,6 +21,18 @@ type IntegrationCardImage = Readonly<{
   }>;
 }>;
 
+type CardActionBase = Readonly<{ id: string; name: string; disabled: boolean }>;
+type CardAction = CardActionBase &
+  (
+    | Readonly<{ kind: "button"; style?: string; tooltip?: string }>
+    | Readonly<{
+        kind: "options";
+        options: readonly Readonly<{ text: string; value: string }>[];
+        defaultOption?: string;
+      }>
+    | Readonly<{ kind: "users" | "channels" }>
+  );
+
 export type LinkPreview =
   | { kind: "image" }
   | { kind: "opengraph"; href: string }
@@ -44,6 +56,7 @@ export type IntegrationCard = Readonly<{
   titleLink?: string;
   text?: string;
   fields: readonly IntegrationCardField[];
+  actions?: readonly CardAction[];
   image?: IntegrationCardImage;
   thumbnail?: IntegrationCardImage;
   footer?: string;
@@ -72,6 +85,67 @@ function records(value: unknown): Record<string, unknown>[] | undefined {
 
 function attachmentRecords(post: Pick<Post, "props">) {
   return records(record(post.props)?.attachments);
+}
+
+function cardAction(raw: Record<string, unknown>): CardAction | undefined {
+  const id = sourceText(raw.id);
+  const name = sourceText(raw.name);
+  if (!id || !/^[a-zA-Z0-9_-]+$/u.test(id) || !name?.trim()) return;
+  if (raw.disabled !== undefined && typeof raw.disabled !== "boolean") return;
+  const base = { id, name, disabled: raw.disabled === true };
+  if (raw.type === "select") {
+    const source = raw.data_source;
+    if (source === "users" || source === "channels")
+      return { ...base, kind: source };
+    if (source !== undefined && source !== "") return;
+    const options = (records(raw.options) ?? []).flatMap((item) => {
+      const text = sourceText(item.text);
+      const value = sourceText(item.value);
+      return text && value ? [{ text, value }] : [];
+    });
+    if (options.length === 0) return;
+    const defaultOption = options.find(
+      (item) => item.value === raw.default_option,
+    )?.value;
+    return { ...base, kind: "options", options, defaultOption };
+  }
+  // Legacy buttons can omit the type. Don't turn a new control into a button.
+  if (raw.type !== undefined && raw.type !== "" && raw.type !== "button")
+    return;
+  const style = sourceText(raw.style);
+  return {
+    ...base,
+    kind: "button",
+    style:
+      style &&
+      /^(?:default|primary|success|good|warning|danger|#(?:[0-9a-fA-F]{3}){1,2})$/u.test(
+        style,
+      )
+        ? style
+        : undefined,
+    tooltip: sourceText(raw.tooltip),
+  };
+}
+
+// Mattermost resolves the first matching ID across the entire post, even if
+// that action is malformed or invisible here. Never offer an ambiguous ID.
+function postActionGroups(attachments: Record<string, unknown>[]) {
+  const counts = new Map<string, number>();
+  const groups = attachments.map(
+    (attachment) => records(attachment.actions) ?? [],
+  );
+  for (const group of groups) {
+    for (const { id } of group) {
+      if (typeof id === "string") counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return groups.map((group) => {
+    const actions = group.flatMap((raw) => {
+      const action = cardAction(raw);
+      return action && counts.get(action.id) === 1 ? [action] : [];
+    });
+    return actions.length ? actions : undefined;
+  });
 }
 
 function cardFields(value: unknown): readonly IntegrationCardField[] {
@@ -257,8 +331,10 @@ export function receivedIntegrationCards(post: Post, coverage: EmbedCoverage) {
 
   const images = post.metadata.images;
   const cards: IntegrationCard[] = [];
-  for (const card of attachments) {
+  const groups = postActionGroups(attachments);
+  for (const [index, card] of attachments.entries()) {
     cards.push({
+      actions: groups[index],
       fallback: sourceText(card.fallback),
       color: sourceText(card.color),
       authorName: sourceText(card.author_name),
