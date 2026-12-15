@@ -1611,3 +1611,39 @@ test.each([true, false])(
       ]);
   },
 );
+
+test.each([
+  "ftp://example.test/~$x$",
+  "mailto:ada@example.test,bob@example.test?subject=$x$",
+])("keeps dollar pairs in %s literal", (address) => {
+  expect(publishedPostDocument({ message: address }, "channels", true)).toEqual(
+    doc(address),
+  );
+  const [block] = publishedPostDocument(
+    { message: address + " and $a$" },
+    "channels",
+    true,
+  );
+  expect(
+    block.kind === "paragraph" &&
+      block.children.filter((n) => n.kind === "formula"),
+  ).toEqual([{ kind: "formula", text: "$a$" }]);
+});
+test("formula operators cannot close a surrounding strong span", () => {
+  expect(
+    publishedPostDocument(
+      { message: "**Formula $x*_i$ now**" },
+      "channels",
+      true,
+    ),
+  ).toEqual([
+    paragraph({
+      kind: "strong",
+      children: [
+        text("Formula "),
+        { kind: "formula", text: "$x*_i$" },
+        text(" now"),
+      ],
+    }),
+  ]);
+});

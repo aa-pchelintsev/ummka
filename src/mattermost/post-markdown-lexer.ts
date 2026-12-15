@@ -313,6 +313,11 @@ const sizedImage = new RegExp(
 // Stop text at a potential opener, so escapes, links and code keep precedence.
 const formulaRules = {
   ...postInlineRules,
+  // Mask operators before Marked scans for surrounding emphasis delimiters.
+  blockSkip: new RegExp(
+    postInlineRules.blockSkip.source + String.raw`|\B\$[^$\n]+\$(?!\w)`,
+    postInlineRules.blockSkip.flags,
+  ),
   text: new RegExp(
     postInlineRules.text.source.replace(
       String.raw`[\s\S]*?(?:`,
@@ -1320,9 +1325,9 @@ function publishedListRules(tokenizer: PostTokenizer) {
   };
 }
 
-// Marked ends a bare mailto at its recipient. Only suppress TeX within
-// the query. Leave normal emphasis, escapes and code to the inline lexer.
-function mailQueryLength(source: string) {
+// A mailto recipient list or a rejected scheme can span several tokens.
+// Keep the address literal until whitespace or an unmatched delimiter.
+function addressLength(source: string) {
   const close: string[] = [];
   for (let i = 1; i < source.length; i++) {
     const char = source[i];
@@ -1337,38 +1342,37 @@ function mailQueryLength(source: string) {
 }
 
 // Keep the full source available to Marked. A code span or emphasis can
-// continue past the whitespace that ends a mail query. Nested inline runs
-// inherit the part of the query that overlaps their source.
+// continue past the whitespace that ends a URL. Nested inline runs
+// inherit the part of the address that overlaps their source.
 class PostLexer extends Lexer {
   private remaining = "";
-  private queryEnd = Infinity;
+  private addressEnd = Infinity;
 
   override inlineTokens(src: string, tokens?: Token[]): Token[] {
-    const { remaining, queryEnd } = this;
-    if (remaining.length > queryEnd) {
+    const { remaining, addressEnd } = this;
+    if (remaining.length > addressEnd) {
       const start = remaining.indexOf(src);
-      this.queryEnd =
+      this.addressEnd =
         start < 0
           ? Infinity
-          : Math.max(0, src.length - (remaining.length - queryEnd - start));
+          : Math.max(0, src.length - (remaining.length - addressEnd - start));
     }
     try {
       return super.inlineTokens(src, tokens);
     } finally {
       this.remaining = remaining;
-      this.queryEnd = queryEnd;
+      this.addressEnd = addressEnd;
     }
   }
 
-  inMailQuery(source: string, previous?: Token) {
+  inAddress(source: string) {
     if (
-      source[0] === "?" &&
-      previous?.type === "link" &&
-      /^mailto:/iu.test(previous.raw)
+      source.length <= this.addressEnd &&
+      /^(?:mailto:|[a-z][a-z\d+.-]*:\/\/)/iu.test(source)
     )
-      this.queryEnd = source.length - mailQueryLength(source);
+      this.addressEnd = source.length - addressLength(source);
     this.remaining = source;
-    return source.length > this.queryEnd;
+    return source.length > this.addressEnd;
   }
 }
 
@@ -1413,7 +1417,7 @@ export function lexPostMarkdown(
               const previous = tokens.at(-1);
               if (
                 inlineMath &&
-                !lexer.inMailQuery(source, previous) &&
+                !lexer.inAddress(source) &&
                 source[0] === "$" &&
                 !(
                   (previous?.type === "text" || previous?.type === "link") &&
