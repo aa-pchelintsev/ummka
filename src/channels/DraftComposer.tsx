@@ -1,4 +1,5 @@
 import {
+  type DOMAttributes,
   type PointerEvent,
   type RefObject,
   useCallback,
@@ -553,12 +554,11 @@ function DraftField({
   });
   const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
   const checkingFiles = blockedByFiles === "checking";
-  const pressedWhileChecking = useRef(false);
-  function trackSendPress(event: PointerEvent<HTMLButtonElement>) {
-    // When another mouse button is held, a left press arrives as pointermove.
-    if (event.isPrimary && event.button === 0 && (event.buttons & 1) !== 0)
-      pressedWhileChecking.current = checkingFiles;
-  }
+  const sendActivation = useSendActivation(
+    checkingFiles,
+    () => announceFile(fileCopy.checking),
+    () => submit(),
+  );
   const visibleBlock = checkingFiles ? null : blockedByFiles;
   const command =
     state.message.startsWith("/") && state.recalled !== state.message;
@@ -1260,45 +1260,7 @@ function DraftField({
                 Boolean(visibleBlock) ||
                 (!state.message.trim() && !visibleFiles.length))
             }
-            onKeyDown={(event) => {
-              if (event.defaultPrevented) return;
-              // Space activates on release, possibly after the current check ends.
-              guardButtonActivation(event, checkingFiles);
-              if (
-                checkingFiles &&
-                !event.repeat &&
-                (event.key === "Enter" || event.key === " ")
-              )
-                announceFile(fileCopy.checking);
-            }}
-            onTouchStart={(event) => {
-              // Android 7 WebView can report touchstart without pointerdown.
-              if (event.touches.length === 1)
-                pressedWhileChecking.current = checkingFiles;
-            }}
-            onMouseDown={(event) => {
-              // Chrome 51 dispatches compatibility mouse events at the end of a tap.
-              const { sourceCapabilities } = event.nativeEvent as MouseEvent & {
-                sourceCapabilities?: { firesTouchEvents: boolean } | null;
-              };
-              if (
-                event.button === 0 &&
-                sourceCapabilities?.firesTouchEvents === false
-              )
-                pressedWhileChecking.current = checkingFiles;
-            }}
-            onPointerDown={trackSendPress}
-            onPointerMove={trackSendPress}
-            onClick={(event) => {
-              // A pointer click belongs to the press that started it, even if the read just finished.
-              if (
-                event.detail > 0 &&
-                pressedWhileChecking.current &&
-                !checkingFiles
-              )
-                return;
-              submit();
-            }}
+            {...sendActivation}
           >
             <SendIcon />
           </button>
@@ -1348,6 +1310,66 @@ function DraftField({
       )}
     </div>
   );
+}
+
+type SendMouseEvent = MouseEvent & {
+  pointerType?: string;
+  sourceCapabilities?: { firesTouchEvents: boolean } | null;
+};
+
+function pressSource(event: SendMouseEvent) {
+  if (event.pointerType === "pen") return "pen";
+  return event.pointerType === "touch" ||
+    event.sourceCapabilities?.firesTouchEvents
+    ? "touch"
+    : "mouse";
+}
+
+// A release may follow the end of the read. A concurrent input cannot unlock that press.
+function useSendActivation(
+  checking: boolean,
+  announce: () => void,
+  submit: () => void,
+): DOMAttributes<HTMLButtonElement> {
+  const blocked = useRef({ mouse: false, touch: false, pen: false });
+  function trackPress(event: PointerEvent<HTMLButtonElement>) {
+    // When another mouse button is held, a left press arrives as pointermove.
+    if (event.isPrimary && event.button === 0 && (event.buttons & 1) !== 0)
+      blocked.current[pressSource(event.nativeEvent)] = checking;
+  }
+  return {
+    onKeyDown(event) {
+      if (event.defaultPrevented) return;
+      // Space activates on release, possibly after the current check ends.
+      guardButtonActivation(event, checking);
+      if (
+        checking &&
+        !event.repeat &&
+        (event.key === "Enter" || event.key === " ")
+      )
+        announce();
+    },
+    onPointerDown: trackPress,
+    onPointerMove: trackPress,
+    // Android 7 WebView can report touch and mouse events without pointerdown.
+    onTouchStart(event) {
+      if (event.touches.length === 1) blocked.current.touch = checking;
+    },
+    onMouseDown(event) {
+      const { sourceCapabilities } = event.nativeEvent as SendMouseEvent;
+      if (event.button === 0 && sourceCapabilities?.firesTouchEvents === false)
+        blocked.current.mouse = checking;
+    },
+    onClick(event) {
+      if (
+        event.detail > 0 &&
+        !checking &&
+        blocked.current[pressSource(event.nativeEvent)]
+      )
+        return;
+      submit();
+    },
+  };
 }
 
 function SendIcon() {

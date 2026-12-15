@@ -3106,24 +3106,38 @@ test.each([
         buttons: 1,
       };
       // Android 7 WebView delivers mouse events for both a tap and a physical mouse.
-      const mouseDown = (firesTouchEvents: boolean) => {
-        const down = new MouseEvent("mousedown", { bubbles: true, button: 0 });
-        Object.defineProperty(down, "sourceCapabilities", {
+      const mouseEvent = (
+        type: "mousedown" | "click",
+        firesTouchEvents: boolean,
+      ) => {
+        const event = new MouseEvent(type, {
+          bubbles: true,
+          button: 0,
+          detail: 1,
+        });
+        Object.defineProperty(event, "sourceCapabilities", {
           value: { firesTouchEvents },
         });
-        fireEvent(send, down);
+        fireEvent(send, event);
+      };
+      const finishTap = () => {
+        fireEvent.touchEnd(send, { touches: [] });
+        mouseEvent("mousedown", true);
+        fireEvent.mouseUp(send);
+        mouseEvent("click", true);
       };
       if (rootId) fireEvent.pointerDown(send, pointer);
       else fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
       await finish();
       await act(async () => {
-        if (rootId) fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
-        else {
-          fireEvent.touchEnd(send, { touches: [] });
-          mouseDown(true);
-          fireEvent.mouseUp(send);
+        if (rootId) {
+          fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
+          fireEvent.click(send, { detail: 1 });
+        } else {
+          // A fresh mouse press cannot unlock a tap still in progress.
+          mouseEvent("mousedown", false);
+          finishTap();
         }
-        fireEvent.click(send, { detail: 1 });
       });
       expect(props.sendContext.route).toHaveBeenCalledTimes(1);
       expect(fireEvent.keyDown(send, { key, repeat: true })).toBe(false);
@@ -3193,13 +3207,10 @@ test.each([
       expect(native.submit).toHaveBeenCalledTimes(2);
 
       const finishLegacy = await holdRead();
-      if (rootId) mouseDown(false);
+      if (rootId) mouseEvent("mousedown", false);
       else {
         fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
-        fireEvent.touchEnd(send, { touches: [] });
-        mouseDown(true);
-        fireEvent.mouseUp(send);
-        fireEvent.click(send, { detail: 1 });
+        finishTap();
       }
       await finishLegacy();
       if (rootId)
@@ -3210,11 +3221,22 @@ test.each([
       expect(native.submit).toHaveBeenCalledTimes(2);
       native.submit.mockRejectedValueOnce("files_changed");
       await act(async () => {
-        mouseDown(false);
+        mouseEvent("mousedown", false);
         fireEvent.mouseUp(send);
         fireEvent.click(send, { detail: 1 });
       });
       expect(native.submit).toHaveBeenCalledTimes(3);
+      // A blocked touch must not swallow a mouse press that began before the read.
+      fireEvent.pointerDown(send, pointer);
+      const finishOverlap = await holdRead();
+      fireEvent.pointerDown(send, { ...pointer, pointerType: "touch" });
+      await finishOverlap();
+      native.submit.mockRejectedValueOnce("files_changed");
+      await act(async () => {
+        fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
+        fireEvent.click(send, { detail: 1 });
+      });
+      expect(native.submit).toHaveBeenCalledTimes(4);
     } finally {
       view.unmount();
       workspace.close();
