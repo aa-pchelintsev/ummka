@@ -26,6 +26,7 @@ import {
 } from "./PublishedReaderWindow.tsx";
 import { markedText } from "./search-result-text.ts";
 import { type DiagramFrame, useDiagram } from "./use-diagram.ts";
+import { useHorizontalRegion } from "./use-horizontal-region.ts";
 import "./published-diagram.css";
 
 const words = {
@@ -175,9 +176,12 @@ function DiagramError({
 }) {
   const block = useRef<HTMLDivElement>(null);
   const permission = useReaderClipboard(block, block);
+  const region = useHorizontalRegion<HTMLPreElement>(
+    words[locale].code + " (Mermaid)",
+  );
   return (
     <div ref={block} className="post-code-desktop diagram-error">
-      <pre>
+      <pre {...region}>
         <code data-fence-info={info ?? "mermaid"}>
           {diagramSource(text, highlight)}
         </code>

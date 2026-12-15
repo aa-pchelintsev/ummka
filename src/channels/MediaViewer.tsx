@@ -255,7 +255,6 @@ export function ImageStage({
       y = 0,
       startX = 0,
       startY = 0,
-      lastTap = -Infinity,
       pinched = false,
       startDistance = 0,
       startScale = 1;
@@ -380,7 +379,17 @@ export function ImageStage({
     };
     let background = false;
     let backgroundRelease: { x: number; y: number } | undefined;
+    let lastTap: { time: number; x: number; y: number } | undefined;
+    let mouse = false;
+    const toggleZoom = (event: MouseEvent) => {
+      setScale(doubleTapScale(scale), { x: event.clientX, y: event.clientY });
+    };
+    const doubleClick = (event: MouseEvent) => {
+      if (mouse && !pinched && !background) toggleZoom(event);
+    };
     const down = (e: PointerEvent) => {
+      mouse = e.pointerType === "mouse";
+      if (mouse || points.size) lastTap = undefined;
       backgroundRelease = undefined;
       if (
         e.button !== 0 ||
@@ -429,14 +438,16 @@ export function ImageStage({
           backgroundRelease = { x: e.clientX, y: e.clientY };
           return;
         }
+        if (mouse) return;
         const now = performance.now();
-        if (now - lastTap < 350) {
-          setScale(doubleTapScale(scale), {
-            x: e.clientX,
-            y: e.clientY,
-          });
-          lastTap = -Infinity;
-        } else lastTap = now;
+        if (
+          lastTap &&
+          now - lastTap.time < 350 &&
+          Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 24
+        ) {
+          toggleZoom(e);
+          lastTap = undefined;
+        } else lastTap = { time: now, x: e.clientX, y: e.clientY };
       }
     };
     const click = (e: MouseEvent) => {
@@ -455,6 +466,7 @@ export function ImageStage({
       }
     };
     const cancel = (e: PointerEvent) => {
+      lastTap = undefined;
       backgroundRelease = undefined;
       points.delete(e.pointerId);
       pinched = true;
@@ -484,6 +496,7 @@ export function ImageStage({
     box.addEventListener("pointerup", up);
     box.addEventListener("pointercancel", cancel);
     box.addEventListener("click", click);
+    box.addEventListener("dblclick", doubleClick);
     return () => {
       updateScale.current = null;
       dialog?.removeEventListener("keydown", pan);
@@ -495,6 +508,7 @@ export function ImageStage({
       box.removeEventListener("pointerup", up);
       box.removeEventListener("pointercancel", cancel);
       box.removeEventListener("click", click);
+      box.removeEventListener("dblclick", doubleClick);
     };
   }, [external]);
   useEffect(() => {

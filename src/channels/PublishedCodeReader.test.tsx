@@ -1276,8 +1276,14 @@ test("double tapping an oversized diagram toggles its measured fit and anchored 
   const stage = img.parentElement;
   if (!stage) throw Error("missing stage");
   stage.setPointerCapture = vi.fn();
-  const tap = () => {
-    const pointer = { pointerId: 1, button: 0, clientX: 180, clientY: 160 };
+  const tap = (clientX = 180, pointerType = "touch") => {
+    const pointer = {
+      pointerId: 1,
+      pointerType,
+      button: 0,
+      clientX,
+      clientY: 160,
+    };
     fireEvent.pointerDown(stage, pointer);
     fireEvent.pointerUp(stage, pointer);
   };
@@ -1297,6 +1303,16 @@ test("double tapping an oversized diagram toggles its measured fit and anchored 
   fireEvent.click(zoom);
   const fit = screen.getByTitle("Fit or show at original size");
   expect(fit.textContent).toBe("113%");
+  tap(40, "mouse");
+  tap(260, "mouse");
+  expect(fit.textContent).toBe("113%");
+  fireEvent.dblClick(stage, { clientX: 260, clientY: 160 });
+  expect(fit.textContent).toBe("8%");
+  tap(60);
+  tap(179);
+  expect(fit.textContent).toBe("8%");
+  tap();
+  expect(fit.textContent).toBe("200%");
   tap();
   tap();
   expect(fit.textContent).toBe("8%");
@@ -1304,4 +1320,29 @@ test("double tapping an oversized diagram toggles its measured fit and anchored 
   tap();
   expect(fit.textContent).toBe("200%");
   expect(img.style.transform).toBe("translate(0px, -240px) scale(2)");
+});
+
+test("only overflowing failed Mermaid code needs a named keyboard scroll target", async () => {
+  environment.android = true;
+  observeMermaid();
+  const width = vi
+    .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.matches(".diagram-error pre") ? 4000 : 0;
+    });
+  try {
+    render(
+      <Workspace
+        message={`~~~mermaid\ngraph LR\n${"x".repeat(400)}A-->B[\n~~~`}
+      />,
+    );
+    const region = await screen.findByRole("region", {
+      name: "Source (Mermaid)",
+    });
+    expect(region.tabIndex).toBe(0);
+    expect(region.tagName).toBe("PRE");
+    expect(screen.getByText("Invalid Mermaid syntax")).toBeTruthy();
+  } finally {
+    width.mockRestore();
+  }
 });
