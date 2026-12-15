@@ -152,8 +152,17 @@
 }
 
 .window-select__panel[data-sheet] {
-  padding: 0 8px max(8px, env(safe-area-inset-bottom));
+  padding: 0 max(8px, var(--window-dialog-safe-right))
+    max(8px, var(--window-dialog-safe-bottom))
+    max(8px, var(--window-dialog-safe-left));
   border-radius: 16px 16px 0 0;
+}
+
+@supports not (padding: max(8px, 1px)) {
+  .window-select__panel[data-sheet] {
+    padding: 0 var(--android-navigation-right, 8px)
+      var(--android-navigation-bottom, 8px) var(--android-navigation-left, 8px);
+  }
 }
 
 .window-select__panel[data-sheet]::backdrop {

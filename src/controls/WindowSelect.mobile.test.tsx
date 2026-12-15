@@ -147,3 +147,31 @@ test("resizing preserves manual scrolling and keeps a visible keyboard result in
   expect(write).toHaveBeenCalledWith("10");
   expect(disconnect).toHaveBeenCalledOnce();
 });
+
+test("a short Android sheet stays bottom anchored as native navigation changes its padding", () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("innerHeight", 700);
+  try {
+    render(
+      <WindowSelect
+        label="Stage"
+        options={[{ value: "qa", label: "QA" }]}
+        value="qa"
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stage QA" }));
+    const panel = screen.getByRole("dialog");
+    expect(panel.getAttribute("data-platform")).toBe("android");
+    expect(panel.hasAttribute("data-sheet")).toBe(true);
+    expect(panel.style.bottom).toBe("0px");
+    expect(panel.style.top).toBe("auto");
+    vi.stubGlobal("innerWidth", 1000);
+    vi.stubGlobal("innerHeight", 900);
+    fireEvent(window, new Event("resize"));
+    expect(panel.hasAttribute("data-sheet")).toBe(false);
+    expect(panel.style.bottom).toBe("auto");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

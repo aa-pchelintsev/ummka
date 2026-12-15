@@ -881,6 +881,8 @@ test("removing an open selector restores focus to its post without executing it"
 
 test("a legacy touch tap outside the picker dismisses it without sending or clicking through", () => {
   vi.stubGlobal("PointerEvent", undefined);
+  const original = Element.prototype.toggleAttribute;
+  Reflect.deleteProperty(Element.prototype, "toggleAttribute");
   try {
     const fixture = setup();
     render(<Timeline fixture={fixture} post={withStage()} />);
@@ -915,6 +917,7 @@ test("a legacy touch tap outside the picker dismisses it without sending or clic
     expect(document.activeElement).toBe(trigger);
     expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
   } finally {
+    Element.prototype.toggleAttribute = original;
     vi.unstubAllGlobals();
   }
 });
@@ -947,3 +950,42 @@ test("a newer equal-time card change retires the choice even if the original car
   view.rerender(show(6));
   expect(selected()).toBe("Stage: Test");
 });
+
+test.each([
+  [false, 4],
+  [true, 4],
+  [true, 1],
+] as const)(
+  "a first pending choice respects intervening card changes (%s, read %i)",
+  async (changed, dispatch) => {
+    const fixture = setup();
+    const post = withStage({ ...stage, defaultOption: "dev" });
+    const version = (dispatch: number, cards = post.cards) => ({
+      ...post,
+      cards,
+      cardRevision: { updateAt: post.updateAt, dispatch },
+    });
+    const show = (dispatch: number, cards = post.cards) => (
+      <Timeline fixture={fixture} post={version(dispatch, cards)} />
+    );
+    let finish!: () => void;
+    fixture.account.readPermalinkPost.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(version(dispatch));
+      }),
+    );
+    const view = render(show(1));
+    const control = screen.getByRole("button", { name: /^Stage/ });
+    fireEvent.click(control);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("option", { name: "Live" }));
+    });
+    view.rerender(show(2, changed ? [] : post.cards));
+    view.rerender(show(3));
+    await act(async () => finish());
+    expect(screen.getByRole("button", { name: /^Stage/ }).textContent).toBe(
+      changed ? "Stage: Test" : "Stage: Live",
+    );
+    expect(fixture.commands.blocked(version(2, []))).toBe(true);
+  },
+);

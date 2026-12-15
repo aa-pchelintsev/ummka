@@ -95,6 +95,12 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     string,
     Version & { selections?: Map<string, number> }
   >();
+  function order(post: Displayed, latest: Version) {
+    return (
+      post.updateAt - latest.updateAt ||
+      compareCardRevisions(post.cardRevision, latest.cardRevision)
+    );
+  }
   function selections(post: Displayed) {
     const latest = verified.get(post.id);
     return latest &&
@@ -145,17 +151,19 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       // Indexes are meaningful only for this exact public card snapshot.
       // Keep other commands' receipts on a re-read of the same version.
       if (current) {
-        let choices = selections(current);
+        const choices = selections(current);
         if (
+          choices &&
           selection !== undefined &&
           outcome === "accepted" &&
           current.updateAt === before.updateAt &&
           !cardChanged(current, before)
         ) {
-          choices ??= new Map();
           choices.set(action, selection);
         }
-        verified.set(id, { ...version(current), selections: choices });
+        const latest = verified.get(id);
+        if (!latest || order(current, latest) >= 0)
+          verified.set(id, { ...version(current), selections: choices });
       } else verified.set(id, { ...before, content: "" });
       // Visibility answers whether the card can be read, not whether the
       // command ran. Only a visible card supports a content comparison.
@@ -209,12 +217,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     // a lagging second view cannot retire a still-current selection.
     observe(post: Displayed) {
       const latest = verified.get(post.id);
-      if (!latest?.selections || post.updateAt < latest.updateAt) return;
-      if (
-        post.updateAt === latest.updateAt &&
-        compareCardRevisions(post.cardRevision, latest.cardRevision) <= 0
-      )
-        return;
+      if (!latest || order(post, latest) <= 0) return;
       const choices = selections(post);
       verified.set(post.id, { ...version(post), selections: choices });
       if (!choices) {
@@ -256,6 +259,11 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         return;
       }
       const before = version(post);
+      if (selection !== undefined && !selections(post)) {
+        // Start observing before the first send. A different snapshot retires
+        // this map even when the bot restores the original before our read.
+        verified.set(id, { ...before, selections: new Map() });
+      }
       publish(id, {
         target,
         action,

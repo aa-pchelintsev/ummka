@@ -35,17 +35,22 @@ function placePanel(
   const height = viewport?.height ?? window.innerHeight;
   const bottom = top + height;
   const search = panel.classList.contains("window-select--search");
-  panel.toggleAttribute("data-sheet", sheet);
+  if (sheet) panel.setAttribute("data-sheet", "");
+  else panel.removeAttribute("data-sheet");
   if (search) panel.style.height = sheet ? `${height}px` : "";
 
   if (sheet) {
     panel.style.width = `${width}px`;
     panel.style.maxHeight = `${search ? height : height / 2}px`;
     panel.style.left = `${left}px`;
-    panel.style.top = `${bottom - panel.offsetHeight}px`;
+    // Keep a short sheet anchored when native navigation insets change
+    // without resizing the WebView.
+    panel.style.top = "auto";
+    panel.style.bottom = `${window.innerHeight - bottom}px`;
     return;
   }
 
+  panel.style.bottom = "auto";
   const margin = 8;
   const gap = 4;
   const field = trigger.getBoundingClientRect();
