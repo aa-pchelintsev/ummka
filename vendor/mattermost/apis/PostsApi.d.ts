@@ -1,6 +1,8 @@
 import * as runtime from '../runtime.js';
 import { type ChannelUnreadAt } from '../models/ChannelUnreadAt.js';
 import { type CreatePostRequest } from '../models/CreatePostRequest.js';
+import { type DoPostAction200Response } from '../models/DoPostAction200Response.js';
+import { type DoPostActionRequest } from '../models/DoPostActionRequest.js';
 import { type FileInfo } from '../models/FileInfo.js';
 import { type PatchPostRequest } from '../models/PatchPostRequest.js';
 import { type Post } from '../models/Post.js';
@@ -23,6 +25,11 @@ export interface DeleteAcknowledgementForPostRequest {
 }
 export interface DeletePostRequest {
     postId: string;
+}
+export interface DoPostActionOperationRequest {
+    postId: string;
+    actionId: string;
+    doPostActionRequest: DoPostActionRequest;
 }
 export interface GetEditHistoryForPostRequest {
     postId: string;
@@ -119,6 +126,9 @@ export declare class PostsApi extends runtime.BaseAPI {
     deletePostRequestOpts(requestParameters: DeletePostRequest): Promise<runtime.RequestOpts>;
     deletePostRaw(requestParameters: DeletePostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<StatusOK>>;
     deletePost(requestParameters: DeletePostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<StatusOK>;
+    doPostActionRequestOpts(requestParameters: DoPostActionOperationRequest): Promise<runtime.RequestOpts>;
+    doPostActionRaw(requestParameters: DoPostActionOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<DoPostAction200Response>>;
+    doPostAction(requestParameters: DoPostActionOperationRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<DoPostAction200Response>;
     getEditHistoryForPostRequestOpts(requestParameters: GetEditHistoryForPostRequest): Promise<runtime.RequestOpts>;
     getEditHistoryForPostRaw(requestParameters: GetEditHistoryForPostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<Array<Post>>>;
     getEditHistoryForPost(requestParameters: GetEditHistoryForPostRequest, initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<Array<Post>>;

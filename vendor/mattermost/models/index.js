@@ -20,6 +20,8 @@ export * from './CreatePostRequest.js';
 export * from './CreatePostRequestMetadata.js';
 export * from './CreatePostRequestMetadataPriority.js';
 export * from './CreateScheduledPostRequest.js';
+export * from './DoPostAction200Response.js';
+export * from './DoPostActionRequest.js';
 export * from './Draft.js';
 export * from './DraftUpsertRequest.js';
 export * from './EmailInviteWithError.js';

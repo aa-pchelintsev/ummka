@@ -1,6 +1,8 @@
 import * as runtime from '../runtime.js';
 import { ChannelUnreadAtFromJSON, } from '../models/ChannelUnreadAt.js';
 import { CreatePostRequestToJSON, } from '../models/CreatePostRequest.js';
+import { DoPostAction200ResponseFromJSON, } from '../models/DoPostAction200Response.js';
+import { DoPostActionRequestToJSON, } from '../models/DoPostActionRequest.js';
 import { FileInfoFromJSON, } from '../models/FileInfo.js';
 import { PatchPostRequestToJSON, } from '../models/PatchPostRequest.js';
 import { PostFromJSON, } from '../models/Post.js';
@@ -113,6 +115,46 @@ export class PostsApi extends runtime.BaseAPI {
     }
     async deletePost(requestParameters, initOverrides) {
         const response = await this.deletePostRaw(requestParameters, initOverrides);
+        return await response.value();
+    }
+    async doPostActionRequestOpts(requestParameters) {
+        if (requestParameters['postId'] == null) {
+            throw new runtime.RequiredError('postId', 'Required parameter "postId" was null or undefined when calling doPostAction().');
+        }
+        if (requestParameters['actionId'] == null) {
+            throw new runtime.RequiredError('actionId', 'Required parameter "actionId" was null or undefined when calling doPostAction().');
+        }
+        if (requestParameters['doPostActionRequest'] == null) {
+            throw new runtime.RequiredError('doPostActionRequest', 'Required parameter "doPostActionRequest" was null or undefined when calling doPostAction().');
+        }
+        const queryParameters = {};
+        const headerParameters = {};
+        headerParameters['Content-Type'] = 'application/json';
+        if (this.configuration && this.configuration.accessToken) {
+            const token = this.configuration.accessToken;
+            const tokenString = await token("bearerAuth", []);
+            if (tokenString) {
+                headerParameters["Authorization"] = `Bearer ${tokenString}`;
+            }
+        }
+        let urlPath = `/api/v4/posts/{post_id}/actions/{action_id}`;
+        urlPath = urlPath.replace('{post_id}', encodeURIComponent(String(requestParameters['postId'])));
+        urlPath = urlPath.replace('{action_id}', encodeURIComponent(String(requestParameters['actionId'])));
+        return {
+            path: urlPath,
+            method: 'POST',
+            headers: headerParameters,
+            query: queryParameters,
+            body: DoPostActionRequestToJSON(requestParameters['doPostActionRequest']),
+        };
+    }
+    async doPostActionRaw(requestParameters, initOverrides) {
+        const requestOptions = await this.doPostActionRequestOpts(requestParameters);
+        const response = await this.request(requestOptions, initOverrides);
+        return new runtime.JSONApiResponse(response, (jsonValue) => DoPostAction200ResponseFromJSON(jsonValue));
+    }
+    async doPostAction(requestParameters, initOverrides) {
+        const response = await this.doPostActionRaw(requestParameters, initOverrides);
         return await response.value();
     }
     async getEditHistoryForPostRequestOpts(requestParameters) {

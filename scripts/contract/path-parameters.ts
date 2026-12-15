@@ -49,6 +49,7 @@ export function checkPathParameters(
       segment === "{category}" ||
       segment === "{preference_name}" ||
       segment === "{post_id}" ||
+      segment === "{action_id}" ||
       segment === "{scheduled_post_id}" ||
       segment === "{thread_id}" ||
       segment === "{file_id}" ||

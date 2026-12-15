@@ -205,6 +205,7 @@ import {
 import { accountDesktopUnread } from "./desktop-unread.ts";
 import { createEditorTyping } from "./editor-typing.ts";
 import { executeAccountCommand } from "./execute-account-command.ts";
+import { executeCardAction } from "./execute-card-action.ts";
 import {
   type CommandIntent,
   executeSavedCommand,
@@ -4115,6 +4116,15 @@ export async function openAccountRestConnection(
           revision,
           intent,
         ),
+      );
+    },
+    executeCardAction(
+      postId: string,
+      actionId: string,
+      selectedOption?: string,
+    ) {
+      return readWhileOpen(() =>
+        executeCardAction(posts, postId, actionId, selectedOption),
       );
     },
     executeServerCommand(
