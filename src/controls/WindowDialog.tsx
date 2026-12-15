@@ -13,15 +13,18 @@ import "./window-dialog.css";
 type Presentation = "task" | "actions" | "alert" | "screen" | "popover";
 type DialogProps = ComponentProps<"dialog">;
 
-function isDialogBackdrop(event: MouseEvent<HTMLDialogElement>) {
+function isDialogBackdrop(
+  event: Pick<MouseEvent<HTMLDialogElement>, "target" | "currentTarget">,
+  point: Pick<MouseEvent, "clientX" | "clientY">,
+) {
   if (event.target !== event.currentTarget) return false;
   const { left, top, right, bottom } =
     event.currentTarget.getBoundingClientRect();
   return (
-    event.clientX < left ||
-    event.clientX > right ||
-    event.clientY < top ||
-    event.clientY > bottom
+    point.clientX < left ||
+    point.clientX > right ||
+    point.clientY < top ||
+    point.clientY > bottom
   );
 }
 
@@ -123,6 +126,7 @@ export function WindowDialog({
   onBackdropDismiss?: () => void;
 }) {
   const backdropPress = useRef<{ id: number; released: boolean } | null>(null);
+  const legacyTouch = typeof window.PointerEvent !== "function";
   useLayoutEffect(() => {
     if (!isAndroid || presentation !== "screen" || props.inert) return;
     // The parent opens the native dialog in its layout effect. Sample after both
@@ -143,7 +147,7 @@ export function WindowDialog({
           event.isPrimary &&
           event.button === 0 &&
           !event.defaultPrevented &&
-          isDialogBackdrop(event)
+          isDialogBackdrop(event, event)
             ? { id: event.pointerId, released: false }
             : null;
       }}
@@ -152,11 +156,46 @@ export function WindowDialog({
         const press = backdropPress.current;
         // A compatibility click can report the touch's starting coordinates.
         if (press?.id === event.pointerId)
-          press.released = !event.defaultPrevented && isDialogBackdrop(event);
+          press.released =
+            !event.defaultPrevented && isDialogBackdrop(event, event);
       }}
       onPointerCancel={(event) => {
         backdropPress.current = null;
         onPointerCancel?.(event);
+      }}
+      // Older Android WebViews emit a touch sequence and a compatibility
+      // click. Wait for the click so it cannot hit the underlying timeline.
+      onTouchStart={(event) => {
+        props.onTouchStart?.(event);
+        if (!legacyTouch) return;
+        const point = event.touches[0];
+        backdropPress.current =
+          event.touches.length === 1 &&
+          !event.defaultPrevented &&
+          isDialogBackdrop(event, point)
+            ? { id: point.identifier, released: false }
+            : null;
+      }}
+      onTouchMove={(event) => {
+        props.onTouchMove?.(event);
+        if (legacyTouch) backdropPress.current = null;
+      }}
+      onTouchCancel={(event) => {
+        props.onTouchCancel?.(event);
+        if (legacyTouch) backdropPress.current = null;
+      }}
+      onTouchEnd={(event) => {
+        props.onTouchEnd?.(event);
+        if (!legacyTouch) return;
+        const press = backdropPress.current;
+        const point = event.changedTouches[0];
+        if (press)
+          press.released =
+            !event.defaultPrevented &&
+            event.touches.length === 0 &&
+            event.changedTouches.length === 1 &&
+            point.identifier === press.id &&
+            isDialogBackdrop(event, point);
       }}
       onClick={(event) => {
         onClick?.(event);

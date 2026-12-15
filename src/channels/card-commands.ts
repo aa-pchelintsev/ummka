@@ -204,6 +204,24 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         }
       };
     },
+    // A bot can change a card and restore its previous contents at the
+    // same timestamp. Advance the observation on identical reads too, so
+    // a lagging second view cannot retire a still-current selection.
+    observe(post: Displayed) {
+      const latest = verified.get(post.id);
+      if (!latest?.selections || post.updateAt < latest.updateAt) return;
+      if (
+        post.updateAt === latest.updateAt &&
+        compareCardRevisions(post.cardRevision, latest.cardRevision) <= 0
+      )
+        return;
+      const choices = selections(post);
+      verified.set(post.id, { ...version(post), selections: choices });
+      if (!choices) {
+        const state = states.get(post.id);
+        if (state) publish(post.id, { ...state });
+      }
+    },
     blocked,
     state: (id: string) => states.get(id),
     selection: (post: Displayed, action: string) =>

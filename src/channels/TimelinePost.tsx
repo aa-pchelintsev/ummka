@@ -2,6 +2,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useSyncExternalStore,
@@ -321,6 +322,10 @@ export function TimelinePost({
     own,
     surface,
   );
+  const commands = actionScope?.cardCommands;
+  useLayoutEffect(() => {
+    if (!post.outgoing) commands?.observe(post);
+  }, [commands, post]);
   const editor = own && edit && (
     <OwnPostInlineEditor
       key={edit.key}

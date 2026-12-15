@@ -878,3 +878,72 @@ test("removing an open selector restores focus to its post without executing it"
   expect(document.activeElement?.getAttribute("data-post-id")).toBe(bot.id);
   expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
 });
+
+test("a legacy touch tap outside the picker dismisses it without sending or clicking through", () => {
+  vi.stubGlobal("PointerEvent", undefined);
+  try {
+    const fixture = setup();
+    render(<Timeline fixture={fixture} post={withStage()} />);
+    const trigger = screen.getByRole("button", { name: "Stage" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 200, 320, 100),
+    );
+    const outside = { identifier: 4, clientX: 120, clientY: 100 };
+    const inside = { ...outside, clientY: 240 };
+    const touch = (point: typeof outside) =>
+      fireEvent.touchStart(dialog, { touches: [point] });
+    const release = (point: typeof outside) => {
+      fireEvent.touchEnd(dialog, { touches: [], changedTouches: [point] });
+      fireEvent.click(dialog, { detail: 1, clientX: 120, clientY: 100 });
+    };
+    touch(inside);
+    release(outside);
+    touch(outside);
+    release(inside);
+    touch(outside);
+    fireEvent.touchCancel(dialog);
+    release(outside);
+    touch(outside);
+    fireEvent.touchMove(dialog, { touches: [{ ...outside, clientY: 45 }] });
+    release(outside);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    touch(outside);
+    release(outside);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a newer equal-time card change retires the choice even if the original card returns", async () => {
+  const fixture = setup();
+  const post = withStage({ ...stage, defaultOption: "dev" });
+  const version = (dispatch: number, cards = post.cards) => ({
+    ...post,
+    cards,
+    cardRevision: { updateAt: post.updateAt, dispatch },
+  });
+  const show = (dispatch: number, cards = post.cards) => (
+    <Timeline fixture={fixture} post={version(dispatch, cards)} />
+  );
+  fixture.account.readPermalinkPost.mockResolvedValueOnce(version(2));
+  const view = render(show(1));
+  const selected = () =>
+    screen.getByRole("button", { name: /^Stage/ }).textContent;
+  fireEvent.click(screen.getByRole("button", { name: /^Stage/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  });
+  view.rerender(show(4));
+  expect(selected()).toBe("Stage: Live");
+  view.rerender(show(3, []));
+  view.rerender(show(4));
+  expect(selected()).toBe("Stage: Live");
+  view.rerender(show(5, withStage({ ...stage, defaultOption: "qa" }).cards));
+  view.rerender(show(6));
+  expect(selected()).toBe("Stage: Test");
+});
