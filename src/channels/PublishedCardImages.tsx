@@ -488,14 +488,14 @@ export function PublishedCardImage({
   const restoreFocus = useRef(false);
   useLayoutEffect(() => {
     if (
-      state.kind === "ready" &&
+      (state.kind === "ready" || state.kind === "failure") &&
       restoreFocus.current &&
       document.activeElement === document.body
     ) {
       const control =
         toggle.current ??
         box.current?.querySelector<HTMLButtonElement>(
-          ".published-card-image-open",
+          ".published-card-image-open, .published-card-image-retry",
         );
       control?.focus({ preventScroll: true });
     }
@@ -721,7 +721,7 @@ export function PublishedCardImage({
           </span>
         </span>
       ) : (
-        !ready && !separate && caption
+        !ready && !reserve && caption
       )}
       {inline?.linked ? (
         illustration
@@ -769,10 +769,20 @@ export function PublishedCardImage({
       )}
     </span>
   );
-  // Keep the caption outside the two-column disclosure grid.
+  // Share the grid cell so long labels can continue below the reserved
+  // image without changing its aspect ratio or adding a disclosure column.
+  const content =
+    reserve && !separate ? (
+      <span className="markdown-image-pending" style={style}>
+        {frame}
+        {caption}
+      </span>
+    ) : (
+      frame
+    );
   const graphic =
     !inline || inline.linked ? (
-      frame
+      content
     ) : (
       <PostImageDisclosure
         inline
@@ -784,7 +794,7 @@ export function PublishedCardImage({
         pending={reserve}
         place={`markdown:${inline.index}:${ready ? state.originalDigest : ""}`}
       >
-        {frame}
+        {content}
       </PostImageDisclosure>
     );
   return (

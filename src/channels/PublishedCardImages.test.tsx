@@ -1395,17 +1395,22 @@ test("same-source confirmations preserve the mounted portrait and its original g
   expect(readImage.mock.calls[0][1].aborted).toBe(true);
 });
 
-test.skipIf(isMobile).each([true, false])(
-  "a short replacement transfers only the removed toggle's focus (focused %s)",
-  async (focused) => {
-    const readImage = vi
-      .fn()
-      .mockResolvedValueOnce({
-        ...sample(1),
-        sourceWidth: 600,
-        sourceHeight: 300,
-      })
-      .mockResolvedValueOnce({
+test.skipIf(isMobile).each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+])(
+  "a replacement transfers only the removed toggle's focus (focused %s, error %s)",
+  async (focused, failure) => {
+    const readImage = vi.fn().mockResolvedValueOnce({
+      ...sample(1),
+      sourceWidth: 600,
+      sourceHeight: 300,
+    });
+    if (failure) readImage.mockRejectedValueOnce(Error("offline"));
+    else
+      readImage.mockResolvedValueOnce({
         ...sample(2),
         sourceWidth: 600,
         sourceHeight: 40,
@@ -1440,8 +1445,41 @@ test.skipIf(isMobile).each([true, false])(
     await waitFor(() => expect(toggle.isConnected).toBe(false));
     expect(document.activeElement).toBe(
       focused
-        ? screen.getByRole("button", { name: "Open image: Roadmap" })
+        ? screen.getByRole("button", {
+            name: failure ? "Retry" : "Open image: Roadmap",
+          })
         : other,
     );
   },
 );
+
+test("an illustrated link exposes every title at its single keyboard stop", async () => {
+  const readImage = vi.fn().mockResolvedValue(sample(1));
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.test", open: vi.fn() }}
+      >
+        <PublishedPostBody
+          message={
+            '[![Map](https://img.test/map "Weekly") ![Chart](https://img.test/chart "Regional")](https://reports.test)'
+          }
+          imagePost={post}
+          locale="en"
+          authorName="Bot"
+        />
+      </PublishedLinkNavigation>
+    </CardImageConnection>,
+  );
+  show(true);
+  await screen.findByRole("img", { name: "Chart" });
+  const link = screen.getByRole("link");
+  link.focus();
+  expect(link.getAttribute("data-tooltip")).toBe(
+    "Weekly · Regional · https://reports.test/",
+  );
+  expect(link.querySelector("button")).toBeNull();
+});

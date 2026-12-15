@@ -152,14 +152,20 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   display: block;
   padding-top: var(--image-height-percent);
 }
-.published-card-image[data-image-frame] > [role="status"] {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
+.markdown-image-pending {
+  display: inline-grid;
+  vertical-align: middle;
+  width: var(--card-image-natural);
+  max-width: 100%;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.markdown-image-pending > * {
+  grid-area: 1 / 1;
+}
+.markdown-image-pending > [role="status"] {
+  position: relative;
+  overflow-wrap: anywhere;
 }
 .markdown-image-sized {
   position: absolute;

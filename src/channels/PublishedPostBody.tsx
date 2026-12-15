@@ -302,13 +302,13 @@ function inlineNode(
       return <del>{inlines(node.children, locale, clipText)}</del>;
     case "linkLabel": {
       const pictures = linkImages(node.children);
-      const picture = pictures.length === 1 ? pictures[0] : undefined;
+      const titles = pictures.map((picture) => picture.title).filter(Boolean);
       const link = (
         <PublishedPostLink
           target={node.target}
           label={publishedInlineText(node.children)}
           showAddress={node.showAddress}
-          description={picture?.title}
+          description={titles.join(" · ") || undefined}
         >
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>
