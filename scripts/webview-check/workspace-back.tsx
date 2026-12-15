@@ -629,9 +629,8 @@ export async function verifyWorkspaceBack(
         .closest(".channels-conversation")
         ?.querySelector(".channels-pane-head");
       const head = resultsNode.querySelector("header");
-      const back = ui.getByRole("button", {
-        name: /^Back to results, window fixture/,
-      });
+      const currentBack = () =>
+        ui.getByRole("button", { name: /^Back to results, window fixture/ });
       if (
         !field ||
         !editor ||
@@ -651,7 +650,7 @@ export async function verifyWorkspaceBack(
             editor.getBoundingClientRect().top -
             layer.getBoundingClientRect().bottom;
           const buttonGap =
-            back.getBoundingClientRect().left -
+            currentBack().getBoundingClientRect().left -
             field.getBoundingClientRect().right;
           if (
             reply.closest("[inert]") ||
@@ -724,24 +723,27 @@ export async function verifyWorkspaceBack(
         }
         html.style.fontSize = fontSize;
         frame.style.width = "500px";
-        const glyph = back.querySelector("svg");
-        const bounds = back.getBoundingClientRect();
-        if (
-          !glyph ||
-          getComputedStyle(glyph).display === "none" ||
-          bounds.height < 44 ||
-          ![-21, 21].every((dy) =>
-            back.contains(
-              document.elementFromPoint(
-                bounds.left + bounds.width / 2,
-                bounds.top + bounds.height / 2 + dy,
+        await waitFor(() => {
+          const back = currentBack();
+          const glyph = back.querySelector("svg");
+          const bounds = back.getBoundingClientRect();
+          if (
+            !glyph ||
+            getComputedStyle(glyph).display === "none" ||
+            bounds.height < 44 ||
+            ![-21, 21].every((dy) =>
+              back.contains(
+                document.elementFromPoint(
+                  bounds.left + bounds.width / 2,
+                  bounds.top + bounds.height / 2 + dy,
+                ),
               ),
-            ),
+            )
           )
-        )
-          throw Error(
-            "The compact Mac search return needs a 44px pointer target",
-          );
+            throw Error(
+              "The compact Mac search return needs a 44px pointer target",
+            );
+        });
         frame.style.width = originalWidth;
         frame.style.height = originalHeight;
         await checkSeam();

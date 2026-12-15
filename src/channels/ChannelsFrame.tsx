@@ -472,6 +472,7 @@ export function ChannelsFrame({
     conversationFocus,
     showingPanel,
     singleThread,
+    returnInThread,
   });
   const unavailableThread = thread?.unavailable;
 
@@ -514,6 +515,7 @@ export function ChannelsFrame({
       conversationFocus,
       showingPanel,
       singleThread,
+      returnInThread,
     };
     // The results heading owns focus when search replaces a collection or channel details.
     if (searchOpen || (showingPanel && !drawerOpen)) return;
@@ -602,7 +604,20 @@ export function ChannelsFrame({
     const scene = root.current;
     if (!scene) return;
     const focused = lastFocus.current;
+    const action = focused?.dataset.resultAction;
     if (
+      action &&
+      old.returnInThread !== returnInThread &&
+      old.openThread === openThread &&
+      !focused.isConnected &&
+      document.activeElement === document.body
+    ) {
+      scene
+        .querySelector<HTMLButtonElement>(
+          `button[data-result-action="${action}"]`,
+        )
+        ?.focus({ preventScroll: true });
+    } else if (
       singleThread &&
       !old.singleThread &&
       openThread &&
@@ -637,6 +652,7 @@ export function ChannelsFrame({
     retainOpener,
     inboxSplit,
     singleThread,
+    returnInThread,
   ]);
 
   // Keep the focused button mounted when it moves between Back and Close.

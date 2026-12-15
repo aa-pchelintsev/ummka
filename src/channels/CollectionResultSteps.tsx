@@ -138,7 +138,7 @@ export function CollectionResultSteps({
       return;
     controls.current
       ?.querySelector<HTMLButtonElement>(
-        "button[data-result-step]:enabled, .collection-step-back:enabled",
+        'button[data-result-action]:enabled:not([data-result-action="end"])',
       )
       ?.focus({ preventScroll: true });
   }, [rowId]);
@@ -268,7 +268,7 @@ export function CollectionResultSteps({
           <button
             type="button"
             className="channels-icon-action"
-            data-result-step="-1"
+            data-result-action="-1"
             aria-label={prev}
             aria-describedby={
               previousReason ? `${explanation}-prev` : undefined
@@ -291,7 +291,7 @@ export function CollectionResultSteps({
           <button
             type="button"
             className="channels-icon-action"
-            data-result-step="1"
+            data-result-action="1"
             aria-label={next}
             aria-describedby={nextReason ? `${explanation}-next` : undefined}
             data-tooltip={nextReason ?? next}
@@ -328,6 +328,7 @@ export function CollectionResultSteps({
       <button
         type="button"
         className="channels-icon-action"
+        data-result-action="end"
         aria-label={finish}
         data-tooltip={finish}
         onClick={(event) => end(event.currentTarget)}

@@ -27,6 +27,7 @@ export function CollectionReturnButton({
 }: Omit<ComponentProps<"button">, "type">) {
   return (
     <button
+      data-result-action="back"
       {...props}
       type="button"
       className={

@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, onTestFinished, test, vi } from "vitest";
 import {
   Configuration,
@@ -5091,31 +5092,53 @@ function resizeWorkspace(initialWidth: number, target = ".workspace-window") {
   };
 }
 
-test("search controls follow the visible pane and restore the selected reply across the split", async () => {
-  const resize = resizeWorkspace(947, ".workspace-window, .channels-frame");
-  fixture({ collapsed: true });
-  const results = await search();
-  const action = { name: "Search reply snippet" };
-  fireEvent.click(await results.findByRole("button", action));
-  const thread = await screen.findByRole("complementary", { name: "Thread" });
-  await within(thread).findByText(reply.message);
-  const back = { name: /^Back to results/ };
-  expect(within(thread).getByRole("button", back)).toBeTruthy();
-  resize(976);
-  expect(
-    within(screen.getByRole("main")).getByRole("button", back),
-  ).toBeTruthy();
-  resize(975);
-  fireEvent.click(
-    within(thread).getByRole("button", { name: "Previous result" }),
-  );
-  await waitFor(() => expect(thread.isConnected).toBe(false));
-  fireEvent.click(screen.getByRole("button", { name: "Next result" }));
-  const reopened = await screen.findByRole("complementary", { name: "Thread" });
-  fireEvent.click(await within(reopened).findByRole("button", back));
-  const selected = await screen.findByRole("button", action);
-  await waitFor(() => expect(document.activeElement).toBe(selected));
-});
+test.each([
+  [947, 976],
+  [976, 975],
+])(
+  "search controls follow keyboard focus from %i to %i and restore the selected reply",
+  async (start, end) => {
+    const user = userEvent.setup();
+    const resize = resizeWorkspace(start, ".workspace-window, .channels-frame");
+    fixture({ collapsed: true });
+    const results = await search();
+    const action = { name: "Search reply snippet" };
+    fireEvent.click(await results.findByRole("button", action));
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    await within(thread).findByText(reply.message);
+    const back = { name: /^Back to results/ };
+    const pane = (width: number) =>
+      within(width < 976 ? thread : screen.getByRole("main"));
+    const previous = { name: "Previous result" };
+    const control = pane(start).getByRole("button", previous);
+    // jsdom has no layout boxes. Both the original and the replacement are visible.
+    const boxes = vi
+      .spyOn(HTMLButtonElement.prototype, "getClientRects")
+      .mockReturnValue([new DOMRect(0, 0, 32, 32)] as unknown as DOMRectList);
+    onTestFinished(() => {
+      boxes.mockRestore();
+    });
+    control.focus();
+    resize(end);
+    expect(document.activeElement).toBe(
+      pane(end).getByRole("button", previous),
+    );
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(thread.isConnected).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Next result" }));
+    const reopened = await screen.findByRole("complementary", {
+      name: "Thread",
+    });
+    fireEvent.click(
+      await within(end < 976 ? reopened : screen.getByRole("main")).findByRole(
+        "button",
+        back,
+      ),
+    );
+    const selected = await screen.findByRole("button", action);
+    await waitFor(() => expect(document.activeElement).toBe(selected));
+  },
+);
 
 test.skipIf(isMobile)(
   "zoom keeps focus in the default notification panel",

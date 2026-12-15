@@ -3512,12 +3512,12 @@ export function ChannelsWorkspace({
       if (document.activeElement !== post || !post.isConnected) return;
       const bar = host.current?.querySelector(".result-traversal");
       const target = bar?.querySelector<HTMLButtonElement>(
-        `[data-result-step="${arrow}"]:enabled:not([aria-disabled="true"])`,
+        `[data-result-action="${arrow}"]:enabled:not([aria-disabled="true"])`,
       );
       (
         target ??
         bar?.querySelector<HTMLButtonElement>(
-          '[data-result-step]:enabled:not([aria-disabled="true"]), .collection-step-back',
+          '[data-result-action]:enabled:not([aria-disabled="true"], [data-result-action="end"])',
         )
       )?.focus({ preventScroll: true });
     });
@@ -5564,6 +5564,7 @@ export function ChannelsWorkspace({
   const readingInThread = readingShown && Boolean(panePost);
   const savedLinkButton = savedLinkReturn && (
     <CollectionReturnButton
+      data-result-action="saved"
       onClick={(event) => {
         if (
           savedLinkReturn.source.teamId === team.id &&
