@@ -21,6 +21,19 @@ const RESTART_SOCKET: &str = "UMMKA_APPIMAGE_RESTART_SOCKET";
 
 static IMAGE: OnceLock<Result<Mutex<Image>, String>> = OnceLock::new();
 
+// The runtime shares one extraction per image digest and temporary directory,
+// even across different AppImage paths and portable profiles.
+static EXTRACTION: OnceLock<File> = OnceLock::new();
+
+fn retain_extraction(dir: &Path) -> io::Result<()> {
+    if extracted(dir) {
+        let handle = File::open(dir)?;
+        handle.lock_shared()?;
+        EXTRACTION.get_or_init(|| handle);
+    }
+    Ok(())
+}
+
 pub fn detect() {
     if !matches!(
         tauri::utils::platform::bundle_type(),
@@ -35,6 +48,7 @@ pub fn detect() {
         {
             return Err("invalid AppDir".into());
         }
+        retain_extraction(Path::new(&dir)).map_err(|e| e.to_string())?;
         let path = std::env::var_os("APPIMAGE").ok_or("missing AppImage path")?;
         let image = Image::open(PathBuf::from(path)).map_err(|e| e.to_string())?;
         // Only acknowledge after the runtime has mounted or extracted the
@@ -171,6 +185,14 @@ pub fn cleanup_extraction() {
         && dir.parent() == Some(tmp.as_path())
         && extracted(&dir)
         && std::env::current_exe().is_ok_and(|exe| exe == dir.join("usr/bin/ummka"))
+        // Only the last user can upgrade its shared directory lock.
+        && let Some(handle) = EXTRACTION.get()
+        && handle.unlock().is_ok()
+        && handle.try_lock().is_ok()
+        && let Ok(locked) = handle.metadata()
+        && let Ok(current) = dir.metadata()
+        && locked.dev() == current.dev()
+        && locked.ino() == current.ino()
         && let Err(error) = fs::remove_dir_all(dir)
     {
         eprintln!("Cannot remove old AppImage extraction: {error}");
@@ -282,6 +304,26 @@ impl Image {
 #[tokio::test]
 #[ignore = "requires a locally signed AppImage fixture"]
 async fn signed_appimage_upgrade() {
+    let dir = PathBuf::from(std::env::var_os("APPDIR").unwrap());
+    retain_extraction(&dir).unwrap();
+    if std::env::var_os("UMMKA_TEST_SECOND").is_some() {
+        let tmp = std::env::temp_dir();
+        fs::write(tmp.join("second-ready"), []).unwrap();
+        while !tmp.join("first-exited").exists() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        // The surviving copy must still be able to launch bundled workers.
+        assert!(
+            Command::new(dir.join("usr/bin/ummka"))
+                .arg("--list")
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        cleanup_extraction();
+        return;
+    }
     let path = PathBuf::from(std::env::var_os("APPIMAGE").unwrap());
     assert_eq!(
         path,

@@ -41,6 +41,12 @@ case "$UMMKA_TEST_MODE" in
         ln -s "$TMPDIR" "$1/tmp-link"
         TMPDIR="$1/tmp-link"
         flag=--appimage-extract-and-run
+        # Identical images share an extraction even with separate portable homes.
+        cp "$UMMKA_TEST_LAUNCHER" "$1/second.AppImage"
+        mkdir "$1/second.AppImage.home"
+        UMMKA_TEST_SECOND=1 timeout 90 "$1/second.AppImage" "$flag" &
+        second=$!
+        timeout 20 sh -c 'until test -f "$TMPDIR/second-ready"; do sleep 0.1; done'
         ;;
     fuse) flag= ;;
     *) exit 2 ;;
@@ -76,6 +82,9 @@ if [ "$UMMKA_TEST_MODE" = fuse ]; then
     mountpoint -q "${exe%/usr/bin/ummka}"
 else
     wait "$runtime"
+    test -x "$old/usr/bin/ummka"
+    touch "$TMPDIR/first-exited"
+    wait "$second"
     if test -e "$old"; then
         echo "Old AppImage extraction still exists at $old" >&2
         exit 1
