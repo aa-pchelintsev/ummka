@@ -15,6 +15,7 @@ import {
 } from "../../src/channels/PublishedReaderWindow.tsx";
 import { useWorkspaceBack } from "../../src/channels/use-workspace-back.ts";
 import type { LocalChannelWindow } from "../../src/mattermost/local-history.ts";
+import { checkDiagram } from "./diagram.tsx";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { checkPostLists, listSample } from "./post-lists.ts";
 
@@ -1117,6 +1118,7 @@ export async function checkChannelFormatting(
   mobile?: NonNullable<Parameters<typeof checkMobileTable>[4]> & CodeInput,
   widths: readonly number[] = [320, 820],
 ) {
+  await checkDiagram();
   const author = () => ({ name: "Ada" });
   const posts: LocalChannelWindow["posts"] = Array.from(
     { length: 60 },

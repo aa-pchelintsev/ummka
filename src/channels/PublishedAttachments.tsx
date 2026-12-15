@@ -1143,6 +1143,7 @@ export function AttachmentPreview({
             </div>
           </MediaHeader>
           <MediaDocument
+            name={name}
             onPresent={onPresent}
             signedDescriptor={!known}
             workspace={workspace}

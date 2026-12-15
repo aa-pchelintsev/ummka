@@ -9,7 +9,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
@@ -29,6 +28,7 @@ import {
   useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
+import { PublishedDiagram } from "./PublishedDiagram.tsx";
 import {
   formulaLabels,
   MarkdownMath,
@@ -72,6 +72,7 @@ import {
   searchHighlightName,
   searchPostRanges,
 } from "./search-post-highlight.ts";
+import { useHorizontalRegion } from "./use-horizontal-region.ts";
 import "./published-post.css";
 import "./published-integration-card.css";
 
@@ -82,32 +83,6 @@ const labels = {
   en: { image: "Image", task: "Task", code: "Code" },
   ru: { image: "Изображение", task: "Задача", code: "Код" },
 };
-
-function useHorizontalRegion<T extends HTMLElement>(label: string) {
-  const ref = useRef<T>(null);
-  const [scrollable, setScrollable] = useState(false);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    // WebKit needs an explicit keyboard target for an overflowing block.
-    const fit = () => setScrollable(element.scrollWidth > element.clientWidth);
-    fit();
-    // Android 7 WebView can measure the region but has no resize observer.
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(fit);
-    observer.observe(element);
-    if (element.firstElementChild) observer.observe(element.firstElementChild);
-    return () => observer.disconnect();
-  }, []);
-  const keyboardRegion = scrollable
-    ? {
-        role: "region",
-        tabIndex: 0,
-        "aria-label": label,
-      }
-    : undefined;
-  return { ref, ...keyboardRegion };
-}
 
 function DesktopCode({
   block,
@@ -180,6 +155,19 @@ function CodeBlock({
 }) {
   const origin = useContext(PostReaderOrigin);
   const formula = !!useContext(MarkdownMath) && !!block.formulaSource;
+  if (!options.clipText && block.language?.toLowerCase() === "mermaid")
+    return (
+      <PublishedDiagram
+        key={block.text}
+        text={block.text}
+        info={block.info ?? block.language ?? undefined}
+        locale={locale}
+        origin={origin}
+        highlight={options.highlight}
+        section={options.section}
+        file={options.documentName}
+      />
+    );
   if (!isAndroid || options.inlineBlocks)
     return formula ? (
       <DesktopFormula block={block} locale={locale} />
@@ -504,7 +492,13 @@ function TablePreview({ table, locale, clipText }: TableProps) {
 }
 
 type ListBlock = Extract<Block, { kind: "list" }>;
-type BlockOptions = { clipText?: boolean; inlineBlocks?: boolean };
+type BlockOptions = {
+  highlight?: RegExp | null;
+  section?: string;
+  documentName?: string;
+  clipText?: boolean;
+  inlineBlocks?: boolean;
+};
 
 function ListItem({
   ordinal,
@@ -609,14 +603,18 @@ function blocks(
   locale: Locale,
   { tight, ...options }: BlockOptions & { tight?: boolean } = {},
 ) {
-  return nodes.map((node, index) => (
-    // biome-ignore lint/suspicious/noArrayIndexKey: The ordered document already owns each block's position.
-    <Fragment key={index}>
-      {tight && node.kind === "paragraph"
-        ? inlines(node.children, locale, options.clipText)
-        : blockNode(node, locale, options)}
-    </Fragment>
-  ));
+  return nodes.map((node, index) => {
+    if (options.documentName && node.kind === "heading")
+      options = { ...options, section: publishedInlineText(node.children) };
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: The ordered document already owns each block's position.
+      <Fragment key={index}>
+        {tight && node.kind === "paragraph"
+          ? inlines(node.children, locale, options.clipText)
+          : blockNode(node, locale, options)}
+      </Fragment>
+    );
+  });
 }
 
 const cardLabel = {
@@ -850,10 +848,12 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   authorName,
   inThread,
   inlineBlocks,
+  documentName,
   documentSpacing,
   quoteVersion,
   imagePost,
 }: {
+  documentName?: string;
   documentSpacing?: boolean;
   imagePost?: ImagePost;
   quoteVersion?: number;
@@ -925,7 +925,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
       data-quote-version={quoteVersion}
       ref={body}
     >
-      {blocks(document, locale, { inlineBlocks })}
+      {blocks(document, locale, { inlineBlocks, documentName, highlight })}
     </div>
   );
   const contents =

@@ -1,3 +1,4 @@
+import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
   act,
   cleanup,
@@ -19,6 +20,11 @@ import {
 } from "./PublishedReaderWindow.tsx";
 import { quoteSelection } from "./quote-selection.ts";
 import { searchPostRanges } from "./search-post-highlight.ts";
+import { useWorkspaceBack } from "./use-workspace-back.ts";
+
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
 
 const environment = vi.hoisted(() => ({
   android: true,
@@ -66,6 +72,7 @@ function Workspace({
   scope?: string;
 }) {
   const reader = usePublishedReaderWindow(scope, "# Release");
+  useWorkspaceBack(Boolean(reader.opening), null);
   return (
     <PublishedReaderWindow value={reader.value}>
       <PostBodyDisclosure locale="en">
@@ -812,4 +819,684 @@ test("inline TeX renders on early WebViews without resize observation", () => {
     </MarkdownMath>,
   );
   expect(container.querySelector(".post-formula-inline .katex")).toBeTruthy();
+});
+
+// The queue intentionally reuses one idle worker across readers.
+const diagramRequests = vi.fn();
+function observeMermaid(viewport = { width: 670, height: 640 }) {
+  const requests = diagramRequests.mockClear();
+  let resizeStage = () => {};
+  let resizeReader: (size: typeof viewport) => void;
+  let resizePreview: (width: number) => void;
+  let intersect: (visible: boolean) => void;
+  const stop = vi.fn();
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private seen: (events: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        intersect = (isIntersecting) => this.seen([{ isIntersecting }]);
+        intersect(true);
+      }
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(
+        private resized: (
+          events: { contentRect: { width: number; height: number } }[],
+        ) => void,
+      ) {}
+      observe(el: HTMLElement) {
+        if (el.matches(".post-diagram"))
+          resizePreview = (width) =>
+            this.resized([{ contentRect: { ...viewport, width } }]);
+        if (el.matches(".diagram-content"))
+          resizeReader = (size) => this.resized([{ contentRect: size }]);
+        if (el.matches(".media-stage"))
+          resizeStage = () => this.resized([{ contentRect: viewport }]);
+        if (el.matches(".post-diagram,.diagram-content"))
+          this.resized([{ contentRect: viewport }]);
+      }
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "Worker",
+    class {
+      onmessage!: (event: { data: unknown }) => void;
+      terminate = stop;
+      postMessage(req: { text: string; width: number }) {
+        requests(req);
+        queueMicrotask(() =>
+          this.onmessage({
+            data:
+              req.width === 798
+                ? { error: "limit" }
+                : req.text === "invalid" || req.text.endsWith("A-->B[")
+                  ? { error: "invalid" }
+                  : {
+                      svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Request</text></svg>',
+                      width: 400,
+                      height: req.text.startsWith("sequenceDiagram")
+                        ? 3750
+                        : 125,
+                      type: "flowchart",
+                    },
+          }),
+        );
+      }
+    },
+  );
+  let urls = 0;
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL() {
+        return `blob:test${++urls}`;
+      }
+      static revokeObjectURL = revoke;
+    },
+  );
+  return {
+    requests,
+    revoke,
+    stop,
+    resizeStage: () => resizeStage(),
+    resizeReader: (size: typeof viewport) => resizeReader(size),
+    intersect: (visible: boolean) => intersect(visible),
+    resizePreview: (width: number) => resizePreview(width),
+  };
+}
+
+test("Mermaid respects Android clipboard changes and edit lifetime, search and quote use the fence", async () => {
+  const { requests, revoke } = observeMermaid();
+  const source = "graph LR\n  A[Request] --> B";
+  const message = `Before\n\n~~~mermaid\n${source}\n~~~\n\nAfter`;
+  const { container, rerender } = render(<Workspace message={message} />);
+  const anchor = await screen.findByRole("button", { name: "Open diagram" });
+  expect(requests).toHaveBeenCalledWith({ text: source, width: 668 });
+  const post = container.querySelector<HTMLElement>(".published-post");
+  if (!post) throw Error("missing post");
+  const range = document.createRange();
+  range.selectNodeContents(post);
+  expect(quoteSelection(range, post)).toBe(
+    "> Before\n>\n> ```mermaid\n> graph LR\n>   A[Request] --> B\n> ```\n>\n> After\n\n",
+  );
+  expect(searchPostRanges(post, /Request/g)).toHaveLength(0);
+  fireEvent.click(anchor);
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  const ui = within(dialog);
+  const menu = (detail: string) =>
+    document.dispatchEvent(
+      new CustomEvent("ummka-zoom", { cancelable: true, detail }),
+    );
+  act(() => {
+    expect(menu("zoom-in")).toBe(false);
+  });
+  expect(ui.getByText("156%")).toBeTruthy();
+  act(() => {
+    expect(menu("zoom-out")).toBe(false);
+  });
+  expect(ui.getByText("125%")).toBeTruthy();
+  act(() => {
+    expect(menu("zoom-reset")).toBe(false);
+  });
+  expect(ui.getByText("100%")).toBeTruthy();
+  fireEvent.click(ui.getByTitle("Fit or show at original size"));
+  expect(ui.queryByRole("button", { name: "Copy code" })).toBeNull();
+  fireEvent.click(ui.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(ui.getByRole("button", { name: "Source" }));
+  expect(menu("zoom-in")).toBe(true);
+  expect(dialog.querySelector("code")?.textContent).toBe(source);
+  policy(true);
+  fireEvent.click(ui.getByRole("button", { name: "Copy code" }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith(source));
+  ui.getByRole("button", { name: "Copy code" }).focus();
+  policy(false);
+  expect(ui.queryByRole("button", { name: "Copy code" })).toBeNull();
+  expect(document.activeElement).toBe(
+    ui.getByRole("region", { name: "Source" }),
+  );
+  fireEvent.click(ui.getByRole("button", { name: "Diagram" }));
+  expect(ui.getByText("156%")).toBeTruthy();
+  rerender(<Workspace message="updated" />);
+  expect(dialog.isConnected).toBe(false);
+  expect(menu("zoom-reset")).toBe(true);
+  expect(revoke).toHaveBeenCalledWith("blob:test1");
+});
+
+test("Markdown reader scopes diagram to its section, closes one level, repaints on theme change and leaves invalid source", async () => {
+  environment.android = false;
+  const { requests, revoke } = observeMermaid();
+  const message =
+    "## Review\n\n~~~Mermaid\ngraph LR\nA-->B\n~~~\n\n~~~mermaid\ninvalid\n~~~";
+  const cancel = vi.fn();
+  const view = render(
+    <dialog open onCancel={cancel}>
+      <PublishedPostBody
+        message={message}
+        locale="en"
+        authorName=""
+        inlineBlocks
+        documentName="plan.md"
+        documentSpacing
+      />
+    </dialog>,
+  );
+  const anchor = await screen.findByRole("button", {
+    name: "Open diagram. Review",
+  });
+  expect(await screen.findByText("Invalid Mermaid syntax")).toBeTruthy();
+  expect(screen.getByText("invalid")).toBeTruthy();
+  fireEvent.click(anchor);
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  expect(within(dialog).getByText("plan.md")).toBeTruthy();
+  const root = document.documentElement;
+  const previous = root.getAttribute("data-appearance");
+  try {
+    root.dataset.appearance = "dark";
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:test1"));
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(dialog.querySelector("img")?.getAttribute("src")).toBe("blob:test2");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(dialog.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(anchor));
+    fireEvent.click(anchor);
+    view.unmount();
+    expect(document.querySelector(".diagram-dialog")).toBeNull();
+    expect(revoke).toHaveBeenCalledWith("blob:test2");
+  } finally {
+    if (previous === null) root.removeAttribute("data-appearance");
+    else root.dataset.appearance = previous;
+  }
+});
+
+test("failed diagrams observe Android clipboard policy in the timeline and when reopened in a file", async () => {
+  observeMermaid();
+  const message = "~~~mermaid\ninvalid\n~~~";
+  for (const documentName of [undefined, "test.md"]) {
+    const view = render(
+      <PublishedPostBody
+        message={message}
+        locale="en"
+        authorName="Ada"
+        documentName={documentName}
+        inlineBlocks={!!documentName}
+      />,
+    );
+    const code = await screen.findByText("invalid");
+    const copy = () =>
+      code.dispatchEvent(
+        new Event("copy", { cancelable: true, bubbles: true }),
+      );
+    expect(copy()).toBe(false);
+    policy(true);
+    expect(copy()).toBe(true);
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    policy(false);
+    expect(selection?.rangeCount).toBe(0);
+    expect(copy()).toBe(false);
+    view.unmount();
+  }
+});
+
+test("keyboard users can pan an enlarged diagram in both axes", async () => {
+  environment.android = false;
+  observeMermaid();
+  render(<Workspace message={"~~~mermaid\nflowchart LR\nA-->B\n~~~"} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  const stage = dialog.querySelector(".media-stage");
+  const img = within(dialog).getByRole("img");
+  if (!stage) throw Error("missing stage");
+  Object.defineProperties(stage, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 100 },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 125 },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Zoom in" }));
+  const centered = img.style.transform;
+  fireEvent.keyDown(stage, { key: "ArrowRight" });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  expect(img.style.transform).toContain("translate(-40px, -40px)");
+  fireEvent.keyDown(stage, { key: "ArrowUp" });
+  fireEvent.keyDown(stage, { key: "ArrowLeft" });
+  expect(img.style.transform).toBe(centered);
+});
+
+test("a search match outlines the preview and highlights only matching source text", async () => {
+  environment.android = false;
+  observeMermaid();
+  const body = (highlight: RegExp | null) => (
+    <PublishedPostBody
+      message={"~~~mermaid\ngraph LR\n A[Request]-->B\n~~~"}
+      highlight={highlight}
+      locale="en"
+      authorName="Ada"
+    />
+  );
+  const view = render(body(/Request/g));
+  const opener = await screen.findByRole("button", { name: "Open diagram" });
+  expect(opener.closest("[data-match]")).not.toBeNull();
+  expect(searchPostRanges(view.container, /Request/g)).toHaveLength(0);
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  expect(document.querySelector(".diagram-dialog mark")?.textContent).toBe(
+    "Request",
+  );
+  view.rerender(body(null));
+  expect(opener.closest("[data-match]")).toBeNull();
+  expect(document.querySelector(".diagram-dialog mark")).toBeNull();
+});
+
+test.each([
+  [360, 160, "72%"],
+  [670, 160, "75%"],
+] as const)(
+  "initial view stays legible at %i px and Fit shows the full diagram",
+  async (width, height, expected) => {
+    environment.android = false;
+    observeMermaid({ width, height });
+    render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open diagram" }),
+    );
+    const fit = screen.getByTitle("Fit or show at original size");
+    expect(fit.textContent).toBe(expected);
+    fireEvent.click(fit);
+    expect(fit.textContent).toBe(width === 360 ? "51%" : "38%");
+  },
+);
+test("wheel zoom anchors the pointer and ordinary scrolling pans within the diagram bounds", async () => {
+  environment.android = false;
+  observeMermaid();
+  render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  const stage = dialog.querySelector(".media-stage");
+  const img = within(dialog).getByRole("img");
+  if (!stage) throw Error("missing stage");
+  Object.defineProperties(stage, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 100 },
+  });
+  vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 400, 100),
+  );
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 125 },
+  });
+  fireEvent.wheel(stage, {
+    ctrlKey: true,
+    clientX: 300,
+    clientY: 75,
+    deltaY: -Math.log(2) * 100,
+  });
+  expect(img.style.transform).toBe("translate(-100px, -25px) scale(2.5)");
+  fireEvent.wheel(stage, { deltaX: 45, deltaY: 30 });
+  expect(img.style.transform).toBe("translate(-145px, -55px) scale(2.5)");
+  fireEvent.wheel(stage, { deltaX: -900, deltaY: 500 });
+  expect(img.style.transform).toBe("translate(300px, -106.25px) scale(2.5)");
+});
+
+test("the diagram owns Android Back without another workspace destination", async () => {
+  observeMermaid({ width: 1180, height: 780 });
+  const listen = vi.mocked(onBackButtonPress);
+  listen.mockClear();
+  render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+  const open = await screen.findByRole("button", { name: "Open diagram" });
+  expect(listen).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  const viewer = await screen.findByRole("dialog", { name: "Diagram" });
+  await waitFor(() => expect(listen).toHaveBeenCalledOnce());
+  const subscription = await listen.mock.results[0].value;
+  await act(async () => listen.mock.calls[0][0]({ canGoBack: false }));
+  await waitFor(() => expect(subscription.unregister).toHaveBeenCalledOnce());
+  expect(viewer.isConnected).toBe(false);
+  expect(document.activeElement).toBe(open);
+});
+
+test("quotes only the selected lines of readable Mermaid code with fence metadata", async () => {
+  environment.android = false;
+  observeMermaid();
+  const { container } = render(
+    <Workspace message={"~~~mermaid sample\ngraph LR\nA-->B[\n~~~"} />,
+  );
+  await screen.findByText("Invalid Mermaid syntax");
+  const post = container.querySelector<HTMLElement>(".published-post");
+  const text = post?.querySelector("code")?.firstChild;
+  if (!post || !(text instanceof Text)) throw Error("missing Mermaid code");
+  const range = document.createRange();
+  range.setStart(text, "graph LR\n".length);
+  range.setEnd(text, text.length);
+  expect(quoteSelection(range, post)).toBe(
+    "> ```mermaid sample\n> A-->B[\n> ```\n\n",
+  );
+  range.selectNodeContents(post);
+  expect(quoteSelection(range, post)).toBe(
+    "> ```mermaid sample\n> graph LR\n> A-->B[\n> ```\n\n",
+  );
+});
+
+test("Fit contains tall sequences below 20% and Source has its own keyboard scroll region", async () => {
+  environment.android = true;
+  observeMermaid({ width: 360, height: 396 });
+  render(
+    <Workspace
+      message={`~~~mermaid\nsequenceDiagram\n${"A->>B: Ping\n".repeat(100)}~~~`}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const fit = screen.getByTitle("Fit or show at original size");
+  expect(fit.textContent).toBe("72%");
+  fireEvent.click(fit);
+  expect(fit.textContent).toBe("8%");
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(fit.textContent).toBe("10%");
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  const source = screen.getByRole("region", { name: "Source" });
+  expect(source.tabIndex).toBe(0);
+  expect(source.querySelector("code")?.textContent).toContain(
+    "sequenceDiagram",
+  );
+});
+
+test("zoom commands retain the panned center and a larger stage clamps the edges", async () => {
+  environment.android = false;
+  const { resizeStage } = observeMermaid();
+  render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  const stage = dialog.querySelector(".media-stage");
+  const img = within(dialog).getByRole("img");
+  if (!stage) throw Error("missing stage");
+  let size = 300;
+  Object.defineProperties(stage, {
+    clientWidth: { get: () => size },
+    clientHeight: { get: () => size },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 400 },
+  });
+  fireEvent.keyDown(stage, { key: "ArrowRight" });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Zoom in" }));
+  expect(img.style.transform).toBe("translate(-50px, -50px) scale(1.5625)");
+  size = 605;
+  resizeStage();
+  expect(img.style.transform).toBe("translate(-10px, -10px) scale(1.5625)");
+});
+
+test("offscreen diagrams retain their frame and defer resize work until visible", async () => {
+  const { requests, resizePreview, intersect } = observeMermaid();
+  render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+  const button = await screen.findByRole("button", { name: "Open diagram" });
+  const image = button.querySelector("img");
+  expect(requests).toHaveBeenCalledTimes(1);
+  vi.useFakeTimers();
+  try {
+    act(() => intersect(false));
+    act(() => resizePreview(480));
+    act(() => vi.advanceTimersByTime(150));
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(image?.src).toBe("blob:test1");
+    act(() => intersect(true));
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveBeenLastCalledWith({
+      text: "graph LR\nA-->B",
+      width: 478,
+    });
+    expect(image?.src).toBe("blob:test2");
+    act(() => intersect(false));
+    act(() => intersect(true));
+    act(() => vi.advanceTimersByTime(150));
+    expect(requests).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("double tapping an oversized diagram toggles its measured fit and anchored detail", async () => {
+  environment.android = true;
+  observeMermaid({ width: 360, height: 246 });
+  render(
+    <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const img = within(screen.getByRole("dialog")).getByRole("img");
+  const stage = img.parentElement;
+  if (!stage) throw Error("missing stage");
+  stage.setPointerCapture = vi.fn();
+  const tap = (clientX = 180, pointerType = "touch") => {
+    const pointer = {
+      pointerId: 1,
+      pointerType,
+      button: 0,
+      clientX,
+      clientY: 85,
+    };
+    fireEvent.pointerDown(stage, pointer);
+    fireEvent.pointerUp(stage, pointer);
+  };
+  Object.defineProperties(stage, {
+    clientWidth: { value: 360 },
+    clientHeight: { value: 150 },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 3750 },
+  });
+  vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 360, 150),
+  );
+  const zoom = screen.getByRole("button", { name: "Zoom in" });
+  fireEvent.click(zoom);
+  fireEvent.click(zoom);
+  const fit = screen.getByTitle("Fit or show at original size");
+  expect(fit.textContent).toBe("113%");
+  tap(40, "mouse");
+  tap(260, "mouse");
+  expect(fit.textContent).toBe("113%");
+  fireEvent.dblClick(stage, { clientX: 260, clientY: 85 });
+  expect(fit.textContent).toBe("4%");
+  fireEvent.click(zoom);
+  expect(fit.textContent).toBe("5%");
+  fireEvent.dblClick(stage, { clientX: 260, clientY: 85 });
+  expect(fit.textContent).toBe("4%");
+  tap(60);
+  tap(179);
+  expect(fit.textContent).toBe("4%");
+  tap();
+  expect(fit.textContent).toBe("200%");
+  tap();
+  tap();
+  expect(fit.textContent).toBe("4%");
+  tap();
+  tap();
+  expect(fit.textContent).toBe("200%");
+  expect(img.style.transform).toBe("translate(0px, -490px) scale(2)");
+});
+
+test("only overflowing failed Mermaid code needs a named keyboard scroll target", async () => {
+  environment.android = true;
+  observeMermaid();
+  const width = vi
+    .spyOn(HTMLElement.prototype, "scrollWidth", "get")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.matches(".diagram-error pre") ? 4000 : 0;
+    });
+  try {
+    render(
+      <Workspace
+        message={`~~~mermaid\ngraph LR\n${"x".repeat(400)}A-->B[\n~~~`}
+      />,
+    );
+    const region = await screen.findByRole("region", {
+      name: "Source (Mermaid)",
+    });
+    expect(region.tabIndex).toBe(0);
+    expect(region.tagName).toBe("PRE");
+    expect(screen.getByText("Invalid Mermaid syntax")).toBeTruthy();
+  } finally {
+    width.mockRestore();
+  }
+});
+
+test("Fit follows rotation while manual zoom retains magnification", async () => {
+  const portrait = { width: 360, height: 696 };
+  const { resizeReader } = observeMermaid(portrait);
+  render(
+    <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const fit = screen.getByTitle("Fit or show at original size");
+  fireEvent.click(fit);
+  expect(fit.textContent).toBe("16%");
+  act(() => resizeReader({ width: 800, height: 299 }));
+  expect(fit.textContent).toBe("5%");
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(fit.textContent).toBe("6%");
+  act(() => resizeReader(portrait));
+  expect(fit.textContent).toBe("6%");
+});
+
+test("zoom limits retain keyboard focus and the diagram still receives arrow keys", async () => {
+  observeMermaid({ width: 360, height: 396 });
+  render(
+    <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = screen.getByRole("dialog");
+  const img = within(dialog).getByRole("img");
+  const stage = img.parentElement;
+  if (!stage) throw Error("missing stage");
+  Object.defineProperties(stage, {
+    clientWidth: { value: 360 },
+    clientHeight: { value: 300 },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 3750 },
+  });
+  for (const name of ["Zoom in", "Zoom out"]) {
+    const control = within(dialog).getByRole("button", { name });
+    control.focus();
+    for (let i = 0; i < 20; i++) fireEvent.click(control);
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    expect(control.matches(":disabled")).toBe(false);
+    expect(document.activeElement).toBe(control);
+    expect(fireEvent.keyDown(control, { key: "ArrowDown" })).toBe(false);
+  }
+});
+
+test.each([true, false])(
+  "responsive layout failure keeps the live reader and opener, dismiss during failure: %s",
+  async (dismiss) => {
+    const { resizePreview, requests, revoke } = observeMermaid({
+      width: 400,
+      height: 780,
+    });
+    render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+    const button = await screen.findByRole("button", { name: "Open diagram" });
+    fireEvent.click(button);
+    const dialog = screen.getByRole("dialog");
+    const zoom = within(dialog).getByRole("button", { name: "Zoom in" });
+    zoom.focus();
+    act(() => resizePreview(800));
+    await waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
+    expect(revoke).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("img").getAttribute("src")).toBe(
+      "blob:test1",
+    );
+    expect(document.activeElement).toBe(zoom);
+    const close = async () => {
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+      await waitFor(() => expect(document.activeElement).toBe(button));
+    };
+    if (dismiss) await close();
+    act(() => resizePreview(400));
+    await waitFor(() =>
+      expect(button.querySelector("img")?.getAttribute("src")).toBe(
+        "blob:test2",
+      ),
+    );
+    if (!dismiss) {
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(document.activeElement).toBe(zoom);
+      await close();
+    }
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test.each(["graph LR\nA-->B", "invalid"])(
+  "keeps the original Mermaid tag in quotes for %s",
+  async (text) => {
+    observeMermaid();
+    const { container } = render(
+      <Workspace message={`~~~MeRmAiD\n${text}\n~~~`} />,
+    );
+    await (text === "invalid"
+      ? screen.findByText("Invalid Mermaid syntax")
+      : screen.findByRole("button", { name: "Open diagram" }));
+    const post = container.querySelector<HTMLElement>(".published-post");
+    if (!post) throw Error("missing Mermaid post");
+    const range = document.createRange();
+    range.selectNodeContents(post);
+    expect(quoteSelection(range, post)).toBe(
+      "> ```MeRmAiD\n> " + text.replaceAll("\n", "\n> ") + "\n> ```\n\n",
+    );
+  },
+);
+
+test("rotating in Source does not clamp the hidden diagram to its center", async () => {
+  const { resizeReader, resizeStage } = observeMermaid({
+    width: 360,
+    height: 396,
+  });
+  render(
+    <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const img = dialog.getByRole("img");
+  const stage = img.parentElement;
+  if (!stage) throw Error("missing stage");
+  let height = 300;
+  Object.defineProperties(stage, {
+    clientWidth: { value: 360 },
+    clientHeight: { get: () => height },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { get: () => (height ? 3750 : 0) },
+  });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  expect(img.style.transform).toContain("-120px");
+  fireEvent.click(dialog.getByRole("button", { name: "Source" }));
+  height = 0;
+  act(() => resizeReader({ width: 800, height: 300 }));
+  fireEvent.click(dialog.getByRole("button", { name: "Diagram" }));
+  height = 205;
+  resizeStage();
+  expect(img.style.transform).toBe("translate(0px, -125px) scale(0.75)");
 });

@@ -23,8 +23,13 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
   let group: (typeof groups)[number] | undefined;
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    // Search a formula once by its authored source, never its KaTeX subtree.
-    if (node.parentElement?.closest("[data-formula]")) continue;
+    // Diagram previews highlight their frame. A CSS range over the image
+    // paints an opaque rectangle over all labels and connectors.
+    if (node instanceof HTMLElement && node.hasAttribute("data-diagram")) {
+      group = undefined;
+      continue;
+    }
+    if (node.parentElement?.closest("[data-formula],[data-diagram]")) continue;
     if (
       node instanceof Element &&
       node.matches("br, hr, .published-inline-emoji")

@@ -47,11 +47,11 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.post-code-reader .post-code-copy-button {
+:is(.post-code-reader, .diagram-dialog) .post-code-copy-button {
   inline-size: 44px;
   block-size: 44px;
 }
-.post-code-reader .post-code-copy-button svg {
+:is(.post-code-reader, .diagram-dialog) .post-code-copy-button svg {
   inline-size: 20px;
   block-size: 20px;
 }
@@ -78,7 +78,7 @@
   line-height: 1;
   white-space: nowrap;
 }
-.post-code-reader .post-code-copy-feedback {
+:is(.post-code-reader, .diagram-dialog) .post-code-copy-feedback {
   padding-inline-end: 0;
   font-size: 0.75rem;
 }

@@ -213,17 +213,32 @@ export type GalleryStep = {
   count: number;
 };
 export function ImageStage({
+  zoom,
   children,
   step,
   close,
   language,
 }: {
+  zoom?: {
+    scale: number;
+    fit: number;
+    minimum: number;
+    change: (scale: number) => void;
+  };
   children: ReactNode;
   step?: GalleryStep;
   close: () => void;
   language: EntryLanguage;
 }) {
   const stage = useRef<HTMLDivElement>(null);
+  const updateScale = useRef<(value: number) => void>(null);
+  const external = !!zoom;
+  const minimumScale = useEffectEvent(() => zoom?.minimum ?? 1);
+  const doubleTapScale = useEffectEvent((current: number) => {
+    const fit = zoom?.fit ?? 1;
+    return current > fit ? fit : 2;
+  });
+  const reportScale = useEffectEvent((value: number) => zoom?.change(value));
   const dismiss = useEffectEvent(close);
   const navigate = useEffectEvent((direction: "previous" | "next") => {
     const change = step?.[direction];
@@ -240,7 +255,6 @@ export function ImageStage({
       y = 0,
       startX = 0,
       startY = 0,
-      lastTap = -Infinity,
       pinched = false,
       startDistance = 0,
       startScale = 1;
@@ -248,23 +262,113 @@ export function ImageStage({
       const [a, b] = [...points.values()];
       return Math.hypot(a.x - b.x, a.y - b.y);
     };
+    const midpoint = () => {
+      const [a, b] = points.values();
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     const clamp = (n: number, limit: number) =>
       Math.max(-limit, Math.min(limit, n));
     const visibleImage = () =>
       box.querySelector<HTMLImageElement>("img:not([hidden])");
+    let firstFrame = external;
     const paint = () => {
       const img = visibleImage();
       if (!img) return;
-      x = clamp(
-        x,
-        Math.max(0, (img.offsetWidth * scale - box.clientWidth) / 2),
+      const horizontal = Math.max(
+        0,
+        (img.offsetWidth * scale - box.clientWidth) / 2,
       );
-      y = clamp(
-        y,
-        Math.max(0, (img.offsetHeight * scale - box.clientHeight) / 2),
+      const vertical = Math.max(
+        0,
+        (img.offsetHeight * scale - box.clientHeight) / 2,
       );
+      // Start oversized diagrams at their first row, then follow the reader.
+      x = firstFrame ? horizontal : clamp(x, horizontal);
+      y = firstFrame ? vertical : clamp(y, vertical);
+      firstFrame = false;
       img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     };
+    type Point = { x: number; y: number };
+    const setScale = (value: number, anchor?: Point, to = anchor) => {
+      const next = Math.min(4, Math.max(minimumScale(), value));
+      if (external && anchor && to) {
+        const bounds = box.getBoundingClientRect();
+        const cx = bounds.left + bounds.width / 2;
+        const cy = bounds.top + bounds.height / 2;
+        // Hold the diagram point under the cursor or moving pinch midpoint.
+        x = to.x - cx - ((anchor.x - cx - x) * next) / scale;
+        y = to.y - cy - ((anchor.y - cy - y) * next) / scale;
+      }
+      scale = next;
+      paint();
+      if (external) reportScale(scale);
+    };
+    updateScale.current = (value) => {
+      // Commands keep the diagram point at the center of the viewport.
+      // Pointer zoom has already adjusted the translation and scale together.
+      x *= value / scale;
+      y *= value / scale;
+      scale = value;
+      // Source hides the stage. Its resize observer will clamp the preserved
+      // translation once the diagram is measurable again.
+      if (firstFrame || box.clientHeight) paint();
+    };
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const unit = (page: number) =>
+        event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+          ? page
+          : event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? 16
+            : 1;
+      const dy = event.deltaY * unit(box.clientHeight);
+      if (!event.ctrlKey && !event.metaKey) {
+        const dx = event.deltaX * unit(box.clientWidth);
+        if (event.shiftKey && !dx) x -= dy;
+        else {
+          x -= dx;
+          y -= dy;
+        }
+        paint();
+        return;
+      }
+      setScale(scale * Math.exp(-dy * 0.01), {
+        x: event.clientX,
+        y: event.clientY,
+      });
+    };
+    const dialog = external ? box.closest("dialog") : null;
+    const pan = (event: KeyboardEvent) => {
+      if (
+        !box.clientHeight ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey
+      )
+        return;
+      switch (event.key) {
+        case "ArrowUp":
+          y += 40;
+          break;
+        case "ArrowDown":
+          y -= 40;
+          break;
+        case "ArrowLeft":
+          x += 40;
+          break;
+        case "ArrowRight":
+          x -= 40;
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      paint();
+    };
+    dialog?.addEventListener("keydown", pan);
     const outside = (x: number, y: number) => {
       const bounds = visibleImage()?.getBoundingClientRect();
       return (
@@ -277,7 +381,17 @@ export function ImageStage({
     };
     let background = false;
     let backgroundRelease: { x: number; y: number } | undefined;
+    let lastTap: { time: number; x: number; y: number } | undefined;
+    let mouse = false;
+    const toggleZoom = (event: MouseEvent) => {
+      setScale(doubleTapScale(scale), { x: event.clientX, y: event.clientY });
+    };
+    const doubleClick = (event: MouseEvent) => {
+      if (mouse && !pinched && !background) toggleZoom(event);
+    };
     const down = (e: PointerEvent) => {
+      mouse = e.pointerType === "mouse";
+      if (mouse || points.size) lastTap = undefined;
       backgroundRelease = undefined;
       if (
         e.button !== 0 ||
@@ -287,7 +401,9 @@ export function ImageStage({
       box.setPointerCapture(e.pointerId);
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 1) {
-        background = !visibleImage() || Boolean(outside(e.clientX, e.clientY));
+        background =
+          !external &&
+          (!visibleImage() || Boolean(outside(e.clientX, e.clientY)));
         startX = e.clientX;
         startY = e.clientY;
         pinched = false;
@@ -303,14 +419,11 @@ export function ImageStage({
       if (!last) return;
       if (Math.hypot(e.clientX - startX, e.clientY - startY) >= 10)
         background = false;
+      const anchor = points.size === 2 ? midpoint() : undefined;
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 2 && startDistance) {
-        scale = Math.min(
-          4,
-          Math.max(1, (startScale * distance()) / startDistance),
-        );
-        paint();
-      } else if (points.size === 1 && scale > 1) {
+        setScale((startScale * distance()) / startDistance, anchor, midpoint());
+      } else if (points.size === 1 && (external || scale > 1)) {
         x += e.clientX - last.x;
         y += e.clientY - last.y;
         paint();
@@ -327,12 +440,16 @@ export function ImageStage({
           backgroundRelease = { x: e.clientX, y: e.clientY };
           return;
         }
+        if (mouse) return;
         const now = performance.now();
-        if (now - lastTap < 350) {
-          scale = scale > 1 ? 1 : 2;
-          paint();
-          lastTap = -Infinity;
-        } else lastTap = now;
+        if (
+          lastTap &&
+          now - lastTap.time < 350 &&
+          Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 24
+        ) {
+          toggleZoom(e);
+          lastTap = undefined;
+        } else lastTap = { time: now, x: e.clientX, y: e.clientY };
       }
     };
     const click = (e: MouseEvent) => {
@@ -351,10 +468,22 @@ export function ImageStage({
       }
     };
     const cancel = (e: PointerEvent) => {
+      lastTap = undefined;
       backgroundRelease = undefined;
       points.delete(e.pointerId);
       pinched = true;
     };
+    if (external) box.addEventListener("wheel", wheel, { passive: false });
+    const resize = external
+      ? new ResizeObserver(() => {
+          if (box.clientWidth && box.clientHeight) paint();
+        })
+      : undefined;
+    if (resize) {
+      resize.observe(box);
+      const img = visibleImage();
+      if (img) resize.observe(img);
+    }
     // The gallery may promote a sharper decoded image without changing photos.
     const frames = new MutationObserver(() => {
       if (scale > 1) paint();
@@ -369,15 +498,24 @@ export function ImageStage({
     box.addEventListener("pointerup", up);
     box.addEventListener("pointercancel", cancel);
     box.addEventListener("click", click);
+    box.addEventListener("dblclick", doubleClick);
     return () => {
+      updateScale.current = null;
+      dialog?.removeEventListener("keydown", pan);
+      box.removeEventListener("wheel", wheel);
+      resize?.disconnect();
       frames.disconnect();
       box.removeEventListener("pointerdown", down);
       box.removeEventListener("pointermove", move);
       box.removeEventListener("pointerup", up);
       box.removeEventListener("pointercancel", cancel);
       box.removeEventListener("click", click);
+      box.removeEventListener("dblclick", doubleClick);
     };
-  }, []);
+  }, [external]);
+  useEffect(() => {
+    if (zoom?.scale) updateScale.current?.(zoom.scale);
+  }, [zoom?.scale]);
   return (
     <>
       <div className="media-stage" ref={stage}>

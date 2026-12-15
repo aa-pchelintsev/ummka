@@ -143,9 +143,11 @@ function MarkdownSource({ text }: { text: string }) {
 }
 
 function MarkdownDocument({
+  name,
   text,
   language,
 }: {
+  name: string;
   text: string;
   language: EntryLanguage;
 }) {
@@ -182,6 +184,7 @@ function MarkdownDocument({
       )}
       <RenderPostEmoticons value={false}>
         <PublishedPostBody
+          documentName={name}
           documentSpacing
           message={text.slice(yaml?.length ?? 0)}
           locale={language}
@@ -194,6 +197,7 @@ function MarkdownDocument({
 }
 
 export function MediaDocument({
+  name,
   read,
   onPresent,
   signedDescriptor = false,
@@ -205,6 +209,7 @@ export function MediaDocument({
   format,
   raw,
 }: {
+  name?: string;
   onPresent?: (error?: boolean) => void;
   signedDescriptor?: boolean;
   read: (
@@ -285,7 +290,11 @@ export function MediaDocument({
         ) : format === "csv" ? (
           <Csv text={result.text} language={language} />
         ) : (
-          <MarkdownDocument text={result.text} language={language} />
+          <MarkdownDocument
+            name={name ?? fileId}
+            text={result.text}
+            language={language}
+          />
         )}
       </article>
     </section>

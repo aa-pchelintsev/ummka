@@ -1,6 +1,7 @@
 import {
   createContext,
   type ReactNode,
+  type RefObject,
   useCallback,
   useId,
   useLayoutEffect,
@@ -63,7 +64,11 @@ export type CodeSource = {
 type Request = ReaderOrigin & {
   locale: Locale;
   button: HTMLButtonElement;
-} & ({ kind: "table" } | { kind: "code"; source: CodeSource; blockId: string });
+} & (
+    | { kind: "table" }
+    | { kind: "diagram" }
+    | { kind: "code"; source: CodeSource; blockId: string }
+  );
 type Opening = Request & { scope: string };
 type TableViewport = {
   button: HTMLButtonElement;
@@ -72,6 +77,7 @@ type TableViewport = {
 };
 
 export const PublishedReaderWindow = createContext<{
+  roomTitle?: string;
   limit: number;
   open: (opening: Request) => () => void;
   table?: TableViewport;
@@ -119,6 +125,7 @@ export function usePublishedReaderWindow(scope: string, roomTitle: string) {
   );
   const value = useMemo(
     () => ({
+      roomTitle,
       limit,
       open(selection: Request) {
         const next = { ...selection, scope };
@@ -127,7 +134,7 @@ export function usePublishedReaderWindow(scope: string, roomTitle: string) {
       },
       table,
     }),
-    [limit, scope, table],
+    [limit, scope, table, roomTitle],
   );
   const close = useCallback(() => select(null), []);
   return { value, opening, close, activeScope, roomTitle, setTableElement };
@@ -198,74 +205,15 @@ export function PublishedReaderDialog({
   const heading = useId();
   const origin = useId();
   const actionsNode = useRef<HTMLDivElement>(null);
-  const device = useRef<ClipboardSnapshot>({
-    allowed: !isAndroid,
-    revision: 0,
-    lastDenial: 0,
-  });
-  const [allowed, setAllowed] = useState(!isAndroid);
-
-  const report = useCallback((next: boolean) => {
-    const revision = device.current.revision + 1;
-    device.current = {
-      allowed: next,
-      revision,
-      lastDenial: next ? device.current.lastDenial : revision,
-    };
-    setAllowed(next);
-    const viewport = content.current;
-    viewport?.toggleAttribute("data-selection-allowed", next);
-    if (!viewport || next) return;
-    if (actionsNode.current?.contains(viewport.ownerDocument.activeElement))
-      viewport.focus({ preventScroll: true });
-    const selection = viewport.ownerDocument.getSelection();
-    if (!selection) return;
-    for (let index = 0; index < selection.rangeCount; index++) {
-      const range = selection.getRangeAt(index);
-      if (!range.collapsed && range.intersectsNode(viewport)) {
-        selection.removeAllRanges();
-        break;
-      }
-    }
-  }, []);
-
-  useLayoutEffect(() => {
-    const modal = dialog.current;
-    const viewport = content.current;
-    if (!modal || !viewport) return;
-    // Table cells are portaled here. Copy policy follows the physical dialog.
-    const guardCopy = (event: ClipboardEvent) => {
-      if (!device.current.allowed) event.preventDefault();
-    };
-    modal.addEventListener("copy", guardCopy, true);
-    const previousFocus = document.activeElement;
-    modal.showModal();
-    viewport.focus({ preventScroll: true });
-    const stop = isAndroid ? observeClipboardAllowed(report) : undefined;
-    if (!isAndroid) report(true);
-    return () => {
-      modal.removeEventListener("copy", guardCopy, true);
-      stop?.();
-      const ownedFocus =
-        modal.contains(document.activeElement) ||
-        document.activeElement === document.body;
-      const button = opening.button;
-      const restoreFocus = capturePostBodyFocus(button);
-      modal.close();
-      if (!ownedFocus) return;
-      queueMicrotask(() => {
-        if (
-          activeScope.current === opening.scope &&
-          button.isConnected &&
-          !modal.open &&
-          // WebKit may restore the previous focus after closing a pointer-opened dialog.
-          (document.activeElement === document.body ||
-            document.activeElement === previousFocus)
-        )
-          restoreFocus();
-      });
-    };
-  }, [opening, activeScope, report]);
+  const clipboard = useReaderDialog(
+    dialog,
+    content,
+    actionsNode,
+    opening.button,
+    activeScope,
+    opening.scope,
+  );
+  const { allowed } = clipboard;
   const text = tableCopy[opening.locale];
   const place = opening.inThread
     ? roomTitle
@@ -298,13 +246,7 @@ export function PublishedReaderDialog({
         <h2 id={heading}>{title}</h2>
         {actions && (
           <div className="post-reader-screen-actions" ref={actionsNode}>
-            {actions({
-              allowed,
-              snapshot: () => device.current,
-              restrictIfCurrent: (checkedAt) => {
-                if (device.current.revision === checkedAt) report(false);
-              },
-            })}
+            {actions(clipboard)}
           </div>
         )}
       </header>
@@ -328,4 +270,107 @@ export function PublishedReaderDialog({
       </section>
     </WindowDialog>
   );
+}
+
+export function useReaderDialog(
+  dialog: RefObject<HTMLDialogElement | null>,
+  content: RefObject<HTMLElement | null>,
+  actionsNode: RefObject<HTMLElement | null>,
+  button: HTMLButtonElement,
+  activeScope?: RefObject<string | null>,
+  scope?: string,
+): ReaderClipboard {
+  const clipboard = useReaderClipboard(dialog, content, actionsNode);
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    const viewport = content.current;
+    if (!modal || !viewport) return;
+    const previousFocus = document.activeElement;
+    modal.showModal();
+    viewport.focus({ preventScroll: true });
+    return () => {
+      const ownedFocus =
+        modal.contains(document.activeElement) ||
+        document.activeElement === document.body;
+
+      const restoreFocus = capturePostBodyFocus(button);
+      modal.close();
+      if (!ownedFocus) return;
+      queueMicrotask(() => {
+        if (
+          (!activeScope || activeScope.current === scope) &&
+          button.isConnected &&
+          !modal.open &&
+          // WebKit may restore the previous focus after closing a pointer-opened dialog.
+          (document.activeElement === document.body ||
+            document.activeElement === previousFocus)
+        )
+          restoreFocus();
+      });
+    };
+  }, [button, scope, activeScope, dialog, content]);
+
+  return clipboard;
+}
+
+export function useReaderClipboard(
+  owner: RefObject<HTMLElement | null>,
+  content: RefObject<HTMLElement | null>,
+  actionsNode?: RefObject<HTMLElement | null>,
+): ReaderClipboard {
+  const device = useRef<ClipboardSnapshot>({
+    allowed: !isAndroid,
+    revision: 0,
+    lastDenial: 0,
+  });
+  const [allowed, setAllowed] = useState(!isAndroid);
+
+  const report = useCallback(
+    (next: boolean) => {
+      const revision = device.current.revision + 1;
+      device.current = {
+        allowed: next,
+        revision,
+        lastDenial: next ? device.current.lastDenial : revision,
+      };
+      setAllowed(next);
+      const viewport = content.current;
+      viewport?.toggleAttribute("data-selection-allowed", next);
+      if (!viewport || next) return;
+      if (actionsNode?.current?.contains(viewport.ownerDocument.activeElement))
+        viewport.focus({ preventScroll: true });
+      const selection = viewport.ownerDocument.getSelection();
+      if (!selection) return;
+      for (let index = 0; index < selection.rangeCount; index++) {
+        const range = selection.getRangeAt(index);
+        if (!range.collapsed && range.intersectsNode(viewport)) {
+          selection.removeAllRanges();
+          break;
+        }
+      }
+    },
+    [content, actionsNode],
+  );
+
+  useLayoutEffect(() => {
+    const node = owner.current;
+    if (!node) return;
+    const guardCopy = (event: ClipboardEvent) => {
+      if (!device.current.allowed) event.preventDefault();
+    };
+    node.addEventListener("copy", guardCopy, true);
+    const stop = isAndroid ? observeClipboardAllowed(report) : undefined;
+    if (!isAndroid) report(true);
+    return () => {
+      node.removeEventListener("copy", guardCopy, true);
+      stop?.();
+    };
+  }, [owner, report]);
+  return {
+    allowed,
+    snapshot: () => device.current,
+    restrictIfCurrent: (checkedAt) => {
+      if (device.current.revision === checkedAt) report(false);
+    },
+  };
 }
