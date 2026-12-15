@@ -1355,6 +1355,12 @@ function useSendActivation(
     onTouchStart(event) {
       if (event.touches.length === 1) blocked.current.touch = checking;
     },
+    onTouchEnd(event) {
+      // WebKit would turn this tap into a mouse click with no touch identity.
+      if (!blocked.current.touch || !event.cancelable) return;
+      event.preventDefault();
+      if (checking) announce();
+    },
     onMouseDown(event) {
       // A pen also generates mousedown. Use its pointer identity where available.
       if (typeof window.PointerEvent === "function") return;

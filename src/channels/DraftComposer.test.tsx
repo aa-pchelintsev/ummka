@@ -3121,7 +3121,9 @@ test.each([
         fireEvent(send, event);
       };
       const finishTap = () => {
-        fireEvent.touchEnd(send, { touches: [] });
+        // WebKit reports the compatibility click as a mouse click unless touchend is consumed.
+        expect(fireEvent.touchEnd(send, { touches: [] })).toBe(false);
+        // Also exercise a touch-originated click carrying Chromium's source capabilities.
         mouseEvent("mousedown", true);
         fireEvent.mouseUp(send);
         mouseEvent("click", true);
