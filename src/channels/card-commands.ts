@@ -52,6 +52,7 @@ type State = {
   target: Target;
   outcome?: Outcome;
   before?: Version;
+  selection?: number;
   offlinePress?: boolean;
   unresolved?: ReadonlySet<string>;
   // Preserve the last visible notice while the next request is pending.
@@ -90,7 +91,18 @@ export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
 
 function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   const states = new Map<string, State>();
-  const verified = new Map<string, Version>();
+  const verified = new Map<
+    string,
+    Version & { selections?: Map<string, number> }
+  >();
+  function selections(post: Displayed) {
+    const latest = verified.get(post.id);
+    return latest &&
+      latest.updateAt === post.updateAt &&
+      !cardChanged(post, latest)
+      ? latest.selections
+      : undefined;
+  }
   function blocked(post: Displayed) {
     if (pending(states.get(post.id))) return true;
     const latest = verified.get(post.id);
@@ -115,6 +127,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     action: string,
     outcome: Outcome,
     before: Version,
+    selection?: number,
   ) {
     const { id, channelId } = target;
     const prior = states.get(id);
@@ -129,7 +142,21 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       );
       // A history write notifies each surface before its async projection has
       // necessarily caught up. Older rows must not execute a second command.
-      verified.set(id, current ? version(current) : { ...before, content: "" });
+      // Indexes are meaningful only for this exact public card snapshot.
+      // Keep other commands' receipts on a re-read of the same version.
+      if (current) {
+        let choices = selections(current);
+        if (
+          selection !== undefined &&
+          outcome === "accepted" &&
+          current.updateAt === before.updateAt &&
+          !cardChanged(current, before)
+        ) {
+          choices ??= new Map();
+          choices.set(action, selection);
+        }
+        verified.set(id, { ...version(current), selections: choices });
+      } else verified.set(id, { ...before, content: "" });
       // Visibility answers whether the card can be read, not whether the
       // command ran. Only a visible card supports a content comparison.
       const phase =
@@ -152,7 +179,15 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       if (issue === "session" || issue === "unauthorized") {
         publish(id);
         sessionIssue(issue);
-      } else publish(id, { target, action, phase: "failed", outcome, before });
+      } else
+        publish(id, {
+          target,
+          action,
+          phase: "failed",
+          outcome,
+          before,
+          selection,
+        });
     }
   }
   return {
@@ -171,10 +206,26 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     },
     blocked,
     state: (id: string) => states.get(id),
-    async send(post: Displayed, action: string, online: boolean) {
+    selection: (post: Displayed, action: string) =>
+      selections(post)?.get(action),
+    async send(
+      post: Displayed,
+      action: string,
+      online: boolean,
+      selection?: number,
+    ) {
       const { id, channelId, updateAt } = post;
       const target = { id, channelId, updateAt };
       if (account.lifetime.aborted || blocked(post)) return;
+      let value: string | undefined;
+      if (selection !== undefined) {
+        const menu = post.cards
+          ?.flatMap((card) => card.actions ?? [])
+          .find((item) => item.id === action);
+        if (menu?.kind !== "options") return;
+        value = menu.options[selection]?.value;
+        if (!value) return;
+      }
       if (!online) {
         // An offline press sends nothing and cannot resolve an earlier receipt.
         const prior = states.get(id);
@@ -193,9 +244,10 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         phase: "sending",
         previous: states.get(id),
       });
-      const result = await account
-        .executeCardAction(id, action)
-        .catch(() => ({ kind: "unconfirmed" }) as const);
+      const result = await (value === undefined
+        ? account.executeCardAction(id, action)
+        : account.executeCardAction(id, action, value)
+      ).catch(() => ({ kind: "unconfirmed" }) as const);
       if (account.lifetime.aborted) {
         publish(id);
         return;
@@ -205,12 +257,18 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         sessionIssue(result.kind);
         return;
       }
-      await check(target, action, result.kind, before);
+      await check(target, action, result.kind, before, selection);
     },
     retryRead(id: string) {
       const state = states.get(id);
       if (state?.phase === "failed" && state.outcome && state.before)
-        return check(state.target, state.action, state.outcome, state.before);
+        return check(
+          state.target,
+          state.action,
+          state.outcome,
+          state.before,
+          state.selection,
+        );
     },
   };
 }

@@ -265,7 +265,11 @@ export async function checkIntegrationCards(
             type: "select",
             id: "stage",
             name: "Stage",
-            options: [{ text: "Test", value: "qa" }],
+            options: [
+              { text: "Test", value: "dev" },
+              { text: "Test", value: "qa" },
+            ],
+            default_option: "dev",
             integration,
           },
         ],
@@ -274,13 +278,24 @@ export async function checkIntegrationCards(
     daily.id,
   );
   assert.ok(control.id);
+  const menuReply = await posts.getPost({ postId: control.id });
+  assert.equal(menuReply.rootId, daily.id);
+  const [menu] =
+    receivedIntegrationCards(menuReply, "complete")[0].actions ?? [];
+  assert.ok(menu?.kind === "options");
+  assert.equal(menu.defaultOption, "dev");
+  assert.deepEqual(menu.options, [
+    { text: "Test", value: "dev" },
+    { text: "Test", value: "qa" },
+  ]);
   assert.equal(
     (await executeCardAction(posts, daily.id, actionId)).kind,
     "accepted",
   );
   assert.equal((await posts.getPost({ postId: daily.id })).message, "Daily");
   assert.equal(
-    (await executeCardAction(posts, control.id, "stage", "qa")).kind,
+    (await executeCardAction(posts, control.id, menu.id, menu.options[1].value))
+      .kind,
     "accepted",
   );
   assert.equal(

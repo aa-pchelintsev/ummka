@@ -171,7 +171,7 @@
 }
 
 @media (pointer: coarse), (max-width: 740px) {
-  .window-select__trigger,
+  .window-select > .window-select__trigger,
   .window-select__option {
     min-height: 44px;
   }
@@ -266,4 +266,19 @@
 }
 .window-select--search[data-sheet] .window-select__option {
   min-height: 52px;
+}
+
+.window-select__command {
+  width: max-content;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.window-select__command > span {
+  font-weight: 400;
+}
+
+.window-select__heading[data-command] {
+  overflow-wrap: anywhere;
+  max-height: 3.75rem;
+  overflow: hidden;
 }

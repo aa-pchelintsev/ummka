@@ -713,3 +713,168 @@ test("a refusal does not resolve an earlier lost receipt when the action returns
   ).toBe("false");
   expect(account.executeCardAction).toHaveBeenCalledTimes(2);
 });
+
+const stage = {
+  kind: "options" as const,
+  name: "Stage",
+  id: "stage",
+  disabled: false,
+  options: [
+    { text: "Test", value: "dev" },
+    { text: "Test", value: "qa" },
+    { text: "Live", value: "live" },
+  ],
+};
+function withStage(
+  action: typeof stage & { defaultOption?: string } = stage,
+): LocalPost {
+  return { ...bot, cards: [{ fields: [], actions: [button, action] }] };
+}
+test("a reply menu locks both surfaces, commits after confirmation and allows a deliberate repeat", async () => {
+  const fixture = setup();
+  const post = { ...withStage(), rootId: "r".repeat(26) };
+  const { account } = fixture;
+  let finish!: () => void;
+  account.readPermalinkPost.mockResolvedValue(post).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = () => resolve(post);
+    }),
+  );
+  const view = render(
+    <>
+      <Timeline fixture={fixture} post={post} />
+      <Timeline fixture={fixture} post={post} />
+    </>,
+  );
+  const [first, other] = screen.getAllByRole("button", { name: "Stage" });
+  fireEvent.click(first);
+  expect(screen.getAllByRole("option")).toHaveLength(3);
+  expect(screen.queryByRole("option", { selected: true })).toBeNull();
+  const list = screen.getByRole("listbox");
+  fireEvent.keyDown(list, { key: "ArrowDown" });
+  await act(async () => {
+    fireEvent.keyDown(list, { key: "Enter" });
+  });
+  expect(account.executeCardAction.mock.calls).toEqual([
+    [post.id, stage.id, "qa"],
+  ]);
+  expect(document.activeElement).toBe(first);
+  expect(first.textContent).toBe("Stage");
+  expect(first.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(other);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.click(screen.getAllByRole("button", { name: "Anna" })[1]);
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  await act(async () => finish());
+  expect(other.textContent).toBe("Stage: Test");
+  fireEvent.click(other);
+  const items = screen.getAllByRole("option");
+  expect(screen.getByRole("option", { selected: true })).toBe(items[1]);
+  await act(async () => {
+    fireEvent.click(items[1]);
+  });
+  expect(account.executeCardAction.mock.calls).toEqual([
+    [post.id, stage.id, "qa"],
+    [post.id, stage.id, "qa"],
+  ]);
+  await act(async () => {
+    fireEvent.click(screen.getAllByRole("button", { name: "Anna" })[0]);
+  });
+  view.unmount();
+  render(<Timeline fixture={fixture} post={post} />);
+  expect(screen.getByRole("button", { name: /^Stage/ }).textContent).toBe(
+    "Stage: Test",
+  );
+});
+
+test("cancel, changed values with the same labels, and disabled menus cannot send", () => {
+  const fixture = setup();
+  const action = { ...stage, defaultOption: "qa" };
+  const show = (menu: typeof action) => (
+    <Timeline fixture={fixture} post={withStage(menu)} />
+  );
+  const view = render(show(action));
+  const control = screen.getByRole("button", { name: /^Stage/ });
+  fireEvent.click(control);
+  expect(screen.getByRole("option", { selected: true })).toBe(
+    screen.getAllByRole("option")[1],
+  );
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+  expect(document.activeElement).toBe(control);
+  fireEvent.click(control);
+  view.rerender(
+    show({
+      ...action,
+      options: [{ text: "Test", value: "new" }, ...stage.options.slice(1)],
+    }),
+  );
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(control);
+  view.rerender(show({ ...action, disabled: true }));
+  fireEvent.click(control);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+});
+
+test.each(["unconfirmed", "unavailable"])(
+  "an %s choice preserves the previous selection and never resends",
+  async (kind) => {
+    const fixture = setup();
+    const post = withStage({ ...stage, defaultOption: "live" });
+    fixture.account.readPermalinkPost.mockResolvedValue(post);
+    fixture.account.executeCardAction.mockResolvedValueOnce({ kind });
+    render(<Timeline fixture={fixture} post={post} />);
+    const control = screen.getByRole("button", { name: /^Stage/ });
+    fireEvent.click(control);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("option")[0]);
+    });
+    expect(control.textContent).toBe("Stage: Live");
+    expect(fixture.account.executeCardAction).toHaveBeenCalledOnce();
+    expect(fixture.account.readPermalinkPost).toHaveBeenCalledOnce();
+    expect(
+      screen.getByText(
+        kind === "unconfirmed"
+          ? /The card is unchanged/
+          : /no longer available/,
+      ),
+    ).toBeTruthy();
+  },
+);
+
+test("an accepted option survives read retry, then yields to the bot's new default", async () => {
+  const fixture = setup();
+  const post = withStage();
+  const { account, commands } = fixture;
+  account.readPermalinkPost
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue(post);
+  render(<Timeline fixture={fixture} post={post} />);
+  const control = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(control);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  });
+  expect(control.textContent).toBe("Stage");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Check card" }));
+  });
+  expect(control.textContent).toBe("Stage: Live");
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  const edited = withStage({ ...stage, defaultOption: "dev" });
+  account.readPermalinkPost.mockResolvedValueOnce(edited);
+  await act(async () => commands.send(post, stage.id, true, 1));
+  expect(commands.selection(edited, stage.id)).toBeUndefined();
+  expect(commands.blocked(post)).toBe(true);
+});
+
+test("removing an open selector restores focus to its post without executing it", () => {
+  const fixture = setup();
+  const view = render(<Timeline fixture={fixture} post={withStage()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Stage" }));
+  expect(screen.getByRole("listbox")).toBe(document.activeElement);
+  view.rerender(<Timeline fixture={fixture} post={{ ...bot, updateAt: 42 }} />);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement?.getAttribute("data-post-id")).toBe(bot.id);
+  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+});

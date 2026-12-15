@@ -74,6 +74,7 @@ function reveal(list: HTMLDivElement, option: Element | null | undefined) {
 
 export function WindowSelect<Value extends string>({
   label,
+  command,
   value,
   options,
   search,
@@ -85,7 +86,13 @@ export function WindowSelect<Value extends string>({
   onChange,
 }: {
   label: string;
-  value: Value;
+  value: Value | null;
+  command?: {
+    className: string;
+    busy: boolean;
+    revision: string;
+    onMount: (control: HTMLButtonElement) => (() => void) | undefined;
+  };
   options: readonly Option<Value>[];
   search?: {
     placeholder: string;
@@ -113,12 +120,15 @@ export function WindowSelect<Value extends string>({
   const back = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState<Value>(value);
+  const [active, setActive] = useState<Value | null>(value);
   const selectedLabel =
     search?.currentLabel ??
     options.find((option) => option.value === value)?.label;
   const blocked =
-    disabled || Boolean(disabledReason) || selectedLabel === undefined;
+    disabled ||
+    Boolean(disabledReason) ||
+    (selectedLabel === undefined &&
+      !(command && value === null && options.length));
   const open = showing && !blocked;
   const dialogId = search ? `${id}-dialog` : undefined;
   const listId = `${id}-options`;
@@ -134,13 +144,15 @@ export function WindowSelect<Value extends string>({
   const activeIndex = index < 0 && visible.length ? 0 : index;
   const descendant =
     open && activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined;
-  const choices = JSON.stringify(
-    options.map(({ value, label, disabledReason }) => [
-      value,
-      label,
-      disabledReason,
-    ]),
-  );
+  const choices =
+    command?.revision ??
+    JSON.stringify(
+      options.map(({ value, label, disabledReason }) => [
+        value,
+        label,
+        disabledReason,
+      ]),
+    );
   const detail = disabledReason || hint;
   const description = [describedBy, detail && `${id}-reason`]
     .filter(Boolean)
@@ -196,6 +208,11 @@ export function WindowSelect<Value extends string>({
         control.focus({ preventScroll: true });
     };
   }, [open]);
+
+  const onMount = command?.onMount;
+  useLayoutEffect(() => {
+    if (trigger.current) return onMount?.(trigger.current);
+  }, [onMount]);
 
   const searchable = Boolean(search);
   useLayoutEffect(() => {
@@ -290,43 +307,71 @@ export function WindowSelect<Value extends string>({
     event.stopPropagation();
   }
 
-  return (
-    <div className="window-select">
-      <span className="window-select__label" id={`${id}-label`}>
-        {label}
-      </span>
-      <button
-        className="window-select__trigger"
-        type="button"
-        ref={trigger}
-        tabIndex={0}
-        aria-labelledby={`${id}-label ${id}-value`}
-        data-tooltip={selectedLabel}
-        data-tooltip-overflow=".window-select__value"
-        aria-haspopup={search ? "dialog" : "listbox"}
-        aria-expanded={open}
-        aria-controls={dialogId ?? listId}
-        aria-disabled={blocked || undefined}
-        aria-describedby={description || undefined}
-        onClick={show}
-        onKeyDown={(event) => {
-          guardButtonActivation(event);
-          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-          event.preventDefault();
-          show();
-        }}
-      >
+  const control = (
+    <button
+      className={
+        command
+          ? `window-select__trigger ${command.className}`
+          : "window-select__trigger"
+      }
+      type="button"
+      ref={trigger}
+      tabIndex={0}
+      aria-labelledby={command ? undefined : `${id}-label ${id}-value`}
+      aria-busy={command?.busy || undefined}
+      data-tooltip={command ? undefined : selectedLabel}
+      data-tooltip-overflow={command ? undefined : ".window-select__value"}
+      aria-haspopup={search ? "dialog" : "listbox"}
+      aria-expanded={open}
+      aria-controls={command && !open ? undefined : (dialogId ?? listId)}
+      aria-disabled={blocked || undefined}
+      aria-describedby={description || undefined}
+      onClick={show}
+      onKeyDown={(event) => {
+        guardButtonActivation(event);
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        event.preventDefault();
+        show();
+      }}
+    >
+      {command ? (
+        <span className="window-select__command">
+          {label}
+          {selectedLabel && (
+            <span>
+              {label.endsWith(":") ? " " : ": "}
+              {selectedLabel}
+            </span>
+          )}
+        </span>
+      ) : (
         <span className="window-select__value" id={`${id}-value`}>
           {selectedLabel}
         </span>
-        <svg viewBox="0 0 16 16" aria-hidden="true">
-          <path d="m4 6 4 4 4-4" />
-        </svg>
-      </button>
-      {detail && (
-        <p className="window-select__reason" id={`${id}-reason`}>
-          {detail}
-        </p>
+      )}
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m4 6 4 4 4-4" />
+      </svg>
+    </button>
+  );
+  // Long timelines should only mount a dialog for the open command.
+  if (command && !open) return control;
+  return (
+    <>
+      {command ? (
+        control
+      ) : (
+        <div className="window-select">
+          <span className="window-select__label" id={`${id}-label`}>
+            {label}
+          </span>
+          {control}
+          {detail && (
+            <p className="window-select__reason" id={`${id}-reason`}>
+              {detail}
+            </p>
+          )}
+        </div>
       )}
       {createPortal(
         <WindowDialog
@@ -410,6 +455,7 @@ export function WindowSelect<Value extends string>({
           ) : (
             <h3
               className="window-select__heading"
+              data-command={command ? "" : undefined}
               onPointerDown={(event) => {
                 if (!event.isPrimary || event.button !== 0) return;
                 drag.current = { id: event.pointerId, y: event.clientY };
@@ -502,6 +548,6 @@ export function WindowSelect<Value extends string>({
         </WindowDialog>,
         document.body,
       )}
-    </div>
+    </>
   );
 }

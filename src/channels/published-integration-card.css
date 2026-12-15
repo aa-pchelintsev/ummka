@@ -140,6 +140,16 @@
   flex-basis: calc((256.5px + 2 * var(--half-gap) - 100%) * 1000);
   max-width: calc(100% - 2 * var(--half-gap));
 }
+.published-command[aria-haspopup="listbox"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: start;
+}
+.published-command[aria-expanded="true"] {
+  border-color: var(--accent);
+}
 .published-command-label {
   display: inline-block;
   /* Preserve the button's automatic flex minimum. Only count padding
