@@ -5,7 +5,9 @@
 <style>
   body { color-scheme:light dark; background:Canvas; color:CanvasText; font:16px system-ui; margin:4rem auto; max-width:32rem }
   summary, button { cursor:pointer; color:LinkText }
+  button[aria-disabled="true"] { color:GrayText; cursor:default }
   details { margin:1rem 0 }
+  details[name="result"]:has(> button[aria-disabled="true"]) > :is(p:first-of-type, details) { display:none }
   details[open] > summary { color:GrayText }
   details:has(> details[name="result"][open]) > .progress { display:none }
 </style>
@@ -38,7 +40,7 @@
   <details name="result">
     <summary>Download failed</summary>
     <p>Couldn’t download the update</p>
-    <button type="button">Retry</button>
+    <button type="button" data-pending="Download">Retry</button>
     <p hidden>Downloading Ummka 1.2.0…</p>
   </details>
   <details name="result">
@@ -48,7 +50,7 @@
       <summary>Check now while offline</summary>
       <p>Couldn’t check for updates. Ummka 1.2.0 downloaded</p>
     </details>
-    <button type="button">Retry</button>
+    <button type="button" data-pending="Install">Retry</button>
     <p hidden>Ummka 1.2.0 downloaded</p>
   </details>
 </details>
@@ -106,15 +108,18 @@
   const installed = document.getElementById("installed");
   for (const retry of document.querySelectorAll('details[name="result"] button')) {
     retry.onclick = () => {
+      if (retry.ariaDisabled === "true") return;
       const progress = retry.nextElementSibling;
-      retry.disabled = true;
+      retry.ariaDisabled = "true";
+      retry.textContent = retry.dataset.pending;
       progress.hidden = false;
       setTimeout(() => {
         progress.hidden = true;
-        retry.disabled = false;
-        retry.closest("details").open = false;
+        retry.removeAttribute("aria-disabled");
+        retry.textContent = "Retry";
+        const keepFocus = document.activeElement === retry;
         installed.open = true;
-        installed.querySelector(":scope > details > summary").focus();
+        if (keepFocus) installed.querySelector(":scope > details > summary").focus();
       }, 800);
     };
   }
