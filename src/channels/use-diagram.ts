@@ -8,8 +8,13 @@ type Preview = DiagramFrame | Extract<DiagramResult, { error: string }>;
 
 export function useDiagram(host: RefObject<HTMLElement | null>, text: string) {
   const [width, measure] = useState(0);
-  const [visible, start] = useState(false);
-  const [drawing, setDrawing] = useState<DiagramResult>();
+  const [visible, setVisible] = useState(false);
+  const [layout, setLayout] = useState<{
+    text: string;
+    width: number;
+    drawing: DiagramResult;
+  }>();
+  const drawing = layout?.drawing;
   const [preview, setPreview] = useState<Preview>();
   useLayoutEffect(() => {
     const node = host.current;
@@ -20,12 +25,7 @@ export function useDiagram(host: RefObject<HTMLElement | null>, text: string) {
     });
     size.observe(node);
     const sight = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          start(true);
-          sight.disconnect();
-        }
-      },
+      (entries) => setVisible(entries[entries.length - 1].isIntersecting),
       { rootMargin: "300px" },
     );
     sight.observe(node);
@@ -35,17 +35,21 @@ export function useDiagram(host: RefObject<HTMLElement | null>, text: string) {
     };
   }, [host]);
   useEffect(() => {
-    if (!width || !visible) return;
+    // Keep the last frame during a resize and reuse it on an unchanged revisit.
+    if (!width || !visible || (layout?.width === width && layout.text === text))
+      return;
     // A live window resize should not spawn a new worker on every frame.
     let cancel: (() => void) | undefined;
     const id = setTimeout(() => {
-      cancel = scheduleDiagram({ text, width }, setDrawing);
+      cancel = scheduleDiagram({ text, width }, (drawing) =>
+        setLayout({ text, width, drawing }),
+      );
     }, 80);
     return () => {
       clearTimeout(id);
       cancel?.();
     };
-  }, [text, width, visible]);
+  }, [text, width, visible, layout]);
   useLayoutEffect(() => {
     if (!drawing) return;
     if ("error" in drawing) {

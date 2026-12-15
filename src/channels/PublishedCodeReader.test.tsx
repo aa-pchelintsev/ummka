@@ -826,6 +826,8 @@ const diagramRequests = vi.fn();
 function observeMermaid(viewport = { width: 670, height: 640 }) {
   const requests = diagramRequests.mockClear();
   let resizeStage = () => {};
+  let resizePreview: (width: number) => void;
+  let intersect: (visible: boolean) => void;
   const stop = vi.fn();
   const revoke = vi.fn();
   vi.stubGlobal(
@@ -835,7 +837,8 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
         private seen: (events: { isIntersecting: boolean }[]) => void,
       ) {}
       observe() {
-        this.seen([{ isIntersecting: true }]);
+        intersect = (isIntersecting) => this.seen([{ isIntersecting }]);
+        intersect(true);
       }
       disconnect() {}
     },
@@ -849,6 +852,9 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
         ) => void,
       ) {}
       observe(el: HTMLElement) {
+        if (el.matches(".post-diagram"))
+          resizePreview = (width) =>
+            this.resized([{ contentRect: { ...viewport, width } }]);
         if (el.matches(".media-stage"))
           resizeStage = () => this.resized([{ contentRect: viewport }]);
         if (el.matches(".post-diagram,.diagram-content"))
@@ -890,7 +896,14 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
       static revokeObjectURL = revoke;
     },
   );
-  return { requests, revoke, stop, resizeStage: () => resizeStage() };
+  return {
+    requests,
+    revoke,
+    stop,
+    resizeStage: () => resizeStage(),
+    intersect: (visible: boolean) => intersect(visible),
+    resizePreview: (width: number) => resizePreview(width),
+  };
 }
 
 test("Mermaid respects Android clipboard changes and edit lifetime, search and quote use the fence", async () => {
@@ -1216,4 +1229,34 @@ test("zoom commands retain the panned center and a larger stage clamps the edges
   size = 605;
   resizeStage();
   expect(img.style.transform).toBe("translate(-10px, -10px) scale(1.5625)");
+});
+
+test("offscreen diagrams retain their frame and defer resize work until visible", async () => {
+  const { requests, resizePreview, intersect } = observeMermaid();
+  render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+  const button = await screen.findByRole("button", { name: "Open diagram" });
+  const image = button.querySelector("img");
+  expect(requests).toHaveBeenCalledTimes(1);
+  vi.useFakeTimers();
+  try {
+    act(() => intersect(false));
+    act(() => resizePreview(480));
+    act(() => vi.advanceTimersByTime(150));
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(image?.src).toBe("blob:test1");
+    act(() => intersect(true));
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(requests).toHaveBeenLastCalledWith({
+      text: "graph LR\nA-->B",
+      width: 478,
+    });
+    expect(image?.src).toBe("blob:test2");
+    act(() => intersect(false));
+    act(() => intersect(true));
+    act(() => vi.advanceTimersByTime(150));
+    expect(requests).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });
