@@ -87,10 +87,12 @@ export function observeComposerFormatting(account: Account) {
     for (const listener of listeners) listener();
   }
 
-  let latestRead: Promise<void>;
+  const pendingReads = new Map<number, Promise<void>>();
   function reload() {
-    latestRead = readCache(++readVersion);
-    return latestRead;
+    const version = ++readVersion;
+    const read = readCache(version).finally(() => pendingReads.delete(version));
+    pendingReads.set(version, read);
+    return read;
   }
 
   async function readCache(version: number) {
@@ -109,46 +111,40 @@ export function observeComposerFormatting(account: Account) {
     }
   }
 
-  async function acceptReceipt(
+  async function reconcile(
     key: FormattingBarContext,
-    hidden: boolean,
-    before: number,
-    settle: (value: boolean) => void,
+    finish: (value: boolean) => void,
+    receipt?: { before: number; hidden: boolean },
   ) {
     if (signal.aborted) return;
-    if (before === readVersion) {
-      publishedRead[key] = before;
-      settle(hidden);
+    if (receipt?.before === readVersion) {
+      publishedRead[key] = readVersion;
+      finish(receipt.hidden);
       return;
     }
 
-    await reconcile(key, hidden, settle);
-  }
-
-  async function reconcile(
-    key: FormattingBarContext,
-    hidden: boolean,
-    finish: (value: boolean) => void,
-  ) {
-    // Older directory reads cannot undo this snapshot. If a newer one starts
-    // before we resolve a queued click, compare the choice with that read too.
-    let read = reload();
-    const version = readVersion;
-    await read;
-    while (
-      !signal.aborted &&
-      preferences[key].attempt?.queued !== undefined &&
-      read !== latestRead
-    ) {
-      read = latestRead;
-      await read;
+    // Only a confirmed server value can supersede earlier directory reads.
+    // Reconnect and refusals must keep any unpublished account change in play.
+    const minimum = (receipt ? readVersion : publishedRead[key]) + 1;
+    await reload();
+    while (!signal.aborted && preferences[key].attempt?.queued !== undefined) {
+      const pending = [...pendingReads]
+        .filter(([id]) => id >= minimum && id > publishedRead[key])
+        .map(([, read]) => read);
+      if (!pending.length) break;
+      await Promise.race(pending);
     }
     if (signal.aborted) return;
-    const current = preferences[key].hidden;
-    if (publishedRead[key] >= version && current !== null) {
-      finish(current);
-    } else {
-      publishedRead[key] = version;
+    const { hidden, attempt } = preferences[key];
+    if (publishedRead[key] >= minimum && hidden !== null) {
+      finish(hidden);
+    } else if (receipt) {
+      publishedRead[key] = minimum;
+      finish(receipt.hidden);
+    } else if (attempt?.queued !== undefined) {
+      // Keep the choice for an explicit Check when no read succeeded.
+      publish(key, { hidden, attempt: { ...attempt, kind: "unreachable" } });
+    } else if (hidden !== null) {
       finish(hidden);
     }
   }
@@ -200,9 +196,7 @@ export function observeComposerFormatting(account: Account) {
         window.addEventListener(
           "online",
           () => {
-            const current = preferences[key].hidden;
-            if (current !== null)
-              void reconcile(key, current, (value) => settle(key, value));
+            void reconcile(key, (value) => settle(key, value));
           },
           { once: true, signal },
         );
@@ -236,9 +230,10 @@ export function observeComposerFormatting(account: Account) {
     try {
       await account.updateFormattingBarPreference(key, change.hidden, signal);
       cancelSlow();
-      await acceptReceipt(key, change.hidden, version, (current) =>
-        settle(key, current),
-      );
+      await reconcile(key, (current) => settle(key, current), {
+        before: version,
+        hidden: change.hidden,
+      });
     } catch (error) {
       cancelSlow();
       if (signal.aborted) return;
@@ -260,16 +255,14 @@ export function observeComposerFormatting(account: Account) {
       else if (result.refusal.status === 403) show("forbidden");
       else {
         // Only a later click can trigger another write after a refusal.
-        await acceptReceipt(
-          key,
-          preferences[key].hidden ?? confirmed,
-          version,
-          (current) => {
-            if (preferences[key].attempt?.queued !== undefined)
-              settle(key, current);
-            else show("refused");
-          },
-        );
+        const refused = (current: boolean) => {
+          if (preferences[key].attempt?.queued !== undefined)
+            settle(key, current);
+          else show("refused");
+        };
+        if (publishedRead[key] === readVersion)
+          refused(preferences[key].hidden ?? confirmed);
+        else await reconcile(key, refused);
       }
     } finally {
       cancelSlow();
@@ -298,10 +291,14 @@ export function observeComposerFormatting(account: Account) {
         if (signal.aborted) return;
         const confirmed = refreshed.formattingBarHidden[key];
         if (confirmed !== null) {
-          await acceptReceipt(key, confirmed, version, (hidden) => {
-            restoreFocus();
-            settle(key, hidden);
-          });
+          await reconcile(
+            key,
+            (hidden) => {
+              restoreFocus();
+              settle(key, hidden);
+            },
+            { before: version, hidden: confirmed },
+          );
           return;
         }
       } catch (error) {

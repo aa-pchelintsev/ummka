@@ -457,6 +457,8 @@ test.each([
   { receipt: "updated elsewhere", expected: [true], visible: true },
   { receipt: "reversed after update", expected: [true, true], visible: false },
   { receipt: "pending update", expected: [true, true], visible: false },
+  { receipt: "failed reconnect read", expected: [true, true], visible: false },
+  { receipt: "both reads failed", expected: [true, true], visible: false },
 ])(
   "a pending choice can be reversed offline with the first receipt $receipt",
   async ({ receipt, expected, visible }) => {
@@ -504,16 +506,27 @@ test.each([
         saved = false;
         await act(async () => publishWorkspacePreferences());
       }
-      if (receipt === "pending update") {
+      if (
+        receipt === "pending update" ||
+        receipt === "failed reconnect read" ||
+        receipt === "both reads failed"
+      ) {
         saved = false;
         account.readSavedComposerPreferences.mockImplementationOnce(
           () =>
-            new Promise((resolve) => {
-              releaseRead = () => resolve(base);
+            new Promise((resolve, reject) => {
+              releaseRead = () =>
+                receipt === "both reads failed"
+                  ? reject(new Error("publication unavailable"))
+                  : resolve(base);
             }),
         );
         await act(async () => publishWorkspacePreferences());
         expect(releaseRead).toBeDefined();
+        if (receipt !== "pending update")
+          account.readSavedComposerPreferences.mockRejectedValue(
+            new Error("cache unavailable"),
+          );
       }
       if (!visible) {
         fireEvent.click(a());
@@ -522,9 +535,16 @@ test.each([
       expect(writes).toHaveBeenCalledTimes(1);
     } finally {
       network.mockRestore();
-      fireEvent(window, new Event("online"));
+      await act(async () => {
+        fireEvent(window, new Event("online"));
+      });
     }
     await act(async () => releaseRead?.());
+    if (receipt === "both reads failed") {
+      expect(writes).toHaveBeenCalledTimes(1);
+      account.refreshComposerPreferences.mockResolvedValueOnce(base);
+      fireEvent.click(await ui.findByRole("button", { name: "Check" }));
+    }
     if (receipt === "lost") {
       expect(writes).toHaveBeenCalledTimes(1);
       account.refreshComposerPreferences.mockResolvedValueOnce({
