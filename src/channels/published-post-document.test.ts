@@ -1415,6 +1415,17 @@ test("does not send a prefix of a phone number with parameters from a heading", 
   expect(publishedHeadingDocument(source)).toEqual([text(source)]);
 });
 
+test("consumes ordinary spaces and emoji in the outgoing timeline", () => {
+  expect(doc("Response lost")).toEqual([paragraph(text("Response lost"))]);
+  const first = markdown.lexPostMarkdown("  **First** 🐻‍❄️\n");
+  expect(first[0]).toMatchObject({
+    type: "paragraph",
+    tokens: expect.arrayContaining([
+      { type: "text", raw: " 🐻‍❄️", text: " 🐻‍❄️", escaped: false },
+    ]),
+  });
+});
+
 test("server-controlled inline TeX keeps Markdown syntax literal inside math", () => {
   const post = { message: "Area $a_b^2 + *x* + @name$ and $z$." };
   const ordinary = publishedPostDocument(post);

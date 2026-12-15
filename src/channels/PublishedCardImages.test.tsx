@@ -1193,7 +1193,7 @@ test("keeps the description beside a failed illustration", async () => {
   render(
     <CardImageConnection value={{ connection, modal() {} }}>
       <PublishedPostBody
-        message="![Roadmap](https://images.test/report)"
+        message="![Weekly Roadmap](https://images.test/report)"
         imagePost={post}
         locale="en"
         authorName="Build"
@@ -1201,7 +1201,14 @@ test("keeps the description beside a failed illustration", async () => {
     </CardImageConnection>,
   );
   show(true);
-  expect((await screen.findByRole("alert")).textContent).toContain("Roadmap");
+  const alert = await screen.findByRole("alert");
+  const label = alert.firstChild;
+  const body = alert.closest<HTMLElement>(".published-post");
+  if (!label || !body) throw Error("missing label");
+  const selection = document.createRange();
+  selection.setStart(label, 7);
+  selection.setEnd(label, 14);
+  expect(quoteSelection(selection, body)).toBe("> Roadmap\n\n");
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
 
@@ -1254,4 +1261,49 @@ test("a retried illustration keeps focus and revalidates the open viewer on a re
   rerender(page(402));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(readImage.mock.calls[3][0].updateAt).toBe(402);
+});
+
+test("linked pictures keep their title and destination through retry and removal", async () => {
+  const readImage = vi
+    .fn()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce(sample(1))
+    .mockResolvedValueOnce(null);
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const open = vi.fn();
+  const view = (updateAt: number) => (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+        <PublishedPostBody
+          message={
+            '[**![Chart](https://img.test/report "Weekly")**](https://reports.test)'
+          }
+          imagePost={{ ...post, updateAt }}
+          locale="en"
+          authorName="Bot"
+        />
+      </PublishedLinkNavigation>
+    </CardImageConnection>
+  );
+  const page = render(view(400));
+  show(true);
+  const retry = await screen.findByRole("button", { name: /Retry.*Chart/ });
+  const link = screen.getByRole("link", { name: "Chart" });
+  expect(link.contains(retry)).toBe(false);
+  expect(link.getAttribute("data-tooltip")).toBe(
+    "Weekly · https://reports.test/",
+  );
+  retry.focus();
+  fireEvent.click(retry);
+  await screen.findByRole("img", { name: "Chart" });
+  expect(open).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(link);
+  page.rerender(view(401));
+  await waitFor(() => expect(link.querySelector("img")).toBeNull());
+  expect(readImage.mock.calls[2][0].updateAt).toBe(401);
+  expect(link.textContent).toBe("Chart");
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledWith("https://reports.test/", link);
 });
