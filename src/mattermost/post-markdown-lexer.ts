@@ -240,6 +240,14 @@ function webCandidate(source: string) {
   return source;
 }
 
+const schemeText = new RegExp(
+  String.raw`^${schemeStart.source}(?:\[(?![^\s\[\]\\]*\][(\[])|!(?!\[)|[^\s<\\\x60*~_!\[])+`,
+  "u",
+);
+const addressStart = new RegExp(
+  String.raw`^(?:${schemeStart.source}|${bareUrlStart.source})`,
+  "u",
+);
 const gfm = Lexer.rules.inline.gfm;
 const postInlineRules = {
   ...gfm,
@@ -265,17 +273,11 @@ const postInlineRules = {
       ".,«»“”‘’｡" + fullWidthPunctuation.source.slice(1, -1),
     ),
   ),
-  // Marked tries URL before text. Consume unknown schemes whole as
-  // text, including any domain after a parenthesis inside their path.
+  // Keep the GFM text matcher in its original UTF-16 mode. In particular,
+  // WebKit can fail to consume plain text with the Unicode URL lookahead
+  // embedded in this rule. Check address boundaries in inlineText instead.
   text: new RegExp(
-    String.raw`^${schemeStart.source}(?:\[(?![^\s\[\]\\]*\][(\[])|!(?!\[)|[^\s<\\\x60*~_!\[])+|` +
-      gfm.text.source.replace(
-        String.raw`(?<![^\s*_~(])www\.`,
-        String.raw`(?<![^\s*_~(\[{"'«“‘「『【：（［｛、，,])(?<!\]\()(?:${schemeStart.source}|` +
-          bareUrlStart.source +
-          ")",
-      ),
-    "u",
+    gfm.text.source.replace(String.raw`|(?<![^\s*_~(])www\.`, ""),
   ),
   // A space before a balanced group is part of the destination.
   // Quoted titles still begin a separate field.
@@ -316,6 +318,27 @@ class PostTokenizer extends Tokenizer {
     // punctuation mark. The text rule keeps rejected schemes intact.
     if (/^(?:ftp:|xmpp:|https?:\/\/[^\s/?#<]*@)/iu.test(source)) return;
     return super.url(webCandidate(source));
+  }
+
+  override inlineText(source: string) {
+    if (this.rules.inline.text === headingInlineRules.text)
+      return super.inlineText(source);
+    // Marked tries url first. Keep a rejected scheme and its path together
+    // so a domain within it cannot turn into a separate link.
+    const raw = schemeText.exec(source)?.[0];
+    if (raw) return { type: "text" as const, raw, text: raw };
+    const token = super.inlineText(source);
+    if (!token) return;
+    for (const boundary of token.raw.matchAll(
+      /[\s*_~(\[{"'«“‘「『【：（［｛、，,]/gu,
+    )) {
+      const start = boundary.index + 1;
+      if (start === token.raw.length) break;
+      if (source.startsWith("](", start - 2)) continue;
+      if (addressStart.test(source.slice(start)))
+        return super.inlineText(source.slice(0, start));
+    }
+    return token;
   }
 
   override link(source: string) {
