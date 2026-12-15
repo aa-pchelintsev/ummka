@@ -102,6 +102,9 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   // An identical observation advances ordering but leaves an open menu valid.
   function record(id: string, next: Verified) {
     const last = verified.get(id);
+    // A late empty confirmation describes the version that was sent.
+    // It must not rewind a newer committed observation.
+    if (last && order(next, last) < 0) return;
     const changed =
       last &&
       (last.updateAt !== next.updateAt || last.content !== next.content);
@@ -110,7 +113,10 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       generation: generation(id) + (changed ? 1 : 0),
     });
   }
-  function order(post: Displayed, latest: Version) {
+  function order(
+    post: Pick<Version, "updateAt" | "cardRevision">,
+    latest: Version,
+  ) {
     return (
       post.updateAt - latest.updateAt ||
       compareCardRevisions(post.cardRevision, latest.cardRevision)
@@ -176,9 +182,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         ) {
           choices.set(action, selection);
         }
-        const latest = verified.get(id);
-        if (!latest || order(current, latest) >= 0)
-          record(id, { ...version(current), selections: choices });
+        record(id, { ...version(current), selections: choices });
       } else record(id, { ...before, content: "" });
       // Visibility answers whether the card can be read, not whether the
       // command ran. Only a visible card supports a content comparison.
@@ -247,8 +251,8 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     }
   }
   // Subscriptions are owned by this connection's history and close with it.
-  // Watch from the first displayed menu, before the row can lag behind a
-  // committed edit. Keep watching while a selected row is off screen.
+  // A button-only post can become a picker after a command. Watch from
+  // the first command or visible menu, including while the row is off screen.
   const watched = new Set<string>();
   function watch(channelId: string) {
     if (watched.has(channelId)) return;
@@ -268,6 +272,20 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         } else if (change.cardRevision || change.cards) observe(change);
       }
     });
+  }
+  function track(post: Displayed) {
+    watch(post.channelId);
+    if (!verified.has(post.id)) {
+      const rows = opening.get(post.channelId);
+      const prior = rows?.get(post.id);
+      rows?.delete(post.id);
+      record(
+        post.id,
+        prior === null
+          ? { ...version(post), content: "" }
+          : (prior ?? version(post)),
+      );
+    }
   }
   return {
     openingChannel,
@@ -292,18 +310,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           card.actions?.some((action) => action.kind === "options"),
         )
       ) {
-        watch(post.channelId);
-        if (!verified.has(post.id)) {
-          const rows = opening.get(post.channelId);
-          const prior = rows?.get(post.id);
-          rows?.delete(post.id);
-          record(
-            post.id,
-            prior === null
-              ? { ...version(post), content: "" }
-              : (prior ?? version(post)),
-          );
-        }
+        track(post);
       }
       observe(post);
     },
@@ -319,7 +326,9 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     ) {
       const { id, channelId, updateAt } = post;
       const target = { id, channelId, updateAt };
-      if (account.lifetime.aborted || blocked(post)) return;
+      if (account.lifetime.aborted) return;
+      track(post);
+      if (blocked(post)) return;
       let value: string | undefined;
       if (selection !== undefined) {
         const menu = post.cards
@@ -342,9 +351,6 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       }
       const before = version(post);
       if (selection !== undefined && !selections(post)) {
-        // Start observing before the first send. A different snapshot retires
-        // this map even when the bot restores the original before our read.
-        watch(channelId);
         // An older row with identical contents may still launch the choice.
         // Never move the observation back to that row's dispatch.
         const latest = verified.get(id);

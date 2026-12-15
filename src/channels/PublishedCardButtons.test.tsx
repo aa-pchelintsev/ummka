@@ -1159,3 +1159,71 @@ test("a legacy primary mouse press must start and finish outside the picker", ()
     vi.unstubAllGlobals();
   }
 });
+
+test("an ordinary button receipt keeps observing commits before the first selector appears", async () => {
+  const fixture = setup();
+  const { commands, changes, account } = fixture;
+  const leave = commands.openingChannel(bot.channelId);
+  const view = render(<Timeline fixture={fixture} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  });
+  const first = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 2 } };
+  const edited = {
+    ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
+    cardRevision: { updateAt: 41, dispatch: 3 },
+  };
+  const change = { ...edited, kind: "save" as const };
+  act(() => {
+    commands.committed(bot.channelId, change);
+    changes.notify(bot.channelId, undefined, [change]);
+  });
+  view.rerender(<Timeline fixture={fixture} post={first} />);
+  const trigger = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  view.rerender(<Timeline fixture={fixture} post={edited} />);
+  fireEvent.click(trigger);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  leave();
+});
+
+test("a late empty confirmation preserves the latest committed options", async () => {
+  const fixture = setup();
+  const { commands, changes, account } = fixture;
+  const post = withStage();
+  const revision = (dispatch: number, cards = post.cards) => ({
+    ...post,
+    cards,
+    cardRevision: { updateAt: 41, dispatch },
+  });
+  let finish!: () => void;
+  account.readPermalinkPost.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(null);
+      }),
+  );
+  const view = render(<Timeline fixture={fixture} post={revision(1)} />);
+  const trigger = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  await waitFor(() => expect(account.readPermalinkPost).toHaveBeenCalledOnce());
+  view.rerender(<Timeline fixture={fixture} post={revision(2)} />);
+  const latest = revision(
+    3,
+    withStage({ ...stage, options: stage.options.slice(0, 2) }).cards,
+  );
+  await act(async () => {
+    changes.notify(post.channelId, undefined, [{ ...latest, kind: "save" }]);
+    finish();
+  });
+  await commands.send(revision(2), stage.id, true, 2);
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  view.rerender(<Timeline fixture={fixture} post={latest} />);
+  fireEvent.click(trigger);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+});
