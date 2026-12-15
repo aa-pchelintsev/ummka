@@ -1613,6 +1613,9 @@ test.each([true, false])(
 
 test.each([
   "ftp://example.test/~$x$",
+  "xmpp:ada@example.test?subject=~$x$",
+  "xmpp:ada@example.com?subject=**$x$**",
+  "ftp:example.com/?subject=**$x$**",
   "mailto:ada@example.test,bob@example.test?subject=$x$",
 ])("keeps dollar pairs in %s literal", (address) => {
   expect(publishedPostDocument({ message: address }, "channels", true)).toEqual(
@@ -1646,3 +1649,32 @@ test("formula operators cannot close a surrounding strong span", () => {
     }),
   ]);
 });
+
+test.each(["*", "**", "_", "__"])(
+  "a currency symbol does not consume closing %s",
+  (marker) => {
+    const message = marker + "Price $5" + marker + " and the symbol $.";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+  },
+);
+test.each([true, false])(
+  "table references and TeX use their own escapes (enabled %s)",
+  (enabled) => {
+    const expression = "$\\left\\|x\\right\\|$";
+    const message =
+      "| Formula | Link | Picture |\n|-|-|-|\n| " +
+      expression +
+      " | [name][a\\|b] | ![sample][a\\|b] |\n\n[a|b]: https://example.test/";
+    const [block] = publishedPostDocument({ message }, "channels", enabled);
+    const target = { kind: "web", href: "https://example.test/" };
+    if (block.kind !== "table") throw Error("missing table");
+    expect(block.rows[0][1]).toMatchObject([{ kind: "linkLabel", target }]);
+    expect(block.rows[0][2]).toMatchObject([
+      { kind: "imageDescription", target },
+    ]);
+    if (enabled)
+      expect(block.rows[0][0]).toEqual([{ kind: "formula", text: expression }]);
+  },
+);

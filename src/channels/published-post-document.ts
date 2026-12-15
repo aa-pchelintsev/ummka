@@ -491,10 +491,6 @@ function inline(
 ): PublishedInline[] {
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
-  // Marked handles Markdown escapes in prose, but leaves them intact
-  // inside code, HTML and angle autolinks. Only TeX needs the table escape.
-  const literal = (value: string) =>
-    tableCell ? value.replace(/\\\|/gu, "|") : value;
   const prose = new Map<TextNode, Prose[]>();
 
   function appendProse(source: string, token: MarkedToken, from: number) {
@@ -586,7 +582,7 @@ function inline(
     switch (token.type) {
       case "html":
         if ("inLink" in token) rawLink = token.inLink;
-        appendText(nodes, literal(token.raw));
+        appendText(nodes, token.raw);
         break;
       case "br":
         nodes.push({ kind: "lineBreak" });
@@ -594,7 +590,12 @@ function inline(
       case "codespan":
         nodes.push({
           kind: token.raw.startsWith("$") ? "formula" : "code",
-          text: token.raw.startsWith("$") ? token.text : literal(token.text),
+          // Every pipe inside a cell had one table escape removed by the
+          // splitter. Restore it only for TeX, where it is an operator.
+          text:
+            tableCell && token.raw.startsWith("$")
+              ? token.text.replaceAll("|", "\\|")
+              : token.text,
         });
         break;
       case "strong":
@@ -615,11 +616,9 @@ function inline(
       }
       case "link":
         if (token.autolink && inQuotedEmail?.(token, 0)) {
-          appendText(nodes, literal(token.text));
+          appendText(nodes, token.text);
         } else {
-          const target = linked
-            ? null
-            : publishedLinkTarget(literal(token.href));
+          const target = linked ? null : publishedLinkTarget(token.href);
           nodes.push({
             kind: "linkLabel",
             target,
@@ -628,7 +627,7 @@ function inline(
                 ? true
                 : undefined,
             children: token.autolink
-              ? [{ kind: "text", text: literal(token.text) }]
+              ? [{ kind: "text", text: token.text }]
               : inline(
                   token.tokens,
                   undefined,

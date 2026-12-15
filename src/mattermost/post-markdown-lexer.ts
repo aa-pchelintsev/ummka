@@ -48,9 +48,7 @@ function cells(row: string) {
   let start = 0;
   let slashes = 0;
   const append = (end: number) => {
-    // Inline Markdown handles escapes after splitting. TeX needs the original
-    // backslash, unlike a literal pipe in prose or a table code span.
-    result.push(row.slice(start, end).trim());
+    result.push(row.slice(start, end).trim().replace(/\\\|/gu, "|"));
   };
   for (let i = 0; i < row.length; i++) {
     if (row[i] === "\\") {
@@ -313,9 +311,11 @@ const sizedImage = new RegExp(
 // Stop text at a potential opener, so escapes, links and code keep precedence.
 const formulaRules = {
   ...postInlineRules,
-  // Mask operators before Marked scans for surrounding emphasis delimiters.
+  // Mask operators during emphasis scanning, without swallowing a closing
+  // delimiter followed by prose (e.g. **Price $5** and the symbol $).
   blockSkip: new RegExp(
-    postInlineRules.blockSkip.source + String.raw`|\B\$[^$\n]+\$(?!\w)`,
+    postInlineRules.blockSkip.source +
+      String.raw`|\B\$(?![^$\n]*[^\s$*_][*_]{1,2}(?=\s))[^$\n]+\$(?!\w)`,
     postInlineRules.blockSkip.flags,
   ),
   text: new RegExp(
@@ -1366,10 +1366,7 @@ class PostLexer extends Lexer {
   }
 
   inAddress(source: string) {
-    if (
-      source.length <= this.addressEnd &&
-      /^(?:mailto:|[a-z][a-z\d+.-]*:\/\/)/iu.test(source)
-    )
+    if (source.length <= this.addressEnd && schemeText.test(source))
       this.addressEnd = source.length - addressLength(source);
     this.remaining = source;
     return source.length > this.addressEnd;
