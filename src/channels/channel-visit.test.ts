@@ -610,6 +610,74 @@ test.each(["before click", "before dispatch", "no later post"])(
   },
 );
 
+const receipt = (order: string, lastViewedAt: number, channelId = "A") => ({
+  channelId,
+  order,
+  counts: {
+    lastViewedAt,
+    msgCount: 1,
+    msgCountRoot: 1,
+    mentionCount: 0,
+    mentionCountRoot: 0,
+    urgentMentionCount: 0,
+  },
+});
+
+test.each(["local", "remote"])(
+  "covering the channel preserves its %s unread hold",
+  async (source) => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const account = {
+      recordChannelVisit: vi.fn().mockResolvedValue(null),
+      recordChannelUnread: vi.fn().mockResolvedValue(receipt("20", 99)),
+      readTeamSidebar: vi.fn(),
+      checkChannelMember: vi.fn(),
+    };
+    const hook = renderHook(
+      ({ visible }) =>
+        useChannelVisit(
+          account,
+          "team",
+          "A",
+          true,
+          true,
+          vi.fn(),
+          false,
+          visible,
+        ),
+      { initialProps: { visible: true } },
+    );
+    try {
+      await act(async () => {});
+      expect(account.recordChannelVisit).toHaveBeenCalledWith("team", "A");
+      await act(async () => {
+        if (source === "local")
+          await hook.result.current.markUnread(
+            { id: "marked", createAt: 100 },
+            false,
+          );
+        else hook.result.current.remoteUnread("A", 99);
+      });
+      account.recordChannelVisit.mockClear();
+      hook.rerender({ visible: false });
+      hook.rerender({ visible: true });
+      await act(async () => {
+        hook.result.current.awaitPost("A", "post");
+        hook.result.current.confirmPosts([receivedPost("post")], "me");
+      });
+      if (source === "local")
+        expect(hook.result.current.manual).toMatchObject({
+          status: "confirmed",
+          postId: "marked",
+        });
+      expect(account.recordChannelVisit).not.toHaveBeenCalled();
+    } finally {
+      hook.unmount();
+      focus.mockRestore();
+    }
+  },
+);
+
 test("only a later confirmed view of the same channel releases its remote manual unread", async () => {
   const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = {
@@ -659,18 +727,6 @@ test("only a fresh member read started after the current manual mark releases it
     useChannelVisit(account, "team", "A", true, true, vi.fn(), false),
   );
   const visit = hook.result.current;
-  const receipt = (order: string, lastViewedAt: number, channelId = "A") => ({
-    channelId,
-    order,
-    counts: {
-      lastViewedAt,
-      msgCount: 1,
-      msgCountRoot: 1,
-      mentionCount: 0,
-      mentionCountRoot: 0,
-      urgentMentionCount: 0,
-    },
-  });
   const post = () =>
     act(async () => {
       visit.awaitPost("A", "post");

@@ -207,7 +207,9 @@ export async function checkChannelsFrame() {
       )
         throw Error("frame-palette");
       previousBar = barColor;
-      for (const width of [320, 390, 740, 741, 800, 820, 1024, 1180, 1280]) {
+      for (const width of [
+        320, 390, 740, 741, 800, 820, 947, 975, 976, 1024, 1180, 1280,
+      ]) {
         host.style.width = `${width}px`;
         const bounds = () => main.getBoundingClientRect();
         const narrow = width <= 740;
@@ -353,12 +355,13 @@ export async function checkChannelsFrame() {
           name: "Replies",
           description: "# General",
         });
+        const single = !narrow && width < 976;
+        const closeThread = await within(aside).findByRole("button", {
+          name: single ? "Back to channel" : labels.closeThread,
+        });
         const threadHead = control(
           ".channels-thread-head",
         ).getBoundingClientRect();
-        const closeThread = within(aside).getByRole("button", {
-          name: labels.closeThread,
-        });
         const closeBounds = closeThread.getBoundingClientRect();
         if (
           threadHead.height !== (narrow ? 53 : 70) ||
@@ -371,11 +374,15 @@ export async function checkChannelsFrame() {
                 2)) ||
           (!narrow &&
             (closeBounds.width !== 32 ||
-              Math.abs(threadHead.right - closeBounds.right - 17) > 1))
+              (single
+                ? closeBounds.right >=
+                  control("h2").getBoundingClientRect().left
+                : Math.abs(threadHead.right - closeBounds.right - 17) > 1)))
         )
           throw Error(`frame-thread-header-${mode}-${width}`);
         if (
-          getComputedStyle(aside).borderRadius !== "0px" ||
+          getComputedStyle(aside).borderStartStartRadius !==
+            (single ? "12px" : "0px") ||
           getComputedStyle(main).borderStartStartRadius !== radius
         )
           throw Error(`frame-channel-corner-with-thread-${mode}-${width}`);
@@ -386,8 +393,9 @@ export async function checkChannelsFrame() {
         )
           throw Error("frame-thread-focus");
         if (
-          narrow
-            ? bounds().width !== 0
+          narrow || single
+            ? bounds().width !== 0 ||
+              aside.offsetWidth !== width - nav.offsetWidth
             : nav.getBoundingClientRect().right > bounds().left + 1 ||
               bounds().right > aside.getBoundingClientRect().left + 1
         )
@@ -399,7 +407,7 @@ export async function checkChannelsFrame() {
           throw Error(
             `frame-overflow-${width} scene=${scene.scrollWidth} aside=${aside.scrollWidth}/${aside.clientWidth}`,
           );
-        if (!narrow) {
+        if (!narrow && !single) {
           second.click();
           if (document.activeElement !== replyRef.current)
             throw Error("frame-second-thread-focus");
@@ -410,7 +418,7 @@ export async function checkChannelsFrame() {
         }
         closeThread.click();
         if (
-          document.activeElement !== (narrow ? open : second) ||
+          document.activeElement !== (narrow || single ? open : second) ||
           draft !== control("input")
         )
           throw Error("frame-conversation-return");
@@ -502,19 +510,47 @@ export async function checkChannelsFrame() {
       host.style.width = "820px";
       await waitFor(() => {
         if (
-          control("aside").getBoundingClientRect().width !== 288 ||
-          main.getBoundingClientRect().width !== 352 ||
-          document.activeElement !== expand
+          control("aside").getBoundingClientRect().width !== 640 ||
+          main.offsetWidth !== 0 ||
+          expand.isConnected ||
+          document.activeElement !== control("h2")
         )
           throw Error("frame-expanded-right-width-or-focus-at-820");
       });
-      flushSync(() => expand.click());
-      value(288);
-      if (
-        frameUi.queryByRole("button", { name: "Expand panel" }) ||
-        document.activeElement !== control("h2")
-      )
-        throw Error("frame-restore-right-width-or-focus-at-820");
+      host.style.width = "1440px";
+      await waitFor(() => {
+        if (control("aside").offsetWidth !== 718)
+          throw Error("frame-lost-expanded-width");
+      });
+      const restore = frameUi.getByRole("button", {
+        name: "Restore narrow panel",
+      });
+      flushSync(() => restore.click());
+      value(550);
+      const close = frameUi.getByRole("button", { name: labels.closeThread });
+      close.focus();
+      for (const [width, label] of [
+        [975, "Back to channel"],
+        [976, labels.closeThread],
+      ] as const) {
+        host.style.width = `${width}px`;
+        await waitFor(() => {
+          if (
+            close.getAttribute("aria-label") !== label ||
+            document.activeElement !== close
+          )
+            throw Error(`frame-thread-return-focus-${width}`);
+        });
+      }
+      draft.focus();
+      host.style.width = "947px";
+      await waitFor(() => {
+        if (
+          control("aside").offsetWidth !== 731 ||
+          document.activeElement !== control("h2")
+        )
+          throw Error("frame-hidden-channel-focus");
+      });
       host.style.width = "1440px";
       await waitFor(() => value(550));
       right().focus();

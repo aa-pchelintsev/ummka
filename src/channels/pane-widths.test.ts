@@ -178,3 +178,37 @@ test("fits the split and clamps thread preferences to the space after navigation
   });
   expect(paneGeometry(390, {}, "thread")).toBeNull();
 });
+
+test.each([
+  [947, 216],
+  [975, 216],
+  [927, 168],
+  [1059, 300],
+  [1179, 420],
+])(
+  "a thread replaces its source at %i px with %i px navigation",
+  (width, navigation) => {
+    const available = width - navigation;
+    for (const mode of ["channelThread", "thread"] as const) {
+      expect(
+        paneGeometry(width, { navigation, right: 350 }, mode),
+      ).toMatchObject({
+        single: true,
+        right: {
+          width: available,
+          min: available,
+          max: available,
+          expanded: available,
+        },
+      });
+      const split = paneGeometry(
+        navigation + 760,
+        { navigation, right: 350 },
+        mode,
+      );
+      expect(split?.single).toBeFalsy();
+      expect(split?.right.width).toBe(mode === "channelThread" ? 350 : 460);
+    }
+    expect(paneGeometry(width, { navigation }, "right")?.single).toBeFalsy();
+  },
+);

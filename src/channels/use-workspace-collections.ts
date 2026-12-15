@@ -196,8 +196,10 @@ export function useWorkspaceCollections(
     [],
   );
   const abort = useCallback(() => {
-    activation.current?.controller.abort();
+    const active = activation.current;
     activation.current = null;
+    active?.controller.abort();
+    return active?.id;
   }, []);
   const close = useCallback(
     (focus = true) => {

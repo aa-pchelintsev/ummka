@@ -721,7 +721,7 @@ function DraftField({
         pane?.querySelector("h1, h2") === document.activeElement &&
         !(
           editor.location.rootId &&
-          (isMobile || pane?.closest("[data-inbox-single]"))
+          (isMobile || pane?.closest('[data-thread-single="inbox"]'))
         ) &&
         (field.closest(".channels-frame")?.clientWidth ?? 0) > 740)
     )
