@@ -1,4 +1,4 @@
-import type { MouseEvent, PointerEvent } from "react";
+import type { MouseEvent, PointerEvent, WheelEvent } from "react";
 import { useSyncExternalStore } from "react";
 
 const media = "(max-width: 740px) and (pointer: coarse)";
@@ -80,12 +80,24 @@ function suppressReleaseClick() {
   );
 }
 
+export function isTimelineWheel(event: WheelEvent<HTMLElement>) {
+  return (
+    !event.defaultPrevented &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    Math.abs(event.deltaY) > Math.abs(event.deltaX)
+  );
+}
+
 export function startsTimelineDrag(
   event: PointerEvent<HTMLElement>,
   centering: boolean,
 ) {
   const pane = event.currentTarget;
-  if (event.target !== pane) return false;
+  // A touch on the pane may start a pinch. Wait for one-finger movement.
+  if (event.target !== pane || event.pointerType === "touch") return false;
   // Overlay scrollbars hit the pane inside clientWidth. Give a direct
   // press ownership before the browser delivers any movement.
   if (centering) return true;

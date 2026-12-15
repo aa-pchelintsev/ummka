@@ -100,6 +100,7 @@ import {
 import { timelinePageReach } from "./timeline-paging.ts";
 import {
   createTimelinePostTouch,
+  isTimelineWheel,
   startsTimelineDrag,
 } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
@@ -2627,8 +2628,12 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
             if (startsTimelineDrag(event, this.centering.pending))
               this.markUserScroll();
           }}
-          onTouchMove={this.markUserScroll}
-          onWheel={this.markUserScroll}
+          onTouchMove={({ touches }) => {
+            if (touches.length === 1) this.markUserScroll();
+          }}
+          onWheel={(event) => {
+            if (isTimelineWheel(event)) this.markUserScroll();
+          }}
           onKeyDown={(event) => {
             if (
               !event.defaultPrevented &&

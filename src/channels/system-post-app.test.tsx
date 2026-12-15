@@ -948,11 +948,16 @@ test("archive requires the open team's joined channel and is revoked by a denied
 });
 
 test.each([
-  ["channel", root],
-  ["thread", reply],
+  ["channel", "focus", 480],
+  ["thread", "focus", 480],
+  ["thread", "trackpad pinch", 480],
+  ["thread", "touch pinch", 480],
+  ["thread", "wheel", 1400],
+  ["thread", "swipe", 1400],
 ] as const)(
-  "a system permalink centers the %s post after cards fold at 125% zoom",
-  async (surface, post) => {
+  "a system permalink centers after cards fold at 125% zoom in %s with %s",
+  async (surface, gesture, expected) => {
+    const post = surface === "thread" ? reply : root;
     // Sibling cards apply their measured height between focus and paint.
     let top = 1400;
     const requestFrame = window.requestAnimationFrame.bind(window);
@@ -973,6 +978,24 @@ test.each([
           pane.scrollTop = top;
           fireEvent.scroll(pane);
           top = 600;
+          if (gesture === "trackpad pinch" || gesture === "wheel")
+            fireEvent.wheel(pane, {
+              ctrlKey: gesture === "trackpad pinch",
+              deltaY: -120,
+            });
+          if (gesture === "touch pinch" || gesture === "swipe") {
+            fireEvent.pointerDown(pane, { pointerType: "touch", clientX: 50 });
+            const touches = [{ clientX: 50, clientY: 100 }];
+            if (gesture === "touch pinch")
+              touches.push({ clientX: 100, clientY: 150 });
+            fireEvent.touchStart(pane, { touches });
+            fireEvent.touchMove(pane, {
+              touches: touches.map((point, index) => ({
+                ...point,
+                clientY: index ? 200 : 50,
+              })),
+            });
+          }
         }
         callback(time);
       }),
@@ -1010,7 +1033,10 @@ test.each([
     const row = document.activeElement as HTMLElement;
     const pane = row.closest<HTMLElement>(selector);
     if (!pane) throw Error("Missing permalink viewport");
-    await waitFor(() => expect(pane.scrollTop).toBe(480));
+    await waitFor(() => expect(top).toBe(600));
+    await new Promise(requestAnimationFrame);
+    expect(pane.scrollTop).toBe(expected);
+    if (expected === 1400) return;
     const frame = pane.getBoundingClientRect(),
       box = row.getBoundingClientRect();
     expect(box.top + box.height / 2).toBe(frame.top + frame.height / 2);

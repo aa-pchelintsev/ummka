@@ -55,6 +55,7 @@ import {
 import { timelinePageReach } from "./timeline-paging.ts";
 import {
   createTimelinePostTouch,
+  isTimelineWheel,
   startsTimelineDrag,
 } from "./timeline-post-touch.ts";
 import type {
@@ -882,14 +883,7 @@ class TimelineScroller extends Component<ScrollProps> {
             }
           }}
           onWheel={(event) => {
-            if (
-              !event.defaultPrevented &&
-              !event.ctrlKey &&
-              !event.metaKey &&
-              !event.altKey &&
-              !event.shiftKey &&
-              Math.abs(event.deltaY) > Math.abs(event.deltaX)
-            )
+            if (isTimelineWheel(event))
               this.readAtRest(event.target, event.deltaY);
           }}
           onTouchStartCapture={({ touches }) => {
