@@ -104,7 +104,8 @@ format
       "\n\n",
   });
 
-const controls = ".post-code-copy,.post-code-preview,.post-table-preview";
+const controls =
+  ".post-code-copy,.post-code-preview,.post-table-preview,.published-card-image-retry,[data-image-status]";
 export function elementAt(node: Node | null) {
   return node instanceof Element ? node : node?.parentElement;
 }
@@ -120,7 +121,11 @@ function clippedNode(node: Node, range: Range): Node {
     const end = node === range.endContainer ? range.endOffset : node.length;
     return document.createTextNode(node.data.slice(start, end));
   }
-  if (node instanceof HTMLElement && node.dataset.markdownImage !== undefined)
+  if (
+    node instanceof HTMLElement &&
+    node.dataset.markdownImage !== undefined &&
+    node.dataset.state !== "failed"
+  )
     return document.createTextNode(node.dataset.markdownImage);
   const copy = node.cloneNode(false);
   for (const child of node.childNodes) {

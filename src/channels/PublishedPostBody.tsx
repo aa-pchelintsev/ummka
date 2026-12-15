@@ -25,6 +25,7 @@ import {
 } from "./IntegrationCardDisclosure.tsx";
 import { MessageLinkPreview } from "./MessageLinkPreview.tsx";
 import {
+  IllustratedLink,
   PublishedCardImage,
   useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
@@ -52,6 +53,7 @@ import {
 } from "./PublishedReaderWindow.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import {
+  type InlineIllustration,
   publishedInlineText,
   publishedPostDocument,
 } from "./published-post-document.ts";
@@ -193,6 +195,14 @@ function InlinePicture({
   );
 }
 
+function linkImages(nodes: Inline[]): InlineIllustration[] {
+  return nodes.flatMap((node): InlineIllustration[] => {
+    if (node.kind === "imageDescription" && node.illustration)
+      return [node.illustration];
+    return "children" in node ? linkImages(node.children) : [];
+  });
+}
+
 function inlineNode(
   node: Inline,
   locale: Locale,
@@ -234,22 +244,21 @@ function inlineNode(
       return <strong>{inlines(node.children, locale, clipText)}</strong>;
     case "strike":
       return <del>{inlines(node.children, locale, clipText)}</del>;
-    case "linkLabel":
-      return (
+    case "linkLabel": {
+      const pictures = linkImages(node.children);
+      const picture = pictures.length === 1 ? pictures[0] : undefined;
+      const link = (
         <PublishedPostLink
           target={node.target}
           label={publishedInlineText(node.children)}
           showAddress={node.showAddress}
-          description={
-            node.children.length === 1 &&
-            node.children[0].kind === "imageDescription"
-              ? node.children[0].illustration?.title
-              : undefined
-          }
+          description={picture?.title}
         >
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>
       );
+      return pictures.length ? <IllustratedLink>{link}</IllustratedLink> : link;
+    }
   }
 }
 

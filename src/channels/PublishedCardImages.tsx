@@ -46,6 +46,18 @@ type Role = Extract<ReadRequest["role"], string> | InlineIllustration;
 type Target = Pick<LocalPost, "channelId" | "id" | "updateAt">;
 type Size = { width: number; height: number };
 
+// A linked picture follows its enclosing anchor. Keep retry outside that anchor.
+const LinkActions = createContext<HTMLSpanElement | null>(null);
+export function IllustratedLink({ children }: { children: ReactNode }) {
+  const [actions, setActions] = useState<HTMLSpanElement | null>(null);
+  return (
+    <LinkActions value={actions}>
+      {children}
+      <span ref={setActions} />
+    </LinkActions>
+  );
+}
+
 export const CardImageConnection = createContext<{
   connection: Connection;
   modal: (dialog: HTMLDialogElement | null) => void;
@@ -459,6 +471,7 @@ export function PublishedCardImage({
   locale: EntryLanguage;
 }) {
   const text = copy[locale];
+  const actions = useContext(LinkActions);
   const inline = typeof role === "object" ? role : undefined;
   const large = role === "image" || !!inline;
   const box = useRef<HTMLSpanElement>(null);
@@ -480,7 +493,11 @@ export function PublishedCardImage({
   const ready = state.kind === "ready" && state.scope === scope && !!scope;
   const viewer = opening?.scope === scope ? opening?.button : undefined;
   const visible = images.near;
-  const settled = ready || (state.kind !== "loading" && state.read === read);
+  // An open viewer performs its own revision check. Other Markdown
+  // illustrations keep their frame until the new signed read settles.
+  const settled =
+    (ready && (!inline || !!viewer)) ||
+    (state.kind !== "loading" && state.read === read);
 
   useEffect(() => {
     if (!read || settled || !visible) return;
@@ -547,8 +564,35 @@ export function PublishedCardImage({
     setState((current) => (current === state ? { kind, read } : current));
     open(undefined);
   }
-  if (state.kind === "absent" || (inline?.linked && state.kind === "failure"))
-    return description ?? null;
+  function retryImage() {
+    setState({ kind: "loading", reservedFailure: true });
+    setRetry((value) => value + 1);
+  }
+  if (state.kind === "absent") return description ?? null;
+  if (inline?.linked && state.kind === "failure")
+    return (
+      <>
+        {description}
+        {actions &&
+          createPortal(
+            <button
+              type="button"
+              className="published-card-image-retry"
+              aria-label={text.retry + " · " + label}
+              onAuxClick={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (actions.previousElementSibling instanceof HTMLAnchorElement)
+                  actions.previousElementSibling.focus({ preventScroll: true });
+                retryImage();
+              }}
+            >
+              {text.retry}
+            </button>,
+            actions,
+          )}
+      </>
+    );
   if (!large)
     return (
       <span
@@ -594,8 +638,11 @@ export function PublishedCardImage({
     >
       {failed ? (
         <span role="alert">
-          {inline && label + " · "}
-          {text.unavailable}
+          {inline && label}
+          <span data-image-status="">
+            {inline && " · "}
+            {text.unavailable}
+          </span>
         </span>
       ) : (
         !ready && (
@@ -638,10 +685,7 @@ export function PublishedCardImage({
           }
           onClick={(event) => {
             if (ready) open({ button: event.currentTarget, scope });
-            else if (failed) {
-              setState({ kind: "loading", reservedFailure: true });
-              setRetry((value) => value + 1);
-            }
+            else if (failed) retryImage();
           }}
         >
           {failed && text.retry}
