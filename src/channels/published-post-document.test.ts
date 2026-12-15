@@ -313,14 +313,14 @@ test("retains only the outer destination for an image description", () => {
       {
         kind: "imageDescription",
         text: "a * b and &copy;",
-        illustration: { markdown: "https://example.test/escaped" },
+        illustration: { index: 0, markdown: "https://example.test/escaped" },
         target: { kind: "web", href: "https://example.test/escaped" },
       },
       text(" "),
       {
         kind: "imageDescription",
         text: "bold old and literal &amp; inner €",
-        illustration: { markdown: "https://example.test/outer" },
+        illustration: { index: 1, markdown: "https://example.test/outer" },
         target: { kind: "web", href: "https://example.test/outer" },
       },
     ),
@@ -342,14 +342,20 @@ test("preserves reference destinations, image descriptions and the author’s au
       {
         kind: "imageDescription",
         text: "sky & sea",
-        illustration: { markdown: "https://images.example.test/file" },
+        illustration: {
+          index: 0,
+          markdown: "https://images.example.test/file",
+        },
         target: { kind: "web", href: "https://images.example.test/file" },
       },
       text(" "),
       {
         kind: "imageDescription",
         text: "",
-        illustration: { markdown: "https://images.example.test/empty" },
+        illustration: {
+          index: 1,
+          markdown: "https://images.example.test/empty",
+        },
         target: { kind: "web", href: "https://images.example.test/empty" },
       },
       { kind: "lineBreak" },
@@ -658,7 +664,11 @@ test("a linked image, even inside emphasis, has only the outer destination", () 
               kind: "imageDescription",
               text: "map",
               target: null,
-              illustration: { markdown: "https://img.test/map", linked: true },
+              illustration: {
+                index: 0,
+                markdown: "https://img.test/map",
+                linked: true,
+              },
             },
           ],
         },
@@ -702,7 +712,7 @@ test("preserves extra and short rows, empty cells, inline content and optional a
             {
               kind: "imageDescription",
               text: "polar",
-              illustration: { markdown: "https://example.test/p" },
+              illustration: { index: 0, markdown: "https://example.test/p" },
               target: { kind: "web", href: "https://example.test/p" },
             },
           ],
@@ -917,12 +927,18 @@ test.each([
   "keeps image sizing %s separate from title and address",
   (size, width, height) => {
     const markdown = "https://images.test/день.png";
-    expect(doc(`![Plan](${markdown} =${size} "Day &amp; night")`)).toEqual([
+    expect(doc(`![Plan](${markdown}   =${size} "Day &amp; night")`)).toEqual([
       paragraph({
         kind: "imageDescription",
         text: "Plan",
         target: { kind: "web", href: new URL(markdown).href },
-        illustration: { markdown, width, height, title: "Day & night" },
+        illustration: {
+          index: 0,
+          markdown,
+          width,
+          height,
+          title: "Day & night",
+        },
       }),
     ]);
   },
@@ -1213,7 +1229,7 @@ test("preserves Markdown escapes and images beside colon-delimited prose", () =>
   expect(doc("Status:ready![plan](https://example.org/plan.png)")).toEqual([
     paragraph(text("Status:ready"), {
       kind: "imageDescription",
-      illustration: { markdown: "https://example.org/plan.png" },
+      illustration: { index: 0, markdown: "https://example.org/plan.png" },
       target: { kind: "web", href: "https://example.org/plan.png" },
       text: "plan",
     }),

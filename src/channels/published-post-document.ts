@@ -18,6 +18,7 @@ import { publishedLinkTarget } from "./published-link-target.ts";
 
 type Destination = ReturnType<typeof publishedLinkTarget>;
 export type InlineIllustration = {
+  index: number;
   markdown: string;
   width?: number;
   height?: number;
@@ -479,6 +480,7 @@ function inline(
   channelMentions?: PostChannelMentions,
   insideLink = false,
   inQuotedEmail = quotedEmailAt(tokens),
+  images = { next: 0 },
 ): PublishedInline[] {
   const nodes: PublishedInline[] = [];
   const inlines = tokens as MarkedToken[];
@@ -591,6 +593,7 @@ function inline(
             channelMentions,
             linked,
             inQuotedEmail,
+            images,
           ),
         });
         break;
@@ -609,17 +612,18 @@ function inline(
                 : undefined,
             children: token.autolink
               ? [{ kind: "text", text: token.text }]
-              : inline(token.tokens, undefined, true),
+              : inline(token.tokens, undefined, true, undefined, images),
           });
         }
         break;
       case "image": {
-        const size = / =(\d+|(?=x\d))(?:x(\d+))?$/u.exec(token.href);
+        const size = / +=(\d+|(?=x\d))(?:x(\d+))?$/u.exec(token.href);
         const address = token.href.slice(0, size?.index);
         const target = publishedLinkTarget(address);
         const illustration =
           target?.kind === "web" || target?.kind === "sitePath"
             ? {
+                index: images.next++,
                 markdown: decodeHTMLStrict(address),
                 width: imageDimension(size?.[1]),
                 height: imageDimension(size?.[2]),
@@ -658,11 +662,15 @@ function taskMarker(item: Tokens.ListItem): string | null {
 function blocks(
   tokens: Token[],
   channelMentions?: PostChannelMentions,
+  images = { next: 0 },
 ): PublishedBlock[] {
   const readInline = (tokens: Token[]) =>
     inline(
       channelMentions ? channelMentionTokens(tokens) : tokens,
       channelMentions,
+      false,
+      undefined,
+      images,
     );
   const nodes: PublishedBlock[] = [];
   for (const token of tokens as MarkedToken[]) {
@@ -684,7 +692,7 @@ function blocks(
       case "blockquote":
         nodes.push({
           kind: "quote",
-          blocks: blocks(token.tokens, channelMentions),
+          blocks: blocks(token.tokens, channelMentions, images),
         });
         break;
       case "hr":
@@ -715,7 +723,7 @@ function blocks(
           loose: token.loose,
           items: token.items.map((item: Tokens.ListItem) => ({
             taskMarker: taskMarker(item),
-            blocks: blocks(item.tokens, channelMentions),
+            blocks: blocks(item.tokens, channelMentions, images),
           })),
         });
         break;

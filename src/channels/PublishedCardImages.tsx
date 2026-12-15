@@ -586,8 +586,7 @@ export function PublishedCardImage({
     <span
       ref={box}
       className="published-card-image"
-      data-markdown-image={inline ? "" : undefined}
-      data-quote-source={inline ? label : undefined}
+      data-markdown-image={inline ? label : undefined}
       data-card-role="image"
       data-published-card-part="image"
       data-state={ready ? "ready" : failed ? "failed" : "loading"}
@@ -595,10 +594,16 @@ export function PublishedCardImage({
       style={style}
     >
       {failed ? (
-        <span role="alert">{text.unavailable}</span>
+        <span role="alert">
+          {inline && label + " · "}
+          {text.unavailable}
+        </span>
       ) : (
         !ready && (
-          <span role="status" aria-label={text.loading}>
+          <span
+            role="status"
+            aria-label={inline ? label + " · " + text.loading : text.loading}
+          >
             <DraftFileIcon name="image" />
           </span>
         )
@@ -608,6 +613,7 @@ export function PublishedCardImage({
           <img
             src={state.url}
             alt={label}
+            data-tooltip={inline.title}
             onError={() => invalidate("failure")}
           />
         )
@@ -672,7 +678,7 @@ export function PublishedCardImage({
       language={locale}
       label={label}
       postId={images.postId}
-      place={`markdown:${state.originalDigest}`}
+      place={`markdown:${inline.index}:${state.originalDigest}`}
     >
       {graphic}
     </PostImageDisclosure>

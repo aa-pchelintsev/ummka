@@ -120,6 +120,8 @@ function clippedNode(node: Node, range: Range): Node {
     const end = node === range.endContainer ? range.endOffset : node.length;
     return document.createTextNode(node.data.slice(start, end));
   }
+  if (node instanceof HTMLElement && node.dataset.markdownImage !== undefined)
+    return document.createTextNode(node.dataset.markdownImage);
   const copy = node.cloneNode(false);
   for (const child of node.childNodes) {
     if (range.intersectsNode(child))

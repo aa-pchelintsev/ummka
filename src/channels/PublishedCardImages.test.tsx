@@ -21,6 +21,7 @@ import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { quoteSelection } from "./quote-selection.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 
 const observers = new Set<(visible: boolean) => void>();
@@ -1071,7 +1072,7 @@ test.each(["card", "viewer"])(
 
 test("inline illustration and linked thumbnail share a signed read and keep their destinations separate", async () => {
   const markdown = "https://images.test/weekly.png";
-  const message = `![Weekly](${markdown} =360 "Summary")\n\n[![Report](${markdown} =75x40)](https://reports.test/weekly)`;
+  const message = `![Weekly](${markdown} =360 "Summary")\n\n[![Report](${markdown} =75x40 "Report title")](https://reports.test/weekly)`;
   const readImage = vi
     .fn()
     .mockResolvedValue({ ...sample(1), sourceWidth: 1200, sourceHeight: 640 });
@@ -1095,6 +1096,7 @@ test("inline illustration and linked thumbnail share a signed read and keep thei
       </PublishedLinkNavigation>
     </CardImageConnection>,
   );
+  expect(screen.getByRole("link", { name: /Report/ })).toBeTruthy();
   expect(readImage).not.toHaveBeenCalled();
   show(true);
   const button = await screen.findByRole("button", {
@@ -1103,6 +1105,9 @@ test("inline illustration and linked thumbnail share a signed read and keep thei
   expect(button.getAttribute("data-tooltip")).toBe("Summary");
   const link = screen.getByRole("link", { name: "Report" });
   expect(link.querySelector("button")).toBeNull();
+  expect(link.querySelector("img")?.getAttribute("data-tooltip")).toBe(
+    "Report title",
+  );
   fireEvent.click(link);
   expect(open).toHaveBeenCalledWith("https://reports.test/weekly", link);
   expect(connection.openCardImageView).toHaveBeenCalledTimes(1);
@@ -1134,4 +1139,64 @@ test("an absent signed image keeps its description and never loads the remote UR
   show(true);
   expect(await screen.findByText("Roadmap")).toBeTruthy();
   expect(document.querySelector("img")).toBeNull();
+});
+
+test("repeated Markdown illustrations have independent controls and escaped descriptions", async () => {
+  const message =
+    "See ![&#42;&#42;Budget&#42;&#42;](https://images.test/report =350) here.\n\n![Other](https://images.test/report =270)";
+  const readImage = vi
+    .fn()
+    .mockResolvedValue({ ...sample(1), sourceWidth: 600, sourceHeight: 480 });
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const { container } = render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <MediaPreferences
+        value={{ scope: "demo", collapsed: false, linkPreviews: true }}
+      >
+        <PublishedPostBody
+          message={message}
+          imagePost={post}
+          locale="en"
+          authorName="Build"
+        />
+      </MediaPreferences>
+    </CardImageConnection>,
+  );
+  show(true);
+  await screen.findByRole("button", { name: /Open image.*Other/ });
+  const first = container.querySelector("p");
+  if (!first) throw Error("missing text");
+  const range = document.createRange();
+  range.selectNodeContents(first);
+  expect(quoteSelection(range, first)).toBe(
+    "> See \\*\\*Budget\\*\\* here.\n\n",
+  );
+  if (!isMobile) {
+    fireEvent.click(screen.getByRole("button", { name: /Collapse .*Budget/ }));
+    expect(
+      screen.getByRole("button", { name: /Open image.*Other/ }),
+    ).toBeTruthy();
+  }
+});
+test("keeps the description beside a failed illustration", async () => {
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({
+      readImage: vi.fn().mockRejectedValue(Error("offline")),
+    }),
+  };
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedPostBody
+        message="![Roadmap](https://images.test/report)"
+        imagePost={post}
+        locale="en"
+        authorName="Build"
+      />
+    </CardImageConnection>,
+  );
+  show(true);
+  expect((await screen.findByRole("alert")).textContent).toContain("Roadmap");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
 });
