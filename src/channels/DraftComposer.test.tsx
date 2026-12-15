@@ -3078,6 +3078,7 @@ test.each([
       expect(screen.queryByText("Ждём загрузку файлов")).toBeNull();
       expect(send.getAttribute("aria-disabled")).toBe("true");
       expect(send.getAttribute("aria-busy")).toBe("true");
+      expect(send.disabled).toBe(false);
       expect(document.activeElement).toBe(send);
       expect(attachments.prepareSubmission()).toBeUndefined();
       fireEvent.click(send);
@@ -3086,6 +3087,7 @@ test.each([
       await act(async () => finish());
       expect(send.getAttribute("aria-disabled")).toBeNull();
       expect(send.getAttribute("aria-busy")).toBeNull();
+      expect(document.activeElement).toBe(send);
       expect(send.disabled).toBe(false);
       expect(attachments.prepareSubmission()).toBeTypeOf("function");
       expect(input.value).toBe("Keep this draft");

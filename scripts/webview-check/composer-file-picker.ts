@@ -470,11 +470,20 @@ export async function checkChannelFilePicker(
     });
     const row = send.closest(".draft-send-row");
     check(row, "Missing composer actions");
+    send.focus({ preventScroll: true });
+    const appearance = () => {
+      const style = getComputedStyle(send);
+      return [style.backgroundColor, style.color, style.opacity].join("/");
+    };
+    const before = appearance();
     const height = row.getBoundingClientRect().height;
     flushSync(() => window.dispatchEvent(new Event("focus")));
     check(
       send.getAttribute("aria-busy") === "true" &&
         send.getAttribute("aria-disabled") === "true" &&
+        !send.disabled &&
+        document.activeElement === send &&
+        appearance() === before &&
         !row.querySelector("small") &&
         row.getBoundingClientRect().height === height,
       "Refreshing the ready file changed the send row",
@@ -483,10 +492,12 @@ export async function checkChannelFilePicker(
       check(
         !send.hasAttribute("aria-disabled") &&
           !send.disabled &&
-          document.activeElement === ready,
-        "The refreshed file lost focus or remained blocked",
+          document.activeElement === send &&
+          appearance() === before,
+        "Send lost focus, changed appearance or remained blocked after the refresh",
       ),
     );
+    ready.focus({ preventScroll: true });
     ready.click();
     const gallery = await within(document.body).findByRole("dialog", {
       name: "composer-ready.png",
