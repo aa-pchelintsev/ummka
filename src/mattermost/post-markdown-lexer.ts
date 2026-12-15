@@ -1,5 +1,6 @@
 import { decodeHTMLStrict } from "entities/decode";
 import {
+  Hooks,
   Lexer,
   type Links,
   type MarkedToken,
@@ -307,17 +308,31 @@ const sizedImage = new RegExp(
     ),
 );
 
+// Let Marked pair the outer delimiters before parsing the contents. A
+// potential formula can hide operators only when the same delimiter can
+// still close after it. Otherwise a currency amount can mask the end of
+// the emphasis and swallow the next dollar sign.
+class FormulaHooks extends Hooks {
+  override emStrongMask(source: string) {
+    const star = source.lastIndexOf("*");
+    const underscore = source.lastIndexOf("_");
+    if (star < 0 && underscore < 0) return source;
+    return source.replace(
+      /\B\$[^$\n]+\$(?!\w)/gu,
+      (span: string, offset: number) => {
+        const end = offset + span.length;
+        return span.replace(/[*_]/gu, (marker) =>
+          end <= (marker === "*" ? star : underscore) ? "+" : marker,
+        );
+      },
+    );
+  }
+}
+
 // Mattermost's inline TeX opens outside a word and ends before a non-word.
 // Stop text at a potential opener, so escapes, links and code keep precedence.
 const formulaRules = {
   ...postInlineRules,
-  // Mask operators during emphasis scanning, without swallowing a closing
-  // delimiter followed by prose (e.g. **Price $5** and the symbol $).
-  blockSkip: new RegExp(
-    postInlineRules.blockSkip.source +
-      String.raw`|\B\$(?![^$\n]*[^\s$*_][*_]{1,2}(?=\s))[^$\n]+\$(?!\w)`,
-    postInlineRules.blockSkip.flags,
-  ),
   text: new RegExp(
     postInlineRules.text.source.replace(
       String.raw`[\s\S]*?(?:`,
@@ -1403,6 +1418,7 @@ export function lexPostMarkdown(
       : new PostTokenizer(projection, channelMention?.starts);
   const lexer: PostLexer = new PostLexer({
     gfm: true,
+    hooks: inlineMath ? new FormulaHooks() : undefined,
     tokenizer,
     ...(projection === "channels" &&
       (channelMention || inlineMath) && {

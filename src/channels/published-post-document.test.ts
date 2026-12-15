@@ -1678,3 +1678,43 @@ test.each([true, false])(
       expect(block.rows[0][0]).toEqual([{ kind: "formula", text: expression }]);
   },
 );
+
+test.each(["*", "**", "_", "__"])(
+  "punctuation and adjacent formulas keep closing %s",
+  (marker) => {
+    const price = marker + "Total $5" + marker;
+    const message = price + ", then symbol $.";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+    const expr = "$\\frac{a}{b}$";
+    const [block] = publishedPostDocument(
+      { message: price + expr },
+      "channels",
+      true,
+    );
+    expect(block.kind === "paragraph" && block.children).toEqual([
+      {
+        kind: marker.length === 1 ? "emphasis" : "strong",
+        children: [text("Total $5")],
+      },
+      { kind: "formula", text: expr },
+    ]);
+  },
+);
+test.each(["*", "**"])(
+  "a spaced multiplication operator stays inside %s",
+  (marker) => {
+    const message = marker + "Formula $x* y$ shows" + marker;
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual([
+      paragraph({
+        kind: marker.length === 1 ? "emphasis" : "strong",
+        children: [
+          text("Formula "),
+          { kind: "formula", text: "$x* y$" },
+          text(" shows"),
+        ],
+      }),
+    ]);
+  },
+);
