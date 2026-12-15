@@ -160,7 +160,7 @@ function CodeBlock({
       <PublishedDiagram
         key={block.text}
         text={block.text}
-        info={block.info}
+        info={block.info ?? block.language ?? undefined}
         locale={locale}
         origin={origin}
         highlight={options.highlight}

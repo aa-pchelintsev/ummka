@@ -309,7 +309,9 @@ export function ImageStage({
       x *= value / scale;
       y *= value / scale;
       scale = value;
-      paint();
+      // Source hides the stage. Its resize observer will clamp the preserved
+      // translation once the diagram is measurable again.
+      if (firstFrame || box.clientHeight) paint();
     };
     const wheel = (event: WheelEvent) => {
       event.preventDefault();

@@ -1445,3 +1445,58 @@ test.each([true, false])(
     expect(screen.queryByRole("dialog")).toBeNull();
   },
 );
+
+test.each(["graph LR\nA-->B", "invalid"])(
+  "keeps the original Mermaid tag in quotes for %s",
+  async (text) => {
+    observeMermaid();
+    const { container } = render(
+      <Workspace message={`~~~MeRmAiD\n${text}\n~~~`} />,
+    );
+    await (text === "invalid"
+      ? screen.findByText("Invalid Mermaid syntax")
+      : screen.findByRole("button", { name: "Open diagram" }));
+    const post = container.querySelector<HTMLElement>(".published-post");
+    if (!post) throw Error("missing Mermaid post");
+    const range = document.createRange();
+    range.selectNodeContents(post);
+    expect(quoteSelection(range, post)).toBe(
+      "> ```MeRmAiD\n> " + text.replaceAll("\n", "\n> ") + "\n> ```\n\n",
+    );
+  },
+);
+
+test("rotating in Source does not clamp the hidden diagram to its center", async () => {
+  const { resizeReader, resizeStage } = observeMermaid({
+    width: 360,
+    height: 396,
+  });
+  render(
+    <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const img = dialog.getByRole("img");
+  const stage = img.parentElement;
+  if (!stage) throw Error("missing stage");
+  let height = 300;
+  Object.defineProperties(stage, {
+    clientWidth: { value: 360 },
+    clientHeight: { get: () => height },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { get: () => (height ? 3750 : 0) },
+  });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  expect(img.style.transform).toContain("-120px");
+  fireEvent.click(dialog.getByRole("button", { name: "Source" }));
+  height = 0;
+  act(() => resizeReader({ width: 800, height: 300 }));
+  fireEvent.click(dialog.getByRole("button", { name: "Diagram" }));
+  height = 205;
+  resizeStage();
+  expect(img.style.transform).toBe("translate(0px, -125px) scale(0.75)");
+});
