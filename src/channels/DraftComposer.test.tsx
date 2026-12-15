@@ -3206,36 +3206,56 @@ test.each([
       });
       expect(native.submit).toHaveBeenCalledTimes(2);
 
-      const finishLegacy = await holdRead();
-      if (rootId) mouseEvent("mousedown", false);
-      else {
-        fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
-        finishTap();
-      }
-      await finishLegacy();
-      if (rootId)
+      vi.stubGlobal("PointerEvent", undefined);
+      try {
+        const finishLegacy = await holdRead();
+        if (rootId) mouseEvent("mousedown", false);
+        else {
+          fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
+          finishTap();
+        }
+        await finishLegacy();
+        if (rootId)
+          await act(async () => {
+            fireEvent.mouseUp(send);
+            fireEvent.click(send, { detail: 1 });
+          });
+        expect(native.submit).toHaveBeenCalledTimes(2);
+        native.submit.mockRejectedValueOnce("files_changed");
         await act(async () => {
+          mouseEvent("mousedown", false);
           fireEvent.mouseUp(send);
           fireEvent.click(send, { detail: 1 });
         });
-      expect(native.submit).toHaveBeenCalledTimes(2);
-      native.submit.mockRejectedValueOnce("files_changed");
-      await act(async () => {
+        expect(native.submit).toHaveBeenCalledTimes(3);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      const penDown = () => {
+        fireEvent.pointerDown(send, { ...pointer, pointerType: "pen" });
         mouseEvent("mousedown", false);
-        fireEvent.mouseUp(send);
-        fireEvent.click(send, { detail: 1 });
-      });
+      };
+      const releaseMouse = async () => {
+        await act(async () => {
+          fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
+          fireEvent.click(send, { detail: 1 });
+        });
+      };
+      // The compatibility mousedown for a pen must never change a mouse press.
+      const finishPen = await holdRead();
+      fireEvent.pointerDown(send, pointer);
+      await finishPen();
+      penDown();
+      await releaseMouse();
       expect(native.submit).toHaveBeenCalledTimes(3);
-      // A blocked touch must not swallow a mouse press that began before the read.
+
       fireEvent.pointerDown(send, pointer);
       const finishOverlap = await holdRead();
-      fireEvent.pointerDown(send, { ...pointer, pointerType: "touch" });
+      if (rootId) penDown();
+      else fireEvent.pointerDown(send, { ...pointer, pointerType: "touch" });
       await finishOverlap();
       native.submit.mockRejectedValueOnce("files_changed");
-      await act(async () => {
-        fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
-        fireEvent.click(send, { detail: 1 });
-      });
+      await releaseMouse();
       expect(native.submit).toHaveBeenCalledTimes(4);
     } finally {
       view.unmount();

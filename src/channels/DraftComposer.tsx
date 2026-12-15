@@ -1356,6 +1356,8 @@ function useSendActivation(
       if (event.touches.length === 1) blocked.current.touch = checking;
     },
     onMouseDown(event) {
+      // A pen also generates mousedown. Use its pointer identity where available.
+      if (typeof window.PointerEvent === "function") return;
       const { sourceCapabilities } = event.nativeEvent as SendMouseEvent;
       if (event.button === 0 && sourceCapabilities?.firesTouchEvents === false)
         blocked.current.mouse = checking;
