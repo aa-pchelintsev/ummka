@@ -1,6 +1,7 @@
 import {
   createContext,
   type ReactNode,
+  type Ref,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -28,6 +29,7 @@ export function PostImageDisclosure({
   eligible = true,
   retain = false,
   inline = false,
+  toggleRef,
   children,
 }: {
   postId: string;
@@ -38,6 +40,7 @@ export function PostImageDisclosure({
   eligible?: boolean;
   retain?: boolean;
   inline?: boolean;
+  toggleRef?: Ref<HTMLButtonElement>;
   children: ReactNode;
 }) {
   const { scope, collapsed } = useContext(MediaPreferences);
@@ -73,6 +76,7 @@ export function PostImageDisclosure({
       {eligible && (
         <button
           type="button"
+          ref={toggleRef}
           className="post-image-toggle"
           aria-label={action + " " + label}
           title={action + " " + label}

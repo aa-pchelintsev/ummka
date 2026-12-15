@@ -283,10 +283,7 @@ const postInlineRules = {
   // Quoted titles still begin a separate field.
   link: new RegExp(
     gfm.link.source
-      .replace(
-        "(?!<)(?:",
-        String.raw`(?![< ])(?:[ \t]+(?==(?:\d|x\d))| +(?=[^ \t\n)])|`,
-      )
+      .replace("(?!<)(?:", String.raw`(?![< ])(?: +(?=[^ \t\n)])|`)
       // Prefer a complete quoted title, otherwise spaces and quotes belong
       // to the path. Mattermost does not use a parenthesized title.
       .replace(String.raw`+|(?=\))`, String.raw`+?|(?=\))`)
@@ -298,6 +295,17 @@ const postInlineRules = {
       ),
   ),
 };
+
+// Isolate the image-only size field between the destination and title.
+// Marked then handles the destination itself, including <angle brackets>.
+const sizedImage = new RegExp(
+  postInlineRules.link.source
+    .replace("^!?", "^(!")
+    .replace(
+      String.raw`)(?:(?:[ \t]+`,
+      String.raw`))([ \t]+=(?:\d+(?:x\d+)?|x\d+))(?:(?:[ \t]+`,
+    ),
+);
 
 class PostTokenizer extends Tokenizer {
   private inList = false;
@@ -342,7 +350,16 @@ class PostTokenizer extends Tokenizer {
   }
 
   override link(source: string) {
-    const link = super.link(source);
+    const sized = source.startsWith("![") ? sizedImage.exec(source) : null;
+    const link = super.link(
+      sized
+        ? sized[1] + source.slice(sized[1].length + sized[4].length)
+        : source,
+    );
+    if (sized && link?.type === "image") {
+      link.raw = sized[0];
+      link.href += sized[4];
+    }
     // For spaced paths the WebApp balances literal parentheses. Ordinary
     // destinations keep Marked escapes used by paste and quote selection.
     if (link?.href.includes(" ")) {

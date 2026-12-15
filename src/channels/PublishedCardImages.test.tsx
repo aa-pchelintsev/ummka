@@ -1307,3 +1307,43 @@ test("linked pictures keep their title and destination through retry and removal
   fireEvent.click(link);
   expect(open).toHaveBeenCalledWith("https://reports.test/", link);
 });
+
+test("focus follows a successful retry to Expand when images start collapsed", async () => {
+  const readImage = vi
+    .fn()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({
+      ...sample(1),
+      sourceWidth: 600,
+      sourceHeight: 300,
+    });
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <MediaPreferences
+        value={{
+          scope: "start-collapsed",
+          collapsed: true,
+          linkPreviews: true,
+        }}
+      >
+        <PublishedPostBody
+          message="![Chart](https://img.test/report)"
+          imagePost={post}
+          locale="en"
+          authorName="Bot"
+        />
+      </MediaPreferences>
+    </CardImageConnection>,
+  );
+  show(true);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  const target = await screen.findByRole("button", {
+    name: isMobile ? "Open image: Chart" : "Expand Chart",
+  });
+  expect(document.activeElement).toBe(target);
+});

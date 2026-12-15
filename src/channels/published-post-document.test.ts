@@ -927,23 +927,24 @@ test.each([
   "keeps image sizing %s separate from title and address",
   (size, width, height) => {
     const markdown = "https://images.test/день.png";
-    for (const gap of ["   ", "\t", " \t "])
-      expect(
-        doc(`![Plan](${markdown}${gap}=${size} "Day &amp; night")`),
-      ).toEqual([
-        paragraph({
-          kind: "imageDescription",
-          text: "Plan",
-          target: { kind: "web", href: new URL(markdown).href },
-          illustration: {
-            index: 0,
-            markdown,
-            width,
-            height,
-            title: "Day & night",
-          },
-        }),
-      ]);
+    for (const address of [markdown, `<${markdown}>`])
+      for (const gap of ["   ", "\t", " \t "])
+        expect(
+          doc(`![Plan](${address}${gap}=${size} "Day &amp; night")`),
+        ).toEqual([
+          paragraph({
+            kind: "imageDescription",
+            text: "Plan",
+            target: { kind: "web", href: new URL(markdown).href },
+            illustration: {
+              index: 0,
+              markdown,
+              width,
+              height,
+              title: "Day & night",
+            },
+          }),
+        ]);
   },
 );
 
@@ -1419,4 +1420,19 @@ test("consumes ordinary spaces and emoji in the outgoing timeline", () => {
       { type: "text", raw: " 🐻‍❄️", text: " 🐻‍❄️", escaped: false },
     ]),
   });
+});
+
+test("a tab before image dimensions does not change ordinary links", () => {
+  const url = "https://images.test/plan.png";
+  expect(doc(`[Plan](${url}\t=75x40)`)).toEqual([
+    paragraph(
+      text("[Plan]("),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: url },
+        children: [text(url)],
+      },
+      text("\t=75x40)"),
+    ),
+  ]);
 });
