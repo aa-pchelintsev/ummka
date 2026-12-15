@@ -114,6 +114,19 @@ import {
   mockedProfileRefresh,
   workspaceCommandModifier,
 } from "./workspace-dom.test-utils.ts";
+import {
+  design,
+  foreign,
+  general,
+  liveReply,
+  liveRoot,
+  page,
+  reply,
+  root,
+  secondRoot,
+  team,
+  userId,
+} from "./workspace-thread.test-utils.ts";
 
 function mockPointerHit(hit: () => Element) {
   const descriptor = Object.getOwnPropertyDescriptor(
@@ -165,42 +178,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 type Connection = TeamWorkspace["connection"];
-const userId = "u".repeat(26);
-const team = {
-  id: "t".repeat(26),
-  name: "winter",
-  displayName: "Winter",
-  roles: "",
-  preferenceRank: null,
-};
-const general = "g".repeat(26);
-const design = "d".repeat(26);
-const foreign = "z".repeat(26);
-const root = {
-  id: "r".repeat(26),
-  channelId: general,
-  userId,
-  rootId: "",
-  message: "Original question",
-  createAt: 100,
-  updateAt: 100,
-  editAt: 0,
-  deleteAt: 0,
-  type: "",
-  hashtags: "",
-  isPinned: false,
-};
-const reply = {
-  ...root,
-  id: "s".repeat(26),
-  rootId: root.id,
-  message: "Selected reply",
-  createAt: 200,
-  updateAt: 200,
-};
-const page = { kind: "page" as const, root, replies: [reply], next: null };
-const secondRoot = { ...root, id: "x".repeat(26), message: "Another question" };
-
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -12513,16 +12490,6 @@ test("an updated server reply count preserves the visible reply at the top of th
   expect(row.getBoundingClientRect().top).toBe(before);
 });
 
-const liveReply = {
-  kind: "created" as const,
-  audience: { mentioned: false, following: false },
-  notification: { image: false, otherFile: false },
-  channelId: general,
-  postId: "j".repeat(26),
-  rootId: root.id,
-};
-const liveRoot = { ...liveReply, rootId: null };
-
 test("a refused focused CRT refresh clears the channel after a signed channel refusal", async () => {
   const { account, openThread, deliver } = liveWorkspace();
   const pane = within(await openThread());
@@ -20361,6 +20328,20 @@ const draftList = (drafts: DraftList["drafts"]): DraftList => ({
   drafts,
 });
 
+const generalComposer = () =>
+  screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+
+function mountSavedChannelDraft() {
+  const view = mountSidebarDrafts(Promise.resolve(draftList([channelDraft])));
+  view.account.readDraft.mockResolvedValue({
+    message: channelDraft.message,
+    revision: "saved",
+  });
+  return view;
+}
+
 function mountSidebarDrafts(
   initial = Promise.resolve(draftList([])),
   options: Parameters<typeof mount>[2] = {},
@@ -20421,9 +20402,7 @@ test.runIf(isAndroid)(
     fireEvent.click(screen.getByRole("button", { name: "Design" }));
     await screen.findByText("Saved Design row");
     fireEvent.click(screen.getByRole("button", { name: "General" }));
-    const main = await screen.findByRole("textbox", {
-      name: "Message #General…",
-    });
+    const main = await generalComposer();
     fireEvent.change(main, { target: { value: channelDraft.message } });
     await publish([channelDraft]);
     expect(entry()).toBeNull();
@@ -20442,9 +20421,7 @@ test.runIf(isAndroid)(
     );
     expect(entry()).toBeNull();
     await act(async () => save.resolve(null));
-    expect(
-      await screen.findByRole("textbox", { name: "Message #General…" }),
-    ).toBe(main);
+    expect(await generalComposer()).toBe(main);
     expect(entry()).toBeNull();
   },
 );
@@ -20549,9 +20526,7 @@ test.runIf(buildPlatform.hasDocumentPicker && !isMobile)(
     await publish([{ ...channelDraft, message: "", fileCount: 1 }]);
     expect(entry()?.textContent).toBe("Drafts1");
     fireEvent.click(screen.getByRole("button", { name: "General" }));
-    const main = await screen.findByRole("textbox", {
-      name: "Message #General…",
-    });
+    const main = await generalComposer();
     expect(
       screen.queryByRole("button", { name: "Remove notes.txt" }),
     ).toBeNull();
@@ -20568,9 +20543,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
   async () => {
     const serverVersion = "a".repeat(64);
     const { entry, publish } = mountSidebarDrafts();
-    const main = await screen.findByRole("textbox", {
-      name: "Message #General…",
-    });
+    const main = await generalComposer();
     await publish([{ ...channelDraft, origin: "server", serverVersion }]);
     expect(entry()?.textContent).toBe("Drafts1");
     fireEvent.change(main, { target: { value: channelDraft.message } });
@@ -20582,13 +20555,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
 test.skipIf(!buildPlatform.targetPlatform)(
   "a saved draft stays visible when replacing its text before autosave",
   async () => {
-    const { account, entry, publish } = mountSidebarDrafts(
-      Promise.resolve(draftList([channelDraft])),
-    );
-    account.readDraft.mockResolvedValue({
-      message: channelDraft.message,
-      revision: "saved",
-    });
+    const { account, entry, publish } = mountSavedChannelDraft();
     const main = await screen.findByDisplayValue(channelDraft.message);
     await screen.findByRole("button", { name: /^Drafts/ });
     const updated = { ...channelDraft, message: "Replacement text" };
@@ -20605,13 +20572,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
 test.skipIf(!buildPlatform.targetPlatform)(
   "a new draft after sending stays hidden while the sidebar still has the previous draft",
   async () => {
-    const { account, entry, publish } = mountSidebarDrafts(
-      Promise.resolve(draftList([channelDraft])),
-    );
-    account.readDraft.mockResolvedValue({
-      message: channelDraft.message,
-      revision: "saved",
-    });
+    const { account, entry, publish } = mountSavedChannelDraft();
     account.submitDraft.mockResolvedValue({
       kind: "sending",
       draft: { message: "", revision: "sent", clearedBySubmission: true },
@@ -20636,19 +20597,18 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.skipIf(!buildPlatform.targetPlatform)(
-  "new drafts join the sidebar independently when leaving each composer",
-  async () => {
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
+test.skipIf(!buildPlatform.targetPlatform).each([947, 1180])(
+  "new drafts join the sidebar independently when leaving each composer at %i px",
+  async (width) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+    const single = width === 947;
     const replyDraft = {
       ...channelDraft,
       rootId: root.id,
       message: "Reply draft",
     };
     const { entry, publish } = mountSidebarDrafts();
-    const main = await screen.findByRole("textbox", {
-      name: "Message #General…",
-    });
+    const main = await generalComposer();
     const switcher = screen.getByRole("button", { name: "Find a channel" });
     const threads = await screen.findByRole("button", { name: /^Threads/ });
     for (const control of [switcher, threads]) {
@@ -20677,16 +20637,19 @@ test.skipIf(!buildPlatform.targetPlatform)(
     const reply = await screen.findByRole("textbox", {
       name: "Reply in thread…",
     });
+    expect(entry()?.textContent).toBe(single ? "Drafts1" : undefined);
     fireEvent.change(reply, { target: { value: replyDraft.message } });
     await publish([replyDraft, channelDraft]);
-    expect(entry()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
-    expect(entry()?.textContent).toBe("Drafts1");
+    expect(entry()?.textContent).toBe(single ? "Drafts1" : undefined);
+    const name = single ? "Back to channel" : "Close thread";
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect((await generalComposer()).value).toBe(channelDraft.message);
+    expect(entry()?.textContent).toBe(single ? "Drafts2" : "Drafts1");
     fireEvent.click(screen.getByRole("button", { name: "Design" }));
     await screen.findByRole("heading", { name: "Design" });
     expect(entry()?.textContent).toBe("Drafts2");
     fireEvent.click(screen.getByRole("button", { name: "General" }));
-    await screen.findByRole("textbox", { name: "Message #General…" });
+    await generalComposer();
     expect(entry()?.textContent).toBe("Drafts2");
   },
 );
@@ -20695,7 +20658,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
   "the first working draft shows the sidebar entry and removing the last hides it",
   async () => {
     const { entry, publish } = mountSidebarDrafts();
-    await screen.findByRole("textbox", { name: "Message #General…" });
+    await generalComposer();
     expect(entry()).toBeNull();
     await publish([channelDraft]);
     expect(entry()?.textContent).toBe("Drafts1");
@@ -20827,13 +20790,13 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.skipIf(!buildPlatform.targetPlatform)(
-  "the sidebar Drafts entry opens an exact reply, then restores its source row and the badge",
-  async () => {
-    if (!isAndroid)
-      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
-        1180,
-      );
+test.skipIf(!buildPlatform.targetPlatform).each(["header", "keyboard"])(
+  "the sidebar Drafts entry opens a reply and %s Back restores its row and badge",
+  async (via) => {
+    const header = via === "header";
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
+      header || isAndroid ? 700 : 1180,
+    );
     const { account, replyDraft, adopt } = mountVersionedReplyDraft();
     const draftsEntry = await screen.findByRole("button", { name: /^Drafts/ });
     await waitFor(() => expect(draftsEntry.textContent).toBe("Drafts2"));
@@ -20875,18 +20838,20 @@ test.skipIf(!buildPlatform.targetPlatform)(
       root.id,
     );
     expect(adopt).not.toHaveBeenCalled();
-    if (usesMacOSOverlay) {
-      const bar = document.querySelector<HTMLElement>(
-        ".channels-conversation > .collection-result-steps",
+    if (usesMacOSOverlay && !header) {
+      const buttons = document.querySelectorAll(
+        ".channels-conversation > .collection-result-steps button",
       );
-      if (!bar) throw Error("Missing shared outcomes bar for Drafts");
-      expect(
-        within(bar)
-          .getAllByRole("button")
-          .map((button) => button.textContent),
-      ).toEqual(["Back to drafts"]);
+      expect(Array.from(buttons, (button) => button.textContent)).toEqual([
+        "Back to drafts",
+      ]);
     }
-    if (isAndroid) {
+    if (header) {
+      const pane = screen.getByRole("complementary", { name: "Thread" });
+      fireEvent.click(
+        within(pane).getByRole("button", { name: "Back to drafts" }),
+      );
+    } else if (isAndroid) {
       await waitFor(() => expect(androidBack).toBeTypeOf("function"));
       act(() => androidBack?.());
     } else fireEvent.keyDown(editor, { key: "Escape" });
@@ -23974,6 +23939,7 @@ test("a full catalog from a lagging replica cannot clear a group conversation ma
 });
 
 test("only a fresh event queue checks the held membership in the open channel", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true, true, { accountEvents: true });
   await screen.findByText(root.message);
@@ -24086,66 +24052,81 @@ test("only a fresh event queue checks the held membership in the open channel", 
   expect(account.checkChannelMember).toHaveBeenCalledTimes(2);
 });
 
-test("a peer mention and an ignored join on the same history page renew once", async () => {
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const account = mount(true, true, { accountEvents: true });
-  await screen.findByText(root.message);
-  await waitFor(() =>
-    expect(account.recordChannelVisit).toHaveBeenCalledWith(team.id, general),
-  );
-  account.recordChannelVisit.mockClear();
-  const mention = {
-    ...root,
-    kind: "save" as const,
-    messageSource: null,
-    id: "p".repeat(26),
-    rootId: null,
-    userId: foreign,
-    type: "",
-  };
-  const joined = {
-    ...mention,
-    id: "j".repeat(26),
-    type: "system_add_to_channel",
-  };
-  await act(async () => {
-    for (const row of [mention, joined]) {
-      await account.deliverAccountNotice({
-        kind: "postActivity",
-        channelIds: [general],
-        deletedReply: false,
-        post: {
-          kind: "created",
-          channelId: general,
-          postId: row.id,
-          rootId: null,
-          visit:
-            row === joined
-              ? {
-                  own: false,
-                  type: row.type,
-                  fromWebhook: false,
-                  addedSelf: false,
-                }
-              : undefined,
-        },
-      });
-    }
-    await account.visits.afterPending(async () => {});
-    expect(account.recordChannelVisit).not.toHaveBeenCalled();
-    account.notifyChannelHistoryChanged(
-      general,
-      new AbortController().signal,
-      [mention, joined],
-      [mention.id, joined.id],
+test.each([947, 1180])(
+  "a peer mention and an ignored join renew once when the channel is visible at %i px",
+  async (width) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const account = mount(true, true, { accountEvents: true });
+    await screen.findByText(root.message);
+    await waitFor(() =>
+      expect(account.recordChannelVisit).toHaveBeenCalledWith(team.id, general),
     );
-    await account.visits.afterPending(async () => {});
-  });
-  expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
-    team.id,
-    general,
-  );
-});
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const back = await screen.findByRole("button", {
+      name: width === 947 ? "Back to channel" : "Close thread",
+    });
+    account.recordChannelVisit.mockClear();
+    const mention = {
+      ...root,
+      kind: "save" as const,
+      messageSource: null,
+      id: "p".repeat(26),
+      rootId: null,
+      userId: foreign,
+      type: "",
+    };
+    const joined = {
+      ...mention,
+      id: "j".repeat(26),
+      type: "system_add_to_channel",
+    };
+    await act(async () => {
+      for (const row of [mention, joined]) {
+        await account.deliverAccountNotice({
+          kind: "postActivity",
+          channelIds: [general],
+          deletedReply: false,
+          post: {
+            kind: "created",
+            channelId: general,
+            postId: row.id,
+            rootId: null,
+            visit:
+              row === joined
+                ? {
+                    own: false,
+                    type: row.type,
+                    fromWebhook: false,
+                    addedSelf: false,
+                  }
+                : undefined,
+          },
+        });
+      }
+      await account.visits.afterPending(async () => {});
+      expect(account.recordChannelVisit).not.toHaveBeenCalled();
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [mention, joined],
+        [mention.id, joined.id],
+      );
+      await account.visits.afterPending(async () => {});
+    });
+    if (width === 947) {
+      expect(account.recordChannelVisit).not.toHaveBeenCalled();
+      fireEvent.click(back);
+      await account.visits.afterPending(async () => {});
+    }
+    expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      general,
+    );
+  },
+);
 
 test("a bot mention in the open channel renews its visit without navigating away", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);

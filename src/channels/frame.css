@@ -425,42 +425,42 @@
   .channels-conversation > .channels-pane-head {
     border-start-start-radius: inherit;
   }
-  .channels-panes[data-inbox-single] > .inbox-placeholder,
-  .channels-panes[data-inbox-single][data-page="thread"]
+  .channels-panes[data-thread-single] > .inbox-placeholder,
+  .channels-panes[data-thread-single][data-page="thread"]
     > .channels-conversation {
     display: none;
   }
-  .channels-panes[data-inbox-single]
+  .channels-panes[data-thread-single]
     > .channels-thread:not(.inbox-placeholder) {
     flex: 1;
     min-width: 0;
     border-inline-start: 0;
     border-start-start-radius: 12px;
   }
-  .channels-panes[data-inbox-single] .channels-thread-head {
+  .channels-panes[data-thread-single] .channels-thread-head {
     border-start-start-radius: inherit;
     gap: 8px;
   }
-  .channels-panes[data-inbox-single] .thread-heading {
+  .channels-panes[data-thread-single] .thread-heading {
     display: flex;
     align-items: center;
     gap: 12px;
   }
-  .channels-panes[data-inbox-single] .thread-heading-title {
+  .channels-panes[data-thread-single] .thread-heading-title {
     flex: none;
   }
-  .channels-panes[data-inbox-single] .thread-heading-context {
+  .channels-panes[data-thread-single] .thread-heading-context {
     margin: 0;
     font-size: 0.875rem;
   }
-  .channels-panes[data-inbox-single] .thread-heading-context[data-status] {
+  .channels-panes[data-thread-single] .thread-heading-context[data-status] {
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .channels-panes[data-inbox-single] .thread-close-icon {
+  .channels-panes[data-thread-single] .thread-close-icon {
     display: none;
   }
-  .channels-panes[data-inbox-single] .thread-back-icon {
+  .channels-panes[data-thread-single] .thread-back-icon {
     display: grid;
   }
 }

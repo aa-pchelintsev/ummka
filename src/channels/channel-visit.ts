@@ -301,8 +301,11 @@ export function useChannelVisit(
   online: boolean,
   sessionIssue: (issue: "session" | "unauthorized") => void,
   collapsedThreads: boolean,
+  visible = true,
 ) {
-  const focused = useSyncExternalStore(subscribeForeground, foreground);
+  // Covering the channel suspends automatic views but keeps its unread intent.
+  const focused =
+    useSyncExternalStore(subscribeForeground, foreground) && visible;
   const queue = useMemo(() => channelVisitsFor(account), [account]);
   const connected = useRef(online);
   const scope = useMemo(
@@ -319,9 +322,9 @@ export function useChannelVisit(
     [channel, teamId, account],
   );
   useLayoutEffect(() => {
-    if (collapsedThreads && scope.awaitingPost?.rootId)
+    if (!visible || (collapsedThreads && scope.awaitingPost?.rootId))
       scope.awaitingPost = null;
-  }, [scope, collapsedThreads]);
+  }, [scope, collapsedThreads, visible]);
   const current = useRef<typeof scope | null>(null);
   useLayoutEffect(() => {
     const owner = new AbortController();

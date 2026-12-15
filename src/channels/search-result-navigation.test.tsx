@@ -6,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, onTestFinished, test, vi } from "vitest";
 import {
   Configuration,
@@ -1542,14 +1543,7 @@ test.each([
   },
 );
 
-test("Back cancels a pending search step before it returns to the confirmed result", async () => {
-  const { account } = fixture();
-  const results = await search();
-  fireEvent.click(
-    await results.findByRole("button", { name: "Search root snippet" }),
-  );
-  const addressed = (await screen.findByText(root.message)).closest("article");
-  const bar = within(await screen.findByRole("group", { name: "«window»" }));
+function holdNextPostRead(account: ReturnType<typeof fixture>["account"]) {
   const read = account.readPostAnchor.getMockImplementation();
   if (!read) throw Error("Missing signed post fixture");
   let release!: () => void;
@@ -1561,28 +1555,57 @@ test("Back cancels a pending search step before it returns to the confirmed resu
     });
     return read(id, signal);
   });
-  const next = bar.getByRole("button", { name: "Next result" });
-  fireEvent.click(next);
-  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(2));
-  expect(next.getAttribute("aria-busy")).toBe("true");
-  const back = () => {
-    if (nativeBack) nativeBack();
-    else fireEvent.keyDown(window, { key: "Escape" });
-  };
-  act(back);
-  await waitFor(() => expect(next.getAttribute("aria-busy")).toBeNull());
-  expect(interrupted?.aborted).toBe(true);
-  expect(bar.getByRole("status").textContent).toBe("1 of 2");
-  expect(addressed?.isConnected).toBe(true);
-  await act(async () => release());
-  expect(screen.queryByText(reply.message)).toBeNull();
-  act(back);
-  const restored = await screen.findByRole("button", {
-    name: "Search root snippet",
-  });
-  expect(document.activeElement).toBe(restored);
-  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
-});
+  return { signal: () => interrupted, release: () => release() };
+}
+
+test.each(["keyboard", "header"])(
+  "%s Back cancels a pending search step before it returns to the confirmed result",
+  async (control) => {
+    const header = control === "header";
+    if (header) resizeWorkspace(947, ".workspace-window, .channels-frame");
+    const name = header ? "Search reply snippet" : "Search root snippet";
+    const { account } = fixture();
+    const results = await search();
+    fireEvent.click(await results.findByRole("button", { name }));
+    const addressed = (
+      await screen.findByText(header ? reply.message : root.message)
+    ).closest("article");
+    const bar = within(await screen.findByRole("group", { name: "«window»" }));
+    const pending = holdNextPostRead(account);
+    const next = bar.getByRole("button", {
+      name: header ? "Previous result" : "Next result",
+    });
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(account.readPostAnchor).toHaveBeenCalledTimes(2),
+    );
+    expect(next.getAttribute("aria-busy")).toBe("true");
+    const back = () => {
+      if (header)
+        fireEvent.click(
+          screen.getByRole("button", { name: "Back to results" }),
+        );
+      else if (nativeBack) nativeBack();
+      else fireEvent.keyDown(window, { key: "Escape" });
+    };
+    act(back);
+    await waitFor(() => expect(next.getAttribute("aria-busy")).toBeNull());
+    expect(pending.signal()?.aborted).toBe(true);
+    expect(bar.getByRole("status").textContent).toBe(
+      header ? "2 of 2" : "1 of 2",
+    );
+    expect(addressed?.isConnected).toBe(true);
+    await act(async () => pending.release());
+    expect(addressed?.isConnected).toBe(true);
+    if (!header) expect(screen.queryByText(reply.message)).toBeNull();
+    act(back);
+    const restored = await screen.findByRole("button", {
+      name,
+    });
+    expect(document.activeElement).toBe(restored);
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+  },
+);
 test.each(["deleted", "archived", "unattached"] as const)(
   "a %s result leaves its origin available",
   async (reason) => {
@@ -3851,6 +3874,90 @@ test("the channel heading can receive WebKit's pointer focus before a pin-menu c
   ).toBeTruthy();
 });
 
+test.each(
+  ["Mentions", "Saved messages", "Pinned messages"].flatMap((source) =>
+    ["header", "keyboard", "bar"].map((control) => [control, source]),
+  ),
+)(
+  "%s Back cancels a pending %s step before restoring the selected row",
+  async (control, source) => {
+    resizeWorkspace(947, ".workspace-window, .channels-frame");
+    const { account } = fixture();
+    const items = [
+      { ...reply, message: "Selected reply" },
+      { ...root, message: "Earlier message" },
+    ];
+    if (source === "Pinned messages") {
+      account.readPinnedChannelPosts.mockResolvedValue({
+        items: items.map(({ id, channelId, message, userId, rootId }) => ({
+          id,
+          channelId,
+          userId,
+          message,
+          rootId: rootId ?? undefined,
+          isPinned: true,
+          cards: [],
+        })),
+        firstInaccessiblePostTime: 0,
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+      await openPins("Design");
+    } else {
+      if (source === "Mentions") {
+        account.openRecentMentions.mockResolvedValue({
+          filterKey: "mentions",
+          readPage: vi.fn().mockResolvedValue({
+            items,
+            nextPage: null,
+            firstInaccessiblePostTime: 0,
+          }),
+        });
+      }
+      const trigger = await screen.findByRole("button", { name: source });
+      await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(trigger);
+    }
+    const item = {
+      name:
+        source === "Saved messages" ? /Saved reply preview/ : /Selected reply/,
+    };
+    fireEvent.click(await screen.findByRole("button", item));
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const pane = within(thread);
+    await pane.findByText(reply.message);
+    const pending = holdNextPostRead(account);
+    fireEvent.click(pane.getByRole("button", { name: "Next in list" }));
+    await waitFor(() => expect(pending.signal()?.aborted).toBe(false));
+    const back = () => {
+      if (control === "keyboard") {
+        if (nativeBack) nativeBack();
+        else fireEvent.keyDown(window, { key: "Escape" });
+      } else {
+        const area =
+          control === "header"
+            ? thread.querySelector("header")
+            : pane.getByRole("group", { name: new RegExp(source) });
+        if (!area) throw Error("Missing thread header");
+        fireEvent.click(
+          within(area).getByRole("button", {
+            name: `Back to ${source.toLowerCase()}`,
+          }),
+        );
+      }
+    };
+    act(back);
+    expect(pending.signal()?.aborted).toBe(true);
+    await act(async () => pending.release());
+    expect(thread.isConnected).toBe(true);
+    expect(pane.getByText(reply.message)).toBeTruthy();
+    expect(pane.getByRole("button", { name: "Next in list" })).toBeTruthy();
+    act(back);
+    const restored = await screen.findByRole("button", item);
+    await waitFor(() => expect(document.activeElement).toBe(restored));
+    expect(restored.getAttribute("aria-current")).toBe("true");
+  },
+);
+
 test("opens a mentioned reply and returns to its row, scroll position and toolbar opener", async () => {
   const { account } = fixture();
   const readPage = vi.fn().mockResolvedValue({
@@ -4173,6 +4280,7 @@ test("resuming all-team results over Saved keeps the labels of both sets", async
 });
 
 test("steps between a saved channel post and reply, then Back opens the same selected row without rereading the list", async () => {
+  resizeWorkspace(947, ".workspace-window, .channels-frame");
   const { account } = fixture();
   const trigger = await screen.findByRole("button", { name: "Saved messages" });
   fireEvent.click(trigger);
@@ -4193,6 +4301,9 @@ test("steps between a saved channel post and reply, then Back opens the same sel
   fireEvent.click(group().getByRole("button", { name: "Previous in list" }));
   const thread = await screen.findByRole("complementary", { name: "Thread" });
   await within(thread).findByText(reply.message);
+  expect(
+    within(thread).getByRole("group", { name: "Saved messages" }),
+  ).toBeTruthy();
   expect(group().getByRole("status").textContent).toBe("1 of 2");
   fireEvent.click(group().getByRole("button", { name: "Next in list" }));
   await waitFor(() =>
@@ -5057,28 +5168,85 @@ test("leaving a channel aborts the pending file read before a late row can appea
   expect(screen.queryByText("old-file.txt")).toBeNull();
 });
 
-function resizeWorkspace(initialWidth: number) {
+function resizeWorkspace(initialWidth: number, target = ".workspace-window") {
   let width = initialWidth;
-  let resize = () => {};
+  const observers = new Set<() => void>();
   vi.stubGlobal(
     "ResizeObserver",
     class {
       constructor(private readonly callback: () => void) {}
       observe(node: HTMLElement) {
-        if (!node.classList.contains("workspace-window")) return;
-        Object.defineProperty(node, "clientWidth", { get: () => width });
-        resize = this.callback;
-        resize();
+        if (!node.matches(target)) return;
+        Object.defineProperty(node, "clientWidth", {
+          configurable: true,
+          get: () => width,
+        });
+        observers.add(this.callback);
+        this.callback();
       }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        observers.delete(this.callback);
+      }
     },
   );
   return (nextWidth: number) => {
     width = nextWidth;
-    act(resize);
+    act(() => {
+      for (const resize of [...observers]) resize();
+    });
   };
 }
+
+test.each([
+  [947, 976],
+  [976, 975],
+])(
+  "search controls follow keyboard focus from %i to %i and restore the selected reply",
+  async (start, end) => {
+    const user = userEvent.setup();
+    const resize = resizeWorkspace(start, ".workspace-window, .channels-frame");
+    fixture({ collapsed: true });
+    const results = await search();
+    const action = { name: "Search reply snippet" };
+    fireEvent.click(await results.findByRole("button", action));
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    await within(thread).findByText(reply.message);
+    const back = { name: end < 976 ? "Back to results" : /^Back to results/ };
+    const pane = (width: number) =>
+      within(width < 976 ? thread : screen.getByRole("main"));
+    const previous = { name: "Previous result" };
+    const control = pane(start).getByRole("button", previous);
+    // jsdom has no layout boxes. Both the original and the replacement are visible.
+    const boxes = vi
+      .spyOn(HTMLButtonElement.prototype, "getClientRects")
+      .mockReturnValue([new DOMRect(0, 0, 32, 32)] as unknown as DOMRectList);
+    onTestFinished(() => {
+      boxes.mockRestore();
+    });
+    control.focus();
+    resize(end);
+    expect(document.activeElement).toBe(
+      pane(end).getByRole("button", previous),
+    );
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(thread.isConnected).toBe(false));
+    const next = screen.getByRole("button", { name: "Next result" });
+    await waitFor(() => expect(document.activeElement).toBe(next));
+    await user.keyboard("{Enter}");
+    const reopened = await screen.findByRole("complementary", {
+      name: "Thread",
+    });
+    fireEvent.click(
+      await within(end < 976 ? reopened : screen.getByRole("main")).findByRole(
+        "button",
+        back,
+      ),
+    );
+    const selected = await screen.findByRole("button", action);
+    await waitFor(() => expect(document.activeElement).toBe(selected));
+  },
+);
 
 test.skipIf(isMobile)(
   "zoom keeps focus in the default notification panel",

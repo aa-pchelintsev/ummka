@@ -810,11 +810,23 @@ test("restores focus to a thread when the retained Files pane is hidden", () => 
     act(() => {
       for (const observe of observers) observe();
     });
-    expect(document.activeElement).toBe(restore);
-    fireEvent.click(restore);
+    expect(restore.isConnected).toBe(false);
     expect(document.activeElement).toBe(
       screen.getByRole("heading", { name: "Replies" }),
     );
+    expect(
+      screen.getByRole("button", { name: "Back to channel" }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("separator", { name: "Side pane width" }),
+    ).toBeNull();
+    width.mockReturnValue(1440);
+    act(() => {
+      for (const observe of observers) observe();
+    });
+    expect(
+      screen.getByRole("button", { name: "Restore narrow panel" }),
+    ).toBeTruthy();
   } finally {
     width.mockRestore();
   }

@@ -1,0 +1,54 @@
+export const userId = "u".repeat(26);
+export const team = {
+  id: "t".repeat(26),
+  name: "winter",
+  displayName: "Winter",
+  roles: "",
+  preferenceRank: null,
+};
+export const general = "g".repeat(26);
+export const design = "d".repeat(26);
+export const foreign = "z".repeat(26);
+export const root = {
+  id: "r".repeat(26),
+  channelId: general,
+  userId,
+  rootId: "",
+  message: "Original question",
+  createAt: 100,
+  updateAt: 100,
+  editAt: 0,
+  deleteAt: 0,
+  type: "",
+  hashtags: "",
+  isPinned: false,
+};
+export const reply = {
+  ...root,
+  id: "s".repeat(26),
+  rootId: root.id,
+  message: "Selected reply",
+  createAt: 200,
+  updateAt: 200,
+};
+export const page = {
+  kind: "page" as const,
+  root,
+  replies: [reply],
+  next: null,
+};
+export const secondRoot = {
+  ...root,
+  id: "x".repeat(26),
+  message: "Another question",
+};
+
+export const liveReply = {
+  kind: "created" as const,
+  audience: { mentioned: false, following: false },
+  notification: { image: false, otherFile: false },
+  channelId: general,
+  postId: "j".repeat(26),
+  rootId: root.id,
+};
+export const liveRoot = { ...liveReply, rootId: null };

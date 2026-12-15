@@ -2,7 +2,7 @@ export function workspaceWidthClass(width: number) {
   return width <= 740 ? "compact" : width <= 900 ? "medium" : "wide";
 }
 
-export type PaneWidthMode = "closed" | "right" | "thread";
+export type PaneWidthMode = "closed" | "right" | "channelThread" | "thread";
 export type PaneWidthKey = "navigation" | "right" | "thread";
 export type PaneWidthChoices = Partial<Record<PaneWidthKey, number>>;
 const keys = ["navigation", "right", "thread"] as const;
@@ -62,18 +62,18 @@ export function paneGeometry(
   );
   const available = width - navigation;
   const left = { width: navigation, min: minNavigation, max: maxNavigation };
+  if ((panel === "thread" || panel === "channelThread") && available < 760)
+    return {
+      single: true,
+      navigation: left,
+      right: {
+        width: available,
+        min: available,
+        max: available,
+        expanded: available,
+      },
+    };
   if (panel === "thread") {
-    if (available < 760)
-      return {
-        single: true,
-        navigation: left,
-        right: {
-          width: available,
-          min: available,
-          max: available,
-          expanded: available,
-        },
-      };
     const min = Math.max(460, available - 440);
     const max = available - 300;
     const list = available >= 1100 ? 400 : available >= 900 ? 360 : 300;
