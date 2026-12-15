@@ -10,7 +10,7 @@
    git push origin refs/tags/vX.Y.Z
    ```
 
-4. The tag's **Native host** workflow checks a clean Linux install and publishes the tested deb alongside the Mac and Android builds. Wait for the workflow to publish the GitHub release. Check that it includes `ummka-macos-arm64.zip`, `ummka-android-arm64.apk`, `ummka-linux-amd64.deb`, the signed macOS update archive and its `.sig`, and `latest.json`. Check that the manifest has the release version, the macOS archive and Linux deb URLs and signatures, and the Android version code and APK SHA-256.
+4. The tag's **Native host** workflow checks a clean Linux install and publishes the tested deb and AppImage alongside the Mac and Android builds. Wait for the workflow to publish the GitHub release. Check that it includes `ummka-macos-arm64.zip`, `ummka-android-arm64.apk`, `ummka-linux-amd64.deb`, `ummka-linux-amd64.AppImage`, its `.sig` and `.zsync` files, the signed macOS update archive and its `.sig`, and `latest.json`. Check that the manifest has the release version, the macOS archive, Linux deb and AppImage URLs and signatures, and the Android version code and APK SHA-256.
 5. Download the released deb and the Linux artifact from the same tag run. Confirm the package matches the tested artifact and verify its GitHub attestation. Replace `RUN_ID` and `MERGE_SHA` with that run and the tagged commit. Run in an empty directory inside the checkout.
 
    ```sh
@@ -21,6 +21,8 @@
      --signer-workflow muxx/ummka/.github/workflows/ci.yml --source-ref refs/tags/vX.Y.Z \
      --source-digest MERGE_SHA --deny-self-hosted-runners
    ```
+
+   Download the `ummka-linux-appimage` artifact and repeat the comparison and attestation check with `ummka-linux-amd64.AppImage`. Confirm that `platforms["linux-x86_64-appimage"]` points to the tagged AppImage and matches its version-bound signature. Check that the embedded update information names `ummka-linux-amd64.AppImage.zsync`. The sidecar must describe the exact published bytes.
 
    Linux users [install and update](linux.md) from the deb. Compare the signature in `platforms["linux-x86_64"]` with the tested deb’s `.sig` from the same run.
 6. Edit the generated GitHub release notes in English. Describe the user-visible changes and keep the link to the full changelog.

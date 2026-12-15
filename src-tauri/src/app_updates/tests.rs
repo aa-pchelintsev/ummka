@@ -134,6 +134,12 @@ async fn verifies_staged_release_archive() {
     let bundle = dir.path().join("Ummka.app");
     fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
     let file = std::env::var("UMMKA_UPDATE_ARCHIVE").unwrap();
+    #[cfg(target_os = "linux")]
+    let bundle = if file.ends_with(".AppImage") {
+        dir.path().join("Ummka.AppImage")
+    } else {
+        bundle
+    };
     let updater = serve_update(
         &bundle,
         std::env::var("UMMKA_UPDATE_VERSION").unwrap(),
@@ -152,7 +158,7 @@ async fn verifies_staged_release_archive() {
         .expect("archive and signed version must match the shipped public key");
 }
 
-fn serve_update(
+pub(super) fn serve_update(
     bundle: &std::path::Path,
     version: String,
     archive: Vec<u8>,
@@ -160,7 +166,11 @@ fn serve_update(
     key: &str,
 ) -> tauri_plugin_updater::Updater {
     #[cfg(target_os = "linux")]
-    let target = "linux-x86_64";
+    let target = if bundle.extension().is_some_and(|ext| ext == "AppImage") {
+        super::linux::appimage::TARGET
+    } else {
+        "linux-x86_64"
+    };
     #[cfg(target_os = "macos")]
     let target = "darwin-aarch64";
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

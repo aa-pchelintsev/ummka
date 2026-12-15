@@ -50,6 +50,84 @@ jobs:
       - run: npm ci --omit=dev --ignore-scripts
       - run: make check-mattermost-${{ matrix.version }}
 
+  appimage-container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: make check-appimage-container
+      - name: Upload the AppImage container vulnerability report
+        if: ${{ !cancelled() && hashFiles('artifacts/trivy-appimage.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: trivy-appimage
+          path: artifacts/trivy-appimage.json
+          retention-days: 7
+
+  linux-appimage:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
+    concurrency:
+      group: native-host-appimage-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install Linux native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-13 g++ cmake ninja-build libavcodec-dev libavutil-dev dpkg-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth weston openbox marco mate-settings-daemon-common x11-utils xdotool dbus-x11 dunst mpg123 gjs gir1.2-atspi-2.0 at-spi2-core gnome-keyring fuse3 squashfs-tools patchelf zsync desktop-file-utils gstreamer1.0-libav gstreamer1.0-plugins-good
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          cache-bin: false
+      - run: npm ci
+      - run: sh scripts/package-linux-appimage.sh --candidate
+        env:
+          UMMKA_RELEASE_UPDATES: ${{ github.ref_type == 'tag' && '1' || '' }}
+      - name: Reconstruct the AppImage from its update metadata
+        working-directory: artifacts
+        run: |
+          image=ummka-linux-amd64.AppImage
+          zsync -i "$image" -o reconstructed "$image.zsync"
+          cmp reconstructed "$image"
+      - run: xvfb-run -a dbus-run-session -- sh scripts/check-linux-appimage.sh
+      - run: sh scripts/check-appimage-upgrade.sh artifacts/ummka-linux-amd64.AppImage artifacts/ummka-linux-amd64.AppImage
+      - run: sh scripts/check-appimage-upgrade.sh artifacts/ummka-linux-amd64.AppImage artifacts/ummka-linux-amd64.AppImage fuse
+      - name: Sign the tested AppImage
+        if: github.ref_type == 'tag'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Missing updater signing key}"
+          npm run tauri -- signer sign --app-version "${RELEASE_TAG#v}" artifacts/ummka-linux-amd64.AppImage
+      - name: Verify the AppImage with the installed updater key
+        if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          UMMKA_UPDATE_ARCHIVE="$PWD/artifacts/ummka-linux-amd64.AppImage" UMMKA_UPDATE_VERSION="${RELEASE_TAG#v}" \
+            cargo test --locked --manifest-path src-tauri/Cargo.toml --lib app_updates::tests::verifies_staged_release_archive -- --ignored --exact
+      - name: Upload the tested AppImage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ummka-linux-appimage
+          path: artifacts/ummka-linux-amd64.AppImage*
+          if-no-files-found: error
+
   linux:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || !startsWith(github.head_ref, 'no-desktop/')
     concurrency:
@@ -410,7 +488,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [javascript, mattermost, linux, macos, android]
+    needs: [javascript, mattermost, linux, linux-appimage, appimage-container, macos, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -418,6 +496,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ummka-linux-appimage
+          path: downloads
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ummka-macos-arm64
@@ -447,16 +529,21 @@ jobs:
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: downloads/ummka-linux-amd64.deb
+          subject-path: |
+            downloads/ummka-linux-amd64.deb
+            downloads/ummka-linux-amd64.AppImage
+            downloads/ummka-linux-amd64.AppImage.zsync
           create-storage-record: false
       - name: Verify provenance before publication
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
-          gh attestation verify downloads/ummka-linux-amd64.deb --bundle "$BUNDLE" \
-            --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
-            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          for asset in downloads/ummka-linux-amd64.{deb,AppImage,AppImage.zsync}; do
+            gh attestation verify "$asset" --bundle "$BUNDLE" \
+              --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
       - name: Publish macOS, Android and Linux
         env:
           GH_TOKEN: ${{ github.token }}
@@ -466,10 +553,12 @@ jobs:
           archive=ummka-macos-arm64.app.tar.gz
           jq -n --arg version "${RELEASE_TAG#v}" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/$archive" \
+            --arg imageUrl "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/ummka-linux-amd64.AppImage" \
+            --arg imageSig "$(cat ummka-linux-amd64.AppImage.sig)" \
             --arg debUrl "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/ummka-linux-amd64.deb" \
             --arg debSig "$(cat ../linux/ummka-linux-candidate-amd64.deb.sig)" \
             --arg sig "$(cat "$archive.sig")" --argjson code "$(cat android-version-code)" \
             --arg sha "$(sha256sum ummka-android-arm64.apk | cut -d ' ' -f1)" \
-            '{version:$version,platforms:{"darwin-aarch64":{url:$url,signature:$sig},"linux-x86_64":{url:$debUrl,signature:$debSig}},android:{versionCode:$code,sha256:$sha}}' > latest.json
-          gh release create "$RELEASE_TAG" ummka-macos-arm64.zip ummka-android-arm64.apk ummka-linux-amd64.deb "$archive" "$archive.sig" latest.json \
+            '{version:$version,platforms:{"darwin-aarch64":{url:$url,signature:$sig},"linux-x86_64-appimage":{url:$imageUrl,signature:$imageSig},"linux-x86_64":{url:$debUrl,signature:$debSig}},android:{versionCode:$code,sha256:$sha}}' > latest.json
+          gh release create "$RELEASE_TAG" ummka-macos-arm64.zip ummka-android-arm64.apk ummka-linux-amd64.deb ummka-linux-amd64.AppImage* "$archive" "$archive.sig" latest.json \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Ummka $RELEASE_TAG"

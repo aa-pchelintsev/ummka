@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { version } from "../../package.json";
@@ -16,7 +17,7 @@ import {
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
-import { openDialog } from "../controls/open-dialog";
+import { openDialog, watchDialogs } from "../controls/open-dialog";
 import {
   returnWindowFocus,
   useFocusOnRemoval,
@@ -53,6 +54,8 @@ const words = {
     install: "Установить",
     applying: "Идёт установка…",
     restarting: "Запуск…",
+    failedRestart: "Не удалось перезапустить Ummka",
+    retryRestart: "Перезапустить ещё раз",
     moveApp:
       "Закройте Ummka, перенесите её в «Программы» через Finder и откройте снова",
     files: "Отправьте или удалите вложения из черновиков",
@@ -81,6 +84,8 @@ const words = {
     install: "Install",
     applying: "Installing update…",
     restarting: "Restarting Ummka…",
+    failedRestart: "Couldn’t restart Ummka",
+    retryRestart: "Retry restart",
     moveApp: "Quit Ummka, move it to Applications in Finder, then reopen it",
     files: "Send or remove the attachments in your drafts",
     editing: "Finish editing the message",
@@ -112,6 +117,7 @@ type Phase =
   | "failedDownload"
   | "missingDownload"
   | "failedInstall"
+  | "failedRestart"
   | "permission";
 export type SaveUpdateDrafts = () => Promise<"editing" | "files" | "ready">;
 type CheckSource = "card" | "settings" | "automatic";
@@ -135,6 +141,8 @@ const Updates = createContext<{
   dismiss: () => void;
   notice: Notice | null;
   settingsNotice: Notice | null;
+  settingsRef: (section: HTMLElement | null) => void;
+  appImageInstalled: boolean;
   refreshing: boolean;
   installing: boolean;
   foreground: boolean;
@@ -155,7 +163,10 @@ export function UpdateSettings({
   const checkButton = useRef<HTMLButtonElement>(null);
   const actionRef = useFocusOnRemoval(checkButton);
   return (
-    <section className="settings-group settings-updates">
+    <section
+      ref={update?.settingsRef}
+      className="settings-group settings-updates"
+    >
       <h3>{ru ? "Версия и обновления" : "Version and updates"}</h3>
       <p>
         {targetPlatform === "linux"
@@ -265,58 +276,67 @@ export function useUpdateInteractionLock() {
       }
     : {};
 }
+export function EntryUpdateNotice() {
+  return targetPlatform === "linux" ? <UpdateNotice entry /> : null;
+}
+
+const ignoreDialogs = () => () => {};
+
 export function UpdateNotice({
+  entry = false,
   searchLayout,
   saveDrafts,
   anchor,
 }: {
+  entry?: boolean;
   searchLayout?: "screen" | "anchored";
   saveDrafts?: SaveUpdateDrafts;
   anchor?: string;
 }) {
   const update = useContext(Updates);
-  const [menuDialog, setMenuDialog] = useState<HTMLDialogElement | null>(null);
-  const check = update?.check;
+  const check = entry ? undefined : update?.check;
   const language = update?.language;
   useEffect(() => {
     if (usesMacOSOverlay && check)
       return nativeUpdateMenu(language === "ru", () => void check("card"));
   }, [language, check]);
   const surface = useRef<HTMLElement>(null);
-  // Expose an empty live region for a paint before publishing a retained offer.
-  const [regionReady, setRegionReady] = useState(!update?.notice);
-  useEffect(() => {
-    if (regionReady) return;
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => setRegionReady(true));
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [regionReady]);
-  const notice = regionReady ? update?.notice : null;
-  const showing = Boolean(notice);
   const foreground = update?.foreground === true;
-  useLayoutEffect(() => {
-    if (!foreground) {
-      setMenuDialog(null);
-      return;
-    }
-    const followDialogs = () => setMenuDialog(openDialog());
-    followDialogs();
-    const dialogs = new MutationObserver(followDialogs);
-    dialogs.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["open"],
-    });
-    return () => dialogs.disconnect();
-  }, [foreground]);
+  const followDialogs = foreground || (!entry && update?.appImageInstalled);
+  const dialog = useSyncExternalStore(
+    followDialogs ? watchDialogs : ignoreDialogs,
+    () => (followDialogs ? openDialog() : null),
+  );
+  const menuDialog = foreground ? dialog : null;
   const [overlapsDrawer, setOverlapsDrawer] = useState(false);
   const foregroundOverlay = Boolean(menuDialog || (foreground && searchLayout));
   const covered =
     !foregroundOverlay &&
     (searchLayout === "screen" ||
       (searchLayout === "anchored" && Boolean(anchor) && overlapsDrawer));
+  // Expose an empty live region for a paint after a dialog or search
+  // stops covering the workspace, then publish the retained result.
+  const deferred = Boolean(
+    (dialog && !foreground) || (covered && update?.appImageInstalled),
+  );
+  const result = entry && !update?.appImageInstalled ? null : update?.notice;
+  const [regionReady, setRegionReady] = useState(!result);
+  useEffect(() => {
+    if (deferred) {
+      setRegionReady(false);
+      return;
+    }
+    if (regionReady) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setRegionReady(true));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [deferred, regionReady]);
+  // Keep the hidden card measurable so resizing an anchored drawer can
+  // reveal it without closing search. Keep its text out of the live region.
+  const measuring = deferred && covered && searchLayout === "anchored";
+  const notice = (regionReady && !deferred) || measuring ? result : null;
+  const showing = Boolean(notice);
   useLayoutEffect(() => {
     const card = surface.current;
     const frame = card?.closest<HTMLElement>(".channels-frame");
@@ -452,7 +472,8 @@ export function UpdateNotice({
       aria-label={notice ? w.area : undefined}
     >
       <div className="update-card-body">
-        <p role="status">
+        {measuring && <p aria-hidden="true">{notice?.text}</p>}
+        <p role="status" hidden={measuring}>
           {notice && update.offeredVersion ? (
             <>
               {update.language === "ru" && (
@@ -464,7 +485,7 @@ export function UpdateNotice({
               )}
             </>
           ) : (
-            notice?.text
+            !measuring && notice?.text
           )}
         </p>
         {notice && (
@@ -535,12 +556,14 @@ function UpdateProvider({
   }
   const [versionOffered, setVersionOffered] = useState("");
   const [phase, setPhase] = useState<Phase | null>("checking");
-  const [cardSource, setCardSource] = useState<"card" | "automatic" | null>(
+  const [cardSource, setCardSource] = useState<CheckSource | null>(null);
+  const [settingsSection, setSettingsSection] = useState<HTMLElement | null>(
     null,
   );
   const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
   const downloaded = useRef(false);
+  const appImage = useRef(false);
   const pendingCheck = useRef<CheckSource | null>(null);
   const dismissed = useRef(false);
   const last = useRef(0);
@@ -577,20 +600,43 @@ function UpdateProvider({
     setPhase("installed");
     if (!dismissed.current) setCardSource("automatic");
   }, [linux, restartVersion]);
+  const installLinux = useCallback(async (version: string) => {
+    await installUpdate(version);
+    if (appImage.current) {
+      setRestartVersion(version);
+      setPhase("installed");
+    } else {
+      setPhase("ready");
+    }
+  }, []);
+  const downloadOffer = useCallback(
+    async (version: string) => {
+      setPhase("downloading");
+      try {
+        if (!downloaded.current) await downloadUpdate(version);
+        downloaded.current = true;
+        if (appImage.current) await installLinux(version);
+        else setPhase("ready");
+      } catch {
+        setPhase(downloaded.current ? "failedInstall" : "failedDownload");
+      }
+    },
+    [installLinux],
+  );
   const check = useCallback(
     async (source: CheckSource) => {
       const manual = source !== "automatic";
       function showResult(origin: CheckSource | null) {
-        setCardSource(
-          dismissed.current || origin === "settings" ? null : origin,
-        );
+        setCardSource(dismissed.current ? null : origin);
       }
       if (manual) {
         if (pendingCheck.current) {
           pendingCheck.current = source;
-          setPhase("checking");
+          setPhase((current) =>
+            current === "downloading" ? current : "checking",
+          );
         }
-        dismissed.current = source === "settings";
+        dismissed.current = false;
         showResult(source);
       }
       if (busy.current) return;
@@ -622,6 +668,12 @@ function UpdateProvider({
         const result = await checkUpdate(manual ? "manual" : "automatic");
         downloaded.current = result?.downloaded ?? false;
         setVersionOffered(result?.version ?? "");
+        appImage.current = linux && !!result?.appImage;
+        if (appImage.current && result) {
+          await downloadOffer(result.version);
+          showResult(pendingCheck.current);
+          return;
+        }
         if (result?.readOnlyVolume) setPhase("moveApp");
         else
           setPhase(
@@ -647,7 +699,7 @@ function UpdateProvider({
         setRefreshing(false);
       }
     },
-    [linux, restartVersion],
+    [downloadOffer, linux, restartVersion],
   );
   useEffect(() => {
     if (!linux) return;
@@ -682,13 +734,8 @@ function UpdateProvider({
   const download = async () => {
     if (!versionOffered || busy.current) return;
     busy.current = true;
-    setPhase("downloading");
     try {
-      await downloadUpdate(versionOffered);
-      downloaded.current = true;
-      setPhase("ready");
-    } catch {
-      setPhase("failedDownload");
+      await downloadOffer(versionOffered);
     } finally {
       busy.current = false;
     }
@@ -699,13 +746,12 @@ function UpdateProvider({
     if (linux && !restartVersion) {
       setPhase("opening");
       try {
-        await installUpdate(versionOffered);
-        setPhase("ready");
+        await installLinux(versionOffered);
       } catch {
         setPhase("failedInstall");
       } finally {
         busy.current = false;
-        void refreshInstalled();
+        if (!appImage.current) void refreshInstalled();
       }
       return;
     }
@@ -735,7 +781,7 @@ function UpdateProvider({
         else if (status !== "restarting") setPhase(status);
       }
     } catch {
-      setPhase("failedInstall");
+      setPhase(linux ? "failedRestart" : "failedInstall");
     } finally {
       busy.current = false;
     }
@@ -782,27 +828,50 @@ function UpdateProvider({
         if (linux && downloaded.current) {
           return {
             text: `${w.failedCheck}. ${w.ready(versionOffered)}`,
-            action: w.install,
+            action: appImage.current ? w.retry : w.install,
             run: install,
           };
         }
         return {
           text: w.failedCheck,
           action: w.retry,
-          run: () => void check(surface),
+          run:
+            appImage.current && versionOffered
+              ? download
+              : () => void check(surface),
         };
       case "failedDownload":
-        return { text: w.failedDownload, action: w.retry, run: download };
+        return {
+          text: w.failedDownload,
+          action: w.retry,
+          run: download,
+        };
       case "missingDownload":
-        return { text: w.missingDownload, action: w.download, run: download };
+        return {
+          text: w.missingDownload,
+          action: w.download,
+          run: download,
+        };
+      case "failedRestart":
+        return { text: w.failedRestart, action: w.retryRestart, run: install };
       case "failedInstall":
-        return { text: w.failedInstall, action: w.retry, run: install };
+        return {
+          text: w.failedInstall,
+          action: w.retry,
+          run: install,
+        };
       default:
         return { text: w[phase] };
     }
   }
   const settingsNotice = notice("settings");
-  const currentNotice = cardSource ? notice("card") : null;
+  const appImageInstalled = appImage.current && Boolean(restartVersion);
+  // An installed AppImage needs a Restart action even if Application closed
+  // while the download or replacement was in progress.
+  const showCard = appImageInstalled
+    ? !settingsSection
+    : cardSource !== "settings";
+  const currentNotice = cardSource && showCard ? notice("card") : null;
   if (currentNotice && refreshing) currentNotice.run = undefined;
   return (
     <Updates.Provider
@@ -812,13 +881,15 @@ function UpdateProvider({
         check,
         runInSettings(action, saveDrafts) {
           dismissed.current = true;
-          setCardSource(null);
+          setCardSource("settings");
           action(saveDrafts);
         },
         dismiss,
         installing,
         notice: currentNotice,
         settingsNotice,
+        settingsRef: setSettingsSection,
+        appImageInstalled,
         refreshing,
         foreground: cardSource === "card",
         offeredVersion:

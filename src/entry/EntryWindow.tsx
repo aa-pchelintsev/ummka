@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 import { isMobile, usesMacOSOverlay } from "../build-platform.ts";
-import { useUpdateInteractionLock } from "../updates/AppUpdates";
+import {
+  EntryUpdateNotice,
+  useUpdateInteractionLock,
+} from "../updates/AppUpdates";
 import lockup from "./brand/lockup.svg?no-inline";
 import smallLockup from "./brand/lockup-small.svg?no-inline";
 import "./window.css";
@@ -59,7 +62,7 @@ export function EntryWindow({
           height="24"
         />
       </header>
-      <main {...interactionLock} className="entry-body">
+      <main className="entry-body">
         <div className="entry-layout">
           <img
             className="entry-brand"
@@ -69,8 +72,11 @@ export function EntryWindow({
             height="121"
           />
           <div className="entry-pane">
-            {notice}
-            <div className="entry-card">{children}</div>
+            <EntryUpdateNotice />
+            <div {...interactionLock}>
+              {notice}
+              <div className="entry-card">{children}</div>
+            </div>
           </div>
         </div>
       </main>

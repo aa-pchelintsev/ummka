@@ -118,3 +118,11 @@ check-android-unit:
 
 check-android-http: check-android-unit
 	npm run test:native-http -- android
+
+.PHONY: package-linux-appimage check-appimage-container
+CONTAINER_ENGINE ?= docker
+check-appimage-container:
+	sh scripts/check-appimage-container.sh "$(CONTAINER_ENGINE)"
+
+package-linux-appimage:
+	$(CONTAINER_ENGINE) build --platform linux/amd64 --file scripts/linux-appimage.Dockerfile --output type=local,dest=artifacts .

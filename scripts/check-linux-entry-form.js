@@ -881,7 +881,7 @@ switch (ARGV[1]) {
       "This link can’t be opened",
       "Ummka can’t open this type of link yet",
     ];
-    function notice(withQueue, expected) {
+    function closeNotice(withQueue, expected) {
       let received;
       waitFor((node) => {
         if (
@@ -892,19 +892,26 @@ switch (ARGV[1]) {
         received = expected.find((title) =>
           find(node, (child) => hasText(child, title)),
         );
-        return Boolean(received);
-      }, "a distinct startup link notice");
+        if (!received) return false;
+        // WebKit can replace the notice between lookup and activation.
+        // Retry only while the same queue state and title are present.
+        const button = find(
+          node.get_parent(),
+          (child) =>
+            child.get_role() === Atspi.Role.PUSH_BUTTON &&
+            child.get_name() === "Close" &&
+            child.get_state_set().contains(Atspi.StateType.SHOWING) &&
+            child.get_action_iface(),
+        );
+        return button?.do_action(0);
+      }, "a distinct startup link notice with an actionable Close button");
       return received;
     }
-    const received = notice(true, titles);
-    if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
-      throw new Error("Cannot close the first link notice");
-    notice(
+    const received = closeNotice(true, titles);
+    closeNotice(
       false,
       titles.filter((title) => title !== received),
     );
-    if (!control(Atspi.Role.PUSH_BUTTON, "Close").do_action(0))
-      throw new Error("Cannot close the second link notice");
     break;
   }
   case "draft-gallery": {

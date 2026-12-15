@@ -493,6 +493,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    app_updates::linux::appimage::detect();
     let config = context();
     #[cfg(all(feature = "webview-check", target_os = "macos"))]
     let check_picker = std::env::var_os("UMMKA_CHECK_DOCUMENT_PICKER").is_some();

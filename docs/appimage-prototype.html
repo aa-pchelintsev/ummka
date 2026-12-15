@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Ummka AppImage update flow</title>
+<link rel="stylesheet" href="../src/updates/updates.css">
+<style>
+  body { color-scheme:light dark; background:Canvas; color:CanvasText; font:16px system-ui; margin:4rem auto; max-width:32rem }
+  summary, button { cursor:pointer; color:LinkText }
+  button[aria-disabled="true"] { color:GrayText; cursor:default }
+  details { margin:1rem 0 }
+  details[name="result"]:has(> button[aria-disabled="true"]) > :is(p:first-of-type, details) { display:none }
+  details[open] > summary { color:GrayText }
+  details:has(> details[name="result"][open]) > .progress { display:none }
+</style>
+<h2>Application</h2>
+<h3>Version and updates</h3>
+<p>Running version · Ummka 1.1.0</p>
+<p>Ummka checks at startup and once a day.</p>
+<details id="settings">
+  <summary>Check now</summary>
+  <div class="progress">
+    <p>Downloading Ummka 1.2.0…</p>
+    <button type="button" id="leave">Close Settings during update</button>
+  </div>
+  <details name="result" id="installed">
+    <summary>Download and replacement complete</summary>
+    <p>Ummka 1.2.0 installed</p>
+    <details>
+      <summary>Restart</summary>
+      <details name="draft">
+        <summary>Draft ready</summary>
+        <p>Restarting Ummka…</p>
+      </details>
+      <details name="draft">
+        <summary>Pending attachments</summary>
+        <p>Send or remove the attachments in your drafts</p>
+        <details><summary>Retry after removing attachments</summary><p>Restarting Ummka…</p></details>
+      </details>
+    </details>
+  </details>
+  <details name="result">
+    <summary>Download failed</summary>
+    <p>Couldn’t download the update</p>
+    <button type="button" data-pending="Download">Retry</button>
+    <p hidden>Downloading Ummka 1.2.0…</p>
+  </details>
+  <details name="result">
+    <summary>Replacement failed</summary>
+    <p>Couldn’t install the update</p>
+    <details>
+      <summary>Check now while offline</summary>
+      <p>Couldn’t check for updates. Ummka 1.2.0 downloaded</p>
+    </details>
+    <button type="button" data-pending="Install">Retry</button>
+    <p hidden>Ummka 1.2.0 downloaded</p>
+  </details>
+</details>
+<details id="entry">
+  <summary>First launch and sign-in</summary>
+  <button type="button" id="complete">Finish background update in 2 seconds</button>
+  <label><input id="fail-restart" type="checkbox"> Fail the next restart</label>
+  <div id="journey">
+    <aside class="app-update-card">
+      <div class="update-card-body">
+        <p role="status"></p>
+        <span class="update-card-actions">
+          <button type="button" id="restart"><span>Restart</span></button>
+          <button type="button" class="update-dismiss" aria-label="Hide until the next check" id="hide">×</button>
+        </span>
+      </div>
+    </aside>
+    <section>
+      <label>Server address <input value="chat.example.org"></label>
+      <button type="button" id="connect">Connect</button>
+    </section>
+    <section hidden>
+      <h3>Sign in to chat.example.org</h3>
+      <button type="button" id="signin">Sign in</button>
+    </section>
+    <section hidden>
+      <h3>Workspace · Town Square</h3>
+      <label><input type="checkbox" id="pending"> Pending attachments</label>
+    </section>
+  </div>
+</details>
+<style>
+  #settings[open] ~ #entry #journey aside { display:none }
+  #journey { margin:1rem auto; max-width:440px }
+  #journey aside:has([role="status"]:empty) { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  #journey [role="status"]:empty ~ .update-card-actions { display:none }
+  #journey aside {
+    --surface:Canvas;
+    --text:CanvasText;
+    --divider:GrayText;
+    --muted:GrayText;
+    --link:LinkText;
+    position:static;
+    margin-bottom:12px;
+  }
+  #journey section { padding:26px; border:1px solid GrayText; border-radius:18px }
+  #journey section button { display:block; margin-top:1rem }
+  #journey.workspace { display:flex; flex-direction:column-reverse; gap:1rem }
+</style>
+<script>
+  const journey = document.getElementById("journey");
+  const steps = journey.querySelectorAll("section");
+  const card = journey.querySelector("aside");
+  const message = card.querySelector('[role="status"]');
+  const restart = document.getElementById("restart");
+  const restartLabel = restart.querySelector("span");
+  function focusStep() {
+    journey.querySelector("section:not([hidden]) :is(input, button)").focus();
+  }
+  function advance(index) {
+    steps.forEach((step, i) => { step.hidden = i !== index });
+    journey.classList.toggle("workspace", index === 2);
+    focusStep();
+  }
+  document.getElementById("connect").onclick = () => advance(1);
+  document.getElementById("signin").onclick = () => advance(2);
+  const complete = document.getElementById("complete");
+  const installed = document.getElementById("installed");
+  for (const retry of document.querySelectorAll('details[name="result"] button')) {
+    retry.onclick = () => {
+      if (retry.ariaDisabled === "true") return;
+      const progress = retry.nextElementSibling;
+      retry.ariaDisabled = "true";
+      retry.textContent = retry.dataset.pending;
+      progress.hidden = false;
+      setTimeout(() => {
+        progress.hidden = true;
+        retry.removeAttribute("aria-disabled");
+        retry.textContent = "Retry";
+        const keepFocus = document.activeElement === retry;
+        installed.open = true;
+        if (keepFocus) installed.querySelector(":scope > details > summary").focus();
+      }, 800);
+    };
+  }
+  let backgroundUpdate;
+  installed.addEventListener("toggle", () => {
+    if (!installed.open) return;
+    clearTimeout(backgroundUpdate);
+    complete.hidden = true;
+    card.hidden = false;
+    message.textContent = installed.querySelector("p").textContent;
+    restartLabel.textContent = "Restart";
+  });
+  document.getElementById("leave").onclick = event => {
+    event.currentTarget.closest("details").open = false;
+    document.getElementById("entry").open = true;
+    advance(2);
+    complete.click();
+  };
+  complete.onclick = () => {
+    if (complete.hidden) return;
+    focusStep();
+    complete.hidden = true;
+    backgroundUpdate = setTimeout(() => { installed.open = true; }, 2000);
+  };
+  const hide = document.getElementById("hide");
+  hide.onclick = () => {
+    if (hide.ariaDisabled !== "true") card.hidden = true;
+  };
+  const failRestart = document.getElementById("fail-restart");
+  function lockRestart(locked) {
+    for (const step of steps) step.inert = locked;
+    restart.ariaDisabled = hide.ariaDisabled = String(locked);
+  }
+  restart.onclick = () => {
+    if (restart.ariaDisabled === "true") return;
+    const blocked = !steps[2].hidden && document.getElementById("pending").checked;
+    message.textContent = blocked
+      ? "Send or remove the attachments in your drafts"
+      : "Restarting Ummka…";
+    restartLabel.textContent = blocked ? "Retry" : "Restart";
+    if (blocked) return;
+    lockRestart(true);
+    if (failRestart.checked) {
+      failRestart.checked = false;
+      setTimeout(() => {
+        message.textContent = "Couldn’t restart Ummka";
+        restartLabel.textContent = "Retry restart";
+        lockRestart(false);
+      }, 600);
+    }
+  };
+</script>
+</html>
