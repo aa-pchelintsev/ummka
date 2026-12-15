@@ -1267,7 +1267,7 @@ test("offscreen diagrams retain their frame and defer resize work until visible"
 
 test("double tapping an oversized diagram toggles its measured fit and anchored detail", async () => {
   environment.android = true;
-  observeMermaid({ width: 360, height: 396 });
+  observeMermaid({ width: 360, height: 246 });
   render(
     <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
   );
@@ -1282,21 +1282,21 @@ test("double tapping an oversized diagram toggles its measured fit and anchored 
       pointerType,
       button: 0,
       clientX,
-      clientY: 160,
+      clientY: 85,
     };
     fireEvent.pointerDown(stage, pointer);
     fireEvent.pointerUp(stage, pointer);
   };
   Object.defineProperties(stage, {
     clientWidth: { value: 360 },
-    clientHeight: { value: 300 },
+    clientHeight: { value: 150 },
   });
   Object.defineProperties(img, {
     offsetWidth: { value: 400 },
     offsetHeight: { value: 3750 },
   });
   vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(0, 0, 360, 300),
+    new DOMRect(0, 0, 360, 150),
   );
   const zoom = screen.getByRole("button", { name: "Zoom in" });
   fireEvent.click(zoom);
@@ -1306,20 +1306,24 @@ test("double tapping an oversized diagram toggles its measured fit and anchored 
   tap(40, "mouse");
   tap(260, "mouse");
   expect(fit.textContent).toBe("113%");
-  fireEvent.dblClick(stage, { clientX: 260, clientY: 160 });
-  expect(fit.textContent).toBe("8%");
+  fireEvent.dblClick(stage, { clientX: 260, clientY: 85 });
+  expect(fit.textContent).toBe("4%");
+  fireEvent.click(zoom);
+  expect(fit.textContent).toBe("5%");
+  fireEvent.dblClick(stage, { clientX: 260, clientY: 85 });
+  expect(fit.textContent).toBe("4%");
   tap(60);
   tap(179);
-  expect(fit.textContent).toBe("8%");
+  expect(fit.textContent).toBe("4%");
   tap();
   expect(fit.textContent).toBe("200%");
   tap();
   tap();
-  expect(fit.textContent).toBe("8%");
+  expect(fit.textContent).toBe("4%");
   tap();
   tap();
   expect(fit.textContent).toBe("200%");
-  expect(img.style.transform).toBe("translate(0px, -240px) scale(2)");
+  expect(img.style.transform).toBe("translate(0px, -490px) scale(2)");
 });
 
 test("only overflowing failed Mermaid code needs a named keyboard scroll target", async () => {

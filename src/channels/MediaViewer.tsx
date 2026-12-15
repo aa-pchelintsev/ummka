@@ -236,7 +236,7 @@ export function ImageStage({
   const minimumScale = useEffectEvent(() => zoom?.minimum ?? 1);
   const doubleTapScale = useEffectEvent((current: number) => {
     const fit = zoom?.fit ?? 1;
-    return current > fit + (zoom ? 0.02 : 0) ? fit : 2;
+    return current > fit ? fit : 2;
   });
   const reportScale = useEffectEvent((value: number) => zoom?.change(value));
   const dismiss = useEffectEvent(close);
