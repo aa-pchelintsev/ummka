@@ -3062,7 +3062,11 @@ test("committed card edits reach a mounted root and reply without socket events"
   const parent = { ...local("r", 120), rootId: null };
   const page1 = {
     ...page([post(reply, 1, "Anna")]),
-    root: wire(post(parent, 1, "Anna")),
+    root: {
+      ...wire(post(parent, 1, "Anna")),
+      reactions: [],
+      reactionObservation: "17",
+    },
   };
   const reader = openThreadReplyWindow(
     { readThreadPage: async () => page1 },
@@ -3083,6 +3087,7 @@ test("committed card edits reach a mounted root and reply without socket events"
     );
   update(3, "Nikita");
   expect(names()).toEqual(["Nikita", "Nikita"]);
+  expect(reader.getSnapshot().root?.reactionObservation).toBe("17");
   update(2, "Anna");
   expect(names()).toEqual(["Nikita", "Nikita"]);
   reader.close();

@@ -5,7 +5,7 @@ use super::{
 use crate::history::{
     AccountHistory, CachedPostRead, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite,
     PostChange, PostObservation,
-    posts::READ,
+    posts::{READ, VISIBLE_CHANGE},
     schema::{MIGRATIONS, Migration},
     windows::read::LATEST,
 };
@@ -696,4 +696,30 @@ fn private_integration_fields_are_rejected_at_the_history_boundary() {
         let row = post(ROOT, None, 10, json!([{"fields":[],"actions":[button]}]));
         assert!(serde_json::from_value::<PostChange>(row).is_err());
     }
+}
+
+#[test]
+fn channel_page_reports_the_winning_cards_to_open_threads() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir().unwrap();
+    let mut view = AccountHistory::open(temp.path(), &account(BASE, ALICE))?;
+    let old = view.begin_channel_load(CHANNEL)?;
+    let current = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(current, &[root(20, json!([]))])?;
+    let mut page = super::windows::page(crate::history::WindowSource::Latest, &[(ROOT, 20)]);
+    page.changes = vec![root(20, card("obsolete"))];
+    let committed = view.commit_channel_window(old, &page)?;
+    let data = serde_json::to_value(committed).unwrap();
+    let winner = &data["cardSnapshots"][ROOT];
+    assert_eq!(winner["cards"], json!([]));
+    assert_eq!(winner["updateAt"], 20);
+    assert!(winner["dispatch"].as_i64().unwrap() > 0);
+    view.read(|tx| {
+        let plan: String = tx.query_row(
+            &format!("EXPLAIN QUERY PLAN {VISIBLE_CHANGE}"),
+            params![ROOT, 20],
+            |row| row.get(3),
+        )?;
+        assert!(plan.contains("USING PRIMARY KEY"), "{plan}");
+        Ok(())
+    })
 }

@@ -491,6 +491,8 @@ pub struct PageCommit {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub channel_mention_snapshots: HashMap<String, StoredChannelMentions>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub card_snapshots: HashMap<String, CardSnapshot>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub thread_summary_snapshots: HashMap<String, StoredThreadSummary>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<String>,
@@ -944,7 +946,7 @@ impl ChannelPostLoad {
         super::read_access::confirm_bodies(tx, &accepted, self.observation_order)?;
         let mut read = tx.prepare_cached(READ)?;
         let mut confirmed = Vec::new();
-        confirm_visible_changes(tx, &accepted, &mut confirmed)?;
+        confirm_visible_changes(tx, &accepted, &mut confirmed, None)?;
         let mut committed = Vec::with_capacity(accepted.len());
         for change in accepted {
             match change {
@@ -1834,6 +1836,7 @@ impl AccountHistory {
                     confirmed: vec![],
                     reaction_updates: None,
                     channel_mention_snapshots: HashMap::new(),
+                    card_snapshots: HashMap::new(),
                     thread_summary_snapshots: HashMap::new(),
                     withheld: vec![],
                     preview_access: None,
@@ -1975,7 +1978,15 @@ fn write_page(
     )?;
     if let Some(page) = page {
         super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
-        confirm_visible_changes(tx, accepted, &mut receipt.confirmed)?;
+        // A current thread page already returns ordered snapshots for its
+        // root and replies. Other pages need the winner with each notice.
+        let ordered = current && matches!(page.source, WindowSource::Thread { .. });
+        confirm_visible_changes(
+            tx,
+            accepted,
+            &mut receipt.confirmed,
+            (!ordered).then_some(&mut receipt.card_snapshots),
+        )?;
         if let Some(mut updates) = reaction_updates {
             let visible: HashSet<_> = receipt.confirmed.iter().map(String::as_str).collect();
             updates.post_ids.retain(|id| visible.contains(id.as_str()));
@@ -2148,25 +2159,28 @@ fn confirmed_channel_mentions(
     Ok(snapshots)
 }
 
+pub(super) const VISIBLE_CHANGE: &str = "SELECT cards, card_update_at, card_observation FROM history_visible_post WHERE id=?1 AND update_at=?2";
+
 fn confirm_visible_changes<'a>(
     tx: &Transaction<'_>,
     changes: impl IntoIterator<Item = &'a PostChange>,
     confirmed: &mut Vec<String>,
+    mut snapshots: Option<&mut HashMap<String, CardSnapshot>>,
 ) -> rusqlite::Result<()> {
-    let mut visible = tx.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM history_visible_post WHERE id=?1 AND update_at=?2)",
-    )?;
+    let mut visible = tx.prepare_cached(VISIBLE_CHANGE)?;
     for change in changes {
         match change {
-            PostChange::Save(post)
-                if visible.query_row(params![post.id, post.update_at], |row| {
-                    row.get::<_, bool>(0)
-                })? =>
-            {
-                confirmed.push(post.id.clone())
+            PostChange::Save(post) => {
+                let mut rows = visible.query(params![post.id, post.update_at])?;
+                let Some(row) = rows.next()? else { continue };
+                confirmed.push(post.id.clone());
+                if let Some(cards) = snapshots.as_deref_mut()
+                    && let Some(snapshot) = cards::snapshot(row)?
+                {
+                    cards.insert(post.id.clone(), snapshot);
+                }
             }
             PostChange::Remove { id, .. } => confirmed.push(id.clone()),
-            _ => {}
         }
     }
     Ok(())

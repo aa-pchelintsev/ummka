@@ -136,10 +136,10 @@ import {
 } from "./channel-history-changes.ts";
 import { historyPageSize } from "./channel-history-page.ts";
 import {
-  type ChannelReactionUpdates,
   type ChannelRefreshRequest,
   type ChannelRefreshResult,
   committedPageReactions,
+  type PageCommit,
   refreshChannelHistory,
 } from "./channel-history-refresh.ts";
 import { channelIdentity, readChannelIdentity } from "./channel-identity.ts";
@@ -174,13 +174,12 @@ import {
 } from "./channel-post-event-history.ts";
 import {
   attachCommittedPostFields,
-  type ChannelMentionSnapshots,
   type ChannelPostChange as CommittedPostChange,
   channelPostChange,
+  committedCards,
   type PostAcknowledgements,
   type StoredChannelMentions,
   type StoredPostReminder,
-  type ThreadSummarySnapshots,
 } from "./channel-post-records.ts";
 import { type ChannelProfile, channelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
@@ -416,11 +415,6 @@ import {
   type ChannelTypingPolicy,
   loadWorkspaceConfiguration,
 } from "./workspace-server.ts";
-
-function cardRevision(snapshot: CardSnapshot | null): CardRevision | undefined {
-  if (snapshot)
-    return { updateAt: snapshot.updateAt, dispatch: snapshot.dispatch };
-}
 
 export async function getCurrentAccountId(
   serverUrl: string,
@@ -1327,26 +1321,15 @@ export async function openAccountRestConnection(
       const { previewAccess, ...result } = await invoke<
         {
           previewAccess?: CheckedThreadPreviews;
-        } & Result & {
-            confirmed: string[];
-            reactionUpdates?: ChannelReactionUpdates;
-            withheld?: string[];
-            channelMentionSnapshots?: ChannelMentionSnapshots;
-            threadSummarySnapshots?: ThreadSummarySnapshots;
-          }
+        } & Result &
+          PageCommit
       >("store_channel_history_page", {
         rid,
         load,
         page: previews.length ? { ...page, mountedPreviews: previews } : page,
       });
       if (previewAccess) historyChanges.publishPreviews(previewAccess);
-      return result as Result & {
-        confirmed: string[];
-        reactionUpdates?: ChannelReactionUpdates;
-        withheld?: string[];
-        channelMentionSnapshots?: ChannelMentionSnapshots;
-        threadSummarySnapshots?: ThreadSummarySnapshots;
-      };
+      return result as Result & PageCommit;
     },
     cancel: async (load: number) => {
       try {
@@ -2343,15 +2326,6 @@ export async function openAccountRestConnection(
           changes,
         });
         const accepted = new Set(stored.confirmed);
-        const confirmed = changes
-          .filter((post) => accepted.has(post.id))
-          .map((post) =>
-            attachCommittedPostFields(
-              post,
-              stored.channelMentionSnapshots,
-              stored.threadSummarySnapshots,
-            ),
-          );
         const superseded =
           stored.kind === "superseded" ||
           (!accepted.has(rootId) && !stored.newerBodies?.[rootId]);
@@ -2363,6 +2337,20 @@ export async function openAccountRestConnection(
             (stored.reminders && stored.reminders.length !== changes.length))
         )
           throw new TypeError("Incomplete cached thread observations.");
+        const confirmed = changes.flatMap((post, index) =>
+          accepted.has(post.id)
+            ? [
+                attachCommittedPostFields(
+                  post,
+                  stored.channelMentionSnapshots,
+                  stored.threadSummarySnapshots,
+                  stored.kind === "thread"
+                    ? stored.cards[index]
+                    : stored.cardSnapshots?.[post.id],
+                ),
+              ]
+            : [],
+        );
         if (!superseded && !signal?.aborted)
           publishedEmoji.observePosts(
             [page.root, ...page.replies].filter((post) =>
@@ -2414,8 +2402,7 @@ export async function openAccountRestConnection(
             acknowledgements: stored.acknowledgements[index] ?? undefined,
             ...stored.channelMentionSnapshots?.[post.id],
             ...(current.type === "reminder" && stored.reminders?.[index]),
-            cards: snapshot?.cards,
-            cardRevision: cardRevision(snapshot),
+            ...committedCards(snapshot),
           };
         };
         return {
@@ -3183,8 +3170,7 @@ export async function openAccountRestConnection(
                 ...anchor,
                 post: {
                   ...post,
-                  cards: accepted.cards?.cards,
-                  cardRevision: cardRevision(accepted.cards),
+                  ...committedCards(accepted.cards),
                   acknowledgements: accepted.acknowledgements ?? undefined,
                   channelMentions:
                     accepted.channelMentions ?? post.channelMentions,

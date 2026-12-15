@@ -10,6 +10,7 @@ import {
 } from "./channel-event-details.ts";
 import {
   type CardRevision,
+  type CardSnapshot,
   compareCardRevisions,
   type EmbedCoverage,
   type IntegrationCard,
@@ -49,18 +50,30 @@ export type ThreadSummarySnapshots = Record<
   }
 >;
 
+export function committedCards(snapshot: CardSnapshot | null) {
+  return {
+    cards: snapshot?.cards,
+    cardRevision: snapshot
+      ? { updateAt: snapshot.updateAt, dispatch: snapshot.dispatch }
+      : undefined,
+  };
+}
+
 export function attachCommittedPostFields(
   change: ChannelPostChange,
   mentions?: ChannelMentionSnapshots,
   summaries?: ThreadSummarySnapshots,
+  snapshot?: CardSnapshot | null,
 ): ChannelPostChange {
   if (change.kind !== "save") return change;
   const mention = mentions?.[change.id];
   const summary = summaries?.[change.id];
-  if (!mention && summary === undefined) return change;
+  if (!mention && summary === undefined && snapshot === undefined)
+    return change;
   return {
     ...change,
     ...mention,
+    ...(snapshot !== undefined && committedCards(snapshot)),
     ...(summary && {
       ...summary,
       threadSummary: summary.threadSummary ?? undefined,

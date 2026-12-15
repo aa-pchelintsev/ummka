@@ -746,7 +746,7 @@ export function openThreadReplyWindow(
   }
   function merge(
     prior: LocalPost | null | undefined,
-    { reactionObservation, ...row }: ReturnType<typeof visibleRow>,
+    { reactionObservation, ...row }: LocalPost,
     equal: "keep" | "refresh",
     stamp: number,
   ) {
@@ -1778,14 +1778,11 @@ export function openThreadReplyWindow(
       // socket edit. Only project into rows this window can already display.
       const project = (row: LocalPost) => {
         const saved = cards.get(row.id);
-        const current =
-          saved &&
+        // A card revision does not advance the page order of reactions or priority.
+        return saved &&
           compareCardRevisions(saved.cardRevision, row.cardRevision) > 0
-            ? mergePostObservation(row, saved, "refresh", {
-                allowEqualReactions: false,
-              })
-            : row;
-        return withCommittedChannelMentions(current);
+          ? merge(row, saved, "keep", 0)
+          : withCommittedChannelMentions(row);
       };
       if (root) root = project(root);
       const replies = (
