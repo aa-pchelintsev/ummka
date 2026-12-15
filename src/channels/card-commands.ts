@@ -209,14 +209,12 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     if (!latest || order(post, latest) <= 0) return;
     const choices = selections(post);
     verified.set(post.id, { ...version(post), selections: choices });
-    if (!choices) {
-      const state = states.get(post.id);
-      if (state) publish(post.id, { ...state });
-    }
+    const state = states.get(post.id);
+    publish(post.id, state && { ...state });
   }
   // Subscriptions are owned by this connection's history and close with it.
-  // Observe only channels where a user has made a selection. The row can
-  // be virtualized or the user can navigate away before the bot responds.
+  // Watch from the first displayed menu, before the row can lag behind a
+  // committed edit. Keep watching while a selected row is off screen.
   const watched = new Set<string>();
   function watch(channelId: string) {
     if (watched.has(channelId)) return;
@@ -232,7 +230,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
             selections: undefined,
           });
           const state = states.get(change.id);
-          if (state) publish(change.id, { ...state });
+          publish(change.id, state && { ...state });
         } else if (change.cardRevision || change.cards) observe(change);
       }
     });
@@ -251,7 +249,17 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         }
       };
     },
-    observe,
+    observe(post: Displayed) {
+      if (
+        post.cards?.some((card) =>
+          card.actions?.some((action) => action.kind === "options"),
+        )
+      ) {
+        watch(post.channelId);
+        if (!verified.has(post.id)) verified.set(post.id, version(post));
+      }
+      observe(post);
+    },
     blocked,
     state: (id: string) => states.get(id),
     selection: (post: Displayed, action: string) =>

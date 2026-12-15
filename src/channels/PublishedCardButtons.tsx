@@ -115,9 +115,14 @@ export function usePublishedCardButtons(
       commands && id ? commands.subscribe(id, notify) : () => {},
     [commands, id],
   );
-  const state = useSyncExternalStore(subscribe, () =>
-    id ? commands?.state(id) : undefined,
+  // Committed edits can invalidate an open menu before its first command
+  // creates any status. Subscribe to that lock as well as command results.
+  const snapshot = useSyncExternalStore(subscribe, () =>
+    post && commands
+      ? (commands.state(post.id) ?? commands.blocked(post))
+      : undefined,
   );
+  const state = typeof snapshot === "boolean" ? undefined : snapshot;
   const copy = text[locale];
   const busy = state?.phase === "sending" || state?.phase === "checking";
   const displayed = busy ? state.previous : state;

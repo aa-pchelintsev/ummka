@@ -1050,3 +1050,29 @@ test("choosing from a matching older projection preserves the latest committed o
   await pending;
   expect(commands.selection(restored, stage.id)).toBe(2);
 });
+
+test("the first open picker closes on a committed edit before the row catches up", async () => {
+  const fixture = setup();
+  const post = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
+  const view = render(<Timeline fixture={fixture} post={post} />);
+  const trigger = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(trigger);
+  expect(screen.getByRole("option", { name: "Live" })).toBeTruthy();
+  const edited = {
+    ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
+    cardRevision: { updateAt: 41, dispatch: 2 },
+  };
+  act(() =>
+    fixture.changes.notify(post.channelId, undefined, [
+      { ...edited, kind: "save" },
+    ]),
+  );
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.getAttribute("aria-disabled")).toBe("true");
+  await fixture.commands.send(post, stage.id, true, 2);
+  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+  view.rerender(<Timeline fixture={fixture} post={edited} />);
+  fireEvent.click(trigger);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+});
