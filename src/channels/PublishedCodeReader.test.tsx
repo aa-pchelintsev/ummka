@@ -826,6 +826,7 @@ const diagramRequests = vi.fn();
 function observeMermaid(viewport = { width: 670, height: 640 }) {
   const requests = diagramRequests.mockClear();
   let resizeStage = () => {};
+  let resizeReader: (size: typeof viewport) => void;
   let resizePreview: (width: number) => void;
   let intersect: (visible: boolean) => void;
   const stop = vi.fn();
@@ -855,6 +856,8 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
         if (el.matches(".post-diagram"))
           resizePreview = (width) =>
             this.resized([{ contentRect: { ...viewport, width } }]);
+        if (el.matches(".diagram-content"))
+          resizeReader = (size) => this.resized([{ contentRect: size }]);
         if (el.matches(".media-stage"))
           resizeStage = () => this.resized([{ contentRect: viewport }]);
         if (el.matches(".post-diagram,.diagram-content"))
@@ -901,6 +904,7 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
     revoke,
     stop,
     resizeStage: () => resizeStage(),
+    resizeReader: (size: typeof viewport) => resizeReader(size),
     intersect: (visible: boolean) => intersect(visible),
     resizePreview: (width: number) => resizePreview(width),
   };
@@ -1348,5 +1352,52 @@ test("only overflowing failed Mermaid code needs a named keyboard scroll target"
     expect(screen.getByText("Invalid Mermaid syntax")).toBeTruthy();
   } finally {
     width.mockRestore();
+  }
+});
+
+test("Fit follows rotation while manual zoom retains magnification", async () => {
+  const portrait = { width: 360, height: 696 };
+  const { resizeReader } = observeMermaid(portrait);
+  render(
+    <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const fit = screen.getByTitle("Fit or show at original size");
+  fireEvent.click(fit);
+  expect(fit.textContent).toBe("16%");
+  act(() => resizeReader({ width: 800, height: 299 }));
+  expect(fit.textContent).toBe("5%");
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(fit.textContent).toBe("6%");
+  act(() => resizeReader(portrait));
+  expect(fit.textContent).toBe("6%");
+});
+
+test("zoom limits retain keyboard focus and the diagram still receives arrow keys", async () => {
+  observeMermaid({ width: 360, height: 396 });
+  render(
+    <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = screen.getByRole("dialog");
+  const img = within(dialog).getByRole("img");
+  const stage = img.parentElement;
+  if (!stage) throw Error("missing stage");
+  Object.defineProperties(stage, {
+    clientWidth: { value: 360 },
+    clientHeight: { value: 300 },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 3750 },
+  });
+  for (const name of ["Zoom in", "Zoom out"]) {
+    const control = within(dialog).getByRole("button", { name });
+    control.focus();
+    for (let i = 0; i < 20; i++) fireEvent.click(control);
+    expect(control.getAttribute("aria-disabled")).toBe("true");
+    expect(control.matches(":disabled")).toBe(false);
+    expect(document.activeElement).toBe(control);
+    expect(fireEvent.keyDown(control, { key: "ArrowDown" })).toBe(false);
   }
 });

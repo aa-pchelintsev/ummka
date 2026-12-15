@@ -216,9 +216,9 @@ function DiagramDialog({
   const permission = useReaderDialog(dialog, content, actions, button);
   const [source, showSource] = useState(false);
   const [{ fit, initial }, setFit] = useState({ fit: 1, initial: 1 });
-  const [zoom, setZoom] = useState<number>();
-  const scale = zoom ?? initial;
-  const minimum = Math.min(0.2, fit);
+  const [zoom, setZoom] = useState<number | "fit">();
+  const scale = zoom === "fit" ? fit : (zoom ?? initial);
+  const minimum = Math.min(0.2, fit, scale);
   const reader = useContext(PublishedReaderWindow);
   const room = reader?.roomTitle;
   const authorName = origin?.authorName ?? "";
@@ -234,14 +234,15 @@ function DiagramDialog({
     (action: ZoomAction) => {
       setZoom((current) => {
         if (action === "zoom-reset") return 1;
-        const scale = current ?? initial;
-        return Math.min(
+        const scale = current === "fit" ? fit : (current ?? initial);
+        const next = Math.min(
           4,
           Math.max(minimum, action === "zoom-in" ? scale * 1.25 : scale / 1.25),
         );
+        return next === fit ? "fit" : next;
       });
     },
-    [initial, minimum],
+    [initial, minimum, fit],
   );
   useLayoutEffect(() => {
     if (!source) return onDocumentZoom(step, content.current);
@@ -321,8 +322,8 @@ function DiagramDialog({
                 className="media-action"
                 type="button"
                 aria-label={labels.less}
-                disabled={scale <= minimum}
-                onClick={() => step("zoom-out")}
+                aria-disabled={scale <= minimum}
+                onClick={() => scale > minimum && step("zoom-out")}
               >
                 −
               </button>
@@ -331,7 +332,7 @@ function DiagramDialog({
                 type="button"
                 title={labels.fit}
                 aria-label={`${labels.fit} (${Math.round(scale * 100)}%)`}
-                onClick={() => setZoom(scale === fit ? 1 : fit)}
+                onClick={() => setZoom(scale === fit ? 1 : "fit")}
               >
                 {Math.round(scale * 100)}%
               </button>
@@ -339,8 +340,8 @@ function DiagramDialog({
                 className="media-action"
                 type="button"
                 aria-label={labels.more}
-                disabled={scale >= 4}
-                onClick={() => step("zoom-in")}
+                aria-disabled={scale >= 4}
+                onClick={() => scale < 4 && step("zoom-in")}
               >
                 +
               </button>
@@ -377,7 +378,12 @@ function DiagramDialog({
         <ImageStage
           close={close}
           language={locale}
-          zoom={{ scale, fit, minimum, change: setZoom }}
+          zoom={{
+            scale,
+            fit,
+            minimum,
+            change: (value) => setZoom(value === fit ? "fit" : value),
+          }}
         >
           <img
             src={frame.url}
