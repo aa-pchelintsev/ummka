@@ -168,7 +168,10 @@ pub async fn restart_app_update<R: Runtime>(
     version: String,
 ) -> Result<(), String> {
     if appimage::active() {
-        appimage::restart(&version).map_err(|e| e.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || appimage::restart(&version))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
     } else if installed_app_update(app.clone()).await?.as_deref() != Some(&version)
         || !std::fs::metadata(EXECUTABLE).is_ok_and(|m| m.is_file())
     {

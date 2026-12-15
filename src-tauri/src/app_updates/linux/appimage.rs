@@ -1,14 +1,23 @@
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::{
+        linux::net::SocketAddrExt,
+        unix::{
+            fs::{MetadataExt, PermissionsExt},
+            net::{SocketAddr, UnixDatagram},
+        },
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
 };
 
 pub const TARGET: &str = "linux-x86_64-appimage";
 pub const ASSET: &str = "ummka-linux-amd64.AppImage";
+
+const RESTART_SOCKET: &str = "UMMKA_APPIMAGE_RESTART_SOCKET";
 
 static IMAGE: OnceLock<Result<Mutex<Image>, String>> = OnceLock::new();
 
@@ -28,8 +37,10 @@ pub fn detect() {
         }
         let path = std::env::var_os("APPIMAGE").ok_or("missing AppImage path")?;
         let image = Image::open(PathBuf::from(path)).map_err(|e| e.to_string())?;
-        // Wait before registering the single-instance profile with GIO.
-        if std::env::var_os("UMMKA_APPIMAGE_RESTART").is_some() {
+        // Only acknowledge after the runtime has mounted or extracted the
+        // image and started Ummka. Wait for the old profile before GIO setup.
+        if let Ok(name) = std::env::var(RESTART_SOCKET) {
+            acknowledge_restart(&name).map_err(|e| e.to_string())?;
             image
                 .file
                 .lock_shared()
@@ -64,6 +75,46 @@ pub fn install(version: String, bytes: &[u8]) -> Result<(), String> {
     image()?.replace(version, bytes).map_err(|e| e.to_string())
 }
 
+fn acknowledge_restart(name: &str) -> io::Result<()> {
+    let address = SocketAddr::from_abstract_name(name)?;
+    UnixDatagram::unbound()?.send_to_addr(b"1", &address)?;
+    Ok(())
+}
+
+fn launch(command: &mut Command) -> io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    // Abstract sockets need no writable directory, even if TMPDIR disappeared.
+    let name = uuid::Uuid::new_v4().to_string();
+    let socket = UnixDatagram::bind_addr(&SocketAddr::from_abstract_name(&name)?)?;
+    socket.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let mut child = command.process_group(0).env(RESTART_SOCKET, name).spawn()?;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let error = loop {
+        match socket.recv(&mut [0]) {
+            Ok(1) => return Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => break e,
+            _ => {}
+        }
+        if let Some(status) = child.try_wait()? {
+            return Err(io::Error::other(format!(
+                "AppImage exited before startup: {status}"
+            )));
+        }
+        if Instant::now() >= deadline {
+            break io::ErrorKind::TimedOut.into();
+        }
+    };
+    // The runtime and its AppRun child have their own process group.
+    // SAFETY: the unreaped child owns this group ID.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.wait();
+    Err(error)
+}
+
 pub fn restart(version: &str) -> io::Result<()> {
     use std::os::unix::process::CommandExt;
 
@@ -76,7 +127,6 @@ pub fn restart(version: &str) -> io::Result<()> {
         std::env::var_os("APPDIR").ok_or_else(|| io::Error::other("missing AppDir"))?,
     );
     let mut command = relaunch(&image.path, &dir).map_err(io::Error::other)?;
-    command.process_group(0).env("UMMKA_APPIMAGE_RESTART", "1");
     if extracted(&dir) {
         command.arg("--appimage-extract-and-run");
     } else {
@@ -101,7 +151,7 @@ pub fn restart(version: &str) -> io::Result<()> {
     // Hold the installed image lock until process exit. Report kernel launch
     // errors to the still-running UI and allow another attempt.
     image.file.try_lock()?;
-    if let Err(error) = command.spawn() {
+    if let Err(error) = launch(&mut command) {
         image.file.unlock()?;
         return Err(error);
     }
@@ -264,6 +314,21 @@ async fn signed_appimage_upgrade() {
         Some(libc::ETXTBSY)
     );
     drop(writer);
+    if std::env::var("UMMKA_TEST_MODE").unwrap() == "extract" {
+        // The fixture uses a private TMPDIR symlink. Break it only after
+        // installation so exec succeeds but the runtime cannot extract.
+        let tmp = std::env::temp_dir();
+        let target = fs::read_link(&tmp).unwrap();
+        fs::remove_file(&tmp).unwrap();
+        fs::write(&tmp, b"not a directory").unwrap();
+        let error = restart("9.0.0").unwrap_err();
+        fs::remove_file(&tmp).unwrap();
+        std::os::unix::fs::symlink(target, tmp).unwrap();
+        assert!(
+            error.to_string().contains("exited before startup"),
+            "{error}"
+        );
+    }
     assert_eq!(installed().unwrap().as_deref(), Some("9.0.0"));
     restart("9.0.0").unwrap();
     super::finish(super::RESTART);
