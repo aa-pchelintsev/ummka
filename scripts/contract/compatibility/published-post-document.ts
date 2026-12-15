@@ -10,7 +10,7 @@ export async function checkPublishedPostDocument(
   channelId: string,
   version: string,
 ) {
-  const imageUrl = "https://example.test/image";
+  const imageUrl = "http://images.example.test:8099/sample.png";
   const table =
     "| Name | Score |\n| :--- | ---: |\n| [**Aurora**](https://example.test/aurora) | 17 | surplus |";
   const adjacentTable = "Work | Score\n--- | ---\n- Follow up | 9\nNext step";
@@ -31,6 +31,13 @@ export async function checkPublishedPostDocument(
   proxy.searchParams.set("url", imageUrl);
   assert.equal(row.message, message.replace(imageUrl, proxy.href));
   assert.equal(row.messageSource, message);
+  // Verify the exact key that the signed native image reader will look up.
+  const signed = await account.getPost({ postId: created.id });
+  assert.equal(signed.message, row.message);
+  assert.ok(
+    signed.metadata?.images?.[proxy.href],
+    JSON.stringify(Object.keys(signed.metadata?.images ?? {})),
+  );
   const document = publishedPostDocument(row);
   assert.deepEqual(document, [
     {

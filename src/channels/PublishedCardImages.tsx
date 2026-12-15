@@ -640,13 +640,6 @@ export function PublishedCardImage({
         )}
       </span>
     );
-  if (inline?.linked && !ready)
-    return (
-      <>
-        {description}
-        <span role="status" aria-label={text.loading} />
-      </>
-    );
   const natural = state.kind === "ready" ? state.size : hint;
   const ratio = natural ? natural.width / natural.height : 4 / 3;
   const sized = inline && (inline.width || inline.height);
@@ -667,11 +660,30 @@ export function PublishedCardImage({
         "--card-image-natural": `${Math.min(size.width, (maxHeight * size.width) / size.height)}px`,
       } as CSSProperties)
     : undefined;
-  const graphic = (
+  const reserve = !!sized && !ready && !failed && !holdFailure;
+  const separate = reserve && size && (size.width < 100 || size.height < 100);
+  if (inline?.linked && !ready && !reserve)
+    return (
+      <>
+        {description}
+        <span role="status" aria-label={text.loading} />
+      </>
+    );
+  const caption = (
+    <span
+      role="status"
+      aria-label={inline ? undefined : text.loading}
+      aria-description={inline ? text.loading : undefined}
+    >
+      {inline ? label : <DraftFileIcon name="image" />}
+    </span>
+  );
+  const frame = (
     <span
       ref={box}
       className="published-card-image"
       data-markdown-image={inline ? label : undefined}
+      data-image-frame={inline && (ready || reserve) ? "" : undefined}
       data-card-role="image"
       data-published-card-part="image"
       data-state={ready ? "ready" : failed ? "failed" : "loading"}
@@ -687,12 +699,7 @@ export function PublishedCardImage({
           </span>
         </span>
       ) : (
-        !ready && (
-          <span role="status" aria-label={text.loading}>
-            <DraftFileIcon name="image" />
-            {inline && label}
-          </span>
-        )
+        !ready && !separate && caption
       )}
       {inline?.linked ? (
         ready && (
@@ -753,6 +760,12 @@ export function PublishedCardImage({
       )}
     </span>
   );
+  const graphic = (
+    <>
+      {frame}
+      {separate && caption}
+    </>
+  );
   if (!inline || inline.linked) return graphic;
   // Keep the same button mounted when Retry becomes Open inside a disclosure.
   return (
@@ -762,7 +775,8 @@ export function PublishedCardImage({
       label={label}
       postId={images.postId}
       toggleRef={toggle}
-      eligible={ready && !!size && size.height >= 100}
+      eligible={(ready || reserve) && !!size && size.height >= 100}
+      pending={reserve}
       place={`markdown:${inline.index}:${ready ? state.originalDigest : ""}`}
     >
       {graphic}

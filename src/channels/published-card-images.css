@@ -139,7 +139,7 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
 }
 /* Android 7 WebView predates grid and aspect-ratio. Reserve proportional
    height using the frame's actual width, including in a narrow column. */
-.published-card-image[data-markdown-image][data-state="ready"] {
+.published-card-image[data-image-frame] {
   display: inline-block;
   position: relative;
   width: var(--card-image-natural);
@@ -147,12 +147,23 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   overflow: hidden;
   border: 0;
 }
-.published-card-image[data-markdown-image][data-state="ready"]::before {
+.published-card-image[data-image-frame]::before {
   content: "";
   display: block;
   padding-top: var(--image-height-percent);
 }
-.published-card-image[data-markdown-image][data-state="ready"]::after {
+.published-card-image[data-image-frame][data-state="loading"] {
+  max-height: none;
+  aspect-ratio: auto;
+}
+.published-card-image[data-image-frame][data-state="loading"]::before {
+  float: left;
+}
+.published-card-image[data-image-frame] + [role="status"] {
+  margin-left: 4px;
+  overflow-wrap: anywhere;
+}
+.published-card-image[data-image-frame]::after {
   content: "";
   pointer-events: none;
   position: absolute;
@@ -175,7 +186,7 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   height: 100%;
   object-fit: contain;
 }
-[data-android] .published-card-image[data-markdown-image][data-state="ready"] {
+[data-android] .published-card-image[data-image-frame] {
   min-width: 44px;
   min-height: 44px;
 }
