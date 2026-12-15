@@ -54,7 +54,7 @@ function preMarkdown(pre: HTMLElement): string {
   const language =
     code?.dataset.fenceInfo ?? code?.className.replace(/^language-/u, "");
   const text = pre.textContent ?? "";
-  return "\n\n" + fencedMarkdown(text, language) + "\n\n";
+  return "\n\n" + fencedMarkdown(text, language, "post") + "\n\n";
 }
 
 format

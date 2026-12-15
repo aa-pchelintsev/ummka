@@ -231,11 +231,14 @@ export function PostBodyDisclosure({
     if (!text) return;
     const measure = () => publishSize(text);
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(text);
+    const observer =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measure)
+        : undefined;
+    observer?.observe(text);
     if (isAndroid) window.addEventListener("resize", measure);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       if (isAndroid) window.removeEventListener("resize", measure);
     };
   }, []);

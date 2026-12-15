@@ -93,6 +93,8 @@ function useHorizontalRegion<T extends HTMLElement>(label: string) {
     // WebKit needs an explicit keyboard target for an overflowing block.
     const fit = () => setScrollable(element.scrollWidth > element.clientWidth);
     fit();
+    // Android 7 WebView can measure the region but has no resize observer.
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(fit);
     observer.observe(element);
     if (element.firstElementChild) observer.observe(element.firstElementChild);

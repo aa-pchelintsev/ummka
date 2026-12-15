@@ -128,7 +128,11 @@ export function markdownTable(
   return lines.join("\n");
 }
 
-export function fencedMarkdown(text: string, language = "") {
+export function fencedMarkdown(
+  text: string,
+  language = "",
+  input: "clipboard" | "post" = "clipboard",
+) {
   const tilde = language.includes("`");
   const marker = tilde ? "~" : "`";
   const runs = text.match(tilde ? /~+/gu : /`+/gu) ?? [];
@@ -138,7 +142,8 @@ export function fencedMarkdown(text: string, language = "") {
   const info = language.startsWith(marker) ? " " + language : language;
   // Empty blocks already end on a fresh line. The post lexer also retains
   // the separator after blank lines inside an authored fence.
-  const separator = text && !text.endsWith("\n") ? "\n" : "";
+  const separator =
+    input === "post" && (!text || text.endsWith("\n")) ? "" : "\n";
   return fence + info + "\n" + text + separator + fence;
 }
 

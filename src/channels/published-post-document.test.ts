@@ -1545,6 +1545,8 @@ test("nested mail query parentheses do not disable normal Markdown or expose TeX
     "\\*",
     "**bold**&body=$x$",
     "**$x$**",
+    "`$x$ now`",
+    "**$x$ now**",
     "**$x$**&body=*$z$*",
   ]) {
     const message = "(mailto:a@b.co?subject=" + query + ")";
@@ -1573,4 +1575,15 @@ test("opens TeX after whitespace following a bare email", () => {
     kind: "formula",
     text: "$x$",
   });
+});
+
+test("TeX retains escaped pipes while code and prose use a literal table pipe", () => {
+  const expression = "$\\left\\|x\\right\\|$";
+  const message =
+    "| Formula | Text |\n|-|-|\n| " + expression + " | a\\|b `c\\|d` |";
+  const [block] = publishedPostDocument({ message }, "channels", true);
+  expect(block.kind === "table" && block.rows[0]).toEqual([
+    [{ kind: "formula", text: expression }],
+    [text("a|b "), { kind: "code", text: "c|d" }],
+  ]);
 });

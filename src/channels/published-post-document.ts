@@ -488,13 +488,10 @@ function inline(
   insideLink = false,
   inQuotedEmail = quotedEmailAt(tokens),
   images = { next: 0 },
+  tableCell = false,
 ): PublishedInline[] {
   const nodes: PublishedInline[] = [];
-  const inlines = (
-    tokens.some((t) => t.type === "mailQuery")
-      ? tokens.flatMap((t) => (t.type === "mailQuery" ? (t.tokens ?? []) : [t]))
-      : tokens
-  ) as MarkedToken[];
+  const inlines = tokens as MarkedToken[];
   const prose = new Map<TextNode, Prose[]>();
 
   function appendProse(source: string, token: MarkedToken, from: number) {
@@ -594,7 +591,10 @@ function inline(
       case "codespan":
         nodes.push({
           kind: token.raw.startsWith("$") ? "formula" : "code",
-          text: token.text,
+          text:
+            tableCell && !token.raw.startsWith("$")
+              ? token.text.replace(/\\\|/gu, "|")
+              : token.text,
         });
         break;
       case "strong":
@@ -608,6 +608,7 @@ function inline(
             linked,
             inQuotedEmail,
             images,
+            tableCell,
           ),
         });
         break;
@@ -626,7 +627,14 @@ function inline(
                 : undefined,
             children: token.autolink
               ? [{ kind: "text", text: token.text }]
-              : inline(token.tokens, undefined, true, undefined, images),
+              : inline(
+                  token.tokens,
+                  undefined,
+                  true,
+                  undefined,
+                  images,
+                  tableCell,
+                ),
           });
         }
         break;
@@ -678,13 +686,14 @@ function blocks(
   channelMentions?: PostChannelMentions,
   images = { next: 0 },
 ): PublishedBlock[] {
-  const readInline = (tokens: Token[]) =>
+  const readInline = (tokens: Token[], tableCell = false) =>
     inline(
       channelMentions ? channelMentionTokens(tokens) : tokens,
       channelMentions,
       false,
       undefined,
       images,
+      tableCell,
     );
   const nodes: PublishedBlock[] = [];
   for (const token of tokens as MarkedToken[]) {
@@ -729,7 +738,7 @@ function blocks(
       }
       case "table": {
         const row = (cells: Tokens.TableCell[]) =>
-          cells.map((cell) => readInline(cell.tokens));
+          cells.map((cell) => readInline(cell.tokens, true));
         nodes.push({
           kind: "table",
           align: token.align,

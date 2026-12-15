@@ -48,7 +48,9 @@ function cells(row: string) {
   let start = 0;
   let slashes = 0;
   const append = (end: number) => {
-    result.push(row.slice(start, end).trim().replace(/\\\|/gu, "|"));
+    // Inline Markdown handles escapes after splitting. TeX needs the original
+    // backslash, unlike a literal pipe in prose or a table code span.
+    result.push(row.slice(start, end).trim());
   };
   for (let i = 0; i < row.length; i++) {
     if (row[i] === "\\") {
@@ -1334,6 +1336,42 @@ function mailQueryLength(source: string) {
   return source.length;
 }
 
+// Keep the full source available to Marked. A code span or emphasis can
+// continue past the whitespace that ends a mail query. Nested inline runs
+// inherit the part of the query that overlaps their source.
+class PostLexer extends Lexer {
+  private remaining = "";
+  private queryEnd = Infinity;
+
+  override inlineTokens(src: string, tokens?: Token[]): Token[] {
+    const { remaining, queryEnd } = this;
+    if (remaining.length > queryEnd) {
+      const start = remaining.indexOf(src);
+      this.queryEnd =
+        start < 0
+          ? Infinity
+          : Math.max(0, src.length - (remaining.length - queryEnd - start));
+    }
+    try {
+      return super.inlineTokens(src, tokens);
+    } finally {
+      this.remaining = remaining;
+      this.queryEnd = queryEnd;
+    }
+  }
+
+  inMailQuery(source: string, previous?: Token) {
+    if (
+      source[0] === "?" &&
+      previous?.type === "link" &&
+      /^mailto:/iu.test(previous.raw)
+    )
+      this.queryEnd = source.length - mailQueryLength(source);
+    this.remaining = source;
+    return source.length > this.queryEnd;
+  }
+}
+
 export function lexPostMarkdown(
   message: string,
   projection: PostMarkdownProjection | "mention" = "channels",
@@ -1358,12 +1396,11 @@ export function lexPostMarkdown(
     publishedListRules(tokenizer);
     return lexer.lex(message);
   }
-  let inMailQuery = false;
   const tokenizer =
     projection === "channels"
       ? new PublishedPostTokenizer(projection, channelMention?.starts)
       : new PostTokenizer(projection, channelMention?.starts);
-  const lexer = new Lexer({
+  const lexer: PostLexer = new PostLexer({
     gfm: true,
     tokenizer,
     ...(projection === "channels" &&
@@ -1376,28 +1413,7 @@ export function lexPostMarkdown(
               const previous = tokens.at(-1);
               if (
                 inlineMath &&
-                !inMailQuery &&
-                source[0] === "?" &&
-                previous?.type === "link" &&
-                /^mailto:/iu.test(previous.raw)
-              ) {
-                // Use the ordinary inline grammar for the entire query, including
-                // recursive emphasis tokens that have their own source strings.
-                const raw = source.slice(0, mailQueryLength(source));
-                inMailQuery = true;
-                try {
-                  return {
-                    type: "mailQuery",
-                    raw,
-                    tokens: tokenizer.lexer.inlineTokens(raw),
-                  };
-                } finally {
-                  inMailQuery = false;
-                }
-              }
-              if (
-                inlineMath &&
-                !inMailQuery &&
+                !lexer.inMailQuery(source, previous) &&
                 source[0] === "$" &&
                 !(
                   (previous?.type === "text" || previous?.type === "link") &&

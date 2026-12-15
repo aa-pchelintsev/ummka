@@ -802,3 +802,14 @@ test.each([false, true])(
     expect(searchPostRanges(container, /```tex/gu)).toHaveLength(0);
   },
 );
+
+test("inline TeX renders on early WebViews without resize observation", () => {
+  environment.android = true;
+  vi.stubGlobal("ResizeObserver", undefined);
+  const { container } = render(
+    <MarkdownMath value="inline">
+      <Workspace message="Area $x^2$" />
+    </MarkdownMath>,
+  );
+  expect(container.querySelector(".post-formula-inline .katex")).toBeTruthy();
+});

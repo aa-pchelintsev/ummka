@@ -7483,17 +7483,17 @@ export function ChannelsWorkspace({
                   <SearchPostHighlight value={searchHighlight}>
                     <ComposerEmojiModal value={setComposerEmoji}>
                       <DisplayPreferences value={displayPreferences}>
-                        <OwnPublishedPost value={ownPublished}>
-                          <PublishedReactions value={publishedReactions}>
-                            <MediaDownloads
-                              value={
-                                !isAndroid ||
-                                (online &&
-                                  policy.server.value?.mobileFileDownload ===
-                                    true)
-                              }
-                            >
-                              <MarkdownMath value={policy.server.value?.latex}>
+                        <MarkdownMath value={policy.server.value?.latex}>
+                          <OwnPublishedPost value={ownPublished}>
+                            <PublishedReactions value={publishedReactions}>
+                              <MediaDownloads
+                                value={
+                                  !isAndroid ||
+                                  (online &&
+                                    policy.server.value?.mobileFileDownload ===
+                                      true)
+                                }
+                              >
                                 <MediaPreferences value={mediaPreferences}>
                                   <PermalinkAccount value={permalinkAccount}>
                                     <CardImageConnection value={cardImages}>
@@ -7518,33 +7518,33 @@ export function ChannelsWorkspace({
                                     </CardImageConnection>
                                   </PermalinkAccount>
                                 </MediaPreferences>
-                              </MarkdownMath>
-                            </MediaDownloads>
-                            <div role="status">
-                              {publishedReactions.notice && (
-                                <FeedbackNotice
-                                  key={publishedReactions.notice.sequence}
-                                >
-                                  {publishedReactions.notice.text}
-                                </FeedbackNotice>
-                              )}
-                            </div>
-                          </PublishedReactions>
-                          <OwnPostDialogs
-                            language={language}
-                            connection={connection}
-                            hasDraftFiles={(post) =>
-                              composerFiles?.hasDraftFiles({
-                                channelId: post.channelId,
-                                rootId: post.id,
-                              }) ?? false
-                            }
-                          />
-                          <span className="draft-announcement" role="status">
-                            {ownNotice}
-                          </span>
-                        </OwnPublishedPost>
-                        <PublishedTableScreen reader={reader} />
+                              </MediaDownloads>
+                              <div role="status">
+                                {publishedReactions.notice && (
+                                  <FeedbackNotice
+                                    key={publishedReactions.notice.sequence}
+                                  >
+                                    {publishedReactions.notice.text}
+                                  </FeedbackNotice>
+                                )}
+                              </div>
+                            </PublishedReactions>
+                            <OwnPostDialogs
+                              language={language}
+                              connection={connection}
+                              hasDraftFiles={(post) =>
+                                composerFiles?.hasDraftFiles({
+                                  channelId: post.channelId,
+                                  rootId: post.id,
+                                }) ?? false
+                              }
+                            />
+                            <span className="draft-announcement" role="status">
+                              {ownNotice}
+                            </span>
+                          </OwnPublishedPost>
+                          <PublishedTableScreen reader={reader} />
+                        </MarkdownMath>
                       </DisplayPreferences>
                     </ComposerEmojiModal>
                   </SearchPostHighlight>
