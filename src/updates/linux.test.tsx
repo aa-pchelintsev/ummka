@@ -176,49 +176,56 @@ test("Check now joins an AppImage download without losing progress", async () =>
   expect(calls("install_app_update")).toHaveLength(1);
 });
 
-test("the workspace announces AppImage installation after Settings closes", async () => {
-  let finish!: () => void;
-  vi.mocked(invoke).mockImplementation(async (cmd) => {
-    if (cmd === "check_app_update")
-      return { version: "1.2.0", downloaded: false, appImage: true };
-    if (cmd === "install_app_update")
-      return new Promise<void>((resolve) => {
-        finish = resolve;
-      });
-    return null;
-  });
-  const app = (section?: "Appearance" | "Application") => (
-    <AppUpdates language="en">
-      <UpdateNotice />
-      {section && (
-        <dialog open>
-          {section === "Application" ? (
-            <UpdateSettings language="en" />
-          ) : (
-            section
-          )}
-        </dialog>
-      )}
-    </AppUpdates>
-  );
-  const view = render(app("Appearance"));
-  const status = screen.getByRole("status");
-  await waitFor(() => expect(calls("install_app_update")).toHaveLength(1));
-  await act(async () => finish());
-  expect(status.textContent).toBe("");
-  expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
+test.each(["Settings", "search"])(
+  "the workspace announces AppImage installation after %s closes",
+  async (cover) => {
+    let finish!: () => void;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "check_app_update")
+        return { version: "1.2.0", downloaded: false, appImage: true };
+      if (cmd === "install_app_update")
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      return null;
+    });
+    const app = (section?: "Appearance" | "Application" | "search") => (
+      <AppUpdates language="en">
+        <UpdateNotice
+          searchLayout={section === "search" ? "screen" : undefined}
+        />
+        {section && section !== "search" && (
+          <dialog open>
+            {section === "Application" ? (
+              <UpdateSettings language="en" />
+            ) : (
+              section
+            )}
+          </dialog>
+        )}
+      </AppUpdates>
+    );
+    const view = render(app(cover === "search" ? "search" : "Appearance"));
+    const status = screen.getByRole("status", { hidden: true });
+    await waitFor(() => expect(calls("install_app_update")).toHaveLength(1));
+    await act(async () => finish());
+    expect(status.textContent).toBe("");
+    expect(screen.queryByRole("button", { name: "Restart" })).toBeNull();
 
-  view.rerender(app("Application"));
-  expect(
-    screen.getByText("Ummka 1.2.0 installed").closest("dialog"),
-  ).toBeTruthy();
-  view.rerender(app("Appearance"));
-  expect(status.textContent).toBe("");
-  view.rerender(app());
-  expect(status.textContent).toBe("");
-  await screen.findByRole("button", { name: "Restart" });
-  expect(status.textContent).toBe("Ummka 1.2.0 installed");
-});
+    if (cover === "Settings") {
+      view.rerender(app("Application"));
+      expect(
+        screen.getByText("Ummka 1.2.0 installed").closest("dialog"),
+      ).toBeTruthy();
+      view.rerender(app("Appearance"));
+      expect(status.textContent).toBe("");
+    }
+    view.rerender(app());
+    expect(status.textContent).toBe("");
+    await screen.findByRole("button", { name: "Restart" });
+    expect(status.textContent).toBe("Ummka 1.2.0 installed");
+  },
+);
 
 test("closing Application during replacement hands Restart to the workspace", async () => {
   const version = "1.2.0";

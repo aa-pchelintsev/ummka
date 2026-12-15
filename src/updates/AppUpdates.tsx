@@ -308,9 +308,17 @@ export function UpdateNotice({
     () => (followDialogs ? openDialog() : null),
   );
   const menuDialog = foreground ? dialog : null;
-  // A modal hides the workspace from assistive technology. Expose the
-  // empty live region for a paint before publishing a retained result.
-  const deferred = Boolean(dialog && !foreground);
+  const [overlapsDrawer, setOverlapsDrawer] = useState(false);
+  const foregroundOverlay = Boolean(menuDialog || (foreground && searchLayout));
+  const covered =
+    !foregroundOverlay &&
+    (searchLayout === "screen" ||
+      (searchLayout === "anchored" && Boolean(anchor) && overlapsDrawer));
+  // Expose an empty live region for a paint after a dialog or search
+  // stops covering the workspace, then publish the retained result.
+  const deferred = Boolean(
+    (dialog && !foreground) || (covered && update?.appImageInstalled),
+  );
   const result = entry && !update?.appImageInstalled ? null : update?.notice;
   const [regionReady, setRegionReady] = useState(!result);
   useEffect(() => {
@@ -324,14 +332,11 @@ export function UpdateNotice({
     });
     return () => cancelAnimationFrame(frame);
   }, [deferred, regionReady]);
-  const notice = regionReady && !deferred ? result : null;
+  // Keep the hidden card measurable so resizing an anchored drawer can
+  // reveal it without closing search. Keep its text out of the live region.
+  const measuring = deferred && covered && searchLayout === "anchored";
+  const notice = (regionReady && !deferred) || measuring ? result : null;
   const showing = Boolean(notice);
-  const [overlapsDrawer, setOverlapsDrawer] = useState(false);
-  const foregroundOverlay = Boolean(menuDialog || (foreground && searchLayout));
-  const covered =
-    !foregroundOverlay &&
-    (searchLayout === "screen" ||
-      (searchLayout === "anchored" && Boolean(anchor) && overlapsDrawer));
   useLayoutEffect(() => {
     const card = surface.current;
     const frame = card?.closest<HTMLElement>(".channels-frame");
@@ -467,7 +472,8 @@ export function UpdateNotice({
       aria-label={notice ? w.area : undefined}
     >
       <div className="update-card-body">
-        <p role="status">
+        {measuring && <p aria-hidden="true">{notice?.text}</p>}
+        <p role="status" hidden={measuring}>
           {notice && update.offeredVersion ? (
             <>
               {update.language === "ru" && (
@@ -479,7 +485,7 @@ export function UpdateNotice({
               )}
             </>
           ) : (
-            notice?.text
+            !measuring && notice?.text
           )}
         </p>
         {notice && (
