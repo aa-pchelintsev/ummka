@@ -125,8 +125,12 @@ export function WindowDialog({
   coversViewport?: boolean;
   onBackdropDismiss?: () => void;
 }) {
-  const backdropPress = useRef<{ id: number; released: boolean } | null>(null);
-  const legacyTouch = typeof window.PointerEvent !== "function";
+  const backdropPress = useRef<{
+    id: number | "mouse";
+    released: boolean;
+  } | null>(null);
+  const lastTouch = useRef(-Infinity);
+  const legacyInput = typeof window.PointerEvent !== "function";
   useLayoutEffect(() => {
     if (!isAndroid || presentation !== "screen" || props.inert) return;
     // The parent opens the native dialog in its layout effect. Sample after both
@@ -163,11 +167,41 @@ export function WindowDialog({
         backdropPress.current = null;
         onPointerCancel?.(event);
       }}
+      onMouseDown={(event) => {
+        props.onMouseDown?.(event);
+        if (!legacyInput) return;
+        // A compatibility mouse sequence must not turn a canceled tap into
+        // a new press. When available the browser identifies real mice.
+        const { sourceCapabilities } =
+          event.nativeEvent as globalThis.MouseEvent & {
+            sourceCapabilities?: { firesTouchEvents: boolean } | null;
+          };
+        if (
+          sourceCapabilities?.firesTouchEvents ??
+          event.timeStamp - lastTouch.current < 500
+        )
+          return;
+        backdropPress.current =
+          event.button === 0 &&
+          !event.defaultPrevented &&
+          isDialogBackdrop(event, event)
+            ? { id: "mouse", released: false }
+            : null;
+      }}
+      onMouseUp={(event) => {
+        props.onMouseUp?.(event);
+        const press = backdropPress.current;
+        if (legacyInput && press?.id === "mouse")
+          press.released =
+            event.button === 0 &&
+            !event.defaultPrevented &&
+            isDialogBackdrop(event, event);
+      }}
       // Older Android WebViews emit a touch sequence and a compatibility
       // click. Wait for the click so it cannot hit the underlying timeline.
       onTouchStart={(event) => {
         props.onTouchStart?.(event);
-        if (!legacyTouch) return;
+        if (!legacyInput) return;
         const point = event.touches[0];
         backdropPress.current =
           event.touches.length === 1 &&
@@ -178,15 +212,19 @@ export function WindowDialog({
       }}
       onTouchMove={(event) => {
         props.onTouchMove?.(event);
-        if (legacyTouch) backdropPress.current = null;
+        if (legacyInput) backdropPress.current = null;
       }}
       onTouchCancel={(event) => {
         props.onTouchCancel?.(event);
-        if (legacyTouch) backdropPress.current = null;
+        if (legacyInput) {
+          lastTouch.current = event.timeStamp;
+          backdropPress.current = null;
+        }
       }}
       onTouchEnd={(event) => {
         props.onTouchEnd?.(event);
-        if (!legacyTouch) return;
+        if (!legacyInput) return;
+        lastTouch.current = event.timeStamp;
         const press = backdropPress.current;
         const point = event.changedTouches[0];
         if (press)
@@ -199,6 +237,7 @@ export function WindowDialog({
       }}
       onClick={(event) => {
         onClick?.(event);
+        lastTouch.current = -Infinity;
         const dialog = event.currentTarget;
         const dismiss =
           backdropPress.current?.released &&

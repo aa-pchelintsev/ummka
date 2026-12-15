@@ -95,10 +95,21 @@ export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
 
 function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   const states = new Map<string, State>();
-  const verified = new Map<
-    string,
-    Version & { selections?: Map<string, number> }
-  >();
+  type Verified = Version & { selections?: Map<string, number> };
+  const verified = new Map<string, Verified & { generation: number }>();
+  const generation = (id: string) => verified.get(id)?.generation ?? 0;
+  // An edit and its restoration may both arrive before React renders.
+  // An identical observation advances ordering but leaves an open menu valid.
+  function record(id: string, next: Verified) {
+    const last = verified.get(id);
+    const changed =
+      last &&
+      (last.updateAt !== next.updateAt || last.content !== next.content);
+    verified.set(id, {
+      ...next,
+      generation: generation(id) + (changed ? 1 : 0),
+    });
+  }
   function order(post: Displayed, latest: Version) {
     return (
       post.updateAt - latest.updateAt ||
@@ -167,8 +178,8 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         }
         const latest = verified.get(id);
         if (!latest || order(current, latest) >= 0)
-          verified.set(id, { ...version(current), selections: choices });
-      } else verified.set(id, { ...before, content: "" });
+          record(id, { ...version(current), selections: choices });
+      } else record(id, { ...before, content: "" });
       // Visibility answers whether the card can be read, not whether the
       // command ran. Only a visible card supports a content comparison.
       const phase =
@@ -209,7 +220,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     const latest = verified.get(post.id);
     if (!latest || order(post, latest) <= 0) return;
     const choices = selections(post);
-    verified.set(post.id, { ...version(post), selections: choices });
+    record(post.id, { ...version(post), selections: choices });
     const state = states.get(post.id);
     publish(post.id, state && { ...state });
   }
@@ -247,7 +258,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         if (change.kind === "remove") {
           const latest = verified.get(change.id);
           if (!latest) continue;
-          verified.set(change.id, {
+          record(change.id, {
             ...latest,
             content: "",
             selections: undefined,
@@ -261,6 +272,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   return {
     openingChannel,
     committed,
+    generation,
     subscribe(id: string, notify: () => void) {
       const group = listeners.get(id) ?? new Set();
       group.add(notify);
@@ -285,7 +297,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           const rows = opening.get(post.channelId);
           const prior = rows?.get(post.id);
           rows?.delete(post.id);
-          verified.set(
+          record(
             post.id,
             prior === null
               ? { ...version(post), content: "" }
@@ -337,7 +349,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         // Never move the observation back to that row's dispatch.
         const latest = verified.get(id);
         const snapshot = latest && order(post, latest) < 0 ? latest : before;
-        verified.set(id, { ...snapshot, selections: new Map() });
+        record(id, { ...snapshot, selections: new Map() });
       }
       publish(id, {
         target,

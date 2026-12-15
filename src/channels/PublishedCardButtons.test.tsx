@@ -901,6 +901,8 @@ test("a legacy touch tap outside the picker dismisses it without sending or clic
       fireEvent.touchStart(dialog, { touches: [point] });
     const release = (point: typeof outside) => {
       fireEvent.touchEnd(dialog, { touches: [], changedTouches: [point] });
+      fireEvent.mouseDown(dialog, { button: 0, clientX: 120, clientY: 100 });
+      fireEvent.mouseUp(dialog, { button: 0, clientX: 120, clientY: 100 });
       fireEvent.click(dialog, { detail: 1, clientX: 120, clientY: 100 });
     };
     touch(inside);
@@ -1075,4 +1077,85 @@ test("the first open picker closes on a committed edit before the row catches up
   view.rerender(<Timeline fixture={fixture} post={edited} />);
   fireEvent.click(trigger);
   expect(screen.getAllByRole("option")).toHaveLength(2);
+});
+
+test("an edit and restoration in one turn invalidate the open choice before React renders", async () => {
+  const fixture = setup();
+  const post = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
+  fixture.account.readPermalinkPost.mockResolvedValue(post);
+  render(<Timeline fixture={fixture} post={post} />);
+  const trigger = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(trigger);
+  const oldChoice = screen.getByRole("option", { name: "Live" });
+  const commit = (dispatch: number, cards = post.cards) =>
+    fixture.changes.notify(post.channelId, undefined, [
+      {
+        ...post,
+        kind: "save",
+        cards,
+        cardRevision: { updateAt: 41, dispatch },
+      },
+    ]);
+  act(() => commit(2));
+  expect(oldChoice.isConnected).toBe(true);
+  act(() => {
+    commit(
+      3,
+      withStage({ ...stage, options: stage.options.slice(0, 2) }).cards,
+    );
+    commit(4);
+  });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  const reopened = screen.getByRole("option", { name: "Live" });
+  act(() => {
+    commit(
+      5,
+      withStage({ ...stage, options: stage.options.slice(0, 2) }).cards,
+    );
+    commit(6);
+    fireEvent.click(reopened);
+  });
+  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  await waitFor(() =>
+    expect(fixture.account.executeCardAction).toHaveBeenCalledWith(
+      post.id,
+      stage.id,
+      "live",
+    ),
+  );
+});
+
+test("a legacy primary mouse press must start and finish outside the picker", () => {
+  vi.stubGlobal("PointerEvent", undefined);
+  try {
+    const fixture = setup();
+    render(<Timeline fixture={fixture} post={withStage()} />);
+    const trigger = screen.getByRole("button", { name: "Stage" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 200, 320, 100),
+    );
+    const mouse = (from: number, to: number, button = 0) => {
+      fireEvent.mouseDown(dialog, { button, clientX: 120, clientY: from });
+      fireEvent.mouseUp(dialog, { button, clientX: 120, clientY: to });
+      fireEvent.click(dialog, { button, detail: 1, clientX: 120, clientY: to });
+    };
+    mouse(240, 100);
+    mouse(100, 240);
+    mouse(100, 100, 2);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    mouse(100, 100);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

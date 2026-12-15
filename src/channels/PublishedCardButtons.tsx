@@ -119,10 +119,11 @@ export function usePublishedCardButtons(
   // creates any status. Subscribe to that lock as well as command results.
   const snapshot = useSyncExternalStore(subscribe, () =>
     post && commands
-      ? (commands.state(post.id) ?? commands.blocked(post))
+      ? (commands.state(post.id) ??
+        (commands.blocked(post) ? -1 : commands.generation(post.id)))
       : undefined,
   );
-  const state = typeof snapshot === "boolean" ? undefined : snapshot;
+  const state = typeof snapshot === "number" ? undefined : snapshot;
   const copy = text[locale];
   const busy = state?.phase === "sending" || state?.phase === "checking";
   const displayed = busy ? state.previous : state;
@@ -203,6 +204,7 @@ export function usePublishedCardButtons(
           const disabled = action.disabled || commands.blocked(post);
           const sending = !checking && state?.action === action.id && busy;
           if (action.kind === "options") {
+            const generation = commands.generation(post.id);
             const selected =
               commands.selection(post, action.id) ??
               action.options.findIndex(
@@ -215,7 +217,7 @@ export function usePublishedCardButtons(
                 command={{
                   className: "published-command",
                   busy: sending,
-                  revision: JSON.stringify(action),
+                  revision: JSON.stringify([generation, action]),
                   onMount: keepFocus,
                   onOpenChange: scope.setCardPickerOpen,
                 }}
@@ -226,14 +228,15 @@ export function usePublishedCardButtons(
                   value: String(index),
                   label: item.text,
                 }))}
-                onChange={(index) =>
+                onChange={(index) => {
+                  if (generation !== commands.generation(post.id)) return;
                   void commands.send(
                     post,
                     action.id,
                     scope.online,
                     Number(index),
-                  )
-                }
+                  );
+                }}
               />
             );
           }
