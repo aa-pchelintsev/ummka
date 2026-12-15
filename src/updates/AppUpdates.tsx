@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import { version } from "../../package.json";
@@ -16,7 +17,7 @@ import {
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
-import { openDialog } from "../controls/open-dialog";
+import { openDialog, watchDialogs } from "../controls/open-dialog";
 import {
   returnWindowFocus,
   useFocusOnRemoval,
@@ -279,6 +280,8 @@ export function EntryUpdateNotice() {
   return targetPlatform === "linux" ? <UpdateNotice entry /> : null;
 }
 
+const ignoreDialogs = () => () => {};
+
 export function UpdateNotice({
   entry = false,
   searchLayout,
@@ -291,7 +294,6 @@ export function UpdateNotice({
   anchor?: string;
 }) {
   const update = useContext(Updates);
-  const [menuDialog, setMenuDialog] = useState<HTMLDialogElement | null>(null);
   const check = entry ? undefined : update?.check;
   const language = update?.language;
   useEffect(() => {
@@ -299,35 +301,31 @@ export function UpdateNotice({
       return nativeUpdateMenu(language === "ru", () => void check("card"));
   }, [language, check]);
   const surface = useRef<HTMLElement>(null);
-  // Expose an empty live region for a paint before publishing a retained offer.
+  const foreground = update?.foreground === true;
+  const followDialogs = foreground || (!entry && update?.appImageInstalled);
+  const dialog = useSyncExternalStore(
+    followDialogs ? watchDialogs : ignoreDialogs,
+    () => (followDialogs ? openDialog() : null),
+  );
+  const menuDialog = foreground ? dialog : null;
+  // A modal hides the workspace from assistive technology. Expose the
+  // empty live region for a paint before publishing a retained result.
+  const deferred = Boolean(dialog && !foreground);
   const result = entry && !update?.appImageInstalled ? null : update?.notice;
   const [regionReady, setRegionReady] = useState(!result);
   useEffect(() => {
+    if (deferred) {
+      setRegionReady(false);
+      return;
+    }
     if (regionReady) return;
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => setRegionReady(true));
     });
     return () => cancelAnimationFrame(frame);
-  }, [regionReady]);
-  const notice = regionReady ? result : null;
+  }, [deferred, regionReady]);
+  const notice = regionReady && !deferred ? result : null;
   const showing = Boolean(notice);
-  const foreground = update?.foreground === true;
-  useLayoutEffect(() => {
-    if (!foreground) {
-      setMenuDialog(null);
-      return;
-    }
-    const followDialogs = () => setMenuDialog(openDialog());
-    followDialogs();
-    const dialogs = new MutationObserver(followDialogs);
-    dialogs.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["open"],
-    });
-    return () => dialogs.disconnect();
-  }, [foreground]);
   const [overlapsDrawer, setOverlapsDrawer] = useState(false);
   const foregroundOverlay = Boolean(menuDialog || (foreground && searchLayout));
   const covered =
