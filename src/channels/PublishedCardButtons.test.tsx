@@ -523,3 +523,34 @@ test.each(["Anna", "Nikita"])(
     expect(fixture.account.executeCardAction).toHaveBeenCalledTimes(2);
   },
 );
+
+test("waiting keeps the button label through verification and announces progress outside the layout", async () => {
+  const fixture = setup();
+  let submit!: () => void;
+  let verify!: () => void;
+  fixture.account.executeCardAction.mockReturnValueOnce(
+    new Promise((resolve) => {
+      submit = () => resolve({ kind: "accepted" });
+    }),
+  );
+  fixture.account.readPermalinkPost.mockReturnValueOnce(
+    new Promise((resolve) => {
+      verify = () => resolve(bot);
+    }),
+  );
+  render(<Timeline fixture={fixture} />);
+  const first = screen.getByRole("button", { name: "Anna" });
+  fireEvent.click(first);
+  const progress = screen.getByText("Sending…");
+  expect(progress.classList.contains("post-action-announcement")).toBe(true);
+  expect(first.getAttribute("aria-busy")).toBe("true");
+  await act(async () => submit());
+  expect(screen.getByText("Checking the card…")).toBe(progress);
+  expect(screen.getByRole("button", { name: "Anna" })).toBe(first);
+  expect(first.getAttribute("aria-busy")).toBe("true");
+  expect(first.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => verify());
+  expect(first.hasAttribute("aria-busy")).toBe(false);
+  expect(screen.getByText("The bot accepted the command.")).toBe(progress);
+  expect(progress.classList.contains("post-action-announcement")).toBe(false);
+});

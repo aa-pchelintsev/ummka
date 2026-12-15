@@ -115,9 +115,17 @@ export function usePublishedCardButtons(
     state && (state.phase !== "accepted" || !edited)
       ? copy[state.phase === "unchanged" && edited ? "changed" : state.phase]
       : "";
+  const busy = state?.phase === "sending" || state?.phase === "checking";
   const note = commands && id && (
     <>
-      <div className="published-command-note" role="status">
+      <div
+        className={
+          busy || !message
+            ? "published-command-note post-action-announcement"
+            : "published-command-note"
+        }
+        role="status"
+      >
         {state?.offlinePress && !scope?.online && `${copy.offline} `}
         {message}
       </div>
@@ -155,10 +163,7 @@ export function usePublishedCardButtons(
               aria-describedby={hint}
               data-tooltip={action.tooltip}
               aria-disabled={disabled}
-              aria-busy={
-                (state?.action === action.id && state.phase === "sending") ||
-                undefined
-              }
+              aria-busy={(state?.action === action.id && busy) || undefined}
               style={
                 disabled || primary
                   ? undefined
