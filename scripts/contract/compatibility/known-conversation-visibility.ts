@@ -170,6 +170,24 @@ export async function checkKnownConversationVisibility(
   const prefs = (rows: Preference[]) =>
     new Set(rows.map((row) => JSON.stringify(row)));
 
+  async function sidebarState() {
+    const sidebar = await ownerChannels.getSidebarCategoriesForTeamForUser({
+      ...me,
+      teamId,
+    });
+    // Both servers append uncategorized DMs ordered by DisplayName alone.
+    // Blank names tie. Compare membership for the recent list and retain
+    // exact order for manual categories and the categories themselves.
+    return {
+      ...sidebar,
+      categories: sidebar.categories?.map((row) =>
+        row.type === "direct_messages" && row.sorting === "recent"
+          ? { ...row, channelIds: row.channelIds?.slice().sort() }
+          : row,
+      ),
+    };
+  }
+
   const peerKeys = hidden(peer.id, user.id);
   await theirs.updatePreferences({
     ...me,
@@ -190,7 +208,7 @@ export async function checkKnownConversationVisibility(
       const [ownMember, peerMember, categories] = await Promise.all([
         ownerChannels.getChannelMember(member),
         peerChannels.getChannelMember(member),
-        ownerChannels.getSidebarCategoriesForTeamForUser({ ...me, teamId }),
+        sidebarState(),
       ]);
       assert.equal(ownMember.userId, user.id);
       assert.equal(peerMember.userId, peer.id);
@@ -215,13 +233,7 @@ export async function checkKnownConversationVisibility(
         ),
       );
       assert.deepEqual(prefs(await read(theirs)), prefs(peerVisible));
-      assert.deepEqual(
-        await ownerChannels.getSidebarCategoriesForTeamForUser({
-          ...me,
-          teamId,
-        }),
-        categories,
-      );
+      assert.deepEqual(await sidebarState(), categories);
       assert.deepEqual(await ownerChannels.getChannelMember(member), ownMember);
       assert.deepEqual(await peerChannels.getChannelMember(member), peerMember);
       assert.equal(
