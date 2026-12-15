@@ -950,6 +950,12 @@ test("archive requires the open team's joined channel and is revoked by a denied
 for (const surface of ["channel", "thread"] as const) {
   test.each([
     ["focus", 480],
+    ["focus inline link", 1400],
+    ["horizontal swipe before reveal", 480],
+    ["diagonal swipe before reveal inside code", 480],
+    ["diagonal wheel before reveal inside code", 480],
+    ["diagonal wheel down before reveal inside code", 480],
+    ["diagonal wheel after native movement inside code", 1290],
     ["trackpad pinch", 480],
     ["touch pinch", 480],
     ["horizontal swipe", 480],
@@ -988,8 +994,13 @@ for (const surface of ["channel", "thread"] as const) {
                 scrollHeight: { value: 2000 },
               });
               pane.scrollTop = top;
-              fireEvent.scroll(pane);
+              if (!gesture.includes("before reveal")) fireEvent.scroll(pane);
               top = 600;
+              if (gesture === "focus inline link") {
+                const link = active.appendChild(document.createElement("a"));
+                link.href = "#inline";
+                link.focus({ preventScroll: true });
+              }
               if (gesture === "trackpad pinch" || gesture === "wheel")
                 fireEvent.wheel(pane, {
                   ctrlKey: gesture === "trackpad pinch",
@@ -999,8 +1010,15 @@ for (const surface of ["channel", "thread"] as const) {
                 const code = gesture.endsWith("inside code")
                   ? active.appendChild(document.createElement("pre"))
                   : undefined;
+                if (code) {
+                  Object.defineProperties(code, {
+                    clientWidth: { value: 150 },
+                    scrollWidth: { value: 500 },
+                  });
+                  code.style.overflowX = "auto";
+                }
                 const target = code ?? active;
-                if (gesture === "diagonal wheel after native movement")
+                if (gesture.includes("after native movement"))
                   pane.scrollTop = 1290;
                 if (gesture.includes("swipe")) {
                   fireEvent.touchStart(target, {
@@ -1009,7 +1027,11 @@ for (const surface of ["channel", "thread"] as const) {
                   fireEvent.touchMove(target, {
                     touches: [{ clientX: 50, clientY: 205 }],
                   });
-                } else fireEvent.wheel(target, { deltaX: 135, deltaY: -110 });
+                } else
+                  fireEvent.wheel(target, {
+                    deltaX: 135,
+                    deltaY: gesture.includes("down") ? 110 : -110,
+                  });
                 if (code) {
                   code.scrollLeft = 135;
                   fireEvent.scroll(code);
@@ -1028,7 +1050,7 @@ for (const surface of ["channel", "thread"] as const) {
                     touches: [{ clientX: 160, clientY: 100 }],
                   });
                   fireEvent.touchMove(code, {
-                    touches: [{ clientX: 30, clientY: 105 }],
+                    touches: [{ clientX: 30, clientY: 100 }],
                   });
                   fireEvent.touchMove(code, {
                     touches: [{ clientX: 25, clientY: 165 }],
@@ -1038,6 +1060,7 @@ for (const surface of ["channel", "thread"] as const) {
                 fireEvent.scroll(code);
                 code.remove();
               }
+              if (gesture.includes("before reveal")) fireEvent.scroll(pane);
               if (gesture === "touch pinch" || gesture === "swipe") {
                 fireEvent.pointerDown(pane, {
                   pointerType: "touch",
@@ -1085,15 +1108,17 @@ for (const surface of ["channel", "thread"] as const) {
       });
       queue.push({ id: "zoomed", href: href(post.id) });
       boot();
-      await waitFor(() =>
-        expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-          post.id,
-        ),
-      );
-      const row = document.activeElement as HTMLElement;
-      const pane = row.closest<HTMLElement>(selector);
-      if (!pane) throw Error("Missing permalink viewport");
       await waitFor(() => expect(top).toBe(600));
+      const row = document.querySelector<HTMLElement>(
+        `${selector} [data-post-id="${post.id}"]`,
+      );
+      const pane = row?.closest<HTMLElement>(selector);
+      if (!row || !pane) throw Error("Missing permalink viewport");
+      if (gesture === "focus inline link")
+        expect(document.activeElement).toBe(
+          row.querySelector('a[href="#inline"]'),
+        );
+      else expect(document.activeElement).toBe(row);
       await new Promise(requestAnimationFrame);
       expect(pane.scrollTop).toBe(expected);
       if (expected !== 480) return;

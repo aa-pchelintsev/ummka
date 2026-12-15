@@ -1,7 +1,6 @@
 import {
   isTimelineScrollPosition,
   observeTimelineOffset,
-  pendingTimelineMovement,
   recordTimelineScroll,
   scrollRangeRounding,
   timelinePixelScale,
@@ -31,13 +30,6 @@ export class PostCentering {
   // feed itself at placement, independent of scroll event delivery.
   watchGesture(pane: HTMLElement, onMove?: () => void) {
     if (!this.pending || this.gesture) return;
-    // A passive wheel listener can see the new offset before onScroll.
-    const movement = pendingTimelineMovement(pane);
-    if (movement && !this.isZoomRounding(pane, movement)) {
-      this.cancel();
-      onMove?.();
-      return;
-    }
     const start = recordTimelineScroll(pane);
     this.gesture = () => {
       if (
@@ -68,10 +60,16 @@ export class PostCentering {
     // A zoom or previous route can still have an undelivered scroll event.
     observeTimelineOffset(pane);
     this.scale = timelinePixelScale(pane);
+    const focused = pane.ownerDocument.activeElement;
+    const ownsFocus =
+      focused === row || focused === row.closest("article[data-post-id]");
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
       const moved = this.gesture;
       this.gesture = undefined;
+      // Following an inline link can move focus before placement. Keep
+      // that source in view. A reply's channel context never took focus.
+      if (ownsFocus && pane.ownerDocument.activeElement !== focused) return;
       if (pane.contains(row) && !moved?.()) center();
     });
   }

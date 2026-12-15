@@ -4,6 +4,10 @@ import type {
   TouchEvent,
   WheelEvent,
 } from "react";
+import {
+  pendingTimelineMovement,
+  scrollRangeRounding,
+} from "./timeline-viewport.ts";
 
 export function startsTimelineDrag(
   event: PointerEvent<HTMLElement>,
@@ -46,6 +50,18 @@ function chainsToTimeline(pane: HTMLElement, target: Node, delta: number) {
   return true;
 }
 
+// A passive wheel listener can run after native scrolling. Attribute an
+// outstanding movement only if the wheel could have produced it. A larger
+// jump or a movement in the opposite direction may be the focus reveal.
+function appliedWheel(pane: HTMLElement, event: WheelEvent<HTMLElement>) {
+  const movement = pendingTimelineMovement(pane);
+  return (
+    movement * event.deltaY > 0 &&
+    (event.deltaMode !== 0 ||
+      Math.abs(movement) <= Math.abs(event.deltaY) + scrollRangeRounding(pane))
+  );
+}
+
 export function createTimelineScrollInput(
   onScroll: (pane: HTMLElement, target: Node, delta: number) => void,
   onMixedAxis: (pane: HTMLElement) => void,
@@ -75,9 +91,10 @@ export function createTimelineScrollInput(
           !event.deltaY
         )
           return;
-        if (Math.abs(event.deltaY) <= Math.abs(event.deltaX))
-          onMixedAxis(event.currentTarget);
-        else read(event.currentTarget, event.target, event.deltaY);
+        const { currentTarget: pane, target, deltaX, deltaY } = event;
+        if (Math.abs(deltaY) > Math.abs(deltaX) || appliedWheel(pane, event))
+          read(pane, target, deltaY);
+        else onMixedAxis(pane);
       },
       onTouchStartCapture({ touches }: TouchEvent<HTMLElement>) {
         const finger = touches[0];
@@ -109,7 +126,7 @@ export function createTimelineScrollInput(
           // A horizontal gesture cannot page a stationary edge, but
           // a diagonal swipe can still move the feed vertically.
           if (horizontal >= Math.abs(delta)) {
-            onMixedAxis(currentTarget);
+            if (delta) onMixedAxis(currentTarget);
             touchPoint = undefined;
             return;
           }
