@@ -1,4 +1,4 @@
-import { PeleError, parse, render } from "pele";
+import { type DiagramModel, PeleError, parse, render } from "pele";
 
 export type DiagramRequest = { text: string; width: number };
 export type DiagramResult =
@@ -7,15 +7,64 @@ export type DiagramResult =
 
 const decisions = new Set(["diamond", "diam", "decision", "question"]);
 
+const maxConnections = 500;
+
+// Pele's parser enforces maxEdges for flowcharts only. Count each family's
+// connections before layout, including the transitions inside compound states.
+function connectionCount(model: DiagramModel): number {
+  if ("edges" in model) return model.edges.length;
+  if ("relationships" in model) return model.relationships.length;
+  if (model.type === "state") {
+    const pending = [...model.rootDoc];
+    let count = 0;
+    for (const entry of pending) {
+      if (typeof entry === "string") continue;
+      if (entry.stmt === "relation") count++;
+      if (entry.stmt === "state" && entry.doc) pending.push(...entry.doc);
+    }
+    return count;
+  }
+  if ("relations" in model) return model.relations.length;
+  switch (model.type) {
+    case "sequence":
+      return model.messages.length;
+    case "c4":
+      return model.rels.length;
+    case "sankey":
+    case "wardley":
+      return model.links.length;
+    case "cynefin":
+      return model.transitions.length;
+    case "gitGraph": {
+      let count = 0;
+      for (const commit of model.commits.values())
+        count += commit.parents.length;
+      return count;
+    }
+    case "mindmap":
+      return model.nodes.length - 1;
+    case "treeView":
+      return model.count - 1;
+    case "ishikawa": {
+      const nodes = model.root ? [model.root] : [];
+      for (const node of nodes) nodes.push(...node.children);
+      return nodes.length - 1;
+    }
+    default:
+      return 0;
+  }
+}
+
 export function drawDiagram({ text, width }: DiagramRequest): DiagramResult {
   try {
     const model = parse(text, {
       limit: 50_000,
-      maxEdges: 500,
+      maxEdges: maxConnections,
       config: {
         flowchart: { curve: "step", rankSpacing: 72, nodeSpacing: 36 },
       },
     });
+    if (connectionCount(model) > maxConnections) return { error: "limit" };
     if (model.type === "flowchart") {
       for (const node of model.nodes.values()) {
         if (node.type && decisions.has(node.type)) {

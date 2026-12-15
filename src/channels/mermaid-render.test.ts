@@ -105,3 +105,23 @@ it("serializes work, cancels stale blocks and discards late results after a time
   vi.runAllTimers();
   expect(workers[2].terminate).toHaveBeenCalled();
 });
+
+it.each([
+  ["sequenceDiagram", "A->>B: Ping", ""],
+  ["classDiagram", "A --> B", ""],
+  ["stateDiagram-v2\nstate Parent {", "A --> B", "}"],
+  ["erDiagram", "A ||--|| B : owns", ""],
+])("checks connections before laying out %s", (family, edge, end) => {
+  const result = drawDiagram({
+    text: family + "\n" + (edge + "\n").repeat(501) + end,
+    width: 580,
+  });
+  expect(result).toEqual({ error: "limit" });
+});
+it("accepts a sequence exactly at the connection limit", () => {
+  const frame = drawDiagram({
+    text: "sequenceDiagram\n" + "A->>B: Ping\n".repeat(500),
+    width: 580,
+  });
+  expect(frame).toHaveProperty("svg");
+});
