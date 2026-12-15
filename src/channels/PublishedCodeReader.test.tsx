@@ -11,7 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import { MarkdownMath } from "./PublishedFormula.tsx";
-import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import {
   PublishedReaderWindow,
   PublishedTableScreen,
@@ -740,4 +740,44 @@ test.each([
   const range = document.createRange();
   range.selectNodeContents(post);
   expect(quoteSelection(range, post)).toBe(expected);
+});
+
+test("quotes across an Android formula preview without its controls", () => {
+  environment.android = true;
+  const { container } = render(
+    <MarkdownMath value="inline">
+      <Workspace message={"Before\n\n~~~tex\nx^2\n~~~\n\nAfter"} />
+    </MarkdownMath>,
+  );
+  const post = container.querySelector<HTMLElement>(".published-post");
+  if (!post) throw Error("missing post");
+  expect(post.querySelector(".post-code-preview [data-formula]")).toBeTruthy();
+  const range = document.createRange();
+  range.selectNodeContents(post);
+  expect(quoteSelection(range, post)).toBe(
+    "> Before\n>\n> ```tex\n> x^2\n> ```\n>\n> After\n\n",
+  );
+});
+
+test("card introduction, body and fields follow the workspace inline TeX setting", () => {
+  const cards = [
+    {
+      pretext: "Before $a$",
+      text: "Body $b$",
+      fields: [{ value: "Field $c$", short: false }],
+    },
+  ];
+  const view = (enabled: boolean) => (
+    <MarkdownMath value={enabled ? "inline" : undefined}>
+      <PublishedPostCards cards={cards} authorName="Bot" locale="en" />
+    </MarkdownMath>
+  );
+  const { container, rerender } = render(view(false));
+  expect(container.querySelectorAll(".katex")).toHaveLength(0);
+  rerender(view(true));
+  expect(
+    container.querySelectorAll(".post-formula-inline .katex"),
+  ).toHaveLength(3);
+  rerender(view(false));
+  expect(container.querySelectorAll(".katex")).toHaveLength(0);
 });

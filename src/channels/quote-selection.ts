@@ -183,7 +183,13 @@ export function quoteSelection(range: Range, body: HTMLElement) {
     return "";
   const root = document.createElement("div");
   root.appendChild(clippedNode(body, range));
-  for (const control of root.querySelectorAll(controls)) control.remove();
+  for (const control of root.querySelectorAll(controls)) {
+    const formula = control.querySelector(
+      ".post-formula-preview > [data-formula]",
+    );
+    if (formula) control.replaceWith(formula);
+    else control.remove();
+  }
   // Preserve the whitespace of pre-wrapped literal HTML through Turndown's
   // DOM normalization. The rule above escapes it as ordinary Markdown text.
   for (const literal of root.querySelectorAll(".post-literal")) {

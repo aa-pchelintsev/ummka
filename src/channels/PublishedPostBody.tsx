@@ -135,6 +135,17 @@ function DesktopCode({
   );
 }
 
+function InlineFormula({ text, locale }: { text: string; locale: Locale }) {
+  const region = useHorizontalRegion<HTMLSpanElement>(
+    formulaLabels[locale].title,
+  );
+  return (
+    <span className="post-formula-inline" {...region}>
+      <PublishedFormula text={text} />
+    </span>
+  );
+}
+
 function DesktopFormula({
   block,
   locale,
@@ -266,7 +277,7 @@ function inlineNode(
         <PublishedInlineEmoji name={node.name} literal={node.text} />
       );
     case "formula":
-      return <PublishedFormula text={node.text.slice(1, -1)} />;
+      return <InlineFormula text={node.text.slice(1, -1)} locale={locale} />;
     case "code":
       return <code>{bodyText(node.text, clipText)}</code>;
     case "lineBreak":
@@ -633,8 +644,9 @@ function PublishedIntegrationCard({
   images: ReturnType<typeof useVisibleCardImages>;
 }) {
   const navigation = useContext(PublishedLinkNavigation);
+  const inlineMath = useContext(MarkdownMath) === "inline";
   const pretext = card.pretext?.trim()
-    ? publishedPostDocument({ message: card.pretext })
+    ? publishedPostDocument({ message: card.pretext }, "channels", inlineMath)
     : [];
   const hasIntroduction = pretext.some(
     (block) =>
@@ -642,9 +654,9 @@ function PublishedIntegrationCard({
   );
   const author = card.authorName?.trim();
   const heading = integrationCardHeading(card);
-  const body = integrationCardBody(card);
+  const body = integrationCardBody(card, inlineMath);
   const footer = card.footer?.trim();
-  const fields = integrationCardFields(card);
+  const fields = integrationCardFields(card, inlineMath);
   const color =
     card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
   const label = heading.text || cardLabel[locale](index, count);

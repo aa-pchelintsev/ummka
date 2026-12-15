@@ -46,16 +46,26 @@ function hasNonTextContent(block: Document[number]): boolean {
 
 const cardBodies = new WeakMap<
   CardExcerptSource,
-  { blocks: Document; excerpt: string; visible: boolean }
+  {
+    inlineMath: boolean;
+    body: { blocks: Document; excerpt: string; visible: boolean };
+  }
 >();
 
-export function integrationCardFields(card: IntegrationCard) {
+export function integrationCardFields(
+  card: IntegrationCard,
+  inlineMath = false,
+) {
   const fields = card.fields
     .filter((field) => field.title?.trim() || field.value?.trim())
     .map((field) => ({
       title: field.title ?? "",
       blocks: field.value
-        ? publishedPostDocument({ message: field.value })
+        ? publishedPostDocument(
+            { message: field.value },
+            "channels",
+            inlineMath,
+          )
         : [],
       short: field.short,
       paired: false,
@@ -86,17 +96,22 @@ export function integrationCardHeading(card: CardExcerptSource) {
   return { nodes, text: publishedInlineText(nodes).trim() };
 }
 
-export function integrationCardBody(card: CardExcerptSource) {
+export function integrationCardBody(
+  card: CardExcerptSource,
+  inlineMath = false,
+) {
   const cached = cardBodies.get(card);
-  if (cached) return cached;
-  const blocks = card.text ? publishedPostDocument({ message: card.text }) : [];
+  if (cached?.inlineMath === inlineMath) return cached.body;
+  const blocks = card.text
+    ? publishedPostDocument({ message: card.text }, "channels", inlineMath)
+    : [];
   const excerpt = publishedPostExcerpt(blocks);
   const body = {
     blocks,
     excerpt,
     visible: Boolean(excerpt) || blocks.some(hasNonTextContent),
   };
-  cardBodies.set(card, body);
+  cardBodies.set(card, { inlineMath, body });
   return body;
 }
 
