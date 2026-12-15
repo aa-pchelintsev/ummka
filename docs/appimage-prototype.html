@@ -113,20 +113,20 @@
         progress.hidden = true;
         retry.disabled = false;
         retry.closest("details").open = false;
-        finishUpdate();
+        installed.open = true;
         installed.querySelector(":scope > details > summary").focus();
       }, 800);
     };
   }
   let backgroundUpdate;
-  function finishUpdate() {
+  installed.addEventListener("toggle", () => {
+    if (!installed.open) return;
     clearTimeout(backgroundUpdate);
     complete.hidden = true;
-    installed.open = true;
     card.hidden = false;
     message.textContent = installed.querySelector("p").textContent;
     restart.textContent = "Restart";
-  }
+  });
   document.getElementById("leave").onclick = event => {
     event.currentTarget.closest("details").open = false;
     document.getElementById("entry").open = true;
@@ -137,7 +137,7 @@
     if (complete.hidden) return;
     focusStep();
     complete.hidden = true;
-    backgroundUpdate = setTimeout(finishUpdate, 2000);
+    backgroundUpdate = setTimeout(() => { installed.open = true; }, 2000);
   };
   const hide = document.getElementById("hide");
   hide.onclick = () => {
