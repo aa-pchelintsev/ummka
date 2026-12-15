@@ -1356,10 +1356,22 @@ export function lexPostMarkdown(
           childTokens: {},
           inline: [
             (source, tokens) => {
+              const previous = tokens.at(-1);
+              // Marked ends a bare mailto at the recipient. Its query is
+              // still URL text, including any dollar pairs in the subject.
+              if (
+                inlineMath &&
+                source[0] === "?" &&
+                previous?.type === "link" &&
+                /^mailto:/iu.test(previous.raw)
+              ) {
+                const raw = source.split(/\s/u, 1)[0];
+                return { type: "text", raw, text: raw };
+              }
               if (
                 inlineMath &&
                 source[0] === "$" &&
-                !/\w$/u.test(tokens.at(-1)?.raw ?? "")
+                !(previous?.type === "text" && /\w$/u.test(previous.raw))
               ) {
                 const match = /^\$[^$\n]+\$(?!\w)/u.exec(source);
                 if (match)

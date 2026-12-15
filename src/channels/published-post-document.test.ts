@@ -1469,3 +1469,34 @@ test("server-controlled inline TeX keeps Markdown syntax literal inside math", (
     );
   }
 });
+
+test.each([
+  ["__", "strong"],
+  ["_", "emphasis"],
+  ["**", "strong"],
+])("allows TeX after a complete %s span", (marker, kind) => {
+  const post = { message: marker + "Area" + marker + "$x^2$." };
+  expect(publishedPostDocument(post, "channels", true)).toEqual([
+    paragraph(
+      { kind, children: [text("Area")] },
+      { kind: "formula", text: "$x^2$" },
+      text("."),
+    ),
+  ]);
+});
+test("keeps a bare mailto query literal before the next formula", () => {
+  const address = "mailto:ada@example.test?subject=$x$&body=$z$ now ";
+  const message = address + "$a$";
+  const parsed = publishedPostDocument({ message }, "channels", true);
+  expect(parsed).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:ada@example.test" },
+        children: [text("mailto:ada@example.test")],
+      },
+      text("?subject=$x$&body=$z$ now "),
+      { kind: "formula", text: "$a$" },
+    ),
+  ]);
+});
