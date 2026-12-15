@@ -64,7 +64,11 @@ export type CodeSource = {
 type Request = ReaderOrigin & {
   locale: Locale;
   button: HTMLButtonElement;
-} & ({ kind: "table" } | { kind: "code"; source: CodeSource; blockId: string });
+} & (
+    | { kind: "table" }
+    | { kind: "diagram" }
+    | { kind: "code"; source: CodeSource; blockId: string }
+  );
 type Opening = Request & { scope: string };
 type TableViewport = {
   button: HTMLButtonElement;

@@ -24,6 +24,7 @@ import {
   useReaderClipboard,
   useReaderDialog,
 } from "./PublishedReaderWindow.tsx";
+import { markedText } from "./search-result-text.ts";
 import { type DiagramFrame, useDiagram } from "./use-diagram.ts";
 import "./published-diagram.css";
 
@@ -60,6 +61,7 @@ const words = {
   },
 };
 type DiagramProps = {
+  highlight?: RegExp | null;
   text: string;
   info?: string;
   locale: EntryLanguage;
@@ -74,6 +76,7 @@ export function PublishedDiagram(props: DiagramProps) {
   const [button, open] = useState<HTMLButtonElement | null>(null);
   const { preview, width, failed } = useDiagram(host, text);
   const labels = words[locale];
+  const match = !!props.highlight && text.match(props.highlight) !== null;
   const frame = preview && "url" in preview ? preview : undefined;
   const height = file ? Infinity : isAndroid || width < 400 ? 300 : 320;
   const scale = frame
@@ -88,7 +91,8 @@ export function PublishedDiagram(props: DiagramProps) {
       className="post-diagram"
       data-file={!!file || undefined}
       data-copy={copy || undefined}
-      data-diagram={text}
+      data-diagram=""
+      data-match={match || undefined}
       data-quote-source={
         "\n\n" + fencedMarkdown(text, info ?? "mermaid", "post") + "\n\n"
       }
@@ -135,6 +139,7 @@ export function PublishedDiagram(props: DiagramProps) {
       ) : preview && "error" in preview ? (
         <DiagramError
           text={text}
+          highlight={props.highlight}
           reason={labels[preview.error]}
           locale={locale}
         />
@@ -145,13 +150,22 @@ export function PublishedDiagram(props: DiagramProps) {
   );
 }
 
+function diagramSource(text: string, pattern?: RegExp | null) {
+  if (!pattern) return text;
+  return markedText(text, pattern).map((part) =>
+    part.match ? <mark key={part.start}>{part.text}</mark> : part.text,
+  );
+}
+
 function DiagramError({
+  highlight,
   text,
   reason,
   locale,
 }: {
   text: string;
   reason: string;
+  highlight?: RegExp | null;
   locale: EntryLanguage;
 }) {
   const block = useRef<HTMLDivElement>(null);
@@ -159,7 +173,7 @@ function DiagramError({
   return (
     <div ref={block} className="post-code-desktop diagram-error">
       <pre>
-        <code>{text}</code>
+        <code>{diagramSource(text, highlight)}</code>
       </pre>
       <small>{reason}</small>
       {!isAndroid && (
@@ -176,6 +190,7 @@ function DiagramDialog({
   text,
   frame,
   section,
+  highlight,
   origin,
   close,
 }: DiagramProps & {
@@ -189,24 +204,32 @@ function DiagramDialog({
   const actions = useRef<HTMLDivElement>(null);
   const permission = useReaderDialog(dialog, content, actions, button);
   const [source, showSource] = useState(false);
-  const [fit, setFit] = useState(1);
+  const [{ fit, initial }, setFit] = useState({ fit: 1, initial: 1 });
   const [zoom, setZoom] = useState<number>();
-  const scale = zoom ?? fit;
-  const room = useContext(PublishedReaderWindow)?.roomTitle;
+  const scale = zoom ?? initial;
+  const reader = useContext(PublishedReaderWindow);
+  const room = reader?.roomTitle;
+  const authorName = origin?.authorName ?? "";
+  const inThread = origin?.inThread;
+  useLayoutEffect(
+    () =>
+      reader?.open({ kind: "diagram", button, locale, authorName, inThread }),
+    [reader, button, locale, authorName, inThread],
+  );
   const location =
     file || [origin?.authorName, room].filter(Boolean).join(" · ");
   const step = useCallback(
     (action: ZoomAction) => {
       setZoom((current) => {
         if (action === "zoom-reset") return 1;
-        const scale = current ?? fit;
+        const scale = current ?? initial;
         return Math.min(
           4,
           Math.max(0.2, action === "zoom-in" ? scale * 1.25 : scale / 1.25),
         );
       });
     },
-    [fit],
+    [initial],
   );
   useLayoutEffect(() => {
     if (!source) return onDocumentZoom(step, content.current);
@@ -217,16 +240,15 @@ function DiagramDialog({
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       const small = width <= 520;
-      setFit(
-        Math.max(
-          0.2,
-          Math.min(
-            small ? 1.12 : 1.25,
-            (width - (small ? 48 : 112)) / frame.width,
-            (height - (small ? 96 : 112)) / frame.height,
-          ),
+      const fit = Math.max(
+        0.2,
+        Math.min(
+          small ? 1.12 : 1.25,
+          (width - (small ? 48 : 112)) / frame.width,
+          (height - (small ? 96 : 112)) / frame.height,
         ),
       );
+      setFit({ fit, initial: Math.max(small ? 0.72 : 0.75, fit) });
     });
     observer.observe(box);
     return () => observer.disconnect();
@@ -300,7 +322,7 @@ function DiagramDialog({
                 type="button"
                 title={labels.fit}
                 aria-label={`${labels.fit} (${Math.round(scale * 100)}%)`}
-                onClick={() => setZoom(scale === fit ? 1 : undefined)}
+                onClick={() => setZoom(scale === fit ? 1 : fit)}
               >
                 {Math.round(scale * 100)}%
               </button>
@@ -360,7 +382,7 @@ function DiagramDialog({
                 .join("\n")}
             </span>
             <pre>
-              <code>{text}</code>
+              <code>{diagramSource(text, highlight)}</code>
             </pre>
           </div>
         )}

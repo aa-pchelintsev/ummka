@@ -23,7 +23,12 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
   let group: (typeof groups)[number] | undefined;
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    // Count authored source once, excluding rendered labels and controls.
+    // Diagram previews highlight their frame. A CSS range over the image
+    // paints an opaque rectangle over all labels and connectors.
+    if (node instanceof HTMLElement && node.hasAttribute("data-diagram")) {
+      group = undefined;
+      continue;
+    }
     if (node.parentElement?.closest("[data-formula],[data-diagram]")) continue;
     if (
       node instanceof Element &&
@@ -33,8 +38,7 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
     if (
       !(
         node instanceof Text ||
-        (node instanceof HTMLElement &&
-          node.matches("[data-formula],[data-diagram]"))
+        (node instanceof HTMLElement && node.hasAttribute("data-formula"))
       )
     )
       continue;
@@ -42,7 +46,7 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
     const button = element?.closest("button");
     const literal =
       node instanceof HTMLElement
-        ? (node.dataset.formula ?? node.dataset.diagram)
+        ? node.dataset.formula
         : element?.closest<HTMLElement>("bdi[data-mention-literal]")?.dataset
             .mentionLiteral;
     if (

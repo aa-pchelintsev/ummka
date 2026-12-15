@@ -219,3 +219,12 @@
   background: var(--divider);
   font-weight: 600;
 }
+.post-diagram[data-match] .post-diagram-open {
+  border-color: var(--search-match);
+  box-shadow: 0 0 0 2px var(--search-match);
+}
+.diagram-error mark,
+.diagram-content code mark {
+  color: var(--text);
+  background: var(--search-match);
+}

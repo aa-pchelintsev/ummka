@@ -189,6 +189,7 @@ function CodeBlock({
         info={block.info}
         locale={locale}
         origin={origin}
+        highlight={options.highlight}
         section={options.section}
         file={options.documentName}
       />
@@ -518,6 +519,7 @@ function TablePreview({ table, locale, clipText }: TableProps) {
 
 type ListBlock = Extract<Block, { kind: "list" }>;
 type BlockOptions = {
+  highlight?: RegExp | null;
   section?: string;
   documentName?: string;
   clipText?: boolean;
@@ -949,7 +951,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
       data-quote-version={quoteVersion}
       ref={body}
     >
-      {blocks(document, locale, { inlineBlocks, documentName })}
+      {blocks(document, locale, { inlineBlocks, documentName, highlight })}
     </div>
   );
   const contents =

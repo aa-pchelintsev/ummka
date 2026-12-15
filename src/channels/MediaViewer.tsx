@@ -253,25 +253,44 @@ export function ImageStage({
       const [a, b] = [...points.values()];
       return Math.hypot(a.x - b.x, a.y - b.y);
     };
+    const midpoint = () => {
+      const [a, b] = points.values();
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     const clamp = (n: number, limit: number) =>
       Math.max(-limit, Math.min(limit, n));
     const visibleImage = () =>
       box.querySelector<HTMLImageElement>("img:not([hidden])");
+    let firstFrame = external;
     const paint = () => {
       const img = visibleImage();
       if (!img) return;
-      x = clamp(
-        x,
-        Math.max(0, (img.offsetWidth * scale - box.clientWidth) / 2),
+      const horizontal = Math.max(
+        0,
+        (img.offsetWidth * scale - box.clientWidth) / 2,
       );
-      y = clamp(
-        y,
-        Math.max(0, (img.offsetHeight * scale - box.clientHeight) / 2),
+      const vertical = Math.max(
+        0,
+        (img.offsetHeight * scale - box.clientHeight) / 2,
       );
+      // Start oversized diagrams at their first row, then follow the reader.
+      x = firstFrame ? horizontal : clamp(x, horizontal);
+      y = firstFrame ? vertical : clamp(y, vertical);
+      firstFrame = false;
       img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     };
-    const setScale = (value: number) => {
-      scale = Math.min(4, Math.max(external ? 0.2 : 1, value));
+    type Point = { x: number; y: number };
+    const setScale = (value: number, anchor?: Point, to = anchor) => {
+      const next = Math.min(4, Math.max(external ? 0.2 : 1, value));
+      if (external && anchor && to) {
+        const bounds = box.getBoundingClientRect();
+        const cx = bounds.left + bounds.width / 2;
+        const cy = bounds.top + bounds.height / 2;
+        // Hold the diagram point under the cursor or moving pinch midpoint.
+        x = to.x - cx - ((anchor.x - cx - x) * next) / scale;
+        y = to.y - cy - ((anchor.y - cy - y) * next) / scale;
+      }
+      scale = next;
       paint();
       if (external) reportScale(scale);
     };
@@ -282,7 +301,10 @@ export function ImageStage({
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      setScale(scale * Math.exp(-event.deltaY * 0.01));
+      setScale(scale * Math.exp(-event.deltaY * 0.01), {
+        x: event.clientX,
+        y: event.clientY,
+      });
     };
     const dialog = external ? box.closest("dialog") : null;
     const pan = (event: KeyboardEvent) => {
@@ -356,9 +378,10 @@ export function ImageStage({
       if (!last) return;
       if (Math.hypot(e.clientX - startX, e.clientY - startY) >= 10)
         background = false;
+      const anchor = points.size === 2 ? midpoint() : undefined;
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 2 && startDistance) {
-        setScale((startScale * distance()) / startDistance);
+        setScale((startScale * distance()) / startDistance, anchor, midpoint());
       } else if (points.size === 1 && (external || scale > 1)) {
         x += e.clientX - last.x;
         y += e.clientY - last.y;
@@ -378,7 +401,10 @@ export function ImageStage({
         }
         const now = performance.now();
         if (now - lastTap < 350) {
-          setScale(scale > (external ? 1.5 : 1) ? 1 : 2);
+          setScale(scale > (external ? 1.5 : 1) ? 1 : 2, {
+            x: e.clientX,
+            y: e.clientY,
+          });
           lastTap = -Infinity;
         } else lastTap = now;
       }

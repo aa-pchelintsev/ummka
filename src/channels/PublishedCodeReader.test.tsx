@@ -1,3 +1,4 @@
+import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
   act,
   cleanup,
@@ -19,6 +20,11 @@ import {
 } from "./PublishedReaderWindow.tsx";
 import { quoteSelection } from "./quote-selection.ts";
 import { searchPostRanges } from "./search-post-highlight.ts";
+import { useWorkspaceBack } from "./use-workspace-back.ts";
+
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
 
 const environment = vi.hoisted(() => ({
   android: true,
@@ -66,6 +72,7 @@ function Workspace({
   scope?: string;
 }) {
   const reader = usePublishedReaderWindow(scope, "# Release");
+  useWorkspaceBack(Boolean(reader.opening), null);
   return (
     <PublishedReaderWindow value={reader.value}>
       <PostBodyDisclosure locale="en">
@@ -816,7 +823,7 @@ test("inline TeX renders on early WebViews without resize observation", () => {
 
 // The queue intentionally reuses one idle worker across readers.
 const diagramRequests = vi.fn();
-function observeMermaid() {
+function observeMermaid(viewport = { width: 670, height: 640 }) {
   const requests = diagramRequests.mockClear();
   const stop = vi.fn();
   const revoke = vi.fn();
@@ -842,7 +849,7 @@ function observeMermaid() {
       ) {}
       observe(el: HTMLElement) {
         if (el.matches(".post-diagram,.diagram-content"))
-          this.resized([{ contentRect: { width: 670, height: 640 } }]);
+          this.resized([{ contentRect: viewport }]);
       }
       disconnect() {}
     },
@@ -897,7 +904,7 @@ test("Mermaid respects Android clipboard changes and edit lifetime, search and q
   expect(quoteSelection(range, post)).toBe(
     "> Before\n>\n> ```mermaid\n> graph LR\n>   A[Request] --> B\n> ```\n>\n> After\n\n",
   );
-  expect(searchPostRanges(post, /Request/g)).toHaveLength(1);
+  expect(searchPostRanges(post, /Request/g)).toHaveLength(0);
   fireEvent.click(anchor);
   const dialog = screen.getByRole("dialog", { name: "Diagram" });
   const ui = within(dialog);
@@ -1041,4 +1048,93 @@ test("keyboard users can pan an enlarged diagram in both axes", async () => {
   fireEvent.keyDown(stage, { key: "ArrowUp" });
   fireEvent.keyDown(stage, { key: "ArrowLeft" });
   expect(img.style.transform).toBe(centered);
+});
+
+test("a search match outlines the preview and highlights only matching source text", async () => {
+  environment.android = false;
+  observeMermaid();
+  const body = (highlight: RegExp | null) => (
+    <PublishedPostBody
+      message={"~~~mermaid\ngraph LR\n A[Request]-->B\n~~~"}
+      highlight={highlight}
+      locale="en"
+      authorName="Ada"
+    />
+  );
+  const view = render(body(/Request/g));
+  const opener = await screen.findByRole("button", { name: "Open diagram" });
+  expect(opener.closest("[data-match]")).not.toBeNull();
+  expect(searchPostRanges(view.container, /Request/g)).toHaveLength(0);
+  fireEvent.click(opener);
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  expect(document.querySelector(".diagram-dialog mark")?.textContent).toBe(
+    "Request",
+  );
+  view.rerender(body(null));
+  expect(opener.closest("[data-match]")).toBeNull();
+  expect(document.querySelector(".diagram-dialog mark")).toBeNull();
+});
+
+test.each([
+  [360, 160, "72%"],
+  [670, 160, "75%"],
+] as const)(
+  "initial view stays legible at %i px and Fit shows the full diagram",
+  async (width, height, expected) => {
+    environment.android = false;
+    observeMermaid({ width, height });
+    render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open diagram" }),
+    );
+    const fit = screen.getByTitle("Fit or show at original size");
+    expect(fit.textContent).toBe(expected);
+    fireEvent.click(fit);
+    expect(fit.textContent).toBe(width === 360 ? "51%" : "38%");
+  },
+);
+test("wheel zoom keeps an off-center diagram point anchored", async () => {
+  environment.android = false;
+  observeMermaid();
+  render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  const stage = dialog.querySelector(".media-stage");
+  const img = within(dialog).getByRole("img");
+  if (!stage) throw Error("missing stage");
+  Object.defineProperties(stage, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 100 },
+  });
+  vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 400, 100),
+  );
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 125 },
+  });
+  fireEvent.wheel(stage, {
+    ctrlKey: true,
+    clientX: 300,
+    clientY: 75,
+    deltaY: -Math.log(2) * 100,
+  });
+  expect(img.style.transform).toBe("translate(-100px, -25px) scale(2.5)");
+});
+
+test("the diagram owns Android Back without another workspace destination", async () => {
+  observeMermaid({ width: 1180, height: 780 });
+  const listen = vi.mocked(onBackButtonPress);
+  listen.mockClear();
+  render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+  const open = await screen.findByRole("button", { name: "Open diagram" });
+  expect(listen).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  const viewer = await screen.findByRole("dialog", { name: "Diagram" });
+  await waitFor(() => expect(listen).toHaveBeenCalledOnce());
+  const subscription = await listen.mock.results[0].value;
+  await act(async () => listen.mock.calls[0][0]({ canGoBack: false }));
+  await waitFor(() => expect(subscription.unregister).toHaveBeenCalledOnce());
+  expect(viewer.isConnected).toBe(false);
+  expect(document.activeElement).toBe(open);
 });
