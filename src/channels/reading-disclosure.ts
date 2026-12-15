@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import "./reading-disclosure.css";
 
@@ -99,6 +100,7 @@ export function useDisclosureTransition(
       next.current = undefined;
     },
     onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+      guardButtonActivation(event);
       if (event.key !== "Tab" || event.shiftKey) return;
       const target = next.current;
       next.current = undefined;

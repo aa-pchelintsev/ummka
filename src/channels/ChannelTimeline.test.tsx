@@ -345,7 +345,11 @@ test.each(["system_header_change", "system_purpose_change"])(
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(row.textContent).toContain("@Ada Lovelace");
     expect(within(row).queryByRole("region")).toBeNull();
+    expect(fireEvent.keyDown(toggle, { key: "Enter" })).toBe(true);
     fireEvent.click(toggle);
+    for (const key of ["Enter", " "]) {
+      expect(fireEvent.keyDown(toggle, { key, repeat: true })).toBe(false);
+    }
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     const previous = screen.getByRole("region", { name: "Было" });
     const current = screen.getByRole("region", { name: "Стало" });
