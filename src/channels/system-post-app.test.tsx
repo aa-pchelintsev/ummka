@@ -965,71 +965,75 @@ for (const surface of ["channel", "thread"] as const) {
       // Sibling cards apply their measured height between focus and paint.
       let top = 1400;
       const requestFrame = window.requestAnimationFrame.bind(window);
-      vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
-        requestFrame((time) => {
-          const active = document.activeElement;
-          if (
-            top === 1400 &&
-            active instanceof HTMLElement &&
-            active.dataset.postId === post.id
-          ) {
-            const pane = active.closest<HTMLElement>(selector);
-            if (!pane) throw Error("Missing permalink viewport");
-            Object.defineProperties(pane, {
-              clientHeight: { value: 300 },
-              scrollHeight: { value: 2000 },
-            });
-            pane.scrollTop = top;
-            fireEvent.scroll(pane);
-            top = 600;
-            if (gesture === "trackpad pinch" || gesture === "wheel")
-              fireEvent.wheel(pane, {
-                ctrlKey: gesture === "trackpad pinch",
-                deltaY: -120,
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(
+        (callback) => {
+          // Input must run before the browser starts the placement callback.
+          // A running frame can no longer be cancelled.
+          requestFrame(() => {
+            const active = document.activeElement;
+            if (
+              top === 1400 &&
+              active instanceof HTMLElement &&
+              active.dataset.postId === post.id
+            ) {
+              const pane = active.closest<HTMLElement>(selector);
+              if (!pane) throw Error("Missing permalink viewport");
+              Object.defineProperties(pane, {
+                clientHeight: { value: 300 },
+                scrollHeight: { value: 2000 },
               });
-            if (gesture.startsWith("diagonal")) {
-              fireEvent.wheel(pane, { deltaX: 135, deltaY: -110 });
-              pane.scrollTop = 1290;
-              if (gesture === "diagonal after scroll") fireEvent.scroll(pane);
-            }
-            if (gesture.startsWith("horizontal")) {
-              const code = active.appendChild(document.createElement("pre"));
-              if (gesture === "horizontal wheel")
-                fireEvent.wheel(code, { deltaX: 130 });
-              else {
-                fireEvent.touchStart(code, {
-                  touches: [{ clientX: 160, clientY: 100 }],
+              pane.scrollTop = top;
+              fireEvent.scroll(pane);
+              top = 600;
+              if (gesture === "trackpad pinch" || gesture === "wheel")
+                fireEvent.wheel(pane, {
+                  ctrlKey: gesture === "trackpad pinch",
+                  deltaY: -120,
                 });
-                fireEvent.touchMove(code, {
-                  touches: [{ clientX: 30, clientY: 105 }],
+              if (gesture.startsWith("diagonal")) {
+                fireEvent.wheel(pane, { deltaX: 135, deltaY: -110 });
+                pane.scrollTop = 1290;
+                if (gesture === "diagonal after scroll") fireEvent.scroll(pane);
+              }
+              if (gesture.startsWith("horizontal")) {
+                const code = active.appendChild(document.createElement("pre"));
+                if (gesture === "horizontal wheel")
+                  fireEvent.wheel(code, { deltaX: 130 });
+                else {
+                  fireEvent.touchStart(code, {
+                    touches: [{ clientX: 160, clientY: 100 }],
+                  });
+                  fireEvent.touchMove(code, {
+                    touches: [{ clientX: 30, clientY: 105 }],
+                  });
+                  fireEvent.touchMove(code, {
+                    touches: [{ clientX: 25, clientY: 165 }],
+                  });
+                }
+                code.scrollLeft = 130;
+                fireEvent.scroll(code);
+                code.remove();
+              }
+              if (gesture === "touch pinch" || gesture === "swipe") {
+                fireEvent.pointerDown(pane, {
+                  pointerType: "touch",
+                  clientX: 50,
                 });
-                fireEvent.touchMove(code, {
-                  touches: [{ clientX: 25, clientY: 165 }],
+                const touches = [{ clientX: 50, clientY: 100 }];
+                if (gesture === "touch pinch")
+                  touches.push({ clientX: 100, clientY: 150 });
+                fireEvent.touchStart(pane, { touches });
+                fireEvent.touchMove(pane, {
+                  touches: touches.map((point, index) => ({
+                    ...point,
+                    clientY: index ? 200 : 50,
+                  })),
                 });
               }
-              code.scrollLeft = 130;
-              fireEvent.scroll(code);
-              code.remove();
             }
-            if (gesture === "touch pinch" || gesture === "swipe") {
-              fireEvent.pointerDown(pane, {
-                pointerType: "touch",
-                clientX: 50,
-              });
-              const touches = [{ clientX: 50, clientY: 100 }];
-              if (gesture === "touch pinch")
-                touches.push({ clientX: 100, clientY: 150 });
-              fireEvent.touchStart(pane, { touches });
-              fireEvent.touchMove(pane, {
-                touches: touches.map((point, index) => ({
-                  ...point,
-                  clientY: index ? 200 : 50,
-                })),
-              });
-            }
-          }
-          callback(time);
-        }),
+          });
+          return requestFrame(callback);
+        },
       );
       const zoom = 1.25;
       const selector =
