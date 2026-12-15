@@ -112,8 +112,10 @@
 
 .published-command {
   max-width: 100%;
-  min-height: 32px;
-  padding: 4px 9px;
+  --command-size: 32px;
+  min-height: var(--command-size);
+  --command-inset: 9px;
+  padding: 4px var(--command-inset);
   border: 1px solid var(--strong-divider);
   border-radius: 6px;
   background: var(--canvas);
@@ -140,6 +142,9 @@
 }
 .published-command-label {
   display: inline-block;
+  /* Preserve the button's automatic flex minimum. Only count padding
+     toward the target size as border widths can round down at zoom. */
+  min-width: calc(var(--command-size) - 2 * var(--command-inset));
   max-width: 100%;
   width: max-content;
 }
@@ -162,11 +167,11 @@
   background: transparent;
   cursor: default;
 }
-.published-commands .published-command[aria-busy="true"] {
+.published-command[aria-busy="true"] {
   position: relative;
   color: var(--link);
 }
-.published-commands .published-command[aria-busy="true"]::after {
+.published-command[aria-busy="true"]::after {
   content: "";
   position: absolute;
   bottom: 1px;
@@ -178,7 +183,7 @@
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .published-commands .published-command[aria-busy="true"]::after {
+  .published-command[aria-busy="true"]::after {
     animation: published-command-wait 850ms ease-in-out infinite alternate;
   }
 }
@@ -198,7 +203,7 @@
 .published-command:not([aria-disabled="true"]):not([data-primary]):hover {
   background: var(--row-hover);
 }
-.published-command[data-primary]:hover {
+.published-command[data-primary][aria-disabled="false"]:hover {
   box-shadow: inset 0 0 0 1px currentColor;
 }
 .published-command[data-danger][aria-disabled="false"] {
@@ -213,6 +218,6 @@
     --half-gap: 4px;
   }
   .published-command {
-    min-height: 44px;
+    --command-size: 44px;
   }
 }

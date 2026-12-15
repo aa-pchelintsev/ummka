@@ -54,6 +54,8 @@ type State = {
   outcome?: Outcome;
   before?: Version;
   offlinePress?: boolean;
+  // Preserve the last visible notice while the next request is pending.
+  previous?: Pick<State, "phase" | "before">;
 };
 
 function pending(state?: State) {
@@ -115,7 +117,9 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     before: Version,
   ) {
     const { id, channelId } = target;
-    publish(id, { target, action, phase: "checking", outcome });
+    const prior = states.get(id);
+    const previous = prior?.phase === "failed" ? prior : prior?.previous;
+    publish(id, { target, action, phase: "checking", outcome, previous });
     try {
       const current = await account.readPermalinkPost(
         channelId,
@@ -179,7 +183,12 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         return;
       }
       const before = version(post);
-      publish(id, { target, action, phase: "sending" });
+      publish(id, {
+        target,
+        action,
+        phase: "sending",
+        previous: states.get(id),
+      });
       const result = await account
         .executeCardAction(id, action)
         .catch(() => ({ kind: "unconfirmed" }) as const);

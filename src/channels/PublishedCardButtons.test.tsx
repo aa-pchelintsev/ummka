@@ -163,6 +163,11 @@ test("a failed check only retries the read, never the command", async () => {
   fireEvent.click(anna);
   const check = await screen.findByText("Check card");
   fireEvent.click(anna);
+  check.focus();
+  fireEvent.click(check);
+  expect(check.getAttribute("aria-busy")).toBe("true");
+  expect(document.activeElement).toBe(check);
+  expect(anna.hasAttribute("aria-busy")).toBe(false);
   fireEvent.click(check);
   await screen.findByText(/The card is unchanged/);
   expect(account.executeCardAction).toHaveBeenCalledOnce();
@@ -541,11 +546,13 @@ test("waiting keeps the button label through verification and announces progress
   render(<Timeline fixture={fixture} />);
   const first = screen.getByRole("button", { name: "Anna" });
   fireEvent.click(first);
-  const progress = screen.getByText("Sending…");
+  const progress = screen
+    .getByText("Sending…")
+    .closest("[role=status]") as HTMLElement;
   expect(progress.classList.contains("post-action-announcement")).toBe(true);
   expect(first.getAttribute("aria-busy")).toBe("true");
   await act(async () => submit());
-  expect(screen.getByText("Checking the card…")).toBe(progress);
+  expect(progress.textContent).toBe("Checking the card…");
   expect(screen.getByRole("button", { name: "Anna" })).toBe(first);
   expect(first.getAttribute("aria-busy")).toBe("true");
   expect(first.getAttribute("aria-disabled")).toBe("true");

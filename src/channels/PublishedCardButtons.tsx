@@ -110,32 +110,46 @@ export function usePublishedCardButtons(
     id ? commands?.state(id) : undefined,
   );
   const copy = text[locale];
-  const edited = post && state?.before && cardChanged(post, state.before);
-  const message =
-    state && (state.phase !== "accepted" || !edited)
-      ? copy[state.phase === "unchanged" && edited ? "changed" : state.phase]
-      : "";
   const busy = state?.phase === "sending" || state?.phase === "checking";
+  const displayed = busy ? state.previous : state;
+  const checking = displayed?.phase === "failed";
+  const edited =
+    post && displayed?.before && cardChanged(post, displayed.before);
+  const message =
+    displayed && (displayed.phase !== "accepted" || !edited)
+      ? copy[
+          displayed.phase === "unchanged" && edited
+            ? "changed"
+            : displayed.phase
+        ]
+      : "";
   const note = commands && id && (
     <>
       <div
         className={
-          busy || !message
+          !message
             ? "published-command-note post-action-announcement"
             : "published-command-note"
         }
         role="status"
       >
         {state?.offlinePress && !scope?.online && `${copy.offline} `}
-        {message}
+        {busy && message && <span aria-hidden="true">{message}</span>}
+        {busy ? (
+          <span className="post-action-announcement">{copy[state.phase]}</span>
+        ) : (
+          message
+        )}
       </div>
-      {state?.phase === "failed" && (
+      {checking && (
         <button
           type="button"
           ref={keepFocus}
           className="published-command"
+          aria-disabled={busy}
+          aria-busy={busy || undefined}
           onClick={() => void commands.retryRead(id)}
-          onKeyDown={(event) => guardButtonActivation(event)}
+          onKeyDown={(event) => guardButtonActivation(event, busy)}
         >
           {copy.check}
         </button>
@@ -163,7 +177,9 @@ export function usePublishedCardButtons(
               aria-describedby={hint}
               data-tooltip={action.tooltip}
               aria-disabled={disabled}
-              aria-busy={(state?.action === action.id && busy) || undefined}
+              aria-busy={
+                (!checking && state?.action === action.id && busy) || undefined
+              }
               style={
                 disabled || primary
                   ? undefined
