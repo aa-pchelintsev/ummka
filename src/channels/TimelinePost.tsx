@@ -755,10 +755,10 @@ export function TimelinePost({
         )}
         {!edit &&
           !post.outgoing &&
-          Boolean(post.cards?.length) &&
-          post.cards && (
+          (Boolean(post.cards?.length) ||
+            Boolean(actionScope?.cardCommands?.state(post.id))) && (
             <PublishedPostCards
-              cards={post.cards}
+              cards={post.cards ?? []}
               mentionProfiles={mentionProfiles}
               post={post}
               locale={locale}

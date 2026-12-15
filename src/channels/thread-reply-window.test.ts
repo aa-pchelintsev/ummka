@@ -595,7 +595,6 @@ test("a committed reaction revision survives a late higher-version page, another
       replies: persisted.replies,
       up: { status: "end" },
       down: { status: "end" },
-      cardRevisions: new Map(),
     },
   );
   restored.applyReactionSnapshot({
@@ -665,7 +664,6 @@ test("publishes replies with only one local batch for the unknown visible author
     replies: snapshot.replies,
     up: { status: "end" as const },
     down: { status: "end" as const },
-    cardRevisions: new Map(),
   };
   reader.close();
   account.readThreadPage.mockResolvedValueOnce(page([]));
@@ -805,7 +803,6 @@ test("parks a bounded interval around the visible reply and quietly reads after 
     replies: rows.slice(35, 155),
     up: { status: "ready" as const, cursor: cursor(rows[35]) },
     down: { status: "ready" as const, cursor: cursor(rows[154]) },
-    cardRevisions: new Map(),
   };
   original.close();
   const request = pendingPage();
@@ -851,7 +848,6 @@ test("an earlier edge denial hides a resumed window and discards its pending lat
     replies: snapshot.replies,
     up: { status: "ready" as const, cursor: cursor(oldest) },
     down: { status: "end" as const },
-    cardRevisions: new Map(),
   };
   previous.close();
   const stale = pendingPage();
@@ -2287,7 +2283,6 @@ test.each(["reading", "prepared", "applying"] as const)(
       {
         root: parent,
         replies: [anchor],
-        cardRevisions: new Map(),
         up: { status: "ready", cursor: anchor, local: read },
         down: { status: "end" },
       },
@@ -2354,7 +2349,6 @@ test("preparation never changes the window on reversal, failure, access change o
     {
       root: parent,
       replies: [anchor],
-      cardRevisions: new Map(),
       up: { status: "ready", cursor: anchor, local: read },
       down: { status: "ready", cursor: anchor, local: read },
     },
@@ -2423,7 +2417,6 @@ test.each(["up", "down"] as const)(
       {
         root,
         replies: opening,
-        cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
         [direction]: {
@@ -2477,7 +2470,6 @@ test("paging backward and returning across stored replies keeps only a bounded v
       replies: rows.slice(60),
       up: { status: "ready", cursor: rows[60], local: read },
       down: { status: "end" },
-      cardRevisions: new Map(),
     },
   );
   const opening = reader.getSnapshot();
@@ -2550,7 +2542,6 @@ test.each([
       {
         root: parent,
         replies: [anchor],
-        cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
         [direction]: { status: "ready", local: read, cursor: anchor },
@@ -2630,7 +2621,6 @@ test.each([
             : direction === "up"
               ? [anchor, neighbor]
               : [neighbor, anchor],
-        cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
         [direction]: { status: "ready", local: read, cursor: cursor(anchor) },
@@ -2698,7 +2688,6 @@ test.each(["up", "down"] as const)(
       {
         root: parent,
         replies: direction === "up" ? [anchor, neighbor] : [neighbor, anchor],
-        cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
         [direction]: { status: "ready", cursor: anchor },
@@ -2741,7 +2730,6 @@ test("losing a refreshed reply cursor keeps the root live for a later signed del
       replies: [older, hidden],
       up: { status: "end" },
       down: { status: "end" },
-      cardRevisions: new Map(),
     },
   );
   await view.open();
@@ -2771,7 +2759,6 @@ test("a saved latest window opens at the end before a signed refresh and reports
     opensAtEnd: true,
     up: { status: "end" as const },
     down: { status: "ready" as const, cursor: row, local: vi.fn() },
-    cardRevisions: new Map(),
   };
   const reads = vi
     .fn()
@@ -2814,7 +2801,6 @@ test("returning to reply 211 keeps its window while the unread boundary before r
     replies: rows,
     up: { status: "ready" as const, cursor: rows[0] },
     down: { status: "ready" as const, cursor: rows[119] },
-    cardRevisions: new Map(),
   };
   const readThreadPage = vi.fn(async () => {
     await held;
@@ -3055,6 +3041,221 @@ test.each([true, false])(
       });
       expect(reader.hasReadPage()).toBe(true);
     } else expect(state.replies).toHaveLength(1);
+    reader.close();
+  },
+);
+
+test("committed card edits reach a mounted root and reply without socket events", async () => {
+  const post = (body: LocalPost, dispatch: number, name: string) => ({
+    ...body,
+    cardRevision: { updateAt: body.updateAt, dispatch },
+    cards: [
+      {
+        fields: [],
+        actions: [
+          { kind: "button" as const, id: "daily", name, disabled: false },
+        ],
+      },
+    ],
+  });
+  const reply = local("a", 160);
+  const parent = { ...local("r", 120), rootId: null };
+  const page1 = {
+    ...page([post(reply, 1, "Anna")]),
+    root: {
+      ...wire(post(parent, 1, "Anna")),
+      reactions: [],
+      reactionObservation: "17",
+    },
+  };
+  const reader = openThreadReplyWindow(
+    { readThreadPage: async () => page1 },
+    scope,
+  );
+  await reader.open();
+  const names = () =>
+    [reader.getSnapshot().root, ...reader.getSnapshot().replies].map(
+      (row) => row?.cards?.[0].actions?.[0].name,
+    );
+  expect(names()).toEqual(["Anna", "Anna"]);
+  const update = (dispatch: number, name: string) =>
+    reader.confirmBodies(
+      [parent, reply].map((row) => ({
+        ...post(row, dispatch, name),
+        kind: "save" as const,
+      })),
+    );
+  update(3, "Nikita");
+  expect(names()).toEqual(["Nikita", "Nikita"]);
+  expect(reader.getSnapshot().root?.reactionObservation).toBe("17");
+  update(2, "Anna");
+  expect(names()).toEqual(["Nikita", "Nikita"]);
+  const verified = {
+    ...post(
+      { ...reply, message: "Anna checked in", updateAt: 170 },
+      4,
+      "Nikita",
+    ),
+    kind: "save" as const,
+  };
+  reader.confirmBodies([{ ...verified, cachedProjection: true }]);
+  expect(reader.getSnapshot().replies[0]).toMatchObject({
+    message: reply.message,
+    updateAt: reply.updateAt,
+    cardRevision: verified.cardRevision,
+  });
+  reader.confirmBodies([verified]);
+  expect(reader.getSnapshot().replies[0]).toMatchObject({
+    message: verified.message,
+    updateAt: verified.updateAt,
+    cardRevision: verified.cardRevision,
+  });
+  reader.close();
+});
+
+test.each(["visible", "opening", "older", "verified"] as const)(
+  "a committed card wins during author preparation (%s reply)",
+  async (position) => {
+    const parent = { ...local("r", 120), rootId: null };
+    const empty = {
+      ...local("a", 160),
+      userId: diskAuthor,
+      cards: [],
+      cardRevision: { updateAt: 160, dispatch: 1 },
+    };
+    const button = {
+      ...empty,
+      cards: [
+        {
+          fields: [],
+          actions: [
+            {
+              kind: "button" as const,
+              id: "daily",
+              name: "Anna",
+              disabled: false,
+            },
+          ],
+        },
+      ],
+      cardRevision: { updateAt: 160, dispatch: 2 },
+    };
+    const labels = pendingPage<typeof savedProfiles>();
+    const newer = local("b", 170);
+    const readSavedProfiles = vi.fn(
+      async ({ ids }: { ids: readonly string[] }) =>
+        ids.includes(diskAuthor)
+          ? labels.promise
+          : { profiles: {}, usernames: {} },
+    );
+    const reader = openThreadReplyWindow(
+      {
+        readThreadPage: async (request) =>
+          position === "older" && !request.cursor
+            ? page([newer], cursor(newer))
+            : page([button]),
+        readSavedProfiles,
+      },
+      scope,
+      undefined,
+      parent,
+      position === "visible"
+        ? {
+            root: parent,
+            replies: [empty],
+            up: { status: "end" },
+            down: { status: "end" },
+          }
+        : undefined,
+    );
+    if (position === "older") await reader.open();
+    const loading = position === "older" ? reader.more("up") : reader.open();
+    await vi.waitFor(() =>
+      expect(
+        readSavedProfiles.mock.calls.some(([query]) =>
+          query.ids.includes(diskAuthor),
+        ),
+      ).toBe(true),
+    );
+    const verified =
+      position === "verified"
+        ? {
+            ...empty,
+            message: "Anna checked in",
+            updateAt: 170,
+            cards: [
+              {
+                fields: [],
+                actions: [
+                  {
+                    kind: "button" as const,
+                    id: "next",
+                    name: "Nikita",
+                    disabled: false,
+                  },
+                ],
+              },
+            ],
+          }
+        : empty;
+    const change = {
+      ...verified,
+      kind: "save" as const,
+      cardRevision: { updateAt: verified.updateAt, dispatch: 3 },
+    };
+    reader.confirmBodies([{ ...change, cachedProjection: true }]);
+    reader.confirmBodies([change]);
+    reader.confirmBodies([{ ...button, kind: "save" }]);
+    if (position !== "visible")
+      expect(
+        reader.getSnapshot().replies.some((row) => row.id === empty.id),
+      ).toBe(false);
+    labels.resolve(savedProfiles);
+    await loading;
+    expect(reader.getSnapshot().replies[0]).toMatchObject({
+      id: empty.id,
+      message: verified.message,
+      updateAt: verified.updateAt,
+      cards: verified.cards,
+      cardRevision: change.cardRevision,
+    });
+    reader.close();
+  },
+);
+
+test.each([true, false])(
+  "the card and its revision stay paired across a signed page and its stored body (stored newer %s)",
+  async (storedNewer) => {
+    const reply = local("a", 160);
+    const older = {
+      ...reply,
+      cards: [{ fields: [], title: "old" }],
+      cardRevision: { updateAt: 160, dispatch: 2 },
+    };
+    const cleared = {
+      ...reply,
+      cards: [],
+      cardRevision: { updateAt: 160, dispatch: 3 },
+    };
+    const reader = openThreadReplyWindow(
+      {
+        readThreadPage: async () => ({
+          ...page([]),
+          replies: [
+            {
+              ...wire(storedNewer ? older : cleared),
+              storedBody: storedNewer ? cleared : older,
+            },
+          ],
+        }),
+      },
+      scope,
+    );
+    await reader.open();
+    expect(reader.getSnapshot().replies[0]).toMatchObject({
+      cards: [],
+      cardRevision: cleared.cardRevision,
+    });
     reader.close();
   },
 );

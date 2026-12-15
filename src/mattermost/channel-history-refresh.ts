@@ -15,6 +15,7 @@ import {
   assembleFocusedHistory,
   readFocusedNeighbors,
 } from "./focused-history.ts";
+import type { CardSnapshot } from "./integration-cards.ts";
 import type { ReactionPublication } from "./live-post-reactions.ts";
 import { type LiveHistoryAccess, withheldBodies } from "./local-history.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
@@ -78,21 +79,22 @@ export function committedPageReactions(
   );
 }
 
+export type PageCommit = {
+  confirmed: string[];
+  reactionUpdates?: ChannelReactionUpdates;
+  withheld?: string[];
+  channelMentionSnapshots?: ChannelMentionSnapshots;
+  threadSummarySnapshots?: ThreadSummarySnapshots;
+  cardSnapshots?: Record<string, CardSnapshot>;
+};
+
 interface ChannelHistoryWriter {
   publishAfterCommit<T>(operation: () => Promise<T>): Promise<T>;
   begin(channelId: string): Promise<number>;
   store(
     load: number,
     page: ReturnType<typeof channelHistoryPage>,
-  ): Promise<
-    ChannelRefreshResult & {
-      confirmed: string[];
-      reactionUpdates?: ChannelReactionUpdates;
-      withheld?: string[];
-      channelMentionSnapshots?: ChannelMentionSnapshots;
-      threadSummarySnapshots?: ThreadSummarySnapshots;
-    }
-  >;
+  ): Promise<ChannelRefreshResult & PageCommit>;
   cancel(load: number): Promise<void>;
 }
 
@@ -248,6 +250,7 @@ export async function refreshChannelHistory(
       withheld,
       channelMentionSnapshots,
       threadSummarySnapshots,
+      cardSnapshots,
       reactionUpdates,
       ...result
     } = await writer.store(load, page);
@@ -259,6 +262,7 @@ export async function refreshChannelHistory(
           change,
           channelMentionSnapshots,
           threadSummarySnapshots,
+          cardSnapshots?.[change.id],
         ),
       );
     if (onReceipt && result.kind === "applied") {

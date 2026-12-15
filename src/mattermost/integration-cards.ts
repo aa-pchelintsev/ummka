@@ -65,6 +65,11 @@ export type IntegrationCard = Readonly<{
 
 export type EmbedCoverage = "complete" | "partial";
 export type CardRevision = Readonly<{ updateAt: number; dispatch: number }>;
+export function compareCardRevisions(a?: CardRevision, b?: CardRevision) {
+  if (!a || !b) return Number(Boolean(a)) - Number(Boolean(b));
+  return a.updateAt - b.updateAt || a.dispatch - b.dispatch;
+}
+
 export type CardSnapshot = CardRevision &
   Readonly<{ cards: readonly IntegrationCard[] }>;
 const emptyCards: readonly IntegrationCard[] = Object.freeze([]);

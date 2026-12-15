@@ -18,9 +18,10 @@ import {
   type StoredPostReminder,
   withStoredDiscussion,
 } from "../mattermost/channel-post-records.ts";
-import type {
-  CardRevision,
-  IntegrationCard,
+import {
+  type CardRevision,
+  compareCardRevisions,
+  type IntegrationCard,
 } from "../mattermost/integration-cards.ts";
 import {
   applyReactionPublication,
@@ -165,7 +166,6 @@ export type StoredThreadSeed = {
   savedAuthorsPrepared?: boolean;
   up: RetainedEdge;
   down: RetainedEdge;
-  cardRevisions: ReadonlyMap<string, CardRevision>;
 };
 type ReadLocalEdge = (
   direction: Direction,
@@ -199,7 +199,6 @@ export function threadHistorySeed(
     replies: window.replies,
     up: localEdge(window.up, read),
     down: localEdge(window.down, read),
-    cardRevisions: new Map(),
   };
 }
 const cursorFor = ({ id, createAt }: Cursor): Cursor => ({ id, createAt });
@@ -219,6 +218,14 @@ type ThreadPost = Post & {
   reminderUpdateAt?: number;
 };
 
+type PostCards = Pick<LocalPost, "cards" | "cardRevision">;
+
+function withNewerCards<T extends LocalPost>(row: T, edit?: PostCards) {
+  return edit && compareCardRevisions(edit.cardRevision, row.cardRevision) > 0
+    ? { ...row, cards: edit.cards, cardRevision: edit.cardRevision }
+    : row;
+}
+
 function visibleRow(
   channelId: string,
   post: ThreadPost,
@@ -226,8 +233,7 @@ function visibleRow(
 ) {
   if (post.storedBody)
     return {
-      ...post.storedBody,
-      cardRevision: post.cardRevision,
+      ...withNewerCards(post.storedBody, post),
       reactionObservation:
         post.storedBody.reactionObservation ?? post.reactionObservation,
     };
@@ -441,11 +447,27 @@ export function openThreadReplyWindow(
     string,
     StoredChannelMentions & Pick<LocalPost, "createAt" | "message" | "updateAt">
   >();
+  const cardEdits = new Map<string, Pick<LocalPost, "createAt"> & PostCards>();
+  // Only overlapping page reads can still admit a stale body. Keep full
+  // confirmations until those reads finish, including author preparation.
+  const pendingBodies = new Map<string, LocalPost>();
+  let activeReads = 0;
+  function trackRead<T>(read: Promise<T>) {
+    activeReads++;
+    return read.finally(() => {
+      if (--activeReads === 0) pendingBodies.clear();
+    });
+  }
+  const committedEdits = [
+    reminderEdits,
+    channelMentionEdits,
+    cardEdits,
+    pendingBodies,
+  ];
   const storedReactions = new Map<string, bigint>();
   for (const row of [state.root, ...state.replies])
     if (row?.reactionObservation !== undefined)
       storedReactions.set(row.id, BigInt(row.reactionObservation));
-  const cardsByPost = new Map(parked?.cardRevisions);
   const deleted = new Set<string>();
   const withheld = new Set<string>();
   const confirmedBelowCutoff = new Set<string>();
@@ -558,9 +580,7 @@ export function openThreadReplyWindow(
     priorityByPost.clear();
     reactionsByPost.clear();
     storedReactions.clear();
-    reminderEdits.clear();
-    channelMentionEdits.clear();
-    cardsByPost.clear();
+    for (const edits of committedEdits) edits.clear();
     deleted.clear();
     publish({
       unavailable: unavailable === "missing" ? "forbidden" : unavailable,
@@ -654,7 +674,7 @@ export function openThreadReplyWindow(
           : visible.page.recheckPlace?.();
       let recheck: Promise<ThreadPage> | undefined;
       let rootPrepared = false;
-      const byId = new Map<string, LocalPost["cards"]>();
+      const byId = new Map<string, PostCards>();
       // Local paging can connect a detached refresh during either lookup.
       // In that case prepare the newly selected replies once, retaining the root.
       for (;;) {
@@ -678,16 +698,21 @@ export function openThreadReplyWindow(
           signal.throwIfAborted();
           recheck = recheckPage();
           if (recheck) break;
-          for (const row of prepared) byId.set(row.id, row.cards);
+          for (const row of prepared) byId.set(row.id, row);
         }
         if (detached && !skipReplies?.(visible)) {
           rootPrepared = true;
           continue;
         }
         if (!byId.size) return { ...visible, detached };
-        // The signed observations and saved viewport publish the same cards.
-        const withCards = <T extends LocalPost>(row: T) =>
-          byId.has(row.id) ? { ...row, cards: byId.get(row.id) } : row;
+        // Prepared quotes belong to the exact card revision we read.
+        const withCards = <T extends LocalPost>(row: T) => {
+          const prepared = byId.get(row.id);
+          return prepared &&
+            compareCardRevisions(prepared.cardRevision, row.cardRevision) === 0
+            ? { ...row, cards: prepared.cards }
+            : row;
+        };
         return {
           detached,
           page: {
@@ -718,6 +743,19 @@ export function openThreadReplyWindow(
     stop("deleted");
     return observedUnavailable === "deleted";
   }
+  // An edit may precede the reply's admission. It never grants membership
+  // in the window or supplies a body for a hidden post.
+  function rememberCards({ id, createAt, cards, cardRevision }: LocalPost) {
+    if (
+      compareCardRevisions(cardRevision, cardEdits.get(id)?.cardRevision) <= 0
+    )
+      return false;
+    cardEdits.set(id, { createAt, cards, cardRevision });
+    return true;
+  }
+  function withCommittedCards(row: LocalPost) {
+    return withNewerCards(row, cardEdits.get(row.id));
+  }
   function rememberChannelMentions(post: LocalPost) {
     const { channelMentions, channelMentionsObservation } = post;
     const prior = channelMentionEdits.get(post.id);
@@ -743,17 +781,20 @@ export function openThreadReplyWindow(
       : row;
   }
   function withCommittedEdits(row: LocalPost) {
-    const current = withCommittedChannelMentions(row);
+    const saved = pendingBodies.get(row.id);
+    const body =
+      saved && saved.updateAt > row.updateAt
+        ? mergePostObservation(row, saved, "keep", {
+            allowEqualReactions: false,
+          })
+        : row;
+    const current = withCommittedCards(withCommittedChannelMentions(body));
     const edit = reminderEdits.get(row.id);
     return edit ? mergePostReminder(current, current, edit) : current;
   }
   function merge(
     prior: LocalPost | null | undefined,
-    {
-      cardRevision,
-      reactionObservation,
-      ...row
-    }: ReturnType<typeof visibleRow>,
+    { reactionObservation, ...row }: LocalPost,
     equal: "keep" | "refresh",
     stamp: number,
   ) {
@@ -795,23 +836,12 @@ export function openThreadReplyWindow(
       : priorReactions === undefined
         ? merged.reactions
         : prior?.reactions;
-    const previousRevision = cardsByPost.get(row.id);
-    const accepted =
-      cardRevision &&
-      (!previousRevision ||
-        cardRevision.updateAt > previousRevision.updateAt ||
-        (cardRevision.updateAt === previousRevision.updateAt &&
-          cardRevision.dispatch > previousRevision.dispatch));
-    if (accepted) cardsByPost.set(row.id, cardRevision);
-    const cards = accepted ? row.cards : prior?.cards;
     const acceptedReactionObservation = storedReactions.get(row.id)?.toString();
-    return merged.cards === cards &&
-      merged.reactions === reactions &&
+    return merged.reactions === reactions &&
       merged.reactionObservation === acceptedReactionObservation
       ? merged
       : {
           ...merged,
-          cards,
           reactions,
           reactionObservation: acceptedReactionObservation,
         };
@@ -855,7 +885,7 @@ export function openThreadReplyWindow(
           compareReplies(replies[0], focus) < 0 &&
           compareReplies(replies[replies.length - 1], focus) > 0))
     ) {
-      replies.push(byId.get(focus.id) ?? focus);
+      replies.push(withCommittedEdits(byId.get(focus.id) ?? focus));
       replies.sort(compareReplies);
     }
     return {
@@ -973,7 +1003,9 @@ export function openThreadReplyWindow(
           cursors[direction] = edge.cursor;
           const rows = new Map(state.replies.map((r) => [r.id, r]));
           for (const row of visibleRows) {
-            const merged = mergePostObservation(rows.get(row.id), row, "keep");
+            const merged = withCommittedEdits(
+              mergePostObservation(rows.get(row.id), row, "keep"),
+            );
             rows.set(row.id, merged);
             if (merged.reactionObservation !== undefined)
               storedReactions.set(row.id, BigInt(merged.reactionObservation));
@@ -1181,14 +1213,16 @@ export function openThreadReplyWindow(
     const failed = status === "error" ? failedReads[direction] : undefined;
     delete failedReads[direction];
     const { signal } = pageReads;
-    const pending = Promise.resolve().then(() =>
-      read(
-        signal,
-        direction,
-        failed?.kind ?? kind,
-        failed?.query,
-        true,
-        windowCapacity,
+    const pending = trackRead(
+      Promise.resolve().then(() =>
+        read(
+          signal,
+          direction,
+          failed?.kind ?? kind,
+          failed?.query,
+          true,
+          windowCapacity,
+        ),
       ),
     );
     requests[direction] = pending;
@@ -1202,8 +1236,7 @@ export function openThreadReplyWindow(
   function removeReply(id: string) {
     if (!deleted.has(id)) accessRevision++;
     deleted.add(id);
-    reminderEdits.delete(id);
-    channelMentionEdits.delete(id);
+    for (const edits of committedEdits) edits.delete(id);
   }
   async function refreshEvents(
     reconcile: boolean,
@@ -1236,6 +1269,7 @@ export function openThreadReplyWindow(
         !canShow(change)
       )
         continue;
+      rememberCards(change);
       rememberChannelMentions(change);
       if (
         change.reminderTarget === undefined ||
@@ -1276,7 +1310,7 @@ export function openThreadReplyWindow(
             }
           : row;
       return mergePostReminder(
-        mergePostChannelMentions(next, row, change, true),
+        withCommittedCards(mergePostChannelMentions(next, row, change, true)),
         row,
         change,
       );
@@ -1605,7 +1639,8 @@ export function openThreadReplyWindow(
       return opensAtEnd;
     },
     signal: lifetime.signal,
-    refreshEvents,
+    refreshEvents: (...args: Parameters<typeof refreshEvents>) =>
+      trackRead(refreshEvents(...args)),
     applyReactionSnapshot(publication: ReactionPublication) {
       if (lifetime.signal.aborted || publication.channelId !== channelId)
         return;
@@ -1650,10 +1685,9 @@ export function openThreadReplyWindow(
         for (const [id, row] of archived)
           if (row && row.createAt <= cutoff) archived.set(id, null);
         confirmedBelowCutoff.clear();
-        for (const [id, edit] of reminderEdits)
-          if (edit.createAt <= cutoff) reminderEdits.delete(id);
-        for (const [id, edit] of channelMentionEdits)
-          if (edit.createAt <= cutoff) channelMentionEdits.delete(id);
+        for (const edits of committedEdits)
+          for (const [id, edit] of edits)
+            if (edit.createAt <= cutoff) edits.delete(id);
         inaccessibleRootAt =
           state.root?.createAt ?? inaccessibleRootAt ?? rootCreatedAt;
         if (
@@ -1674,8 +1708,7 @@ export function openThreadReplyWindow(
         if (archived.has(access.postId)) archived.set(access.postId, null);
         if (!withheld.has(access.postId)) accessRevision++;
         withheld.add(access.postId);
-        reminderEdits.delete(access.postId);
-        channelMentionEdits.delete(access.postId);
+        for (const edits of committedEdits) edits.delete(access.postId);
       }
       if (lifetime.signal.aborted) return;
       for (const direction of ["up", "down"] as const) {
@@ -1741,7 +1774,8 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       if (changes.length) ahead.cancel();
       const restored = [];
-      let mentionsChanged = false;
+      const bodies = activeReads ? pendingBodies : new Map<string, LocalPost>();
+      let fieldsChanged = false;
       let removed = false;
       let root = state.root;
       for (const change of changes) {
@@ -1768,8 +1802,20 @@ export function openThreadReplyWindow(
           change.threadSummaryObservation !== undefined
         )
           root = withStoredDiscussion(root, change);
-        if (change.cachedProjection) continue;
-        mentionsChanged = rememberChannelMentions(change) || mentionsChanged;
+        if (change.cachedProjection) {
+          if (canShow(change) && rememberCards(change)) fieldsChanged = true;
+          continue;
+        }
+        // The card may already be visible from an anchor projection while
+        // the complete body is still waiting for its own confirmation.
+        rememberCards(change);
+        const previous = bodies.get(change.id);
+        if (
+          cardEdits.has(change.id) &&
+          (!previous || previous.updateAt < change.updateAt)
+        )
+          bodies.set(change.id, change);
+        fieldsChanged = rememberChannelMentions(change) || fieldsChanged;
         if (change.id === rootId) continue;
         verified.add(change.id);
         const wasHidden = !canShow(change);
@@ -1779,22 +1825,34 @@ export function openThreadReplyWindow(
           awaitingBody.delete(change.id) && !seen.has(change.id);
         if (needsBody || (wasHidden && seen.has(change.id))) {
           seen.add(change.id);
-          restored.push(withCommittedChannelMentions(change));
+          restored.push(withCommittedEdits(change));
         }
       }
       if (
+        !bodies.size &&
         !restored.length &&
         !removed &&
-        !mentionsChanged &&
+        !fieldsChanged &&
         root === state.root
       )
         return;
-      if (root) root = withCommittedChannelMentions(root);
+      // A command reread commits through normal history, even without a
+      // socket edit. Only project into rows this window can already display.
+      const project = (row: LocalPost) => {
+        const saved = bodies.get(row.id);
+        // A card revision does not advance the page order of reactions or priority.
+        return saved &&
+          (saved.updateAt > row.updateAt ||
+            compareCardRevisions(saved.cardRevision, row.cardRevision) > 0)
+          ? merge(row, saved, "keep", 0)
+          : withCommittedEdits(row);
+      };
+      if (root) root = project(root);
       const replies = (
         removed
           ? state.replies.filter((row) => !deleted.has(row.id))
           : state.replies
-      ).map(withCommittedChannelMentions);
+      ).map(project);
       if (
         removed ||
         restored.length ||
@@ -1833,7 +1891,8 @@ export function openThreadReplyWindow(
       };
     },
     hasReadPage: () => readReplies,
-    jumpToLatest,
+    jumpToLatest: (...args: Parameters<typeof jumpToLatest>) =>
+      trackRead(jumpToLatest(...args)),
     verifyEnd() {
       if (
         requests.down ||

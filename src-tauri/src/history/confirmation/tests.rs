@@ -74,6 +74,7 @@ fn saved(post: DeliveryPost) -> PostChange {
         thread_summary: None,
         attachments: None,
         cards: None,
+        card_revision: None,
         reactions: None,
         acknowledgements: None,
         reminder_target: None,

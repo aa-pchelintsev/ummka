@@ -23,6 +23,7 @@ import {
   IntegrationCardDisclosure,
 } from "./IntegrationCardDisclosure.tsx";
 import { MessageLinkPreview } from "./MessageLinkPreview.tsx";
+import { usePublishedCardButtons } from "./PublishedCardButtons.tsx";
 import {
   PublishedCardImage,
   useVisibleCardImages,
@@ -647,6 +648,7 @@ function CardFields({
 }
 
 function PublishedIntegrationCard({
+  controls,
   card,
   index,
   count,
@@ -657,6 +659,7 @@ function PublishedIntegrationCard({
   index: number;
   count: number;
   locale: Locale;
+  controls?: ReactNode;
   images: ReturnType<typeof useVisibleCardImages>;
 }) {
   const navigation = useContext(PublishedLinkNavigation);
@@ -706,7 +709,8 @@ function PublishedIntegrationCard({
       authorIcon ||
       thumbnail ||
       image ||
-      footerIcon,
+      footerIcon ||
+      controls,
   );
   if (!hasIntroduction && !framed) return null;
   return (
@@ -777,6 +781,7 @@ function PublishedIntegrationCard({
                 <CardFields fields={fields} locale={locale} />
               ) : undefined
             }
+            controls={controls}
             footer={footer}
             footerIcon={footerIcon}
           >
@@ -805,6 +810,7 @@ export const PublishedPostCards = memo(function PublishedPostCards({
 } & ReaderOrigin) {
   const host = useRef<HTMLDivElement>(null);
   const images = useVisibleCardImages(host, post, cards);
+  const buttons = usePublishedCardButtons(post, locale);
   const inherited = useContext(PublishedMentionProfiles);
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>
@@ -823,6 +829,7 @@ export const PublishedPostCards = memo(function PublishedPostCards({
               />
             ) : (
               <PublishedIntegrationCard
+                controls={buttons.controls(card)}
                 // biome-ignore lint/suspicious/noArrayIndexKey: The server orders cards and supplies no identity across edits.
                 key={index}
                 card={card}
@@ -833,6 +840,7 @@ export const PublishedPostCards = memo(function PublishedPostCards({
               />
             ),
           )}
+          {buttons.note}
         </div>
       </PublishedMentionProfiles>
     </PostReaderOrigin>

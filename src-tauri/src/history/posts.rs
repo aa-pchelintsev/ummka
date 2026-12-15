@@ -24,6 +24,13 @@ pub(crate) struct ThreadPreview {
     pub update_at: i64,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CardRevision {
+    update_at: i64,
+    dispatch: i64,
+}
+
 /// The text and identifying fields stored for a channel post, independent of its timeline position.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +73,8 @@ pub struct StoredPost {
     pub(super) attachments: Option<Box<PostAttachments>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) cards: Option<Vec<IntegrationCard>>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) card_revision: Option<CardRevision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reactions: Option<Vec<PostReaction>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -482,6 +491,8 @@ pub struct PageCommit {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub channel_mention_snapshots: HashMap<String, StoredChannelMentions>,
     #[serde(skip_serializing_if = "HashMap::is_empty")]
+    pub card_snapshots: HashMap<String, CardSnapshot>,
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub thread_summary_snapshots: HashMap<String, StoredThreadSummary>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub withheld: Vec<String>,
@@ -549,7 +560,8 @@ macro_rules! post_projection {
                   SELECT 1 FROM history_post reply WHERE reply.root_id=p.id
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
-              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count
+              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count,
+              p.card_update_at, p.card_observation
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -687,6 +699,13 @@ impl StoredPost {
             thread_summary: ThreadSummary::from_row(row, 12)?.map(Box::new),
             attachments: PostAttachments::from_row(row)?,
             cards: cards::from_row(row, 20)?,
+            card_revision: match row.get(34)? {
+                Some(update_at) => Some(CardRevision {
+                    update_at,
+                    dispatch: row.get(35)?,
+                }),
+                None => None,
+            },
             reactions,
             acknowledgements: post_acknowledgements::from_row(row, 23, 24)?,
             reminder_target,
@@ -927,7 +946,7 @@ impl ChannelPostLoad {
         super::read_access::confirm_bodies(tx, &accepted, self.observation_order)?;
         let mut read = tx.prepare_cached(READ)?;
         let mut confirmed = Vec::new();
-        confirm_visible_changes(tx, &accepted, &mut confirmed)?;
+        confirm_visible_changes(tx, &accepted, &mut confirmed, None)?;
         let mut committed = Vec::with_capacity(accepted.len());
         for change in accepted {
             match change {
@@ -1817,6 +1836,7 @@ impl AccountHistory {
                     confirmed: vec![],
                     reaction_updates: None,
                     channel_mention_snapshots: HashMap::new(),
+                    card_snapshots: HashMap::new(),
                     thread_summary_snapshots: HashMap::new(),
                     withheld: vec![],
                     preview_access: None,
@@ -1958,7 +1978,15 @@ fn write_page(
     )?;
     if let Some(page) = page {
         super::read_access::confirm_bodies(tx, accepted.iter().copied(), load.observation_order)?;
-        confirm_visible_changes(tx, accepted, &mut receipt.confirmed)?;
+        // A current thread page already returns ordered snapshots for its
+        // root and replies. Other pages need the winner with each notice.
+        let ordered = current && matches!(page.source, WindowSource::Thread { .. });
+        confirm_visible_changes(
+            tx,
+            accepted,
+            &mut receipt.confirmed,
+            (!ordered).then_some(&mut receipt.card_snapshots),
+        )?;
         if let Some(mut updates) = reaction_updates {
             let visible: HashSet<_> = receipt.confirmed.iter().map(String::as_str).collect();
             updates.post_ids.retain(|id| visible.contains(id.as_str()));
@@ -2131,25 +2159,28 @@ fn confirmed_channel_mentions(
     Ok(snapshots)
 }
 
+pub(super) const VISIBLE_CHANGE: &str = "SELECT cards, card_update_at, card_observation FROM history_visible_post WHERE id=?1 AND update_at=?2";
+
 fn confirm_visible_changes<'a>(
     tx: &Transaction<'_>,
     changes: impl IntoIterator<Item = &'a PostChange>,
     confirmed: &mut Vec<String>,
+    mut snapshots: Option<&mut HashMap<String, CardSnapshot>>,
 ) -> rusqlite::Result<()> {
-    let mut visible = tx.prepare_cached(
-        "SELECT EXISTS(SELECT 1 FROM history_visible_post WHERE id=?1 AND update_at=?2)",
-    )?;
+    let mut visible = tx.prepare_cached(VISIBLE_CHANGE)?;
     for change in changes {
         match change {
-            PostChange::Save(post)
-                if visible.query_row(params![post.id, post.update_at], |row| {
-                    row.get::<_, bool>(0)
-                })? =>
-            {
-                confirmed.push(post.id.clone())
+            PostChange::Save(post) => {
+                let mut rows = visible.query(params![post.id, post.update_at])?;
+                let Some(row) = rows.next()? else { continue };
+                confirmed.push(post.id.clone());
+                if let Some(cards) = snapshots.as_deref_mut()
+                    && let Some(snapshot) = cards::snapshot(row)?
+                {
+                    cards.insert(post.id.clone(), snapshot);
+                }
             }
             PostChange::Remove { id, .. } => confirmed.push(id.clone()),
-            _ => {}
         }
     }
     Ok(())

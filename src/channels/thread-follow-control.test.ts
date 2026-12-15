@@ -312,7 +312,6 @@ test("a new visit confirms the current subscription independently of the stored 
     replies: stored.replies,
     up: { status: "end" as const },
     down: { status: "end" as const },
-    cardRevisions: new Map(),
   };
   expect(stored.isFollowing).toBe(true);
   previous.control.close();

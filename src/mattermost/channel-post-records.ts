@@ -9,6 +9,9 @@ import {
   isChannelSystemEvent,
 } from "./channel-event-details.ts";
 import {
+  type CardRevision,
+  type CardSnapshot,
+  compareCardRevisions,
   type EmbedCoverage,
   type IntegrationCard,
   receivedIntegrationCards,
@@ -47,18 +50,30 @@ export type ThreadSummarySnapshots = Record<
   }
 >;
 
+export function committedCards(snapshot: CardSnapshot | null) {
+  return {
+    cards: snapshot?.cards,
+    cardRevision: snapshot
+      ? { updateAt: snapshot.updateAt, dispatch: snapshot.dispatch }
+      : undefined,
+  };
+}
+
 export function attachCommittedPostFields(
   change: ChannelPostChange,
   mentions?: ChannelMentionSnapshots,
   summaries?: ThreadSummarySnapshots,
+  snapshot?: CardSnapshot | null,
 ): ChannelPostChange {
   if (change.kind !== "save") return change;
   const mention = mentions?.[change.id];
   const summary = summaries?.[change.id];
-  if (!mention && summary === undefined) return change;
+  if (!mention && summary === undefined && snapshot === undefined)
+    return change;
   return {
     ...change,
     ...mention,
+    ...(snapshot !== undefined && committedCards(snapshot)),
     ...(summary && {
       ...summary,
       threadSummary: summary.threadSummary ?? undefined,
@@ -380,6 +395,7 @@ export type ChannelPostChange =
   | Extract<ReceivedPostChange, { kind: "remove" }>
   | (Extract<ReceivedPostChange, { kind: "save" }> & {
       cachedProjection?: true;
+      cardRevision?: CardRevision;
       threadSummaryObservation?: string;
       channelMentionsObservation?: string;
       reminderObservation?: string;
@@ -534,6 +550,7 @@ export function mergePostObservation<
       displayPriority?: DisplayPriority;
       aiAttribution?: AiAttribution;
       cards?: readonly IntegrationCard[];
+      cardRevision?: CardRevision;
       reactions?: readonly Reaction[];
       acknowledgements?: PostAcknowledgements;
       reminderTarget?: PostReminderTarget;
@@ -566,7 +583,20 @@ export function mergePostObservation<
     retainEarlierReminder || (!older && !newer)
       ? mergePostReminder(summary, previous, received)
       : summary;
-  if (older) return withReminder;
+  // Point reads can advance a card independently of its enclosing body.
+  const order = compareCardRevisions(
+    received.cardRevision,
+    previous.cardRevision,
+  );
+  const observed = order > 0 ? received : previous;
+  if (older)
+    return order > 0
+      ? {
+          ...withReminder,
+          cards: observed.cards,
+          cardRevision: observed.cardRevision,
+        }
+      : withReminder;
   const row = mergePostChannelMentions(
     withReminder,
     previous,
@@ -589,9 +619,12 @@ export function mergePostObservation<
     newer || allowEqualPriority
       ? (received.displayPriority ?? previous.displayPriority)
       : (previous.displayPriority ?? received.displayPriority);
-  const cards = newer
-    ? (received.cards ?? previous.cards)
-    : (previous.cards ?? received.cards);
+  const cardRevision = observed.cardRevision;
+  const cards = cardRevision
+    ? observed.cards
+    : newer
+      ? (received.cards ?? previous.cards)
+      : (previous.cards ?? received.cards);
   const reactions =
     newer || allowEqualReactions
       ? (received.reactions ?? previous.reactions)
@@ -603,6 +636,7 @@ export function mergePostObservation<
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
     row.cards === cards &&
+    row.cardRevision === cardRevision &&
     row.reactions === reactions &&
     row.acknowledgements === acknowledgements
     ? row
@@ -613,6 +647,7 @@ export function mergePostObservation<
         aiAttribution,
         displayPriority,
         cards,
+        ...(cardRevision && { cardRevision }),
         reactions,
         ...(acknowledgements !== undefined && { acknowledgements }),
       };
