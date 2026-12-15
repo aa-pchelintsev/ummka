@@ -1480,6 +1480,7 @@ test("server-controlled inline TeX keeps Markdown syntax literal inside math", (
   for (const message of [
     "\\$x$",
     "abc$x$",
+    "ada@example.com$x$",
     "$x$abc",
     "$a\nb$",
     "`$x$`",
@@ -1543,6 +1544,8 @@ test("nested mail query parentheses do not disable normal Markdown or expose TeX
     "`code`",
     "\\*",
     "**bold**&body=$x$",
+    "**$x$**",
+    "**$x$**&body=*$z$*",
   ]) {
     const message = "(mailto:a@b.co?subject=" + query + ")";
     expect(publishedPostDocument({ message }, "channels", true)).toEqual(
@@ -1558,4 +1561,16 @@ test("nested mail query parentheses do not disable normal Markdown or expose TeX
         block.children.filter((node) => node.kind === "formula"),
     ).toEqual([{ kind: "formula", text: "$a$" }]);
   }
+});
+
+test("opens TeX after whitespace following a bare email", () => {
+  const [block] = publishedPostDocument(
+    { message: "ada@example.com $x$" },
+    "channels",
+    true,
+  );
+  expect(block.kind === "paragraph" && block.children.at(-1)).toEqual({
+    kind: "formula",
+    text: "$x$",
+  });
 });

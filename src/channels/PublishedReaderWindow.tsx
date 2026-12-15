@@ -56,6 +56,7 @@ export type ReaderOrigin = { authorName: string; inThread?: boolean };
 
 export type CodeSource = {
   formula?: boolean;
+  formulaSource?: string;
   language: string | null;
   text: string;
 };

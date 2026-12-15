@@ -41,7 +41,7 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
     const button = element?.closest("button");
     const literal =
       node instanceof HTMLElement
-        ? node.dataset.quoteSource
+        ? node.dataset.formula
         : element?.closest<HTMLElement>("bdi[data-mention-literal]")?.dataset
             .mentionLiteral;
     if (

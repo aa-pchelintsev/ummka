@@ -788,3 +788,17 @@ test("card introduction, body and fields follow the workspace inline TeX setting
   rerender(view(false));
   expect(container.querySelectorAll(".katex")).toHaveLength(0);
 });
+
+test.each([false, true])(
+  "searches the authored math fence (Android %s)",
+  (android) => {
+    environment.android = android;
+    const { container } = render(
+      <MarkdownMath value="inline">
+        <Workspace message={"~~~tex\nx^2\n~~~"} />
+      </MarkdownMath>,
+    );
+    expect(searchPostRanges(container, /~~~tex/gu)).toHaveLength(1);
+    expect(searchPostRanges(container, /```tex/gu)).toHaveLength(0);
+  },
+);

@@ -178,9 +178,7 @@ function CodeBlock({
   locale: Locale;
 }) {
   const origin = useContext(PostReaderOrigin);
-  const formula =
-    !!useContext(MarkdownMath) &&
-    /^(?:tex|latex)$/iu.test(block.info ?? block.language ?? "");
+  const formula = !!useContext(MarkdownMath) && !!block.formulaSource;
   if (!isAndroid || options.inlineBlocks)
     return formula ? (
       <DesktopFormula block={block} locale={locale} />

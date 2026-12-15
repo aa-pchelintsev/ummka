@@ -1320,18 +1320,18 @@ function publishedListRules(tokenizer: PostTokenizer) {
 
 // Marked ends a bare mailto at its recipient. Only suppress TeX within
 // the query. Leave normal emphasis, escapes and code to the inline lexer.
-function afterMailQuery(source: string) {
+function mailQueryLength(source: string) {
   const close: string[] = [];
   for (let i = 1; i < source.length; i++) {
     const char = source[i];
-    if (/[\s<>"«»“”]/u.test(char)) return source.length - i;
+    if (/[\s<>"«»“”]/u.test(char)) return i;
     if (char === "(") close.push(")");
     if (char === "[") close.push("]");
     if (char === "{") close.push("}");
     if ((char === ")" || char === "]" || char === "}") && close.pop() !== char)
-      return source.length - i;
+      return i;
   }
-  return 0;
+  return source.length;
 }
 
 export function lexPostMarkdown(
@@ -1358,8 +1358,7 @@ export function lexPostMarkdown(
     publishedListRules(tokenizer);
     return lexer.lex(message);
   }
-  // Nested inline spans have independent token lists and remaining lengths.
-  const mailQueryEnds = inlineMath ? new WeakMap<Token[], number>() : undefined;
+  let inMailQuery = false;
   const tokenizer =
     projection === "channels"
       ? new PublishedPostTokenizer(projection, channelMention?.starts)
@@ -1376,17 +1375,34 @@ export function lexPostMarkdown(
             (source, tokens) => {
               const previous = tokens.at(-1);
               if (
-                mailQueryEnds &&
+                inlineMath &&
+                !inMailQuery &&
                 source[0] === "?" &&
                 previous?.type === "link" &&
                 /^mailto:/iu.test(previous.raw)
-              )
-                mailQueryEnds.set(tokens, afterMailQuery(source));
+              ) {
+                // Use the ordinary inline grammar for the entire query, including
+                // recursive emphasis tokens that have their own source strings.
+                const raw = source.slice(0, mailQueryLength(source));
+                inMailQuery = true;
+                try {
+                  return {
+                    type: "mailQuery",
+                    raw,
+                    tokens: tokenizer.lexer.inlineTokens(raw),
+                  };
+                } finally {
+                  inMailQuery = false;
+                }
+              }
               if (
                 inlineMath &&
+                !inMailQuery &&
                 source[0] === "$" &&
-                source.length <= (mailQueryEnds?.get(tokens) ?? Infinity) &&
-                !(previous?.type === "text" && /\w$/u.test(previous.raw))
+                !(
+                  (previous?.type === "text" || previous?.type === "link") &&
+                  /\w$/u.test(previous.raw)
+                )
               ) {
                 const match = /^\$[^$\n]+\$(?!\w)/u.exec(source);
                 if (match)

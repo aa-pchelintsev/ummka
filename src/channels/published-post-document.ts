@@ -60,7 +60,13 @@ export type PublishedBlock =
   | { kind: "paragraph"; children: PublishedInline[] }
   | { kind: "heading"; level: number; children: PublishedInline[] }
   | { kind: "quote"; blocks: PublishedBlock[] }
-  | { kind: "codeBlock"; language: string | null; info?: string; text: string }
+  | {
+      kind: "codeBlock";
+      language: string | null;
+      info?: string;
+      formulaSource?: string;
+      text: string;
+    }
   | { kind: "rule" }
   | { kind: "literal"; text: string }
   | {
@@ -484,7 +490,11 @@ function inline(
   images = { next: 0 },
 ): PublishedInline[] {
   const nodes: PublishedInline[] = [];
-  const inlines = tokens as MarkedToken[];
+  const inlines = (
+    tokens.some((t) => t.type === "mailQuery")
+      ? tokens.flatMap((t) => (t.type === "mailQuery" ? (t.tokens ?? []) : [t]))
+      : tokens
+  ) as MarkedToken[];
   const prose = new Map<TextNode, Prose[]>();
 
   function appendProse(source: string, token: MarkedToken, from: number) {
@@ -709,6 +719,9 @@ function blocks(
           language,
           // Syntax highlighting uses the first word. TeX and quoting
           // need the entire fence info string.
+          formulaSource: /^(?:tex|latex)$/iu.test(token.lang ?? "")
+            ? token.raw.trimEnd()
+            : undefined,
           info: token.lang && token.lang !== language ? token.lang : undefined,
           text: token.text,
         });

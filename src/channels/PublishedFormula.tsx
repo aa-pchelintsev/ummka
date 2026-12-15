@@ -30,9 +30,11 @@ export const formulaLabels = {
 export function PublishedFormula({
   text,
   language,
+  formulaSource,
 }: {
   text: string;
   language?: string | null;
+  formulaSource?: string;
 }) {
   const element = useRef<HTMLSpanElement>(null);
   const displayMode = !!language;
@@ -64,7 +66,7 @@ export function PublishedFormula({
       ref={element}
       className="post-formula"
       data-quote-source={source}
-      data-formula={text}
+      data-formula={formulaSource ?? source}
     />
   );
 }
