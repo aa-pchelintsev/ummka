@@ -1436,3 +1436,21 @@ test("a tab before image dimensions does not change ordinary links", () => {
     ),
   ]);
 });
+
+test("a size does not change Markdown escapes in the source URL", () => {
+  const message = String.raw`![Chart](https://img.test/plot\(x =20x20)`;
+  expect(doc(message)).toMatchObject([
+    {
+      children: [
+        {
+          kind: "imageDescription",
+          illustration: {
+            markdown: "https://img.test/plot(x",
+            width: 20,
+            height: 20,
+          },
+        },
+      ],
+    },
+  ]);
+});

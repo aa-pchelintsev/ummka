@@ -356,10 +356,6 @@ class PostTokenizer extends Tokenizer {
         ? sized[1] + source.slice(sized[1].length + sized[4].length)
         : source,
     );
-    if (sized && link?.type === "image") {
-      link.raw = sized[0];
-      link.href += sized[4];
-    }
     // For spaced paths the WebApp balances literal parentheses. Ordinary
     // destinations keep Marked escapes used by paste and quote selection.
     if (link?.href.includes(" ")) {
@@ -369,6 +365,10 @@ class PostTokenizer extends Tokenizer {
         if (char === ")" && --depth < 0) return;
       }
       if (depth !== 0) return;
+    }
+    if (sized && link?.type === "image") {
+      link.raw = sized[0];
+      link.href += sized[4];
     }
     return link;
   }

@@ -118,14 +118,13 @@
 }
 
 .published-card-image[data-markdown-image] {
-  display: inline-grid;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   vertical-align: middle;
-  margin-block-start: 0;
-}
-.published-card-image[data-markdown-image] > img {
-  inline-size: 100%;
-  block-size: 100%;
-  object-fit: contain;
+  margin-top: 0;
+  max-width: 100%;
 }
 span.post-image-disclosure {
   display: inline-grid;
@@ -138,19 +137,53 @@ span.post-image-disclosure {
 span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   position: static;
 }
+/* Android 7 WebView predates grid and aspect-ratio. Reserve proportional
+   height using the frame's actual width, including in a narrow column. */
 .published-card-image[data-markdown-image][data-state="ready"] {
-  inline-size: var(--card-image-natural);
-  max-inline-size: 100%;
-  max-block-size: var(--image-height-limit);
+  display: inline-block;
+  position: relative;
+  width: var(--card-image-natural);
+  max-height: var(--image-height-limit);
+  overflow: hidden;
+  border: 0;
 }
-@media (pointer: coarse) {
-  .published-card-image[data-markdown-image][data-state="ready"] {
-    min-inline-size: 46px;
-    min-block-size: 46px;
-  }
-  .published-card-image[data-markdown-image] img {
-    max-inline-size: var(--card-image-natural);
-    max-block-size: var(--image-height-limit);
-    place-self: center;
-  }
+.published-card-image[data-markdown-image][data-state="ready"]::before {
+  content: "";
+  display: block;
+  padding-top: var(--image-height-percent);
+}
+.published-card-image[data-markdown-image][data-state="ready"]::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  border: 1px solid var(--divider);
+  border-radius: inherit;
+}
+.published-card-image[data-markdown-image] .published-card-image-open,
+.published-card-image[data-markdown-image] img {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  margin: auto;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+[data-android] .published-card-image[data-markdown-image][data-state="ready"] {
+  min-width: 44px;
+  min-height: 44px;
+}
+[data-android] .published-card-image[data-markdown-image] img {
+  max-width: var(--card-image-natural);
+  max-height: var(--image-height-limit);
+}
+[data-android] .published-card-image-retry {
+  min-width: 44px;
+  min-height: 44px;
 }
