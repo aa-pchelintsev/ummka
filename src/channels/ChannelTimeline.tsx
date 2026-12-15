@@ -53,7 +53,10 @@ import {
   visibleCardPart,
 } from "./timeline-card-fragment.ts";
 import { timelinePageReach } from "./timeline-paging.ts";
-import { createTimelinePostTouch } from "./timeline-post-touch.ts";
+import {
+  createTimelinePostTouch,
+  isTimelineScrollbarPress,
+} from "./timeline-post-touch.ts";
 import type {
   TimelineDirection,
   TimelineEdgeReads,
@@ -558,9 +561,8 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   private handleReaderMovement(pane: HTMLElement, movement: number) {
-    if (!movement) return;
+    if (!movement || this.focusFrame !== undefined) return;
     this.centering.cancel();
-    if (this.focusFrame !== undefined) return;
     this.props.onScrollIntent?.();
     this.requestNearEdge(pane, movement < 0 ? "older" : "newer");
   }
@@ -844,6 +846,11 @@ class TimelineScroller extends Component<ScrollProps> {
           // biome-ignore lint/a11y/noNoninteractiveTabindex: This scrollable region is a keyboard target for Page and arrow keys.
           tabIndex={0}
           ref={this.pane}
+          onPointerDown={(event) => {
+            if (!isTimelineScrollbarPress(event)) return;
+            this.centering.cancel();
+            this.finishFocusScroll();
+          }}
           onFocusCapture={({ target, currentTarget }) => {
             // A modal can take focus before the held finger leaves its original post.
             this.finishFocusScroll();

@@ -80,6 +80,16 @@ function suppressReleaseClick() {
   );
 }
 
+export function isTimelineScrollbarPress(event: PointerEvent<HTMLElement>) {
+  const pane = event.currentTarget;
+  return (
+    event.target === pane &&
+    event.clientX >=
+      pane.getBoundingClientRect().left +
+        pane.clientWidth * (pane.currentCSSZoom ?? 1)
+  );
+}
+
 export function createTimelinePostTouch(inChannel = false) {
   let press: {
     hit: ReturnType<typeof hitPost>;

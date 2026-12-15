@@ -98,7 +98,10 @@ import {
   visibleCardPart,
 } from "./timeline-card-fragment.ts";
 import { timelinePageReach } from "./timeline-paging.ts";
-import { createTimelinePostTouch } from "./timeline-post-touch.ts";
+import {
+  createTimelinePostTouch,
+  isTimelineScrollbarPress,
+} from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
   appendedMessagePosition,
@@ -2267,6 +2270,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       }
       this.centering.schedule(pane, row, () => {
         if (!focus && document.activeElement !== row) return;
+        observeTimelineOffset(pane);
         this.lastCorrection = undefined;
         positionTimelineTarget(pane, row, "center", threadReplyEntranceY(row));
         this.rememberPlace();
@@ -2325,7 +2329,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const samePosition =
       this.lastViewport && isTimelineScrollPosition(pane, this.lastViewport);
     // The browser may have applied the reader's scroll before dispatching its event.
-    if (movement && !samePosition) this.markUserScroll();
+    // Focus can reveal the row before the scheduled center. Explicit input
+    // cancels centering first, so that movement still belongs to the reader.
+    if (movement && !samePosition && !this.centering.pending)
+      this.markUserScroll();
     if (!saved || !samePosition) return this.capturePlace(preserveFirstReply);
     if (
       preserveFirstReply &&
@@ -2617,13 +2624,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         <section
           ref={this.pane}
           onPointerDown={(event) => {
-            const pane = event.currentTarget;
-            if (
-              event.target === pane &&
-              event.clientX >=
-                pane.getBoundingClientRect().left + pane.clientWidth
-            )
-              this.markUserScroll();
+            if (isTimelineScrollbarPress(event)) this.markUserScroll();
           }}
           onTouchMove={this.markUserScroll}
           onWheel={this.markUserScroll}
@@ -2661,7 +2662,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
               );
               return;
             }
-            if (movement) {
+            if (movement && !this.centering.pending) {
               this.markUserScroll();
               if (this.props.openingPreview === undefined)
                 approachThreadEdge(

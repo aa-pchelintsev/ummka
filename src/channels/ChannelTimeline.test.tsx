@@ -1111,6 +1111,7 @@ test("applies confirmed clock changes to the same open conversation across langu
 
 test.each([
   ["settled", 500],
+  ["focus reveal", 500],
   ["wheel", 50],
   ["touch", 50],
   ["key", 50],
@@ -1145,6 +1146,7 @@ test.each([
       const { rerender } = render(view());
       const pane = screen.getByRole("region", { name: "Channel messages" });
       Object.defineProperties(pane, {
+        clientWidth: { value: 344 },
         clientHeight: { value: 300 },
         scrollHeight: { value: 2400 },
       });
@@ -1161,6 +1163,11 @@ test.each([
       }
       setTimelineScrollTop(pane, 50);
       rerender(view(1));
+      if (action === "focus reveal") {
+        // WebKit can reveal the focused row at its original offset.
+        pane.scrollTop = top;
+        fireEvent.scroll(pane);
+      }
       // The card commits its measured height before the browser paints.
       top = 600;
       if (action === "wheel") fireEvent.wheel(pane, { deltaY: -120 });
@@ -1172,6 +1179,11 @@ test.each([
         fireEvent.touchMove(pane, { touches: [{ clientX: 10, clientY: 150 }] });
       }
       if (action === "scrollbar") {
+        fireEvent.pointerDown(pane, {
+          pointerType: "mouse",
+          clientX: 351,
+          button: 0,
+        });
         pane.scrollTop = 35;
         fireEvent.scroll(pane);
       }

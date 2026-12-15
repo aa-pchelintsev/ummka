@@ -16,6 +16,10 @@ export function showPostArrival(row: HTMLElement) {
 export class PostCentering {
   private frame?: number;
 
+  get pending() {
+    return this.frame !== undefined;
+  }
+
   schedule(pane: HTMLElement, row: HTMLElement, center: () => void) {
     this.cancel();
     this.frame = requestAnimationFrame(() => {

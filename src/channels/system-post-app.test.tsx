@@ -958,8 +958,22 @@ test.each([
     const requestFrame = window.requestAnimationFrame.bind(window);
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
       requestFrame((time) => {
-        if ((document.activeElement as HTMLElement)?.dataset.postId === post.id)
+        const active = document.activeElement;
+        if (
+          top === 1400 &&
+          active instanceof HTMLElement &&
+          active.dataset.postId === post.id
+        ) {
+          const pane = active.closest<HTMLElement>(selector);
+          if (!pane) throw Error("Missing permalink viewport");
+          Object.defineProperties(pane, {
+            clientHeight: { value: 300 },
+            scrollHeight: { value: 2000 },
+          });
+          pane.scrollTop = top;
+          fireEvent.scroll(pane);
           top = 600;
+        }
         callback(time);
       }),
     );
