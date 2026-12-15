@@ -31,6 +31,7 @@ format.escape = (value) => {
   }
   return (markdown + escapeText(value.slice(offset)))
     .replaceAll("@", "&#64;")
+    .replaceAll("$", "&#36;")
     .replace(/:(?=[\p{L}\d_%/+\\-])/gu, "&#58;")
     .replace(/(www\d{0,3})\./giu, "$1&#46;")
     .replace(/\.(?=\p{L}{2,4}\/)/gu, "&#46;");

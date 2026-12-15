@@ -66,6 +66,8 @@ export function loadWorkspaceConfiguration(
           "AvailableLocales",
           "DefaultClientLocale",
           "EnableLinkPreviews",
+          "EnableLatex",
+          "EnableInlineLatex",
           "EnableEmojiPicker",
           "SendPushNotifications",
           "SendEmailNotifications",

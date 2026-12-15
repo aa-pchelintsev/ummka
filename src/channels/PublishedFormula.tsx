@@ -57,7 +57,7 @@ export function PublishedFormula({
     }
   }, [text, displayMode]);
   const source = language
-    ? "\n\n" + fencedMarkdown(text, language) + "\n\n"
+    ? "\n\n" + fencedMarkdown(text.replace(/\n$/u, ""), language) + "\n\n"
     : "$" + text + "$";
   return (
     <span

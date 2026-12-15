@@ -710,3 +710,34 @@ test.each(["tex extra", "LaTeX extra"])(
     );
   },
 );
+
+test("searches an entire phrase through an inline formula", () => {
+  environment.android = false;
+  const { container } = render(
+    <MarkdownMath value="inline">
+      <Workspace message="Area $x^2$ now" />
+    </MarkdownMath>,
+  );
+  const [range] = searchPostRanges(container, /Area \$x\^2\$ now/gu);
+  expect(range?.toString()).toMatch(/^Area .* now$/u);
+  const formula = container.querySelector(".post-formula");
+  if (!formula) throw Error("missing formula");
+  expect(range.intersectsNode(formula)).toBe(true);
+  expect(searchPostRanges(container, /x\^2/gu)).toHaveLength(1);
+});
+test.each([
+  ["Use \\$x$ literally.", "> Use &#36;x&#36; literally.\n\n"],
+  ["~~~tex\nx^2\n\n~~~", "> ```tex\n> x^2\n>\n> ```\n\n"],
+])("quotes the literal source in %s", (message, expected) => {
+  environment.android = false;
+  const { container } = render(
+    <MarkdownMath value="inline">
+      <Workspace message={message} />
+    </MarkdownMath>,
+  );
+  const post = container.querySelector<HTMLElement>(".published-post");
+  if (!post) throw Error("missing post");
+  const range = document.createRange();
+  range.selectNodeContents(post);
+  expect(quoteSelection(range, post)).toBe(expected);
+});
