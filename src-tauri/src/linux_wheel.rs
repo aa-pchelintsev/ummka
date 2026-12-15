@@ -86,3 +86,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod desktop_check;
