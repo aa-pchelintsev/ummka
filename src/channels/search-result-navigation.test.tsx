@@ -5125,7 +5125,9 @@ test.each([
     );
     await user.keyboard("{Enter}");
     await waitFor(() => expect(thread.isConnected).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "Next result" }));
+    const next = screen.getByRole("button", { name: "Next result" });
+    await waitFor(() => expect(document.activeElement).toBe(next));
+    await user.keyboard("{Enter}");
     const reopened = await screen.findByRole("complementary", {
       name: "Thread",
     });

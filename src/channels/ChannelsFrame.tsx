@@ -68,6 +68,7 @@ type FrameLabels = {
 
 type FrameProps = {
   compact?: boolean;
+  onConversationVisibilityChange?: (visible: boolean) => void;
   saveDrafts?: SaveUpdateDrafts;
   labels: FrameLabels;
   teamName: string;
@@ -197,6 +198,7 @@ function ChannelListIcon() {
 
 export function ChannelsFrame({
   compact = false,
+  onConversationVisibilityChange,
   saveDrafts,
   labels,
   teamName,
@@ -442,6 +444,9 @@ export function ChannelsFrame({
     (compact
       ? visiblePage === "conversation"
       : !(singleThread && visiblePage === "thread"));
+  useLayoutEffect(() => {
+    onConversationVisibilityChange?.(conversationVisible);
+  }, [conversationVisible, onConversationVisibilityChange]);
   const returnInThread =
     Boolean(openThread) && (compact || singleThread) && !conversationBack;
   const adjustable =

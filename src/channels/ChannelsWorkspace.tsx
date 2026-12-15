@@ -3260,17 +3260,10 @@ export function ChannelsWorkspace({
     : activeThread;
   const paneId = selection?.id ?? activeThread?.id;
   const threadPaneId = !draftVisible && settings ? paneId : undefined;
-  // Collections sit beside the desktop composer and cover it on a phone.
-  const channelComposerVisible =
-    onChannelPage &&
-    (!compact ||
-      (!drawerOpener &&
-        !threadPaneId &&
-        (collectionDestination ||
-          (!collections.view && page === "conversation"))));
+  const [conversationVisible, setConversationVisible] = useState(true);
   const sidebarDrafts = useSidebarDrafts(
     workingDraftsView.state.value?.drafts,
-    channelComposerVisible ? chosen : null,
+    onChannelPage && conversationVisible ? chosen : null,
     compact && drawerOpener ? undefined : threadPaneId,
   );
   const navigationHeader = (
@@ -3517,7 +3510,7 @@ export function ChannelsWorkspace({
       (
         target ??
         bar?.querySelector<HTMLButtonElement>(
-          '[data-result-action]:enabled:not([aria-disabled="true"], [data-result-action="end"])',
+          '[data-result-action]:enabled:not([aria-disabled="true"]):not([data-result-action="end"])',
         )
       )?.focus({ preventScroll: true });
     });
@@ -5624,6 +5617,7 @@ export function ChannelsWorkspace({
     >
       <ChannelsFrame
         compact={compact}
+        onConversationVisibilityChange={setConversationVisible}
         saveDrafts={saveUpdateDrafts}
         language={language}
         standalonePanel={

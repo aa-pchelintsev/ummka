@@ -20361,6 +20361,20 @@ const draftList = (drafts: DraftList["drafts"]): DraftList => ({
   drafts,
 });
 
+const generalComposer = () =>
+  screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message #General…",
+  });
+
+function mountSavedChannelDraft() {
+  const view = mountSidebarDrafts(Promise.resolve(draftList([channelDraft])));
+  view.account.readDraft.mockResolvedValue({
+    message: channelDraft.message,
+    revision: "saved",
+  });
+  return view;
+}
+
 function mountSidebarDrafts(
   initial = Promise.resolve(draftList([])),
   options: Parameters<typeof mount>[2] = {},
@@ -20421,9 +20435,7 @@ test.runIf(isAndroid)(
     fireEvent.click(screen.getByRole("button", { name: "Design" }));
     await screen.findByText("Saved Design row");
     fireEvent.click(screen.getByRole("button", { name: "General" }));
-    const main = await screen.findByRole("textbox", {
-      name: "Message #General…",
-    });
+    const main = await generalComposer();
     fireEvent.change(main, { target: { value: channelDraft.message } });
     await publish([channelDraft]);
     expect(entry()).toBeNull();
@@ -20442,9 +20454,7 @@ test.runIf(isAndroid)(
     );
     expect(entry()).toBeNull();
     await act(async () => save.resolve(null));
-    expect(
-      await screen.findByRole("textbox", { name: "Message #General…" }),
-    ).toBe(main);
+    expect(await generalComposer()).toBe(main);
     expect(entry()).toBeNull();
   },
 );
@@ -20549,9 +20559,7 @@ test.runIf(buildPlatform.hasDocumentPicker && !isMobile)(
     await publish([{ ...channelDraft, message: "", fileCount: 1 }]);
     expect(entry()?.textContent).toBe("Drafts1");
     fireEvent.click(screen.getByRole("button", { name: "General" }));
-    const main = await screen.findByRole("textbox", {
-      name: "Message #General…",
-    });
+    const main = await generalComposer();
     expect(
       screen.queryByRole("button", { name: "Remove notes.txt" }),
     ).toBeNull();
@@ -20568,9 +20576,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
   async () => {
     const serverVersion = "a".repeat(64);
     const { entry, publish } = mountSidebarDrafts();
-    const main = await screen.findByRole("textbox", {
-      name: "Message #General…",
-    });
+    const main = await generalComposer();
     await publish([{ ...channelDraft, origin: "server", serverVersion }]);
     expect(entry()?.textContent).toBe("Drafts1");
     fireEvent.change(main, { target: { value: channelDraft.message } });
@@ -20582,13 +20588,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
 test.skipIf(!buildPlatform.targetPlatform)(
   "a saved draft stays visible when replacing its text before autosave",
   async () => {
-    const { account, entry, publish } = mountSidebarDrafts(
-      Promise.resolve(draftList([channelDraft])),
-    );
-    account.readDraft.mockResolvedValue({
-      message: channelDraft.message,
-      revision: "saved",
-    });
+    const { account, entry, publish } = mountSavedChannelDraft();
     const main = await screen.findByDisplayValue(channelDraft.message);
     await screen.findByRole("button", { name: /^Drafts/ });
     const updated = { ...channelDraft, message: "Replacement text" };
@@ -20605,13 +20605,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
 test.skipIf(!buildPlatform.targetPlatform)(
   "a new draft after sending stays hidden while the sidebar still has the previous draft",
   async () => {
-    const { account, entry, publish } = mountSidebarDrafts(
-      Promise.resolve(draftList([channelDraft])),
-    );
-    account.readDraft.mockResolvedValue({
-      message: channelDraft.message,
-      revision: "saved",
-    });
+    const { account, entry, publish } = mountSavedChannelDraft();
     account.submitDraft.mockResolvedValue({
       kind: "sending",
       draft: { message: "", revision: "sent", clearedBySubmission: true },
@@ -20636,19 +20630,18 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.skipIf(!buildPlatform.targetPlatform)(
-  "new drafts join the sidebar independently when leaving each composer",
-  async () => {
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
+test.skipIf(!buildPlatform.targetPlatform).each([947, 1180])(
+  "new drafts join the sidebar independently when leaving each composer at %i px",
+  async (width) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+    const single = width === 947;
     const replyDraft = {
       ...channelDraft,
       rootId: root.id,
       message: "Reply draft",
     };
     const { entry, publish } = mountSidebarDrafts();
-    const main = await screen.findByRole("textbox", {
-      name: "Message #General…",
-    });
+    const main = await generalComposer();
     const switcher = screen.getByRole("button", { name: "Find a channel" });
     const threads = await screen.findByRole("button", { name: /^Threads/ });
     for (const control of [switcher, threads]) {
@@ -20677,16 +20670,19 @@ test.skipIf(!buildPlatform.targetPlatform)(
     const reply = await screen.findByRole("textbox", {
       name: "Reply in thread…",
     });
+    expect(entry()?.textContent).toBe(single ? "Drafts1" : undefined);
     fireEvent.change(reply, { target: { value: replyDraft.message } });
     await publish([replyDraft, channelDraft]);
-    expect(entry()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
-    expect(entry()?.textContent).toBe("Drafts1");
+    expect(entry()?.textContent).toBe(single ? "Drafts1" : undefined);
+    const name = single ? "Back to channel" : "Close thread";
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect((await generalComposer()).value).toBe(channelDraft.message);
+    expect(entry()?.textContent).toBe(single ? "Drafts2" : "Drafts1");
     fireEvent.click(screen.getByRole("button", { name: "Design" }));
     await screen.findByRole("heading", { name: "Design" });
     expect(entry()?.textContent).toBe("Drafts2");
     fireEvent.click(screen.getByRole("button", { name: "General" }));
-    await screen.findByRole("textbox", { name: "Message #General…" });
+    await generalComposer();
     expect(entry()?.textContent).toBe("Drafts2");
   },
 );
@@ -20695,7 +20691,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
   "the first working draft shows the sidebar entry and removing the last hides it",
   async () => {
     const { entry, publish } = mountSidebarDrafts();
-    await screen.findByRole("textbox", { name: "Message #General…" });
+    await generalComposer();
     expect(entry()).toBeNull();
     await publish([channelDraft]);
     expect(entry()?.textContent).toBe("Drafts1");
