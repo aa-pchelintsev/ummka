@@ -298,3 +298,91 @@ test.each(["up", "down"] as const)(
     window.close();
   },
 );
+
+test.each(["thread", "channel", "anchor"] as const)(
+  "a background %s read publishes the winning empty card to an open reply",
+  async (source) => {
+    const account = await reader();
+    const daily = {
+      cards: [
+        {
+          fields: [],
+          actions: [
+            {
+              kind: "button" as const,
+              id: "daily",
+              name: "Anna",
+              disabled: false,
+            },
+          ],
+        },
+      ],
+      updateAt: 20,
+      dispatch: 1,
+    };
+    const removed = snapshot("", 20, 2);
+    const wire = {
+      order: [rootId, replyId],
+      posts: {
+        [rootId]: post(rootId, "root"),
+        [replyId]: post(replyId, "obsolete"),
+      },
+      hasNext: false,
+    };
+    vi.spyOn(PostsApi.prototype, "getPostThread").mockResolvedValue(wire);
+    vi.spyOn(PostsApi.prototype, "getPostsForChannel").mockResolvedValue({
+      ...wire,
+      order: [replyId, rootId],
+    });
+    vi.spyOn(PostsApi.prototype, "getPost").mockResolvedValue(
+      wire.posts[replyId],
+    );
+    const stored = {
+      kind: "thread",
+      confirmed: [rootId, replyId],
+      cards: [null, daily],
+      reactions: [null, null],
+      acknowledgements: [null, null],
+    };
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(21)
+      .mockResolvedValueOnce(stored)
+      .mockResolvedValueOnce({ profiles: {}, usernames: {} })
+      .mockResolvedValueOnce(22)
+      .mockResolvedValueOnce(
+        source === "thread"
+          ? { ...stored, cards: [null, removed] }
+          : source === "anchor"
+            ? { kind: "cached", changed: true, cards: removed }
+            : {
+                kind: "applied",
+                confirmed: [rootId, replyId],
+                cardSnapshots: { [replyId]: removed },
+              },
+      );
+    const window = openThreadReplyWindow(account, scope);
+    await window.open();
+    expect(window.getSnapshot().replies[0].cards).toEqual(daily.cards);
+    const stop = account.subscribeToChannelHistory(channelId, (_, changes) => {
+      if (changes) window.confirmBodies(changes);
+    });
+    try {
+      if (source === "thread")
+        await account.readThreadPage({ ...scope, direction: "down" });
+      else if (source === "anchor") await account.readPostAnchor(replyId);
+      else
+        await account.refreshChannelHistory({
+          channelId,
+          kind: "latest",
+          collapsedThreads: false,
+        });
+      expect(window.getSnapshot().replies[0]).toMatchObject({
+        cards: [],
+        cardRevision: { updateAt: 20, dispatch: 2 },
+      });
+    } finally {
+      stop();
+      window.close();
+    }
+  },
+);

@@ -123,6 +123,7 @@ export function IntegrationCardDisclosure({
   heading,
   thumbnail,
   image,
+  controls,
   footer,
   footerIcon,
   label,
@@ -133,6 +134,7 @@ export function IntegrationCardDisclosure({
   heading?: ReactNode;
   thumbnail?: ReactNode;
   image?: ReactNode;
+  controls?: ReactNode;
   footer?: string;
   footerIcon?: ReactNode;
   label: string;
@@ -297,6 +299,7 @@ export function IntegrationCardDisclosure({
       )}
       {fields}
       {image}
+      {controls}
       {(footer || footerIcon) && (
         <div
           className="published-card-footer"

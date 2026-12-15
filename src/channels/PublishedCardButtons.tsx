@@ -1,0 +1,236 @@
+import { useCallback, useContext, useId, useSyncExternalStore } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
+import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import { cardChanged } from "./card-commands.ts";
+import { PostActionScope } from "./post-action-scope.ts";
+
+const text = {
+  en: {
+    sending: "Sending…",
+    checking: "Checking the card…",
+    accepted: "The bot accepted the command.",
+    unavailable: "This action was no longer available on the last attempt.",
+    offline: "Offline. The command was not sent.",
+    unconfirmed:
+      "The bot may have run the command. Pressing again will send it again.",
+    changed:
+      "The card changed. The bot may have run the command. Pressing again will send it again.",
+    unchanged:
+      "The card is unchanged. The bot may have run the command. Pressing again will send it again.",
+    failed: "Couldn’t check the card. Try again.",
+    check: "Check card",
+    unresolved: (names: string[]) =>
+      `No confirmation for ${names.map((name) => `“${name}”`).join(", ")}. Pressing again will send it again.`,
+  },
+  ru: {
+    sending: "Отправляем…",
+    checking: "Проверяем карточку…",
+    accepted: "Бот принял команду.",
+    unavailable: "При последней попытке действие было недоступно.",
+    offline: "Нет связи. Команда не отправлена.",
+    unconfirmed:
+      "Бот мог выполнить действие. Повторное нажатие отправит команду ещё раз.",
+    changed:
+      "Карточка обновилась. Выполнено ли действие, неизвестно. Повторное нажатие отправит команду ещё раз.",
+    unchanged:
+      "Карточка прежняя. Бот мог выполнить действие. Повторное нажатие отправит команду ещё раз.",
+    failed: "Не удалось проверить карточку. Попробуйте ещё раз.",
+    check: "Проверить карточку",
+    unresolved: (names: string[]) =>
+      `Без подтверждения — ${names.map((name) => `«${name}»`).join(", ")}. Повторное нажатие отправит команду ещё раз.`,
+  },
+};
+
+function keepFocus(button: HTMLButtonElement | null) {
+  if (button)
+    return () => {
+      if (button === button.ownerDocument.activeElement)
+        button
+          .closest<HTMLElement>(".timeline-post")
+          ?.focus({ preventScroll: true });
+    };
+}
+
+function border(style?: string) {
+  if (!style || style === "default") return;
+  if (/^#(?:[\da-f]{3}){1,2}$/iu.test(style)) return style;
+  switch (style) {
+    case "danger":
+    case "errorTextColor":
+    case "dndIndicator":
+      return "var(--error)";
+    case "good":
+    case "success":
+    case "onlineIndicator":
+      return "var(--profile-presence)";
+    case "warning":
+    case "awayIndicator":
+      return "var(--profile-away)";
+    case "linkColor":
+    case "mentionHighlightLink":
+      return "var(--link)";
+    case "sidebarBg":
+      return "var(--navigation)";
+    case "mentionBg":
+    case "newMessageSeparator":
+      return "var(--notification)";
+    case "sidebarHeaderBg":
+    case "sidebarTeamBarBg":
+      return "var(--topbar)";
+    case "centerChannelColor":
+      return "var(--text)";
+    case "sidebarText":
+    case "sidebarUnreadText":
+      return "var(--on-navigation)";
+    case "buttonColor":
+    case "mentionColor":
+    case "sidebarHeaderTextColor":
+      return "var(--on-accent)";
+    case "centerChannelBg":
+      return "var(--canvas)";
+    case "sidebarTextHoverBg":
+      return "var(--navigation-hover)";
+    default:
+      return "var(--accent)";
+  }
+}
+
+export function usePublishedCardButtons(
+  post:
+    | Pick<
+        LocalPost,
+        "id" | "channelId" | "updateAt" | "cards" | "cardRevision"
+      >
+    | undefined,
+  locale: keyof typeof text,
+) {
+  const scope = useContext(PostActionScope);
+  const commands = scope?.cardCommands;
+  const id = post?.id;
+  const prefix = useId();
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      commands && id ? commands.subscribe(id, notify) : () => {},
+    [commands, id],
+  );
+  const state = useSyncExternalStore(subscribe, () =>
+    id ? commands?.state(id) : undefined,
+  );
+  const copy = text[locale];
+  const busy = state?.phase === "sending" || state?.phase === "checking";
+  const displayed = busy ? state.previous : state;
+  const checking = displayed?.phase === "failed";
+  const edited =
+    post && displayed?.before && cardChanged(post, displayed.before);
+  let message =
+    displayed &&
+    (displayed.phase !== "accepted" ||
+      (!edited && post?.updateAt === displayed.before?.updateAt))
+      ? copy[
+          displayed.phase === "unchanged" && edited
+            ? "changed"
+            : displayed.phase
+        ]
+      : "";
+  const unresolved = displayed?.unresolved;
+  if (unresolved?.size && post?.cards) {
+    const visible = post.cards.flatMap(
+      (card) =>
+        card.actions?.filter(
+          (action) => action.kind === "button" && unresolved.has(action.id),
+        ) ?? [],
+    );
+    const refused = displayed?.phase === "unavailable";
+    if (visible.some((action) => refused || action.id !== displayed?.action)) {
+      const warning = copy.unresolved(visible.map((action) => action.name));
+      message =
+        displayed && unresolved.has(displayed.action) && !checking && !refused
+          ? warning
+          : [message, warning].filter(Boolean).join(" ");
+    }
+  }
+  const note = commands && id && (
+    <>
+      <div
+        className={
+          !message
+            ? "published-command-note post-action-announcement"
+            : "published-command-note"
+        }
+        role="status"
+      >
+        {state?.offlinePress && !scope?.online && `${copy.offline} `}
+        {busy && message && <span aria-hidden="true">{message}</span>}
+        {busy ? (
+          <span className="post-action-announcement">{copy[state.phase]}</span>
+        ) : (
+          message
+        )}
+      </div>
+      {checking && (
+        <button
+          type="button"
+          ref={keepFocus}
+          className="published-command"
+          aria-disabled={busy}
+          aria-busy={busy || undefined}
+          onClick={() => void commands.retryRead(id)}
+          onKeyDown={(event) => guardButtonActivation(event, busy)}
+        >
+          {copy.check}
+        </button>
+      )}
+    </>
+  );
+  function controls(card: IntegrationCard) {
+    if (!scope || !commands || !post || !card.actions) return;
+    const buttons = card.actions.filter((action) => action.kind === "button");
+    if (!buttons.length) return;
+    return (
+      <div className="published-commands">
+        {buttons.map((action) => {
+          const disabled = action.disabled || commands.blocked(post);
+          const hint = action.tooltip ? `${prefix}-${action.id}` : undefined;
+          const primary = action.style === "primary";
+          return (
+            <button
+              type="button"
+              key={action.id}
+              ref={keepFocus}
+              className="published-command"
+              data-primary={primary || undefined}
+              data-danger={action.style === "danger" || undefined}
+              aria-describedby={hint}
+              data-tooltip={action.tooltip}
+              data-tooltip-tap={action.disabled && hint ? "" : undefined}
+              aria-disabled={disabled}
+              aria-busy={
+                (!checking && state?.action === action.id && busy) || undefined
+              }
+              style={
+                disabled || primary
+                  ? undefined
+                  : { borderColor: border(action.style) }
+              }
+              onKeyDown={(event) => guardButtonActivation(event, disabled)}
+              onClick={(event) => {
+                if (disabled) return;
+                event.currentTarget.focus({ preventScroll: true });
+                void commands.send(post, action.id, scope.online);
+              }}
+            >
+              <span className="published-command-label">{action.name}</span>
+              {hint && (
+                <span hidden id={hint}>
+                  {action.tooltip}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+  return { controls, note };
+}

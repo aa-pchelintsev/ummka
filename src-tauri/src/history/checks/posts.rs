@@ -47,6 +47,7 @@ fn save(id: &str, channel: &str, root: Option<&str>, version: i64, text: &str) -
         thread_summary: None,
         attachments: None,
         cards: None,
+        card_revision: None,
         reactions: None,
         acknowledgements: None,
         reminder_target: None,
@@ -1114,6 +1115,10 @@ pub(crate) fn round_trip(root: &Path) -> Result<(), HistoryError> {
             assert_eq!(
                 stored.thread_summary_observation.take().is_some(),
                 expected.root_id.is_none()
+            );
+            assert_eq!(
+                stored.card_revision.take().is_some(),
+                expected.cards.is_some()
             );
             assert_eq!(&stored, expected.as_ref());
         }

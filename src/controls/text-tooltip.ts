@@ -45,7 +45,7 @@ function hint(source: HTMLElement) {
   return clipped && clipped.scrollWidth > clipped.clientWidth ? text : null;
 }
 
-/** One hover and keyboard hint per app window, including its modal surfaces. */
+/** One hint per app window, including its modal surfaces. */
 export function observeTextTooltips(target: Window) {
   const { document } = target;
   const tip = document.createElement("div");
@@ -92,6 +92,7 @@ export function observeTextTooltips(target: Window) {
   let warmUntil = 0;
   let overTip = false;
   let coveredMousePress = false;
+  let touchTarget: HTMLElement | null = null;
   let focusFrame: number | null = null;
   let viewportFrame: number | null = null;
   const shown = () => !tip.hidden;
@@ -208,9 +209,12 @@ export function observeTextTooltips(target: Window) {
     tip.style.top = `${up ? rect.top - height : rect.bottom}px`;
   }
 
-  function request(next: HTMLElement | null, immediate = false) {
+  function request(
+    next: HTMLElement | null,
+    trigger: "mouse" | "keyboard" | "touch" = "mouse",
+  ) {
     target.clearTimeout(leaving);
-    const trigger = immediate ? "keyboard" : "mouse";
+    const immediate = trigger !== "mouse";
     if (next && next === source) {
       const side = next.dataset.tooltipPlacement === "side";
       const focused = keyboard();
@@ -341,7 +345,7 @@ export function observeTextTooltips(target: Window) {
         event.target instanceof Element &&
         event.target.matches(":focus-visible")
       ) {
-        request(anchor(event.target), true);
+        request(anchor(event.target), "keyboard");
         if (source && focusFrame === null)
           focusFrame = target.requestAnimationFrame(() => {
             focusFrame = null;
@@ -392,6 +396,7 @@ export function observeTextTooltips(target: Window) {
     "pointerdown",
     (event) => {
       nativeScrollOrigin = null;
+      touchTarget = null;
       coveredMousePress =
         passThrough &&
         event.pointerType === "mouse" &&
@@ -400,7 +405,8 @@ export function observeTextTooltips(target: Window) {
         event.preventDefault();
         event.stopPropagation();
       } else if (
-        event.pointerType === "touch" ||
+        (event.pointerType === "touch" &&
+          tip.getAttribute(triggerAttribute) !== "touch") ||
         !(event.target instanceof Node && tip.contains(event.target))
       ) {
         const grip = anchor(event.target);
@@ -414,6 +420,48 @@ export function observeTextTooltips(target: Window) {
     "pointerup",
     () => {
       nativeScrollOrigin = null;
+    },
+    { signal, capture: true },
+  );
+  // WebViews can synthesize a click from touch events without pointer
+  // events. A cancelled gesture or a scroll must not open the hint.
+  document.addEventListener(
+    "touchstart",
+    (event) => {
+      if (!(event.target instanceof Node && tip.contains(event.target))) hide();
+      const next = anchor(event.target);
+      touchTarget = next?.hasAttribute("data-tooltip-tap") ? next : null;
+    },
+    { signal, capture: true, passive: true },
+  );
+  document.addEventListener(
+    "touchcancel",
+    () => {
+      touchTarget = null;
+    },
+    { signal, capture: true },
+  );
+  document.addEventListener(
+    "click",
+    (event) => {
+      const tapped = touchTarget;
+      touchTarget = null;
+      if (
+        tip.getAttribute(triggerAttribute) === "touch" &&
+        event.target instanceof Node &&
+        tip.contains(event.target)
+      ) {
+        hide();
+        return;
+      }
+      if (
+        tapped &&
+        tapped === anchor(event.target) &&
+        tapped.hasAttribute("data-tooltip-tap")
+      ) {
+        suppressed = null;
+        request(tapped, "touch");
+      }
     },
     { signal, capture: true },
   );
@@ -446,6 +494,7 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "scroll",
     (event) => {
+      touchTarget = null;
       const scroller = event.target;
       if (scroller instanceof Node && tip.contains(scroller)) return;
       // Tab can scroll an ancestor to reveal the focused control before paint.

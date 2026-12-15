@@ -331,7 +331,6 @@ test.each([
           replies: rows.slice(0, 120),
           up: { status: "end" },
           down: { status: "ready", cursor: rows[119] },
-          cardRevisions: new Map(),
         },
       );
       reader.observeReadingPlace?.(place);
@@ -497,7 +496,6 @@ test.each([
         replies: rows.slice(411),
         up: { status: "ready", cursor: rows[411] },
         down: { status: "end" },
-        cardRevisions: new Map(),
       });
       reader.observeReadingPlace?.(place);
       await reader.more("up");
@@ -854,7 +852,6 @@ test.each(["sort cursor", "terminal reply"] as const)(
         replies: [first, previous, last],
         up: { status: "end" },
         down: { status: "end" },
-        cardRevisions: new Map(),
       },
     );
     await reader.open();
@@ -957,7 +954,6 @@ test.each([false, true])(
         replies: rows.slice(0, 3),
         up: { status: "end" },
         down: { status: "end" },
-        cardRevisions: new Map(),
       },
     );
     await reader.open();
@@ -1010,7 +1006,6 @@ test("a superseded tail check obtains a fresh page before confirming the remaini
       replies: [first, previous, last],
       up: { status: "end" },
       down: { status: "end" },
-      cardRevisions: new Map(),
     },
   );
   await reader.open();
@@ -1075,7 +1070,6 @@ test("reconciliation removes only genuine omissions when the reader scrolls outs
       replies: rows.slice(60),
       up: { status: "ready", cursor: rows[60] },
       down: { status: "end" },
-      cardRevisions: new Map(),
     },
   );
   let visible = rows[120].id;
@@ -1151,7 +1145,6 @@ test.each(["up", "down"] as const)(
         replies: rows.slice(60, 180),
         up: { status: "ready", cursor: rows[60], local: read },
         down: { status: "ready", cursor: rows[179], local: read },
-        cardRevisions: new Map(),
       },
     );
     const pending = reader.more(other);
@@ -1310,7 +1303,6 @@ test.each([false, true])(
         replies: rows.slice(60, 180),
         up: { status: "ready", cursor: rows[60] },
         down: { status: "end" },
-        cardRevisions: new Map(),
       },
     );
     reader.observeReadingPlace?.(() => ({
@@ -1382,7 +1374,6 @@ test("revoking a local cursor while author profiles load keeps only its accessib
       replies: rows.slice(0, 6),
       up: { status: "end" },
       down: { status: "ready", cursor: rows[5], local },
-      cardRevisions: new Map(),
     },
   );
   const pending = reader.more("down");
@@ -1517,7 +1508,6 @@ test.each(["SQLite", "during author load", "interior reply"] as const)(
         replies: rows.slice(0, 6),
         up: { status: "end" },
         down: { status: "ready", cursor: rows[5] },
-        cardRevisions: new Map(),
       },
     );
     const pending = reader.more("down");
@@ -1581,7 +1571,6 @@ test.each(["down", "up"] as const)(
         down: down
           ? { status: "ready", local, cursor: rows[5] }
           : { status: "end" },
-        cardRevisions: new Map(),
       },
     );
     const pending = reader.more(direction);
