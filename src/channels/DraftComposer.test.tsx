@@ -3129,14 +3129,17 @@ test.each([
         mouseEvent("click", true);
       };
       if (rootId) fireEvent.pointerDown(send, pointer);
-      else fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
+      else fireEvent.pointerDown(send, { ...pointer, pointerType: "touch" });
       await finish();
       await act(async () => {
         if (rootId) {
           fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
           fireEvent.click(send, { detail: 1 });
         } else {
+          // The same tap's touchstart may arrive after the check completes.
+          fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
           // A fresh mouse press cannot unlock a tap still in progress.
+          fireEvent.pointerDown(send, pointer);
           mouseEvent("mousedown", false);
           finishTap();
         }

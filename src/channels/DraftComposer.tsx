@@ -1332,6 +1332,9 @@ function useSendActivation(
   submit: () => void,
 ): DOMAttributes<HTMLButtonElement> {
   const blocked = useRef({ mouse: false, touch: false, pen: false });
+  // Only legacy WebViews need touchstart and mousedown. On newer engines
+  // they may follow the same press's pointerdown after the check completes.
+  const legacyInput = typeof window.PointerEvent !== "function";
   function trackPress(event: PointerEvent<HTMLButtonElement>) {
     // When another mouse button is held, a left press arrives as pointermove.
     if (event.isPrimary && event.button === 0 && (event.buttons & 1) !== 0)
@@ -1351,9 +1354,9 @@ function useSendActivation(
     },
     onPointerDown: trackPress,
     onPointerMove: trackPress,
-    // Android 7 WebView can report touch and mouse events without pointerdown.
     onTouchStart(event) {
-      if (event.touches.length === 1) blocked.current.touch = checking;
+      if (legacyInput && event.touches.length === 1)
+        blocked.current.touch = checking;
     },
     onTouchEnd(event) {
       // WebKit would turn this tap into a mouse click with no touch identity.
@@ -1362,8 +1365,7 @@ function useSendActivation(
       if (checking) announce();
     },
     onMouseDown(event) {
-      // A pen also generates mousedown. Use its pointer identity where available.
-      if (typeof window.PointerEvent === "function") return;
+      if (!legacyInput) return;
       const { sourceCapabilities } = event.nativeEvent as SendMouseEvent;
       if (event.button === 0 && sourceCapabilities?.firesTouchEvents === false)
         blocked.current.mouse = checking;
