@@ -10,3 +10,22 @@ export function showPostArrival(row: HTMLElement) {
   const timer = window.setTimeout(clear, reducedMotion ? 4000 : 1900);
   return clear;
 }
+
+// Cards commit their folded height after the first layout pass. Keep focus
+// synchronous, but measure the destination once those commits have landed.
+export class PostCentering {
+  private frame?: number;
+
+  schedule(pane: HTMLElement, row: HTMLElement, center: () => void) {
+    this.cancel();
+    this.frame = requestAnimationFrame(() => {
+      this.frame = undefined;
+      if (pane.contains(row)) center();
+    });
+  }
+
+  cancel() {
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.frame = undefined;
+  }
+}

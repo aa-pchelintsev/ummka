@@ -1110,6 +1110,87 @@ test("applies confirmed clock changes to the same open conversation across langu
 });
 
 test.each([
+  ["settled", 500],
+  ["wheel", 50],
+  ["touch", 50],
+  ["key", 50],
+  ["scrollbar", 35],
+  ["superseded", 660],
+  ["left", 50],
+] as const)(
+  "a link uses the folded card layout and respects later input (%s)",
+  (action, expected) => {
+    vi.useFakeTimers();
+    try {
+      const earlier = {
+        ...post("report", 1),
+        type: "slack_attachment",
+        cards: [{ title: "Report", text: "Details\n".repeat(60), fields: [] }],
+      };
+      const history = page(post("next", 3), post("target", 2), earlier);
+      const view = (requestId?: number) => (
+        <ChannelTimeline
+          {...base}
+          page={history}
+          address={
+            requestId
+              ? {
+                  requestId,
+                  anchorId: requestId === 1 ? "target" : "next",
+                }
+              : undefined
+          }
+        />
+      );
+      const { rerender } = render(view());
+      const pane = screen.getByRole("region", { name: "Channel messages" });
+      Object.defineProperties(pane, {
+        clientHeight: { value: 300 },
+        scrollHeight: { value: 2400 },
+      });
+      pane.getBoundingClientRect = () => new DOMRect(0, 0, 360, 300);
+      let top = 1500;
+      for (const [id, delta] of [
+        ["target", 0],
+        ["next", 160],
+      ] as const) {
+        const row = screen.getByText(id).closest("article");
+        if (!row) throw Error("missing post");
+        row.getBoundingClientRect = () =>
+          new DOMRect(0, top + delta - pane.scrollTop, 360, 100);
+      }
+      setTimelineScrollTop(pane, 50);
+      rerender(view(1));
+      // The card commits its measured height before the browser paints.
+      top = 600;
+      if (action === "wheel") fireEvent.wheel(pane, { deltaY: -120 });
+      if (action === "key") fireEvent.keyDown(pane, { key: "PageUp" });
+      if (action === "touch") {
+        fireEvent.touchStart(pane, {
+          touches: [{ clientX: 10, clientY: 100 }],
+        });
+        fireEvent.touchMove(pane, { touches: [{ clientX: 10, clientY: 150 }] });
+      }
+      if (action === "scrollbar") {
+        pane.scrollTop = 35;
+        fireEvent.scroll(pane);
+      }
+      if (action === "superseded") rerender(view(2));
+      if (action === "left") rerender(view());
+      act(() => vi.advanceTimersToNextFrame());
+      expect(pane.scrollTop).toBe(expected);
+      if (action !== "left") rerender(view(action === "superseded" ? 2 : 1));
+      top = 700;
+      act(() => vi.advanceTimersToNextFrame());
+      expect(pane.scrollTop).toBe(expected);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.each([
   [false, 1900],
   [true, 4000],
 ] as const)(

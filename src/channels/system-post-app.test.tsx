@@ -951,8 +951,18 @@ test.each([
   ["channel", root],
   ["thread", reply],
 ] as const)(
-  "a system permalink centers the %s post at 125% zoom",
+  "a system permalink centers the %s post after cards fold at 125% zoom",
   async (surface, post) => {
+    // Sibling cards apply their measured height between focus and paint.
+    let top = 1400;
+    const requestFrame = window.requestAnimationFrame.bind(window);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+      requestFrame((time) => {
+        if ((document.activeElement as HTMLElement)?.dataset.postId === post.id)
+          top = 600;
+        callback(time);
+      }),
+    );
     const zoom = 1.25;
     const selector = surface === "thread" ? ".thread-feed" : ".timeline-scroll";
     const geometry = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
@@ -970,7 +980,7 @@ test.each([
       if (pane && this.getAttribute("data-post-id") === post.id)
         return new DOMRect(
           0,
-          50 + (600 - pane.scrollTop) * zoom,
+          50 + (top - pane.scrollTop) * zoom,
           400 * zoom,
           60 * zoom,
         );
@@ -986,7 +996,7 @@ test.each([
     const row = document.activeElement as HTMLElement;
     const pane = row.closest<HTMLElement>(selector);
     if (!pane) throw Error("Missing permalink viewport");
-    expect(pane.scrollTop).toBe(480);
+    await waitFor(() => expect(pane.scrollTop).toBe(480));
     const frame = pane.getBoundingClientRect(),
       box = row.getBoundingClientRect();
     expect(box.top + box.height / 2).toBe(frame.top + frame.height / 2);
@@ -1742,6 +1752,8 @@ test("losing the position before acknowledging a system post offers an explicit 
     ".timeline-scroll",
   );
   if (!pane) throw Error("Expected a channel timeline");
+  // Lose the established offscreen position before the system acknowledges it.
+  await waitFor(() => expect(pane.scrollTop).toBeGreaterThan(0));
   Object.defineProperties(pane, {
     clientHeight: { value: 500 },
     scrollHeight: { value: 1200 },

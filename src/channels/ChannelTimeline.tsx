@@ -35,7 +35,7 @@ import {
   HistoricalPrivateMessage,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
-import { showPostArrival } from "./post-arrival.ts";
+import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import {
   restoreDisclosurePosition,
   type TimelineLayoutScroll,
@@ -245,6 +245,7 @@ class TimelineScroller extends Component<ScrollProps> {
     if (!pane || !(target instanceof Node) || !pane.contains(target)) return;
     const direction = delta < 0 ? "older" : "newer";
     if (!chainsToChannel(pane, target, direction)) return;
+    this.centering.cancel();
     this.props.onScrollIntent?.();
     this.finishFocusScroll();
     this.requestNearEdge(pane, direction, target);
@@ -331,8 +332,10 @@ class TimelineScroller extends Component<ScrollProps> {
   private readonly frame = createRef<HTMLDivElement>();
   private resize?: ResizeObserver;
   private observedContent = new Set<Element>();
+  private readonly centering = new PostCentering();
   private clearArrival?: () => void;
   cancelArrival() {
+    this.centering.cancel();
     this.clearArrival?.();
     this.clearArrival = undefined;
   }
@@ -343,16 +346,18 @@ class TimelineScroller extends Component<ScrollProps> {
         `[data-post-id="${CSS.escape(id)}"]`,
       );
     if (!pane || !row) return false;
-    const frame = this.frame.current;
-    if (frame) this.fitPane(pane, frame.getBoundingClientRect());
-    this.lastCorrection = undefined;
-    this.followedEndAt = undefined;
     if (!threadContext)
       (row.closest<HTMLElement>("article[data-post-id]") ?? row).focus({
         preventScroll: true,
       });
-    positionTimelineTarget(pane, row, "center");
-    this.rememberReading(pane);
+    this.centering.schedule(pane, row, () => {
+      const frame = this.frame.current;
+      if (frame) this.fitPane(pane, frame.getBoundingClientRect());
+      this.lastCorrection = undefined;
+      this.followedEndAt = undefined;
+      positionTimelineTarget(pane, row, "center");
+      this.rememberReading(pane);
+    });
     if (!threadContext) this.clearArrival = showPostArrival(row);
     return true;
   }
@@ -553,7 +558,9 @@ class TimelineScroller extends Component<ScrollProps> {
   }
 
   private handleReaderMovement(pane: HTMLElement, movement: number) {
-    if (!movement || this.focusFrame !== undefined) return;
+    if (!movement) return;
+    this.centering.cancel();
+    if (this.focusFrame !== undefined) return;
     this.props.onScrollIntent?.();
     this.requestNearEdge(pane, movement < 0 ? "older" : "newer");
   }
