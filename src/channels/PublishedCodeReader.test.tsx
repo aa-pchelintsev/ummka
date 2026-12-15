@@ -813,3 +813,153 @@ test("inline TeX renders on early WebViews without resize observation", () => {
   );
   expect(container.querySelector(".post-formula-inline .katex")).toBeTruthy();
 });
+
+// The queue intentionally reuses one idle worker across readers.
+const diagramRequests = vi.fn();
+function observeMermaid() {
+  const requests = diagramRequests.mockClear();
+  const stop = vi.fn();
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private seen: (events: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.seen([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(
+        private resized: (
+          events: { contentRect: { width: number; height: number } }[],
+        ) => void,
+      ) {}
+      observe(el: HTMLElement) {
+        if (el.matches(".post-diagram,.diagram-content"))
+          this.resized([{ contentRect: { width: 670, height: 640 } }]);
+      }
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "Worker",
+    class {
+      onmessage!: (event: { data: unknown }) => void;
+      terminate = stop;
+      postMessage(req: { text: string }) {
+        requests(req);
+        queueMicrotask(() =>
+          this.onmessage({
+            data:
+              req.text === "invalid"
+                ? { error: "invalid" }
+                : {
+                    svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Request</text></svg>',
+                    width: 400,
+                    height: 125,
+                    type: "flowchart",
+                  },
+          }),
+        );
+      }
+    },
+  );
+  let urls = 0;
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL() {
+        return `blob:test${++urls}`;
+      }
+      static revokeObjectURL = revoke;
+    },
+  );
+  return { requests, revoke, stop };
+}
+
+test("Mermaid respects Android clipboard changes and edit lifetime, search and quote use the fence", async () => {
+  const { requests, revoke } = observeMermaid();
+  const source = "graph LR\n  A[Request] --> B";
+  const message = `Before\n\n~~~mermaid\n${source}\n~~~\n\nAfter`;
+  const { container, rerender } = render(<Workspace message={message} />);
+  const anchor = await screen.findByRole("button", { name: "Open diagram" });
+  expect(requests).toHaveBeenCalledWith({ text: source, width: 668 });
+  const post = container.querySelector<HTMLElement>(".published-post");
+  if (!post) throw Error("missing post");
+  const range = document.createRange();
+  range.selectNodeContents(post);
+  expect(quoteSelection(range, post)).toBe(
+    "> Before\n>\n> ```mermaid\n> graph LR\n>   A[Request] --> B\n> ```\n>\n> After\n\n",
+  );
+  expect(searchPostRanges(post, /Request/g)).toHaveLength(1);
+  fireEvent.click(anchor);
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  const ui = within(dialog);
+  expect(ui.queryByRole("button", { name: "Copy code" })).toBeNull();
+  fireEvent.click(ui.getByRole("button", { name: "Zoom in" }));
+  fireEvent.click(ui.getByRole("button", { name: "Source" }));
+  expect(dialog.querySelector("code")?.textContent).toBe(source);
+  policy(true);
+  fireEvent.click(ui.getByRole("button", { name: "Copy code" }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith(source));
+  policy(false);
+  expect(ui.queryByRole("button", { name: "Copy code" })).toBeNull();
+  fireEvent.click(ui.getByRole("button", { name: "Diagram" }));
+  expect(ui.getByText("156%")).toBeTruthy();
+  rerender(<Workspace message="updated" />);
+  expect(dialog.isConnected).toBe(false);
+  expect(revoke).toHaveBeenCalledWith("blob:test1");
+});
+
+test("Markdown reader scopes diagram to its section, closes one level, repaints on theme change and leaves invalid source", async () => {
+  environment.android = false;
+  const { requests, revoke } = observeMermaid();
+  const message =
+    "## Review\n\n~~~Mermaid\ngraph LR\nA-->B\n~~~\n\n~~~mermaid\ninvalid\n~~~";
+  const cancel = vi.fn();
+  const view = render(
+    <dialog open onCancel={cancel}>
+      <PublishedPostBody
+        message={message}
+        locale="en"
+        authorName=""
+        inlineBlocks
+        documentName="plan.md"
+        documentSpacing
+      />
+    </dialog>,
+  );
+  const anchor = await screen.findByRole("button", {
+    name: "Open diagram. Review",
+  });
+  expect(await screen.findByText("Invalid Mermaid syntax")).toBeTruthy();
+  expect(screen.getByText("invalid")).toBeTruthy();
+  fireEvent.click(anchor);
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  expect(within(dialog).getByText("plan.md")).toBeTruthy();
+  const root = document.documentElement;
+  const previous = root.getAttribute("data-appearance");
+  try {
+    root.dataset.appearance = "dark";
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:test1"));
+    expect(requests).toHaveBeenCalledTimes(2);
+    expect(dialog.querySelector("img")?.getAttribute("src")).toBe("blob:test2");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(dialog.isConnected).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(anchor));
+    fireEvent.click(anchor);
+    view.unmount();
+    expect(document.querySelector(".diagram-dialog")).toBeNull();
+    expect(revoke).toHaveBeenCalledWith("blob:test2");
+  } finally {
+    if (previous === null) root.removeAttribute("data-appearance");
+    else root.dataset.appearance = previous;
+  }
+});

@@ -122,8 +122,11 @@ function clippedNode(node: Node, range: Range): Node {
     const end = node === range.endContainer ? range.endOffset : node.length;
     return document.createTextNode(node.data.slice(start, end));
   }
-  // A partial KaTeX DOM selection cannot be converted back to partial TeX.
-  if (node instanceof HTMLElement && node.hasAttribute("data-formula")) {
+  // A partial selection of rendered math or a diagram needs the entire source.
+  if (
+    node instanceof HTMLElement &&
+    node.matches("[data-formula],[data-diagram]")
+  ) {
     const formula = node.cloneNode(false);
     // Keep delimiters in the selection clone so Turndown never moves
     // whitespace outside an atomic formula or discards a blank fence.

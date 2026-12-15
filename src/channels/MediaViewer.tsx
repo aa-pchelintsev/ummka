@@ -213,17 +213,22 @@ export type GalleryStep = {
   count: number;
 };
 export function ImageStage({
+  zoom,
   children,
   step,
   close,
   language,
 }: {
+  zoom?: { scale: number; change: (scale: number) => void };
   children: ReactNode;
   step?: GalleryStep;
   close: () => void;
   language: EntryLanguage;
 }) {
   const stage = useRef<HTMLDivElement>(null);
+  const updateScale = useRef<(value: number) => void>(null);
+  const external = !!zoom;
+  const reportScale = useEffectEvent((value: number) => zoom?.change(value));
   const dismiss = useEffectEvent(close);
   const navigate = useEffectEvent((direction: "previous" | "next") => {
     const change = step?.[direction];
@@ -265,6 +270,20 @@ export function ImageStage({
       );
       img.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     };
+    const setScale = (value: number) => {
+      scale = Math.min(4, Math.max(external ? 0.2 : 1, value));
+      paint();
+      if (external) reportScale(scale);
+    };
+    updateScale.current = (value) => {
+      scale = value;
+      paint();
+    };
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      setScale(scale * Math.exp(-event.deltaY * 0.01));
+    };
     const outside = (x: number, y: number) => {
       const bounds = visibleImage()?.getBoundingClientRect();
       return (
@@ -287,7 +306,9 @@ export function ImageStage({
       box.setPointerCapture(e.pointerId);
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 1) {
-        background = !visibleImage() || Boolean(outside(e.clientX, e.clientY));
+        background =
+          !external &&
+          (!visibleImage() || Boolean(outside(e.clientX, e.clientY)));
         startX = e.clientX;
         startY = e.clientY;
         pinched = false;
@@ -305,12 +326,8 @@ export function ImageStage({
         background = false;
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (points.size === 2 && startDistance) {
-        scale = Math.min(
-          4,
-          Math.max(1, (startScale * distance()) / startDistance),
-        );
-        paint();
-      } else if (points.size === 1 && scale > 1) {
+        setScale((startScale * distance()) / startDistance);
+      } else if (points.size === 1 && (external || scale > 1)) {
         x += e.clientX - last.x;
         y += e.clientY - last.y;
         paint();
@@ -329,8 +346,7 @@ export function ImageStage({
         }
         const now = performance.now();
         if (now - lastTap < 350) {
-          scale = scale > 1 ? 1 : 2;
-          paint();
+          setScale(scale > (external ? 1.5 : 1) ? 1 : 2);
           lastTap = -Infinity;
         } else lastTap = now;
       }
@@ -356,6 +372,7 @@ export function ImageStage({
       pinched = true;
     };
     // The gallery may promote a sharper decoded image without changing photos.
+    if (external) box.addEventListener("wheel", wheel, { passive: false });
     const frames = new MutationObserver(() => {
       if (scale > 1) paint();
     });
@@ -370,6 +387,8 @@ export function ImageStage({
     box.addEventListener("pointercancel", cancel);
     box.addEventListener("click", click);
     return () => {
+      updateScale.current = null;
+      box.removeEventListener("wheel", wheel);
       frames.disconnect();
       box.removeEventListener("pointerdown", down);
       box.removeEventListener("pointermove", move);
@@ -377,7 +396,10 @@ export function ImageStage({
       box.removeEventListener("pointercancel", cancel);
       box.removeEventListener("click", click);
     };
-  }, []);
+  }, [external]);
+  useEffect(() => {
+    if (zoom?.scale) updateScale.current?.(zoom.scale);
+  }, [zoom?.scale]);
   return (
     <>
       <div className="media-stage" ref={stage}>

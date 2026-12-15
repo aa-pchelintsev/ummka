@@ -1,0 +1,324 @@
+import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { isAndroid } from "../build-platform.ts";
+import { WindowDialog } from "../controls/WindowDialog.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import { Chevron } from "./ChannelsFrame.tsx";
+import { fencedMarkdown } from "./composer-markdown.ts";
+import { ImageStage, MediaMark } from "./MediaViewer.tsx";
+import { CodeCopy } from "./PublishedCodeReader.tsx";
+import {
+  PublishedReaderWindow,
+  type ReaderOrigin,
+  useReaderDialog,
+} from "./PublishedReaderWindow.tsx";
+import { type DiagramFrame, useDiagram } from "./use-diagram.ts";
+import "./published-diagram.css";
+
+const words = {
+  ru: {
+    title: "Схема",
+    open: "Открыть схему",
+    code: "Исходник",
+    close: "Закрыть",
+    back: "Назад",
+    more: "Увеличить",
+    less: "Уменьшить",
+    fit: "Вписать или показать в исходном размере",
+    invalid: "Ошибка в записи Mermaid",
+    unavailable: "Не удалось построить схему",
+    limit: "Схема слишком большая",
+    loading: "Строим схему…",
+    notice: "Копирование кода запрещено на этом устройстве.",
+  },
+  en: {
+    title: "Diagram",
+    open: "Open diagram",
+    code: "Source",
+    close: "Close",
+    back: "Back",
+    more: "Zoom in",
+    less: "Zoom out",
+    fit: "Fit or show at original size",
+    invalid: "Invalid Mermaid syntax",
+    unavailable: "Could not render diagram",
+    limit: "Diagram too large",
+    loading: "Rendering diagram…",
+    notice: "Copying code is disabled on this device.",
+  },
+};
+type DiagramProps = {
+  text: string;
+  info?: string;
+  locale: EntryLanguage;
+  origin: ReaderOrigin | null;
+  section?: string;
+  file?: string;
+};
+
+export function PublishedDiagram(props: DiagramProps) {
+  const { file, text, info, locale } = props;
+  const host = useRef<HTMLDivElement>(null);
+  const [button, open] = useState<HTMLButtonElement | null>(null);
+  const { preview, width, failed } = useDiagram(host, text);
+  const labels = words[locale];
+  const frame = preview && "url" in preview ? preview : undefined;
+  const height = file ? Infinity : isAndroid || width < 400 ? 300 : 320;
+  const scale = frame
+    ? Math.max(0.7, Math.min(1, width / frame.width, height / frame.height))
+    : 1;
+  const w = frame ? frame.width * scale : 0;
+  const h = frame ? frame.height * scale : 0;
+  const copy = !isAndroid && !file;
+  return (
+    <div
+      ref={host}
+      className="post-diagram"
+      data-file={!!file || undefined}
+      data-copy={copy || undefined}
+      data-diagram={text}
+      data-quote-source={
+        "\n\n" + fencedMarkdown(text, info ?? "mermaid", "post") + "\n\n"
+      }
+    >
+      {frame ? (
+        <div className="post-diagram-picture post-code-desktop">
+          <button
+            type="button"
+            className="post-diagram-open"
+            aria-label={
+              props.section ? `${labels.open}. ${props.section}` : labels.open
+            }
+            data-right={w > width + 1 || undefined}
+            data-bottom={h > height + 1 || undefined}
+            style={{
+              width: file ? "100%" : Math.min(width, w) + 2,
+              height: Math.min(height, h) + 2,
+            }}
+            onClick={(event) => open(event.currentTarget)}
+          >
+            <img
+              alt=""
+              src={frame.url}
+              style={{ width: w, height: h }}
+              draggable={false}
+              onError={failed}
+            />
+            <span>
+              <MediaMark icon="expand" />
+            </span>
+          </button>
+          {copy && <CodeCopy source={text} locale={locale} />}
+          {button &&
+            createPortal(
+              <DiagramDialog
+                {...props}
+                button={button}
+                frame={frame}
+                close={() => open(null)}
+              />,
+              document.body,
+            )}
+        </div>
+      ) : preview && "error" in preview ? (
+        <div className="post-code-desktop">
+          <pre>
+            <code>{text}</code>
+          </pre>
+          <small>{labels[preview.error]}</small>
+          {!isAndroid && <CodeCopy source={text} locale={locale} />}
+        </div>
+      ) : (
+        <span className="diagram-pending">{labels.loading}</span>
+      )}
+    </div>
+  );
+}
+
+function DiagramDialog({
+  button,
+  locale,
+  file,
+  text,
+  frame,
+  section,
+  origin,
+  close,
+}: DiagramProps & {
+  button: HTMLButtonElement;
+  frame: DiagramFrame;
+  close: () => void;
+}) {
+  const labels = words[locale];
+  const dialog = useRef<HTMLDialogElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  const permission = useReaderDialog(dialog, content, actions, button);
+  const [source, showSource] = useState(false);
+  const [fit, setFit] = useState(1);
+  const [zoom, setZoom] = useState<number>();
+  const scale = zoom ?? fit;
+  const room = useContext(PublishedReaderWindow)?.roomTitle;
+  const location =
+    file || [origin?.authorName, room].filter(Boolean).join(" · ");
+  const change = (next: number) => setZoom(Math.min(4, Math.max(0.2, next)));
+  useLayoutEffect(() => {
+    const box = content.current;
+    if (!box) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      const small = width <= 520;
+      setFit(
+        Math.max(
+          0.2,
+          Math.min(
+            small ? 1.12 : 1.25,
+            (width - (small ? 48 : 112)) / frame.width,
+            (height - (small ? 96 : 112)) / frame.height,
+          ),
+        ),
+      );
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [frame.width, frame.height]);
+  return (
+    <WindowDialog
+      ref={dialog}
+      presentation="screen"
+      coversViewport
+      className="media-viewer diagram-dialog"
+      aria-label={labels.title}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
+      onKeyDown={(event) => {
+        if (
+          source ||
+          !(event.ctrlKey || event.metaKey) ||
+          !["-", "=", "+", "0"].includes(event.key)
+        )
+          return;
+        event.preventDefault();
+        if (event.key === "0") setZoom(undefined);
+        else change(event.key === "-" ? scale / 1.25 : scale * 1.25);
+      }}
+    >
+      <header className="media-header" data-modes>
+        <div className="diagram-heading">
+          <button
+            type="button"
+            className="media-action"
+            data-back={!!file || isAndroid || undefined}
+            aria-label={labels.back}
+            onClick={close}
+          >
+            <Chevron direction="back" />
+          </button>
+          <h2>
+            {section || labels.title}
+            {location && <small>{location}</small>}
+          </h2>
+        </div>
+        <div className="media-modes">
+          <button
+            type="button"
+            aria-pressed={!source}
+            onClick={() => showSource(false)}
+          >
+            {labels.title}
+          </button>
+          <button
+            type="button"
+            aria-pressed={source}
+            onClick={() => showSource(true)}
+          >
+            {labels.code}
+          </button>
+        </div>
+        <div className="media-actions" ref={actions}>
+          {!source && (
+            <div className="diagram-zoom">
+              <button
+                className="media-action"
+                type="button"
+                aria-label={labels.less}
+                disabled={scale <= 0.2}
+                onClick={() => change(scale / 1.25)}
+              >
+                −
+              </button>
+              <button
+                className="media-action"
+                type="button"
+                title={labels.fit}
+                onClick={() => setZoom(scale === fit ? 1 : undefined)}
+              >
+                {Math.round(scale * 100)}%
+              </button>
+              <button
+                className="media-action"
+                type="button"
+                aria-label={labels.more}
+                disabled={scale >= 4}
+                onClick={() => change(scale * 1.25)}
+              >
+                +
+              </button>
+            </div>
+          )}
+          <CodeCopy source={text} locale={locale} permission={permission} />
+          {!file && !isAndroid && (
+            <button
+              type="button"
+              className="media-action diagram-close"
+              aria-label={labels.close}
+              onClick={close}
+            >
+              <MediaMark icon="close" />
+            </button>
+          )}
+        </div>
+      </header>
+      {source && !permission.allowed && (
+        <p className="post-code-restriction">{labels.notice}</p>
+      )}
+      <div
+        className="diagram-content"
+        ref={content}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard focus for scrolling and zoom commands.
+        tabIndex={0}
+        data-source={source || undefined}
+      >
+        <ImageStage
+          close={close}
+          language={locale}
+          zoom={{ scale, change: setZoom }}
+        >
+          <img
+            src={frame.url}
+            alt={section || labels.title}
+            draggable={false}
+            width={frame.width}
+            height={frame.height}
+          />
+        </ImageStage>
+        {source && (
+          <div className="post-code-reader-content">
+            <span className="post-code-line-numbers" aria-hidden="true">
+              {text
+                .split("\n")
+                .map((_, i) => i + 1)
+                .join("\n")}
+            </span>
+            <pre>
+              <code>{text}</code>
+            </pre>
+          </div>
+        )}
+      </div>
+    </WindowDialog>
+  );
+}

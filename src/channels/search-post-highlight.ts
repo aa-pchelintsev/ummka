@@ -23,8 +23,8 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
   let group: (typeof groups)[number] | undefined;
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    // Search a formula once by its authored source, never its KaTeX subtree.
-    if (node.parentElement?.closest("[data-formula]")) continue;
+    // Count authored source once, excluding rendered labels and controls.
+    if (node.parentElement?.closest("[data-formula],[data-diagram]")) continue;
     if (
       node instanceof Element &&
       node.matches("br, hr, .published-inline-emoji")
@@ -33,7 +33,8 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
     if (
       !(
         node instanceof Text ||
-        (node instanceof HTMLElement && node.hasAttribute("data-formula"))
+        (node instanceof HTMLElement &&
+          node.matches("[data-formula],[data-diagram]"))
       )
     )
       continue;
@@ -41,7 +42,7 @@ export function searchPostRanges(body: HTMLElement, pattern: RegExp) {
     const button = element?.closest("button");
     const literal =
       node instanceof HTMLElement
-        ? node.dataset.formula
+        ? (node.dataset.formula ?? node.dataset.diagram)
         : element?.closest<HTMLElement>("bdi[data-mention-literal]")?.dataset
             .mentionLiteral;
     if (
