@@ -317,7 +317,7 @@ test.each([
 );
 
 test.each(["system_header_change", "system_purpose_change"])(
-  "%s keeps channel punctuation and counts standard emoji as rendered",
+  "%s keeps the disclosure and focus stable while formatting channel values",
   async (type) => {
     const before = "Ready :) and :tada: C:\\x-d";
     const expected = "Ready :) and 🎉 C:\\x-d";
@@ -333,19 +333,26 @@ test.each(["system_header_change", "system_purpose_change"])(
       />
     );
     const prefix = "x".repeat(78);
-    const ui = render(view(prefix + " **:TADA:**"));
+    const ui = render(view(prefix + " :tada:"));
     const row = screen.getByRole("article");
+    const toggle = within(row).getByRole("button", { expanded: false });
+    fireEvent.click(toggle);
     await waitFor(() =>
-      expect(row.textContent).toContain(`«${expected}» → «${prefix} 🎉»`),
+      expect(screen.getByRole("region", { name: "Стало" }).textContent).toBe(
+        "Стало" + prefix + " 🎉",
+      ),
     );
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
     ui.rerender(view(prefix + " :unknown_shortcode:"));
-    fireEvent.click(within(row).getByRole("button", { expanded: false }));
     expect(screen.getByRole("region", { name: "Было" }).textContent).toBe(
       "Было" + expected,
     );
     expect(screen.getByRole("region", { name: "Стало" }).textContent).toBe(
       "Стало" + prefix + " :unknown_shortcode:",
     );
+    ui.rerender(view("x".repeat(69) + " **:TADA:**"));
+    expect(row.textContent).toContain(`«${expected}» → «${"x".repeat(69)} 🎉»`);
   },
 );
 

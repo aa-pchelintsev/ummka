@@ -14,7 +14,6 @@ import {
   publishedPostDocument,
 } from "./published-post-document.ts";
 import { useDisclosureTransition } from "./reading-disclosure.ts";
-import { useStandardEmojiLookup } from "./standard-emoji-lookup.ts";
 
 const labels = {
   ru: {
@@ -42,23 +41,22 @@ const labels = {
 function useField(
   message: string,
   channelMentions: LocalPost["channelMentions"],
-  findEmoji: ReturnType<typeof useStandardEmojiLookup>,
 ) {
   return useMemo(() => {
     const source = { message, channelMentions };
+    // Loading profiles or emoji must not replace the focused disclosure.
+    if (!/^[^\r\n\u2028\u2029]{1,80}$/u.test(message))
+      return { source, inline: undefined };
     const blocks = publishedPostDocument(source);
     const first = blocks[0];
     const inline =
       blocks.length === 1 &&
       first.kind === "paragraph" &&
-      !/[\r\n\u2028\u2029]/u.test(message) &&
-      /^[^\r\n\u2028\u2029]{1,80}$/u.test(
-        publishedInlineText(first.children, findEmoji),
-      )
+      !/[\r\n\u2028\u2029]/u.test(publishedInlineText(first.children))
         ? first.children
         : undefined;
     return { source, inline };
-  }, [message, channelMentions, findEmoji]);
+  }, [message, channelMentions]);
 }
 
 export function ChannelChange({
@@ -80,9 +78,8 @@ export function ChannelChange({
   const transition = useDisclosureTransition(expanded, setExpanded);
   const field = channelChangeField(post.type);
   const text = labels[locale];
-  const findEmoji = useStandardEmojiLookup();
-  const before = useField(change.before, post.channelMentions, findEmoji);
-  const after = useField(change.after, post.channelMentions, findEmoji);
+  const before = useField(change.before, post.channelMentions);
+  const after = useField(change.after, post.channelMentions);
   if (!field) throw new Error("Missing channel field for change event");
   if (field === "displayname")
     return (

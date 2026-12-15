@@ -97,16 +97,10 @@ function appendText(nodes: PublishedInline[], text: string) {
   else nodes.push({ kind: "text", text });
 }
 
-export function publishedInlineText(
-  nodes: readonly PublishedInline[],
-  findEmoji?: typeof import("../mattermost/standard-emoji.ts").findStandardEmoji,
-): string {
+export function publishedInlineText(nodes: readonly PublishedInline[]): string {
   return nodes
     .map((node) => {
-      if ("children" in node)
-        return publishedInlineText(node.children, findEmoji);
-      if (node.kind === "emoji" && !node.emoticon)
-        return findEmoji?.(node.name.toLowerCase())?.glyph ?? node.text;
+      if ("children" in node) return publishedInlineText(node.children);
       return node.kind === "lineBreak" ? "\n" : node.text;
     })
     .join("");
