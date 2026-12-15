@@ -284,6 +284,38 @@ export function ImageStage({
       event.preventDefault();
       setScale(scale * Math.exp(-event.deltaY * 0.01));
     };
+    const dialog = external ? box.closest("dialog") : null;
+    const pan = (event: KeyboardEvent) => {
+      if (
+        !box.clientHeight ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey
+      )
+        return;
+      switch (event.key) {
+        case "ArrowUp":
+          y += 40;
+          break;
+        case "ArrowDown":
+          y -= 40;
+          break;
+        case "ArrowLeft":
+          x += 40;
+          break;
+        case "ArrowRight":
+          x -= 40;
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+      paint();
+    };
+    dialog?.addEventListener("keydown", pan);
     const outside = (x: number, y: number) => {
       const bounds = visibleImage()?.getBoundingClientRect();
       return (
@@ -388,6 +420,7 @@ export function ImageStage({
     box.addEventListener("click", click);
     return () => {
       updateScale.current = null;
+      dialog?.removeEventListener("keydown", pan);
       box.removeEventListener("wheel", wheel);
       frames.disconnect();
       box.removeEventListener("pointerdown", down);

@@ -276,57 +276,15 @@ export function useReaderDialog(
   activeScope?: RefObject<string | null>,
   scope?: string,
 ): ReaderClipboard {
-  const device = useRef<ClipboardSnapshot>({
-    allowed: !isAndroid,
-    revision: 0,
-    lastDenial: 0,
-  });
-  const [allowed, setAllowed] = useState(!isAndroid);
-
-  const report = useCallback(
-    (next: boolean) => {
-      const revision = device.current.revision + 1;
-      device.current = {
-        allowed: next,
-        revision,
-        lastDenial: next ? device.current.lastDenial : revision,
-      };
-      setAllowed(next);
-      const viewport = content.current;
-      viewport?.toggleAttribute("data-selection-allowed", next);
-      if (!viewport || next) return;
-      if (actionsNode.current?.contains(viewport.ownerDocument.activeElement))
-        viewport.focus({ preventScroll: true });
-      const selection = viewport.ownerDocument.getSelection();
-      if (!selection) return;
-      for (let index = 0; index < selection.rangeCount; index++) {
-        const range = selection.getRangeAt(index);
-        if (!range.collapsed && range.intersectsNode(viewport)) {
-          selection.removeAllRanges();
-          break;
-        }
-      }
-    },
-    [content, actionsNode],
-  );
-
+  const clipboard = useReaderClipboard(dialog, content, actionsNode);
   useLayoutEffect(() => {
     const modal = dialog.current;
     const viewport = content.current;
     if (!modal || !viewport) return;
-    // Table cells are portaled here. Copy policy follows the physical dialog.
-    const guardCopy = (event: ClipboardEvent) => {
-      if (!device.current.allowed) event.preventDefault();
-    };
-    modal.addEventListener("copy", guardCopy, true);
     const previousFocus = document.activeElement;
     modal.showModal();
     viewport.focus({ preventScroll: true });
-    const stop = isAndroid ? observeClipboardAllowed(report) : undefined;
-    if (!isAndroid) report(true);
     return () => {
-      modal.removeEventListener("copy", guardCopy, true);
-      stop?.();
       const ownedFocus =
         modal.contains(document.activeElement) ||
         document.activeElement === document.body;
@@ -346,8 +304,64 @@ export function useReaderDialog(
           restoreFocus();
       });
     };
-  }, [button, scope, activeScope, report, dialog, content]);
+  }, [button, scope, activeScope, dialog, content]);
 
+  return clipboard;
+}
+
+export function useReaderClipboard(
+  owner: RefObject<HTMLElement | null>,
+  content: RefObject<HTMLElement | null>,
+  actionsNode?: RefObject<HTMLElement | null>,
+): ReaderClipboard {
+  const device = useRef<ClipboardSnapshot>({
+    allowed: !isAndroid,
+    revision: 0,
+    lastDenial: 0,
+  });
+  const [allowed, setAllowed] = useState(!isAndroid);
+
+  const report = useCallback(
+    (next: boolean) => {
+      const revision = device.current.revision + 1;
+      device.current = {
+        allowed: next,
+        revision,
+        lastDenial: next ? device.current.lastDenial : revision,
+      };
+      setAllowed(next);
+      const viewport = content.current;
+      viewport?.toggleAttribute("data-selection-allowed", next);
+      if (!viewport || next) return;
+      if (actionsNode?.current?.contains(viewport.ownerDocument.activeElement))
+        viewport.focus({ preventScroll: true });
+      const selection = viewport.ownerDocument.getSelection();
+      if (!selection) return;
+      for (let index = 0; index < selection.rangeCount; index++) {
+        const range = selection.getRangeAt(index);
+        if (!range.collapsed && range.intersectsNode(viewport)) {
+          selection.removeAllRanges();
+          break;
+        }
+      }
+    },
+    [content, actionsNode],
+  );
+
+  useLayoutEffect(() => {
+    const node = owner.current;
+    if (!node) return;
+    const guardCopy = (event: ClipboardEvent) => {
+      if (!device.current.allowed) event.preventDefault();
+    };
+    node.addEventListener("copy", guardCopy, true);
+    const stop = isAndroid ? observeClipboardAllowed(report) : undefined;
+    if (!isAndroid) report(true);
+    return () => {
+      node.removeEventListener("copy", guardCopy, true);
+      stop?.();
+    };
+  }, [owner, report]);
   return {
     allowed,
     snapshot: () => device.current,

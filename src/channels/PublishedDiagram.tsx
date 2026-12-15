@@ -21,6 +21,7 @@ import { CodeCopy } from "./PublishedCodeReader.tsx";
 import {
   PublishedReaderWindow,
   type ReaderOrigin,
+  useReaderClipboard,
   useReaderDialog,
 } from "./PublishedReaderWindow.tsx";
 import { type DiagramFrame, useDiagram } from "./use-diagram.ts";
@@ -132,15 +133,37 @@ export function PublishedDiagram(props: DiagramProps) {
             )}
         </div>
       ) : preview && "error" in preview ? (
-        <div className="post-code-desktop">
-          <pre>
-            <code>{text}</code>
-          </pre>
-          <small>{labels[preview.error]}</small>
-          {!isAndroid && <CodeCopy source={text} locale={locale} />}
-        </div>
+        <DiagramError
+          text={text}
+          reason={labels[preview.error]}
+          locale={locale}
+        />
       ) : (
         <span className="diagram-pending">{labels.loading}</span>
+      )}
+    </div>
+  );
+}
+
+function DiagramError({
+  text,
+  reason,
+  locale,
+}: {
+  text: string;
+  reason: string;
+  locale: EntryLanguage;
+}) {
+  const block = useRef<HTMLDivElement>(null);
+  const permission = useReaderClipboard(block, block);
+  return (
+    <div ref={block} className="post-code-desktop diagram-error">
+      <pre>
+        <code>{text}</code>
+      </pre>
+      <small>{reason}</small>
+      {!isAndroid && (
+        <CodeCopy source={text} locale={locale} permission={permission} />
       )}
     </div>
   );

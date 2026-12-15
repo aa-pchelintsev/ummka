@@ -157,10 +157,12 @@
   border-radius: 0;
   font-size: 14px;
 }
+.diagram-error[data-selection-allowed] pre,
 .diagram-content[data-selection-allowed] pre {
   -webkit-user-select: text;
   user-select: text;
 }
+.diagram-error:not([data-selection-allowed]) :is(pre, code),
 .diagram-content:not([data-selection-allowed]) pre {
   -webkit-user-select: none;
   user-select: none;

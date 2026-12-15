@@ -982,3 +982,63 @@ test("Markdown reader scopes diagram to its section, closes one level, repaints 
     else root.dataset.appearance = previous;
   }
 });
+
+test("failed diagrams observe Android clipboard policy in the timeline and when reopened in a file", async () => {
+  observeMermaid();
+  const message = "~~~mermaid\ninvalid\n~~~";
+  for (const documentName of [undefined, "test.md"]) {
+    const view = render(
+      <PublishedPostBody
+        message={message}
+        locale="en"
+        authorName="Ada"
+        documentName={documentName}
+        inlineBlocks={!!documentName}
+      />,
+    );
+    const code = await screen.findByText("invalid");
+    const copy = () =>
+      code.dispatchEvent(
+        new Event("copy", { cancelable: true, bubbles: true }),
+      );
+    expect(copy()).toBe(false);
+    policy(true);
+    expect(copy()).toBe(true);
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    policy(false);
+    expect(selection?.rangeCount).toBe(0);
+    expect(copy()).toBe(false);
+    view.unmount();
+  }
+});
+
+test("keyboard users can pan an enlarged diagram in both axes", async () => {
+  environment.android = false;
+  observeMermaid();
+  render(<Workspace message={"~~~mermaid\nflowchart LR\nA-->B\n~~~"} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  const stage = dialog.querySelector(".media-stage");
+  const img = within(dialog).getByRole("img");
+  if (!stage) throw Error("missing stage");
+  Object.defineProperties(stage, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 100 },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 125 },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Zoom in" }));
+  const centered = img.style.transform;
+  fireEvent.keyDown(stage, { key: "ArrowRight" });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  expect(img.style.transform).toContain("translate(-40px, -40px)");
+  fireEvent.keyDown(stage, { key: "ArrowUp" });
+  fireEvent.keyDown(stage, { key: "ArrowLeft" });
+  expect(img.style.transform).toBe(centered);
+});
