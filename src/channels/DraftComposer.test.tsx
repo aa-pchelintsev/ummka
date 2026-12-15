@@ -3099,7 +3099,17 @@ test.each([
       fireEvent.keyDown(input, { key: "Enter" });
       expect(screen.getByText(failure)).toBeTruthy();
       expect(props.sendContext.route).toHaveBeenCalledTimes(1);
+      const pointer = {
+        pointerType: rootId ? "mouse" : "touch",
+        isPrimary: true,
+      };
+      fireEvent.pointerDown(send, pointer);
       await finish();
+      await act(async () => {
+        fireEvent.pointerUp(send, pointer);
+        fireEvent.click(send, { detail: 1 });
+      });
+      expect(props.sendContext.route).toHaveBeenCalledTimes(1);
       expect(fireEvent.keyDown(send, { key, repeat: true })).toBe(false);
       fireEvent.keyUp(send, { key });
       fireEvent.keyDown(input, { key: "Enter", repeat: true });
@@ -3152,6 +3162,13 @@ test.each([
       expect(native.startUpload).not.toHaveBeenCalled();
       expect(native.submit).toHaveBeenCalledTimes(1);
       expect(connection.submitDraft).not.toHaveBeenCalled();
+      native.submit.mockRejectedValueOnce("files_changed");
+      await act(async () => {
+        fireEvent.pointerDown(send, pointer);
+        fireEvent.pointerUp(send, pointer);
+        fireEvent.click(send, { detail: 1 });
+      });
+      expect(native.submit).toHaveBeenCalledTimes(2);
     } finally {
       view.unmount();
       workspace.close();

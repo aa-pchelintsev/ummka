@@ -552,6 +552,7 @@ function DraftField({
   });
   const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
   const checkingFiles = blockedByFiles === "checking";
+  const pressedWhileChecking = useRef(false);
   const visibleBlock = checkingFiles ? null : blockedByFiles;
   const command =
     state.message.startsWith("/") && state.recalled !== state.message;
@@ -1264,7 +1265,19 @@ function DraftField({
               )
                 announceFile(fileCopy.checking);
             }}
-            onClick={() => submit()}
+            onPointerDown={(event) => {
+              if (event.isPrimary) pressedWhileChecking.current = checkingFiles;
+            }}
+            onClick={(event) => {
+              // A pointer click belongs to the press that started it, even if the read just finished.
+              if (
+                event.detail > 0 &&
+                pressedWhileChecking.current &&
+                !checkingFiles
+              )
+                return;
+              submit();
+            }}
           >
             <SendIcon />
           </button>
