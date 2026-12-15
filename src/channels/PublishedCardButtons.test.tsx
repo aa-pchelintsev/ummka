@@ -215,7 +215,7 @@ test("a lost reply receipt checks the reply itself and reports a concurrent edit
   expect(account.executeCardAction.mock.calls).toEqual([[reply.id, button.id]]);
   expect(commands.state(reply.id)?.phase).toBe("changed");
   stop();
-  expect(commands.state(reply.id)).toBeUndefined();
+  expect(commands.state(reply.id)?.phase).toBe("changed");
 });
 
 test("the bot can remove the chosen action before the response without moving focus back", async () => {
@@ -361,4 +361,54 @@ test("a team round trip keeps the pending command and its read retry", async () 
   await next.retryRead(bot.id);
   expect(account.executeCardAction).toHaveBeenCalledOnce();
   expect(account.readPermalinkPost).toHaveBeenCalledTimes(2);
+});
+
+test.each([true, false])(
+  "retained rows respect completed reads when unmounted before verification=%s",
+  async (before) => {
+    const fixture = setup();
+    const { account, commands } = fixture;
+    let finish!: () => void;
+    const edited = { ...bot, updateAt: 42, cards: [] };
+    account.readPermalinkPost.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(edited);
+      }),
+    );
+    const view = render(<Timeline fixture={fixture} />);
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    if (before) view.unmount();
+    await act(async () => finish());
+    if (!before) view.unmount();
+    expect(commands.state(bot.id)).toBeUndefined();
+    render(<Timeline fixture={fixture} />);
+    const stale = screen.getByRole("button", { name: "Anna" });
+    expect(stale.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(stale);
+    await commands.send(bot, button.id, true);
+    expect(account.executeCardAction).toHaveBeenCalledOnce();
+  },
+);
+
+test("returning after an uncertain command still warns about resubmission", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  let finish!: () => void;
+  account.executeCardAction.mockResolvedValueOnce({ kind: "unconfirmed" });
+  account.readPermalinkPost.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = () => resolve(bot);
+    }),
+  );
+  const view = render(<Timeline fixture={fixture} />);
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  await waitFor(() => expect(account.readPermalinkPost).toHaveBeenCalledOnce());
+  view.unmount();
+  await act(async () => finish());
+  render(<Timeline fixture={fixture} />);
+  expect(screen.getByText(/Pressing again will send it again/)).toBeTruthy();
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
 });

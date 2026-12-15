@@ -133,7 +133,15 @@
 }
 .published-commands .published-command {
   margin: var(--half-gap);
+  /* Intrinsic label width above 256px. At 256px and below the large
+     flex basis is capped at one row, including in pre-container WebViews. */
+  flex-basis: calc((256.5px + 2 * var(--half-gap) - 100%) * 1000);
   max-width: calc(100% - 2 * var(--half-gap));
+}
+.published-command-label {
+  display: inline-block;
+  max-width: 100%;
+  width: max-content;
 }
 .published-commands:not(:first-child) {
   margin-top: calc(8px - var(--half-gap));
@@ -171,11 +179,6 @@
 .published-command:focus {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
-}
-@container (max-width: 256px) {
-  .published-commands .published-command {
-    width: 100%;
-  }
 }
 @media (any-pointer: coarse) {
   .published-commands {

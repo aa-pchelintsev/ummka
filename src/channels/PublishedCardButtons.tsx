@@ -2,7 +2,6 @@ import { useCallback, useContext, useId, useSyncExternalStore } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { blocked } from "./card-commands.ts";
 import { PostActionScope } from "./post-action-scope.ts";
 
 const text = {
@@ -108,7 +107,12 @@ export function usePublishedCardButtons(
   const message =
     state &&
     (state.phase !== "accepted" || state.target.updateAt === post?.updateAt)
-      ? copy[state.phase]
+      ? copy[
+          state.phase === "unchanged" &&
+          state.target.updateAt !== post?.updateAt
+            ? "changed"
+            : state.phase
+        ]
       : "";
   const note = commands && id && (
     <>
@@ -135,7 +139,7 @@ export function usePublishedCardButtons(
     return (
       <div className="published-commands">
         {buttons.map((action) => {
-          const disabled = action.disabled || blocked(state, post.updateAt);
+          const disabled = action.disabled || commands.blocked(post);
           const hint = action.tooltip ? `${prefix}-${action.id}` : undefined;
           const primary = action.style === "primary";
           return (
@@ -165,7 +169,7 @@ export function usePublishedCardButtons(
                 void commands.send(post, action.id, scope.online);
               }}
             >
-              {action.name}
+              <span className="published-command-label">{action.name}</span>
               {hint && (
                 <span hidden id={hint}>
                   {action.tooltip}

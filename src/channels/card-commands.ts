@@ -18,17 +18,19 @@ type State = {
   action: string;
   target: Target;
   outcome?: Outcome;
-  verifiedAt?: number;
 };
 
-export function blocked(state?: State, displayedAt?: number) {
+function pending(state?: State) {
   return (
-    (displayedAt !== undefined &&
-      state?.verifiedAt !== undefined &&
-      displayedAt < state.verifiedAt) ||
     state?.phase === "sending" ||
     state?.phase === "checking" ||
     state?.phase === "failed"
+  );
+}
+
+function retain(state?: State) {
+  return (
+    pending(state) || state?.phase === "changed" || state?.phase === "unchanged"
   );
 }
 
@@ -52,9 +54,15 @@ export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
 
 function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   const states = new Map<string, State>();
+  // Only keep the verified timestamp, never the post or its controls. An
+  // inactive team can paint a retained older row before reading the new one.
+  const verified = new Map<string, number>();
+  function blocked({ id, updateAt }: Target) {
+    return pending(states.get(id)) || (verified.get(id) ?? 0) > updateAt;
+  }
   const listeners = new Map<string, Set<() => void>>();
   function publish(id: string, state?: State) {
-    if (state && (listeners.has(id) || blocked(state))) states.set(id, state);
+    if (state && (listeners.has(id) || retain(state))) states.set(id, state);
     else states.delete(id);
     for (const notify of listeners.get(id) ?? []) notify();
   }
@@ -78,7 +86,9 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
             : current.updateAt === target.updateAt
               ? "unchanged"
               : "changed";
-      publish(id, { target, action, phase, verifiedAt: current?.updateAt });
+      if (current)
+        verified.set(id, Math.max(current.updateAt, verified.get(id) ?? 0));
+      publish(id, { target, action, phase });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
       if (account.lifetime.aborted) {
@@ -100,11 +110,12 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         group.delete(notify);
         if (!group.size) {
           listeners.delete(id);
-          // An unresolved read still guards the next visit to this message.
-          if (!blocked(states.get(id))) states.delete(id);
+          // Keep the warning until the user can see it on a return visit.
+          if (!retain(states.get(id))) states.delete(id);
         }
       };
     },
+    blocked,
     state: (id: string) => states.get(id),
     async send(
       { id, channelId, updateAt }: Target,
@@ -112,7 +123,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       online: boolean,
     ) {
       const target = { id, channelId, updateAt };
-      if (account.lifetime.aborted || blocked(states.get(id), updateAt)) return;
+      if (account.lifetime.aborted || blocked(target)) return;
       if (!online) {
         publish(id, { target, action, phase: "offline" });
         return;
