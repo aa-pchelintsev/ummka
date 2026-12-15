@@ -3718,6 +3718,14 @@ export function ChannelsWorkspace({
         showDeletedRoot(channelId, postId);
     },
   );
+  const cardCommands = cardCommandsFor(connection, sessionIssue);
+  useLayoutEffect(() => {
+    if (chosen) return cardCommands.openingChannel(chosen);
+  }, [cardCommands, chosen]);
+  useLayoutEffect(() => {
+    if (eventChannel && eventChannel !== chosen)
+      return cardCommands.openingChannel(eventChannel);
+  }, [cardCommands, chosen, eventChannel]);
   const watchedHistoryChannels = JSON.stringify([
     ...new Set([
       ...retainedChannels.keys(),
@@ -3733,9 +3741,11 @@ export function ChannelsWorkspace({
         (source, rows, order, _dispatch, reaction, access) => {
           for (const restriction of access ?? [])
             restrictOpenHistory(channelId, restriction);
-          for (const change of rows ?? [])
+          for (const change of rows ?? []) {
+            cardCommands.committed(channelId, change);
             if (change.kind === "remove")
               receiveSourceDeletion(channelId, change.id);
+          }
           const retained = retainedChannels.get(channelId);
           if (retained && reaction)
             retained.page = applyChannelReactionPublication(
@@ -3782,6 +3792,7 @@ export function ChannelsWorkspace({
     };
   }, [
     watchedHistoryChannels,
+    cardCommands,
     eventChannel,
     inbox.visible,
     connection,
@@ -4623,7 +4634,7 @@ export function ChannelsWorkspace({
     }),
     [serverUrl, userId, settings?.display],
   );
-  const cardCommands = cardCommandsFor(connection, sessionIssue);
+  const [cardPickerOpen, setCardPickerOpen] = useState(false);
   const cardImages = useMemo(
     () => ({ connection, modal: setCardViewer }),
     [connection],
@@ -4938,6 +4949,7 @@ export function ChannelsWorkspace({
     workspace.messages.dialogOpen ||
     Boolean(attachments.selected) ||
     cardViewer !== null ||
+    cardPickerOpen ||
     Boolean(reader.opening) ||
     Boolean(actions.anchor) ||
     composerEmoji !== null ||
@@ -7528,6 +7540,7 @@ export function ChannelsWorkspace({
                                         value={{
                                           ...actions,
                                           cardCommands,
+                                          setCardPickerOpen,
                                           quoteDrafts: {
                                             channel: channelQuote,
                                             thread: threadQuote,

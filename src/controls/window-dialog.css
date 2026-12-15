@@ -218,7 +218,7 @@
       env(safe-area-inset-top)
     );
   }
-  .window-select--search[data-presentation="screen"][data-platform="android"],
+  .window-select__panel[data-sheet][data-platform="android"],
   .window-dialog[data-presentation="actions"][data-platform="android"] {
     --window-dialog-safe-bottom: var(
       --android-navigation-bottom,

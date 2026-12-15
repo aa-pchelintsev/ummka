@@ -1,6 +1,10 @@
 import { hash } from "@stablelib/sha256";
+import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import { compareCardRevisions } from "../mattermost/integration-cards.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  type LocalPost,
+  localHistoryWindowLimit,
+} from "../mattermost/local-history.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -52,6 +56,7 @@ type State = {
   target: Target;
   outcome?: Outcome;
   before?: Version;
+  selection?: number;
   offlinePress?: boolean;
   unresolved?: ReadonlySet<string>;
   // Preserve the last visible notice while the next request is pending.
@@ -74,7 +79,11 @@ function retain(state?: State) {
 // message at once. Claim it synchronously, before React commits either view.
 type Account = Pick<
   WorkspaceConnection,
-  "executeCardAction" | "readPermalinkPost" | "lifetime"
+  | "executeCardAction"
+  | "readPermalinkPost"
+  | "readSavedPost"
+  | "lifetime"
+  | "subscribeToChannelHistory"
 >;
 type SessionIssue = (issue: "session" | "unauthorized") => void;
 const byAccount = new WeakMap<Account, ReturnType<typeof createCardCommands>>();
@@ -90,7 +99,41 @@ export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
 
 function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   const states = new Map<string, State>();
-  const verified = new Map<string, Version>();
+  type Verified = Version & { selections?: Map<string, number> };
+  const verified = new Map<string, Verified & { generation: number }>();
+  const generation = (id: string) => verified.get(id)?.generation ?? 0;
+  // An edit and its restoration may both arrive before React renders.
+  // An identical observation advances ordering but leaves an open menu valid.
+  function record(id: string, next: Verified) {
+    const last = verified.get(id);
+    // A late empty confirmation describes the version that was sent.
+    // It must not rewind a newer committed observation.
+    if (last && order(next, last) < 0) return;
+    const changed =
+      last &&
+      (last.updateAt !== next.updateAt || last.content !== next.content);
+    verified.set(id, {
+      ...next,
+      generation: generation(id) + (changed ? 1 : 0),
+    });
+  }
+  function order(
+    post: Pick<Version, "updateAt" | "cardRevision">,
+    latest: Version,
+  ) {
+    return (
+      post.updateAt - latest.updateAt ||
+      compareCardRevisions(post.cardRevision, latest.cardRevision)
+    );
+  }
+  function selections(post: Displayed) {
+    const latest = verified.get(post.id);
+    return latest &&
+      latest.updateAt === post.updateAt &&
+      !cardChanged(post, latest)
+      ? latest.selections
+      : undefined;
+  }
   function blocked(post: Displayed) {
     if (pending(states.get(post.id))) return true;
     const latest = verified.get(post.id);
@@ -115,6 +158,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     action: string,
     outcome: Outcome,
     before: Version,
+    selection?: number,
   ) {
     const { id, channelId } = target;
     const prior = states.get(id);
@@ -129,7 +173,21 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       );
       // A history write notifies each surface before its async projection has
       // necessarily caught up. Older rows must not execute a second command.
-      verified.set(id, current ? version(current) : { ...before, content: "" });
+      // Indexes are meaningful only for this exact public card snapshot.
+      // Keep other commands' receipts on a re-read of the same version.
+      if (current) {
+        const choices = selections(current);
+        if (
+          choices &&
+          selection !== undefined &&
+          outcome === "accepted" &&
+          current.updateAt === before.updateAt &&
+          !cardChanged(current, before)
+        ) {
+          choices.set(action, selection);
+        }
+        record(id, { ...version(current), selections: choices });
+      } else record(id, { ...before, content: "" });
       // Visibility answers whether the card can be read, not whether the
       // command ran. Only a visible card supports a content comparison.
       const phase =
@@ -152,10 +210,157 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       if (issue === "session" || issue === "unauthorized") {
         publish(id);
         sessionIssue(issue);
-      } else publish(id, { target, action, phase: "failed", outcome, before });
+      } else
+        publish(id, {
+          target,
+          action,
+          phase: "failed",
+          outcome,
+          before,
+          selection,
+        });
     }
   }
+  // A bot can change a card and restore its previous contents at the
+  // same timestamp. Advance the observation on identical reads too, so
+  // a lagging second view cannot retire a still-current selection.
+  function observe(post: Displayed & { cachedProjection?: true }) {
+    const latest = verified.get(post.id);
+    if (!latest) return;
+    const next = publication(post, latest);
+    const updateAt = next.updateAt ?? latest.updateAt;
+    if (order({ updateAt, cardRevision: next.cardRevision }, latest) <= 0)
+      return;
+    record(post.id, {
+      ...next,
+      updateAt,
+      selections:
+        updateAt === latest.updateAt && next.content === latest.content
+          ? latest.selections
+          : undefined,
+    });
+    const state = states.get(post.id);
+    publish(post.id, state && { ...state });
+  }
+  // A point read can commit just the card. Its REST body timestamp
+  // says nothing about the body stored in SQLite. Until a full row is
+  // available, keep the card revision without inferring a body version.
+  type Opening = Omit<Version, "updateAt"> & { updateAt?: number };
+  function publication(
+    change: Displayed & { cachedProjection?: true },
+    prior?: Opening,
+  ): Opening {
+    const updateAt = change.cachedProjection
+      ? prior?.updateAt
+      : Math.max(change.updateAt, prior?.updateAt ?? change.updateAt);
+    if (prior) {
+      const cards = compareCardRevisions(
+        change.cardRevision,
+        prior.cardRevision,
+      );
+      if (cards < 0 || (cards === 0 && updateAt === prior.updateAt))
+        return {
+          content: prior.content,
+          cardRevision: prior.cardRevision,
+          updateAt,
+        };
+    }
+    return { ...version(change), updateAt };
+  }
+  // The workspace can receive a commit while it is still resolving quotes
+  // for the first row. Keep at most one history window per open channel.
+  const opening = new Map<
+    string,
+    { rows: Map<string, Opening | null>; truncated: boolean }
+  >();
+  function openingChannel(channelId: string) {
+    const rows = new Map<string, Opening | null>();
+    opening.set(channelId, { rows, truncated: false });
+    return () => {
+      opening.delete(channelId);
+    };
+  }
+  function committed(channelId: string, change: ChannelPostChange) {
+    const window = opening.get(channelId);
+    if (!window || verified.has(change.id)) return;
+    const { rows } = window;
+    if (change.kind === "remove") {
+      rows.set(change.id, null);
+    } else if (change.cardRevision || change.cards) {
+      const prior = rows.get(change.id);
+      if (prior !== null) rows.set(change.id, publication(change, prior));
+    }
+    if (rows.size > localHistoryWindowLimit) {
+      const oldest = rows.keys().next();
+      if (!oldest.done) rows.delete(oldest.value);
+      window.truncated = true;
+    }
+  }
+  // Subscriptions are owned by this connection's history and close with it.
+  // A button-only post can become a picker after a command. Watch from
+  // the first command or visible menu, including while the row is off screen.
+  const watched = new Set<string>();
+  function watch(channelId: string) {
+    if (watched.has(channelId)) return;
+    watched.add(channelId);
+    account.subscribeToChannelHistory(channelId, (_, changes) => {
+      for (const change of changes ?? []) {
+        if (change.kind === "remove") {
+          const latest = verified.get(change.id);
+          if (!latest) continue;
+          record(change.id, {
+            ...latest,
+            content: "",
+            selections: undefined,
+          });
+          const state = states.get(change.id);
+          publish(change.id, state && { ...state });
+        } else if (change.cardRevision || change.cards) observe(change);
+      }
+    });
+  }
+  function track(post: Displayed, picker: boolean) {
+    const { channelId, id } = post;
+    watch(channelId);
+    if (verified.has(id)) return;
+    const window = opening.get(channelId);
+    const prior = window?.rows.get(id);
+    window?.rows.delete(id);
+    if (prior) {
+      record(id, { ...prior, updateAt: prior.updateAt ?? post.updateAt });
+      return;
+    }
+    const checkLocal = picker && prior === undefined && window?.truncated;
+    const before = version(post);
+    record(
+      id,
+      prior === null || checkLocal ? { ...before, content: "" } : before,
+    );
+    if (!checkLocal) return;
+    // A discarded entry may have removed every action. Keep the menu
+    // blocked until SQLite confirms it. A concurrent commit wins.
+    const pending = verified.get(id);
+    void account.readSavedPost(channelId, id).then(
+      (current) => {
+        if (
+          !current ||
+          account.lifetime.aborted ||
+          verified.get(id) !== pending
+        )
+          return;
+        record(id, version(current));
+        const state = states.get(id);
+        publish(id, state && { ...state });
+      },
+      () => {
+        /* A new committed observation can still restore the menu. */
+      },
+    );
+  }
   return {
+    openingChannel,
+    committed,
+    generation,
     subscribe(id: string, notify: () => void) {
       const group = listeners.get(id) ?? new Set();
       group.add(notify);
@@ -169,12 +374,40 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         }
       };
     },
+    observe(post: Displayed) {
+      if (
+        post.cards?.some((card) =>
+          card.actions?.some((action) => action.kind === "options"),
+        )
+      ) {
+        track(post, true);
+      }
+      observe(post);
+    },
     blocked,
     state: (id: string) => states.get(id),
-    async send(post: Displayed, action: string, online: boolean) {
+    selection: (post: Displayed, action: string) =>
+      selections(post)?.get(action),
+    async send(
+      post: Displayed,
+      action: string,
+      online: boolean,
+      selection?: number,
+    ) {
       const { id, channelId, updateAt } = post;
       const target = { id, channelId, updateAt };
-      if (account.lifetime.aborted || blocked(post)) return;
+      if (account.lifetime.aborted) return;
+      track(post, selection !== undefined);
+      if (blocked(post)) return;
+      let value: string | undefined;
+      if (selection !== undefined) {
+        const menu = post.cards
+          ?.flatMap((card) => card.actions ?? [])
+          .find((item) => item.id === action);
+        if (menu?.kind !== "options") return;
+        value = menu.options[selection]?.value;
+        if (!value) return;
+      }
       if (!online) {
         // An offline press sends nothing and cannot resolve an earlier receipt.
         const prior = states.get(id);
@@ -187,15 +420,23 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         return;
       }
       const before = version(post);
+      if (selection !== undefined && !selections(post)) {
+        // An older row with identical contents may still launch the choice.
+        // Never move the observation back to that row's dispatch.
+        const latest = verified.get(id);
+        const snapshot = latest && order(post, latest) < 0 ? latest : before;
+        record(id, { ...snapshot, selections: new Map() });
+      }
       publish(id, {
         target,
         action,
         phase: "sending",
         previous: states.get(id),
       });
-      const result = await account
-        .executeCardAction(id, action)
-        .catch(() => ({ kind: "unconfirmed" }) as const);
+      const result = await (value === undefined
+        ? account.executeCardAction(id, action)
+        : account.executeCardAction(id, action, value)
+      ).catch(() => ({ kind: "unconfirmed" }) as const);
       if (account.lifetime.aborted) {
         publish(id);
         return;
@@ -205,12 +446,18 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         sessionIssue(result.kind);
         return;
       }
-      await check(target, action, result.kind, before);
+      await check(target, action, result.kind, before, selection);
     },
     retryRead(id: string) {
       const state = states.get(id);
       if (state?.phase === "failed" && state.outcome && state.before)
-        return check(state.target, state.action, state.outcome, state.before);
+        return check(
+          state.target,
+          state.action,
+          state.outcome,
+          state.before,
+          state.selection,
+        );
     },
   };
 }

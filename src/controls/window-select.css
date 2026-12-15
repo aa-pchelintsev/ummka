@@ -113,7 +113,7 @@
 
 .window-select__option {
   box-sizing: border-box;
-  display: grid;
+  display: flex;
   grid-template-columns: 16px minmax(0, 1fr);
   align-items: center;
   min-height: 32px;
@@ -126,12 +126,23 @@
   cursor: pointer;
 }
 
+@supports (display: grid) {
+  .window-select__option {
+    display: grid;
+  }
+}
+
+.window-select__option > span {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
 .window-select__option[data-active] {
   background: var(--row-hover);
 }
 
 :root[data-keyboard-navigation]
-  .window-select__list:focus-visible
+  .window-select__list:focus
   .window-select__option[data-active] {
   outline: 2px solid var(--keyboard-focus);
   outline-offset: -2px;
@@ -152,8 +163,17 @@
 }
 
 .window-select__panel[data-sheet] {
-  padding: 0 8px max(8px, env(safe-area-inset-bottom));
+  padding: 0 max(8px, var(--window-dialog-safe-right))
+    max(8px, var(--window-dialog-safe-bottom))
+    max(8px, var(--window-dialog-safe-left));
   border-radius: 16px 16px 0 0;
+}
+
+@supports not (padding: max(8px, 1px)) {
+  .window-select__panel[data-sheet] {
+    padding: 0 var(--android-navigation-right, 8px)
+      var(--android-navigation-bottom, 8px) var(--android-navigation-left, 8px);
+  }
 }
 
 .window-select__panel[data-sheet]::backdrop {
@@ -171,7 +191,7 @@
 }
 
 @media (pointer: coarse), (max-width: 740px) {
-  .window-select__trigger,
+  .window-select > .window-select__trigger,
   .window-select__option {
     min-height: 44px;
   }
@@ -266,4 +286,44 @@
 }
 .window-select--search[data-sheet] .window-select__option {
   min-height: 52px;
+}
+
+.window-select__command {
+  width: max-content;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.window-select__command > span {
+  font-weight: 400;
+}
+
+/* Let the title yield to the scrollable choices at large text sizes. */
+.window-select__panel[data-sheet] .window-select__heading[data-command] {
+  flex: 0 1 auto;
+  min-height: 1.25rem;
+  overflow-wrap: break-word;
+  max-height: 3.75rem;
+  overflow: hidden;
+}
+
+.window-select__panel[data-sheet]
+  .window-select__heading[data-command]
+  + .window-select__list {
+  min-height: 44px;
+}
+@supports (min-height: max(44px, 1em)) {
+  .window-select__panel[data-sheet]
+    .window-select__heading[data-command]
+    + .window-select__list {
+    min-height: max(44px, calc(1.25rem + 8px));
+  }
+}
+
+@media (max-height: 440px) {
+  .window-select__panel[data-sheet] .window-select__heading[data-command] {
+    max-height: 1.25rem;
+    padding: 4px 8px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }

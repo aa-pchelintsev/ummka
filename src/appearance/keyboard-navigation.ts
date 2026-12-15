@@ -12,15 +12,19 @@ export function observeKeyboardNavigation(target: Window) {
     )
       root.setAttribute(attribute, "");
   }
-  function pointerdown(event: PointerEvent) {
+  function press(event: Event) {
     if (event.isTrusted) root.removeAttribute(attribute);
   }
 
   target.addEventListener("keydown", keydown, true);
-  target.addEventListener("pointerdown", pointerdown, true);
+  const presses =
+    typeof PointerEvent === "undefined"
+      ? ["touchstart", "mousedown"]
+      : ["pointerdown"];
+  for (const type of presses) target.addEventListener(type, press, true);
   return () => {
     target.removeEventListener("keydown", keydown, true);
-    target.removeEventListener("pointerdown", pointerdown, true);
+    for (const type of presses) target.removeEventListener(type, press, true);
     root.removeAttribute(attribute);
   };
 }

@@ -1,5 +1,6 @@
 import { useCallback, useContext, useId, useSyncExternalStore } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
+import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { cardChanged } from "./card-commands.ts";
@@ -114,9 +115,15 @@ export function usePublishedCardButtons(
       commands && id ? commands.subscribe(id, notify) : () => {},
     [commands, id],
   );
-  const state = useSyncExternalStore(subscribe, () =>
-    id ? commands?.state(id) : undefined,
+  // Committed edits can invalidate an open menu before its first command
+  // creates any status. Subscribe to that lock as well as command results.
+  const snapshot = useSyncExternalStore(subscribe, () =>
+    post && commands
+      ? (commands.state(post.id) ??
+        (commands.blocked(post) ? -1 : commands.generation(post.id)))
+      : undefined,
   );
+  const state = typeof snapshot === "number" ? undefined : snapshot;
   const copy = text[locale];
   const busy = state?.phase === "sending" || state?.phase === "checking";
   const displayed = busy ? state.previous : state;
@@ -138,7 +145,9 @@ export function usePublishedCardButtons(
     const visible = post.cards.flatMap(
       (card) =>
         card.actions?.filter(
-          (action) => action.kind === "button" && unresolved.has(action.id),
+          (action) =>
+            (action.kind === "button" || action.kind === "options") &&
+            unresolved.has(action.id),
         ) ?? [],
     );
     const refused = displayed?.phase === "unavailable";
@@ -185,12 +194,52 @@ export function usePublishedCardButtons(
   );
   function controls(card: IntegrationCard) {
     if (!scope || !commands || !post || !card.actions) return;
-    const buttons = card.actions.filter((action) => action.kind === "button");
-    if (!buttons.length) return;
+    const actions = card.actions.filter(
+      (action) => action.kind === "button" || action.kind === "options",
+    );
+    if (!actions.length) return;
     return (
       <div className="published-commands">
-        {buttons.map((action) => {
+        {actions.map((action) => {
           const disabled = action.disabled || commands.blocked(post);
+          const sending = !checking && state?.action === action.id && busy;
+          if (action.kind === "options") {
+            const generation = commands.generation(post.id);
+            const selected =
+              commands.selection(post, action.id) ??
+              action.options.findIndex(
+                (item) => item.value === action.defaultOption,
+              );
+            return (
+              <WindowSelect
+                key={action.id}
+                label={action.name}
+                command={{
+                  className: "published-command",
+                  busy: sending,
+                  revision: JSON.stringify([generation, action]),
+                  onMount: keepFocus,
+                  onOpenChange: scope.setCardPickerOpen,
+                }}
+                disabled={disabled}
+                commitUnchanged
+                value={selected < 0 ? null : String(selected)}
+                options={action.options.map((item, index) => ({
+                  value: String(index),
+                  label: item.text,
+                }))}
+                onChange={(index) => {
+                  if (generation !== commands.generation(post.id)) return;
+                  void commands.send(
+                    post,
+                    action.id,
+                    scope.online,
+                    Number(index),
+                  );
+                }}
+              />
+            );
+          }
           const hint = action.tooltip ? `${prefix}-${action.id}` : undefined;
           const primary = action.style === "primary";
           return (
@@ -205,9 +254,7 @@ export function usePublishedCardButtons(
               data-tooltip={action.tooltip}
               data-tooltip-tap={action.disabled && hint ? "" : undefined}
               aria-disabled={disabled}
-              aria-busy={
-                (!checking && state?.action === action.id && busy) || undefined
-              }
+              aria-busy={sending || undefined}
               style={
                 disabled || primary
                   ? undefined

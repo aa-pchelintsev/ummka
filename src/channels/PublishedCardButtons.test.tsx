@@ -7,7 +7,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
+import {
+  type LocalPost,
+  localHistoryWindowLimit,
+} from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
@@ -52,7 +56,10 @@ const bot: LocalPost = {
 
 function setup() {
   const owner = new AbortController();
+  const changes = createChannelHistoryChanges();
   const account = {
+    subscribeToChannelHistory: changes.subscribe,
+    readSavedPost: vi.fn().mockResolvedValue(bot),
     lifetime: owner.signal,
     executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
     readPermalinkPost: vi.fn().mockResolvedValue(bot),
@@ -64,7 +71,7 @@ function setup() {
   };
   const issue = vi.fn();
   const commands = cardCommandsFor(account, issue);
-  return { account, commands, issue, owner };
+  return { account, commands, issue, owner, changes };
 }
 function Timeline({
   fixture: { account, commands, issue },
@@ -713,3 +720,611 @@ test("a refusal does not resolve an earlier lost receipt when the action returns
   ).toBe("false");
   expect(account.executeCardAction).toHaveBeenCalledTimes(2);
 });
+
+const stage = {
+  kind: "options" as const,
+  name: "Stage",
+  id: "stage",
+  disabled: false,
+  options: [
+    { text: "Test", value: "dev" },
+    { text: "Test", value: "qa" },
+    { text: "Live", value: "live" },
+  ],
+};
+function withStage(
+  action: typeof stage & { defaultOption?: string } = stage,
+): LocalPost {
+  return { ...bot, cards: [{ fields: [], actions: [button, action] }] };
+}
+test("a reply menu locks both surfaces, commits after confirmation and allows a deliberate repeat", async () => {
+  const fixture = setup();
+  const post = { ...withStage(), rootId: "r".repeat(26) };
+  const { account } = fixture;
+  let finish!: () => void;
+  account.readPermalinkPost.mockResolvedValue(post).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = () => resolve(post);
+    }),
+  );
+  const view = render(
+    <>
+      <Timeline fixture={fixture} post={post} />
+      <Timeline fixture={fixture} post={post} />
+    </>,
+  );
+  const [first, other] = screen.getAllByRole("button", { name: "Stage" });
+  fireEvent.click(first);
+  expect(screen.getAllByRole("option")).toHaveLength(3);
+  expect(screen.queryByRole("option", { selected: true })).toBeNull();
+  const list = screen.getByRole("listbox");
+  fireEvent.keyDown(list, { key: "ArrowDown" });
+  await act(async () => {
+    fireEvent.keyDown(list, { key: "Enter" });
+  });
+  expect(account.executeCardAction.mock.calls).toEqual([
+    [post.id, stage.id, "qa"],
+  ]);
+  expect(document.activeElement).toBe(first);
+  expect(first.textContent).toBe("Stage");
+  expect(first.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(other);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  fireEvent.click(screen.getAllByRole("button", { name: "Anna" })[1]);
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  await act(async () => finish());
+  expect(other.textContent).toBe("Stage: Test");
+  fireEvent.click(other);
+  const items = screen.getAllByRole("option");
+  expect(screen.getByRole("option", { selected: true })).toBe(items[1]);
+  await act(async () => {
+    fireEvent.click(items[1]);
+  });
+  expect(account.executeCardAction.mock.calls).toEqual([
+    [post.id, stage.id, "qa"],
+    [post.id, stage.id, "qa"],
+  ]);
+  await act(async () => {
+    fireEvent.click(screen.getAllByRole("button", { name: "Anna" })[0]);
+  });
+  view.unmount();
+  render(<Timeline fixture={fixture} post={post} />);
+  expect(screen.getByRole("button", { name: /^Stage/ }).textContent).toBe(
+    "Stage: Test",
+  );
+});
+
+test("cancel, changed values with the same labels, and disabled menus cannot send", () => {
+  const fixture = setup();
+  const action = { ...stage, defaultOption: "qa" };
+  const show = (menu: typeof action) => (
+    <Timeline fixture={fixture} post={withStage(menu)} />
+  );
+  const view = render(show(action));
+  const control = screen.getByRole("button", { name: /^Stage/ });
+  fireEvent.click(control);
+  expect(screen.getByRole("option", { selected: true })).toBe(
+    screen.getAllByRole("option")[1],
+  );
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+  expect(document.activeElement).toBe(control);
+  fireEvent.click(control);
+  view.rerender(
+    show({
+      ...action,
+      options: [{ text: "Test", value: "new" }, ...stage.options.slice(1)],
+    }),
+  );
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(control);
+  view.rerender(show({ ...action, disabled: true }));
+  fireEvent.click(control);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+});
+
+test.each(["unconfirmed", "unavailable"])(
+  "an %s choice preserves the previous selection and never resends",
+  async (kind) => {
+    const fixture = setup();
+    const post = withStage({ ...stage, defaultOption: "live" });
+    fixture.account.readPermalinkPost.mockResolvedValue(post);
+    fixture.account.executeCardAction.mockResolvedValueOnce({ kind });
+    render(<Timeline fixture={fixture} post={post} />);
+    const control = screen.getByRole("button", { name: /^Stage/ });
+    fireEvent.click(control);
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole("option")[0]);
+    });
+    expect(control.textContent).toBe("Stage: Live");
+    expect(fixture.account.executeCardAction).toHaveBeenCalledOnce();
+    expect(fixture.account.readPermalinkPost).toHaveBeenCalledOnce();
+    expect(
+      screen.getByText(
+        kind === "unconfirmed"
+          ? /The card is unchanged/
+          : /no longer available/,
+      ),
+    ).toBeTruthy();
+  },
+);
+
+test("an accepted option survives read retry, then yields to the bot's new default", async () => {
+  const fixture = setup();
+  const post = withStage();
+  const { account, commands } = fixture;
+  account.readPermalinkPost
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue(post);
+  render(<Timeline fixture={fixture} post={post} />);
+  const control = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(control);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  });
+  expect(control.textContent).toBe("Stage");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Check card" }));
+  });
+  expect(control.textContent).toBe("Stage: Live");
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  const edited = withStage({ ...stage, defaultOption: "dev" });
+  account.readPermalinkPost.mockResolvedValueOnce(edited);
+  await act(async () => commands.send(post, stage.id, true, 1));
+  expect(commands.selection(edited, stage.id)).toBeUndefined();
+  expect(commands.blocked(post)).toBe(true);
+});
+
+test("removing an open selector restores focus to its post without executing it", () => {
+  const fixture = setup();
+  const view = render(<Timeline fixture={fixture} post={withStage()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Stage" }));
+  expect(screen.getByRole("listbox")).toBe(document.activeElement);
+  view.rerender(<Timeline fixture={fixture} post={{ ...bot, updateAt: 42 }} />);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement?.getAttribute("data-post-id")).toBe(bot.id);
+  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+});
+
+test("a legacy touch tap outside the picker dismisses it without sending or clicking through", () => {
+  vi.stubGlobal("PointerEvent", undefined);
+  const original = Element.prototype.toggleAttribute;
+  Reflect.deleteProperty(Element.prototype, "toggleAttribute");
+  try {
+    const fixture = setup();
+    render(<Timeline fixture={fixture} post={withStage()} />);
+    const trigger = screen.getByRole("button", { name: "Stage" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 200, 320, 100),
+    );
+    const outside = { identifier: 4, clientX: 120, clientY: 100 };
+    const inside = { ...outside, clientY: 240 };
+    const touch = (point: typeof outside) =>
+      fireEvent.touchStart(dialog, { touches: [point] });
+    const release = (point: typeof outside) => {
+      fireEvent.touchEnd(dialog, { touches: [], changedTouches: [point] });
+      fireEvent.mouseDown(dialog, { button: 0, clientX: 120, clientY: 100 });
+      fireEvent.mouseUp(dialog, { button: 0, clientX: 120, clientY: 100 });
+      fireEvent.click(dialog, { detail: 1, clientX: 120, clientY: 100 });
+    };
+    touch(inside);
+    release(outside);
+    touch(outside);
+    release(inside);
+    touch(outside);
+    fireEvent.touchCancel(dialog);
+    release(outside);
+    touch(outside);
+    fireEvent.touchMove(dialog, { touches: [{ ...outside, clientY: 45 }] });
+    release(outside);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    touch(outside);
+    release(outside);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+  } finally {
+    Element.prototype.toggleAttribute = original;
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a newer equal-time card change retires the choice even if the original card returns", async () => {
+  const fixture = setup();
+  const post = withStage({ ...stage, defaultOption: "dev" });
+  const version = (dispatch: number, cards = post.cards) => ({
+    ...post,
+    cards,
+    cardRevision: { updateAt: post.updateAt, dispatch },
+  });
+  const show = (dispatch: number, cards = post.cards) => (
+    <Timeline fixture={fixture} post={version(dispatch, cards)} />
+  );
+  fixture.account.readPermalinkPost.mockResolvedValueOnce(version(2));
+  const view = render(show(1));
+  const selected = () =>
+    screen.getByRole("button", { name: /^Stage/ }).textContent;
+  fireEvent.click(screen.getByRole("button", { name: /^Stage/ }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  });
+  view.rerender(show(4));
+  expect(selected()).toBe("Stage: Live");
+  view.rerender(show(3, []));
+  view.rerender(show(4));
+  expect(selected()).toBe("Stage: Live");
+  view.rerender(show(5, withStage({ ...stage, defaultOption: "qa" }).cards));
+  view.rerender(show(6));
+  expect(selected()).toBe("Stage: Test");
+});
+
+test.each([
+  [false, 4],
+  [true, 4],
+  [true, 1],
+] as const)(
+  "a first pending choice respects intervening card changes (%s, read %i)",
+  async (changed, dispatch) => {
+    const fixture = setup();
+    const post = withStage({ ...stage, defaultOption: "dev" });
+    const version = (dispatch: number, cards = post.cards) => ({
+      ...post,
+      cards,
+      cardRevision: { updateAt: post.updateAt, dispatch },
+    });
+    const show = (dispatch: number, cards = post.cards) => (
+      <Timeline fixture={fixture} post={version(dispatch, cards)} />
+    );
+    let finish!: () => void;
+    fixture.account.readPermalinkPost.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve(version(dispatch));
+      }),
+    );
+    const view = render(show(1));
+    const control = screen.getByRole("button", { name: /^Stage/ });
+    fireEvent.click(control);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("option", { name: "Live" }));
+    });
+    view.rerender(show(2, changed ? [] : post.cards));
+    view.rerender(show(3));
+    await act(async () => finish());
+    expect(screen.getByRole("button", { name: /^Stage/ }).textContent).toBe(
+      changed ? "Stage: Test" : "Stage: Live",
+    );
+    expect(fixture.commands.blocked(version(2, []))).toBe(true);
+  },
+);
+
+test("committed observations retire restored choices while both views are closed", async () => {
+  const fixture = setup();
+  const post = withStage({ ...stage, defaultOption: "dev" });
+  const version = (dispatch: number, cards = post.cards) => ({
+    ...post,
+    cards,
+    cardRevision: { updateAt: post.updateAt, dispatch },
+  });
+  const commit = (dispatch: number, cards = post.cards) =>
+    fixture.changes.notify(post.channelId, undefined, [
+      { ...version(dispatch, cards), kind: "save" },
+    ]);
+  fixture.account.readPermalinkPost.mockResolvedValueOnce(version(2));
+  await fixture.commands.send(version(1), stage.id, true, 2);
+  commit(3);
+  const view = render(<Timeline fixture={fixture} post={version(3)} />);
+  expect(screen.getByRole("button", { name: /^Stage/ }).textContent).toBe(
+    "Stage: Live",
+  );
+  view.unmount();
+  commit(4, withStage({ ...stage, defaultOption: "qa" }).cards);
+  commit(5);
+  render(<Timeline fixture={fixture} post={version(5)} />);
+  expect(screen.getByRole("button", { name: /^Stage/ }).textContent).toBe(
+    "Stage: Test",
+  );
+});
+
+test("choosing from a matching older projection preserves the latest committed order", async () => {
+  const fixture = setup();
+  const post = withStage({ ...stage, defaultOption: "dev" });
+  const version = (dispatch: number, cards = post.cards) => ({
+    ...post,
+    cards,
+    cardRevision: { updateAt: post.updateAt, dispatch },
+  });
+  const edited = version(3, withStage({ ...stage, defaultOption: "qa" }).cards);
+  const restored = version(4);
+  const { commands, account, changes } = fixture;
+  account.readPermalinkPost.mockResolvedValueOnce(version(2));
+  await commands.send(version(1), stage.id, true, 2);
+  for (const row of [edited, restored])
+    changes.notify(post.channelId, undefined, [{ ...row, kind: "save" }]);
+  expect(commands.selection(restored, stage.id)).toBeUndefined();
+  let confirm!: () => void;
+  account.readPermalinkPost.mockReturnValueOnce(
+    new Promise((resolve) => {
+      confirm = () => resolve(restored);
+    }),
+  );
+  const pending = commands.send(version(2), stage.id, true, 2);
+  commands.observe(edited);
+  commands.observe(restored);
+  confirm();
+  await pending;
+  expect(commands.selection(restored, stage.id)).toBe(2);
+});
+
+test("the first open picker closes on a committed edit before the row catches up", async () => {
+  const fixture = setup();
+  const post = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
+  const view = render(<Timeline fixture={fixture} post={post} />);
+  const trigger = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(trigger);
+  expect(screen.getByRole("option", { name: "Live" })).toBeTruthy();
+  const edited = {
+    ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
+    cardRevision: { updateAt: 41, dispatch: 2 },
+  };
+  act(() =>
+    fixture.changes.notify(post.channelId, undefined, [
+      { ...edited, kind: "save" },
+    ]),
+  );
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.getAttribute("aria-disabled")).toBe("true");
+  await fixture.commands.send(post, stage.id, true, 2);
+  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+  view.rerender(<Timeline fixture={fixture} post={edited} />);
+  fireEvent.click(trigger);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+});
+
+test("an edit and restoration in one turn invalidate the open choice before React renders", async () => {
+  const fixture = setup();
+  const post = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
+  fixture.account.readPermalinkPost.mockResolvedValue(post);
+  render(<Timeline fixture={fixture} post={post} />);
+  const trigger = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(trigger);
+  const oldChoice = screen.getByRole("option", { name: "Live" });
+  const commit = (dispatch: number, cards = post.cards) =>
+    fixture.changes.notify(post.channelId, undefined, [
+      {
+        ...post,
+        kind: "save",
+        cards,
+        cardRevision: { updateAt: 41, dispatch },
+      },
+    ]);
+  act(() => commit(2));
+  expect(oldChoice.isConnected).toBe(true);
+  act(() => {
+    commit(
+      3,
+      withStage({ ...stage, options: stage.options.slice(0, 2) }).cards,
+    );
+    commit(4);
+  });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  const reopened = screen.getByRole("option", { name: "Live" });
+  act(() => {
+    commit(
+      5,
+      withStage({ ...stage, options: stage.options.slice(0, 2) }).cards,
+    );
+    commit(6);
+    fireEvent.click(reopened);
+  });
+  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  await waitFor(() =>
+    expect(fixture.account.executeCardAction).toHaveBeenCalledWith(
+      post.id,
+      stage.id,
+      "live",
+    ),
+  );
+});
+
+test("a legacy primary mouse press must start and finish outside the picker", () => {
+  vi.stubGlobal("PointerEvent", undefined);
+  try {
+    const fixture = setup();
+    render(<Timeline fixture={fixture} post={withStage()} />);
+    const trigger = screen.getByRole("button", { name: "Stage" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 200, 320, 100),
+    );
+    const mouse = (from: number, to: number, button = 0) => {
+      fireEvent.mouseDown(dialog, { button, clientX: 120, clientY: from });
+      fireEvent.mouseUp(dialog, { button, clientX: 120, clientY: to });
+      fireEvent.click(dialog, { button, detail: 1, clientX: 120, clientY: to });
+    };
+    mouse(240, 100);
+    mouse(100, 240);
+    mouse(100, 100, 2);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    mouse(100, 100);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("an ordinary button receipt keeps observing commits before the first selector appears", async () => {
+  const fixture = setup();
+  const { commands, changes, account } = fixture;
+  const leave = commands.openingChannel(bot.channelId);
+  const view = render(<Timeline fixture={fixture} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  });
+  const first = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 2 } };
+  const edited = {
+    ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
+    cardRevision: { updateAt: 41, dispatch: 3 },
+  };
+  const change = { ...edited, kind: "save" as const };
+  act(() => {
+    commands.committed(bot.channelId, change);
+    changes.notify(bot.channelId, undefined, [change]);
+  });
+  view.rerender(<Timeline fixture={fixture} post={first} />);
+  const trigger = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  view.rerender(<Timeline fixture={fixture} post={edited} />);
+  fireEvent.click(trigger);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  leave();
+});
+
+test("a late empty confirmation preserves the latest committed options", async () => {
+  const fixture = setup();
+  const { commands, changes, account } = fixture;
+  const post = withStage();
+  const revision = (dispatch: number, cards = post.cards) => ({
+    ...post,
+    cards,
+    cardRevision: { updateAt: 41, dispatch },
+  });
+  let finish!: () => void;
+  account.readPermalinkPost.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(null);
+      }),
+  );
+  const view = render(<Timeline fixture={fixture} post={revision(1)} />);
+  const trigger = screen.getByRole("button", { name: "Stage" });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  await waitFor(() => expect(account.readPermalinkPost).toHaveBeenCalledOnce());
+  view.rerender(<Timeline fixture={fixture} post={revision(2)} />);
+  const latest = revision(
+    3,
+    withStage({ ...stage, options: stage.options.slice(0, 2) }).cards,
+  );
+  await act(async () => {
+    changes.notify(post.channelId, undefined, [{ ...latest, kind: "save" }]);
+    finish();
+  });
+  await commands.send(revision(2), stage.id, true, 2);
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  view.rerender(<Timeline fixture={fixture} post={latest} />);
+  fireEvent.click(trigger);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+});
+
+test.each(["before", "after"])(
+  "a card-only point update %s mount keeps the stored body timestamp",
+  async (when) => {
+    const fixture = setup();
+    const { commands, changes, account } = fixture;
+    const leave = commands.openingChannel(bot.channelId);
+    const old = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
+    const current = {
+      ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
+      cardRevision: { updateAt: 42, dispatch: 2 },
+    };
+    const update = () => {
+      const row = {
+        ...current,
+        kind: "save" as const,
+        updateAt: 42,
+        cachedProjection: true as const,
+      };
+      commands.committed(bot.channelId, row);
+      changes.notify(bot.channelId, undefined, [row]);
+    };
+    if (when === "before") update();
+    const view = render(<Timeline fixture={fixture} post={old} />);
+    const trigger = screen.getByRole("button", { name: "Stage" });
+    if (when === "after") {
+      fireEvent.click(trigger);
+      expect(screen.getAllByRole("option")).toHaveLength(3);
+      act(update);
+    }
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger.getAttribute("aria-disabled")).toBe("true");
+    account.readPermalinkPost.mockResolvedValue(current);
+    view.rerender(<Timeline fixture={fixture} post={current} />);
+    expect(trigger.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(trigger);
+    await act(async () => fireEvent.click(screen.getAllByRole("option")[1]));
+    expect(account.executeCardAction).toHaveBeenCalledWith(
+      bot.id,
+      stage.id,
+      "qa",
+    );
+    expect(trigger.textContent).toBe("Stage: Test");
+    leave();
+  },
+);
+
+test.each(["removed", "current", "changed during lookup"])(
+  "bounded history rechecks the first evicted menu locally (%s)",
+  async (mode) => {
+    const fixture = setup();
+    const { commands, account } = fixture;
+    const leave = commands.openingChannel(bot.channelId);
+    const old = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
+    const removed = {
+      ...bot,
+      cards: [],
+      cardRevision: { updateAt: 41, dispatch: 2 },
+    };
+    commands.committed(bot.channelId, {
+      ...(mode === "removed" ? removed : old),
+      kind: "save",
+    });
+    for (let i = 0; i < localHistoryWindowLimit; i++) {
+      const text = { ...removed, id: String(i) };
+      commands.committed(bot.channelId, { ...text, kind: "save" });
+      commands.observe(text);
+    }
+    expect(account.readSavedPost).not.toHaveBeenCalled();
+    let resolve!: (row: LocalPost) => void;
+    account.readSavedPost.mockReturnValueOnce(
+      new Promise<LocalPost>((done) => {
+        resolve = done;
+      }),
+    );
+    render(<Timeline fixture={fixture} post={old} />);
+    const trigger = screen.getByRole("button", { name: "Stage" });
+    expect(account.readSavedPost).toHaveBeenCalledExactlyOnceWith(
+      bot.channelId,
+      bot.id,
+    );
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    if (mode === "changed during lookup")
+      act(() =>
+        fixture.changes.notify(bot.channelId, undefined, [
+          { ...removed, kind: "save" },
+        ]),
+      );
+    await act(async () => resolve(mode === "removed" ? removed : old));
+    fireEvent.click(trigger);
+    expect(Boolean(screen.queryByRole("listbox"))).toBe(mode === "current");
+    expect(account.executeCardAction).not.toHaveBeenCalled();
+    expect(account.readPermalinkPost).not.toHaveBeenCalled();
+    leave();
+  },
+);
