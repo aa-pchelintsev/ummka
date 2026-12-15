@@ -55,7 +55,7 @@ import {
 import { timelinePageReach } from "./timeline-paging.ts";
 import {
   createTimelinePostTouch,
-  isTimelineScrollbarPress,
+  startsTimelineDrag,
 } from "./timeline-post-touch.ts";
 import type {
   TimelineDirection,
@@ -69,6 +69,7 @@ import {
   measureTimeline,
   observeTimelineContent,
   observeTimelineOffset,
+  pendingTimelineMovement,
   positionTimelineTarget,
   recordTimelineScroll,
   restoreTimelineAnchor,
@@ -354,6 +355,9 @@ class TimelineScroller extends Component<ScrollProps> {
         preventScroll: true,
       });
     this.centering.schedule(pane, row, () => {
+      // A linked reply keeps focus in the thread. No focus reveal can
+      // account for a new channel offset before the scroll event arrives.
+      if (threadContext && pendingTimelineMovement(pane)) return;
       const frame = this.frame.current;
       if (frame) this.fitPane(pane, frame.getBoundingClientRect());
       this.lastCorrection = undefined;
@@ -847,7 +851,7 @@ class TimelineScroller extends Component<ScrollProps> {
           tabIndex={0}
           ref={this.pane}
           onPointerDown={(event) => {
-            if (!isTimelineScrollbarPress(event)) return;
+            if (!startsTimelineDrag(event, this.centering.pending)) return;
             this.centering.cancel();
             this.finishFocusScroll();
           }}

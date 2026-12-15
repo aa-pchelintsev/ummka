@@ -100,7 +100,7 @@ import {
 import { timelinePageReach } from "./timeline-paging.ts";
 import {
   createTimelinePostTouch,
-  isTimelineScrollbarPress,
+  startsTimelineDrag,
 } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
 import {
@@ -2624,7 +2624,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         <section
           ref={this.pane}
           onPointerDown={(event) => {
-            if (isTimelineScrollbarPress(event)) this.markUserScroll();
+            if (startsTimelineDrag(event, this.centering.pending))
+              this.markUserScroll();
           }}
           onTouchMove={this.markUserScroll}
           onWheel={this.markUserScroll}

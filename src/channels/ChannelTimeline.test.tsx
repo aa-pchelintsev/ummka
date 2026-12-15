@@ -26,6 +26,7 @@ import * as markdownDocument from "./published-post-document.ts";
 
 import * as scrollRange from "./timeline-scroll-range.ts";
 import {
+  pendingTimelineMovement,
   setTimelineScrollTop,
   trackTimelineReader,
 } from "./timeline-viewport.ts";
@@ -1116,6 +1117,11 @@ test.each([
   ["touch", 50],
   ["key", 50],
   ["scrollbar", 35],
+  ["overlay before scroll event", 35],
+  ["overlay after scroll event", 35],
+  ["zoom before request", 500],
+  ["context drag", 75],
+  ["context clamp", 500],
   ["superseded", 660],
   ["left", 50],
 ] as const)(
@@ -1138,6 +1144,9 @@ test.each([
               ? {
                   requestId,
                   anchorId: requestId === 1 ? "target" : "next",
+                  threadContext:
+                    action === "zoom before request" ||
+                    action.startsWith("context"),
                 }
               : undefined
           }
@@ -1145,10 +1154,11 @@ test.each([
       );
       const { rerender } = render(view());
       const pane = screen.getByRole("region", { name: "Channel messages" });
+      let height = 2400;
       Object.defineProperties(pane, {
-        clientWidth: { value: 344 },
+        clientWidth: { value: action.startsWith("overlay") ? 360 : 344 },
         clientHeight: { value: 300 },
-        scrollHeight: { value: 2400 },
+        scrollHeight: { get: () => height },
       });
       pane.getBoundingClientRect = () => new DOMRect(0, 0, 360, 300);
       let top = 1500;
@@ -1161,8 +1171,19 @@ test.each([
         row.getBoundingClientRect = () =>
           new DOMRect(0, top + delta - pane.scrollTop, 360, 100);
       }
-      setTimelineScrollTop(pane, 50);
+      setTimelineScrollTop(pane, action === "context clamp" ? 1800 : 50);
+      if (action === "zoom before request") {
+        pane.scrollTop = 100;
+        pendingTimelineMovement(pane);
+      }
       rerender(view(1));
+      if (action === "zoom before request") fireEvent.scroll(pane);
+      if (action === "context drag") pane.scrollTop = 75;
+      if (action === "context clamp") {
+        height = 1200;
+        pane.scrollTop = height - pane.clientHeight;
+        fireEvent.scroll(pane);
+      }
       if (action === "focus reveal") {
         // WebKit can reveal the focused row at its original offset.
         pane.scrollTop = top;
@@ -1178,14 +1199,14 @@ test.each([
         });
         fireEvent.touchMove(pane, { touches: [{ clientX: 10, clientY: 150 }] });
       }
-      if (action === "scrollbar") {
+      if (action === "scrollbar" || action.startsWith("overlay")) {
         fireEvent.pointerDown(pane, {
           pointerType: "mouse",
           clientX: 351,
           button: 0,
         });
         pane.scrollTop = 35;
-        fireEvent.scroll(pane);
+        if (action !== "overlay before scroll event") fireEvent.scroll(pane);
       }
       if (action === "superseded") rerender(view(2));
       if (action === "left") rerender(view());

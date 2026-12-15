@@ -80,13 +80,19 @@ function suppressReleaseClick() {
   );
 }
 
-export function isTimelineScrollbarPress(event: PointerEvent<HTMLElement>) {
+export function startsTimelineDrag(
+  event: PointerEvent<HTMLElement>,
+  centering: boolean,
+) {
   const pane = event.currentTarget;
+  if (event.target !== pane) return false;
+  // Overlay scrollbars hit the pane inside clientWidth. Give a direct
+  // press ownership before the browser delivers any movement.
+  if (centering) return true;
   return (
-    event.target === pane &&
     event.clientX >=
-      pane.getBoundingClientRect().left +
-        pane.clientWidth * (pane.currentCSSZoom ?? 1)
+    pane.getBoundingClientRect().left +
+      pane.clientWidth * (pane.currentCSSZoom ?? 1)
   );
 }
 

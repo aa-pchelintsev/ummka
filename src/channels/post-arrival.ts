@@ -1,3 +1,5 @@
+import { observeTimelineOffset } from "./timeline-viewport.ts";
+
 export function showPostArrival(row: HTMLElement) {
   const reducedMotion = window.matchMedia?.(
     "(prefers-reduced-motion: reduce)",
@@ -22,6 +24,8 @@ export class PostCentering {
 
   schedule(pane: HTMLElement, row: HTMLElement, center: () => void) {
     this.cancel();
+    // A zoom or previous route can still have an undelivered scroll event.
+    observeTimelineOffset(pane);
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
       if (pane.contains(row)) center();
