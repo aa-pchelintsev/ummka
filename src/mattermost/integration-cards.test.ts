@@ -345,6 +345,10 @@ test.each([
   { actions: [{ integration: { context: "wrong" } }] },
   { title: 123 },
   { fields: [{ title: 42 }] },
+  { fields: [{ short: 1 }] },
+  { fields: [{ short: null }] },
+  { id: 2 ** 64 },
+  { id: 0.5 },
 ])(
   "rejects an undecodable attachment before counting action IDs (%j)",
   (malformed) => {
@@ -388,3 +392,32 @@ test.each([
     ]);
   },
 );
+
+test("a large attachment ID still owns its actions and shadows duplicate IDs", () => {
+  const cards = receivedIntegrationCards(
+    PostFromJSON({
+      metadata: { embeds: [embed] },
+      props: {
+        attachments: [
+          {
+            id: 2 ** 53,
+            fields: [
+              { short: "TrUe" },
+              { short: "FALSE" },
+              { short: false },
+              {},
+            ],
+            actions: [
+              { id: "keep", name: "Keep" },
+              { id: "same", name: "First" },
+            ],
+          },
+          { text: "Other", actions: [{ id: "same", name: "Second" }] },
+        ],
+      },
+    }),
+    "complete",
+  );
+  expect(cards[0].actions?.map((action) => action.id)).toEqual(["keep"]);
+  expect(cards[1].actions).toBeUndefined();
+});

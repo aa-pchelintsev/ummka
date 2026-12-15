@@ -179,9 +179,23 @@ function objectList(
       value.every((item) => item === null || (record(item) && accepts(item))))
   );
 }
+// SlackCompatibleBool.UnmarshalJSON accepts both literal and quoted booleans.
+// Explicit null is invalid here, unlike an omitted field.
+function decodableShort(value: unknown) {
+  return (
+    value === undefined ||
+    typeof value === "boolean" ||
+    (typeof value === "string" && /^(?:true|false)$/iu.test(value))
+  );
+}
 function decodableAttachment(item: Record<string, unknown>) {
   return (
-    (item.id == null || Number.isSafeInteger(item.id)) &&
+    // This int64 is never used as a key. The largest int64 rounds to 2**63
+    // when the response is decoded as a JavaScript number.
+    (item.id == null ||
+      (typeof item.id === "number" &&
+        Number.isInteger(item.id) &&
+        Math.abs(item.id) <= 2 ** 63)) &&
     stringFields(item, [
       "fallback",
       "color",
@@ -197,7 +211,10 @@ function decodableAttachment(item: Record<string, unknown>) {
       "footer",
       "footer_icon",
     ]) &&
-    objectList(item.fields, (field) => stringFields(field, ["title"])) &&
+    objectList(
+      item.fields,
+      (field) => stringFields(field, ["title"]) && decodableShort(field.short),
+    ) &&
     objectList(item.actions, (action) => {
       const integration = record(action.integration);
       return (
