@@ -1318,6 +1318,22 @@ function publishedListRules(tokenizer: PostTokenizer) {
   };
 }
 
+// Marked ends a bare mailto at its recipient. Only suppress TeX within
+// the query. Leave normal emphasis, escapes and code to the inline lexer.
+function afterMailQuery(source: string) {
+  const close: string[] = [];
+  for (let i = 1; i < source.length; i++) {
+    const char = source[i];
+    if (/[\s<>"«»“”]/u.test(char)) return source.length - i;
+    if (char === "(") close.push(")");
+    if (char === "[") close.push("]");
+    if (char === "{") close.push("}");
+    if ((char === ")" || char === "]" || char === "}") && close.pop() !== char)
+      return source.length - i;
+  }
+  return 0;
+}
+
 export function lexPostMarkdown(
   message: string,
   projection: PostMarkdownProjection | "mention" = "channels",
@@ -1342,6 +1358,8 @@ export function lexPostMarkdown(
     publishedListRules(tokenizer);
     return lexer.lex(message);
   }
+  // Nested inline spans have independent token lists and remaining lengths.
+  const mailQueryEnds = inlineMath ? new WeakMap<Token[], number>() : undefined;
   const tokenizer =
     projection === "channels"
       ? new PublishedPostTokenizer(projection, channelMention?.starts)
@@ -1357,24 +1375,17 @@ export function lexPostMarkdown(
           inline: [
             (source, tokens) => {
               const previous = tokens.at(-1);
-              // Marked ends a bare mailto at the recipient. Its query is
-              // still URL text, including any dollar pairs in the subject.
               if (
-                inlineMath &&
+                mailQueryEnds &&
                 source[0] === "?" &&
                 previous?.type === "link" &&
                 /^mailto:/iu.test(previous.raw)
-              ) {
-                const raw =
-                  /^\?(?:[^\s<>()\[\]{}"«»“”]|\([^\s()]*\)|\[[^\s\[\]]*\]|\{[^\s{}]*\})*/u.exec(
-                    source,
-                  )?.[0];
-                if (!raw) return;
-                return { type: "text", raw, text: raw };
-              }
+              )
+                mailQueryEnds.set(tokens, afterMailQuery(source));
               if (
                 inlineMath &&
                 source[0] === "$" &&
+                source.length <= (mailQueryEnds?.get(tokens) ?? Infinity) &&
                 !(previous?.type === "text" && /\w$/u.test(previous.raw))
               ) {
                 const match = /^\$[^$\n]+\$(?!\w)/u.exec(source);

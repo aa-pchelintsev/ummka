@@ -136,7 +136,10 @@ export function fencedMarkdown(text: string, language = "") {
     runs.reduce((length, run) => Math.max(length, run.length + 1), 3),
   );
   const info = language.startsWith(marker) ? " " + language : language;
-  return fence + info + "\n" + text + "\n" + fence;
+  // Empty blocks already end on a fresh line. The post lexer also retains
+  // the separator after blank lines inside an authored fence.
+  const separator = text && !text.endsWith("\n") ? "\n" : "";
+  return fence + info + "\n" + text + separator + fence;
 }
 
 export function markdownDestination(url: string) {

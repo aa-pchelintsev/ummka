@@ -727,6 +727,8 @@ test("searches an entire phrase through an inline formula", () => {
 });
 test.each([
   ["Use \\$x$ literally.", "> Use &#36;x&#36; literally.\n\n"],
+  ["~~~tex\n~~~", "> ```tex\n> ```\n\n"],
+  ["~~~tex\n\n~~~", "> ```tex\n>\n> ```\n\n"],
   ["Area ($ x $) now.", "> Area ($ x $) now.\n\n"],
   [
     "Before\n\n~~~tex\n \n~~~\n\nAfter",

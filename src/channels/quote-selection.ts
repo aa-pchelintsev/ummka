@@ -53,8 +53,7 @@ function preMarkdown(pre: HTMLElement): string {
   const code = pre.querySelector("code");
   const language =
     code?.dataset.fenceInfo ?? code?.className.replace(/^language-/u, "");
-  // The parser retains the closing newline after a blank code line. The fence supplies it.
-  const text = (pre.textContent ?? "").replace(/\n$/u, "");
+  const text = pre.textContent ?? "";
   return "\n\n" + fencedMarkdown(text, language) + "\n\n";
 }
 

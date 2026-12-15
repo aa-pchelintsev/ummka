@@ -1531,3 +1531,27 @@ test.each([
       blocks[0].children.filter((node) => node.kind === "formula"),
   ).toEqual([{ kind: "formula", text: "$a$" }]);
 });
+
+test("nested mail query parentheses do not disable normal Markdown or expose TeX", () => {
+  for (const query of [
+    "a(b(c)d)&body=$x$",
+    "**bold**",
+    "`code`",
+    "\\*",
+    "**bold**&body=$x$",
+  ]) {
+    const message = "(mailto:a@b.co?subject=" + query + ")";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+    const [block] = publishedPostDocument(
+      { message: message + "$a$" },
+      "channels",
+      true,
+    );
+    expect(
+      block.kind === "paragraph" &&
+        block.children.filter((node) => node.kind === "formula"),
+    ).toEqual([{ kind: "formula", text: "$a$" }]);
+  }
+});
