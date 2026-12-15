@@ -34,7 +34,9 @@
   vertical-align: 0;
 }
 @media (pointer: coarse) {
-  .reading-disclosure-action[data-published-disclosure-action] {
+  .reading-disclosure-action[data-published-disclosure-action],
+  .reading-disclosure-action.system-event__link {
+    min-height: 44px;
     min-block-size: 44px;
   }
 }

@@ -127,6 +127,57 @@ test("only shows confirmed human author presence and keeps it through a temporar
   }
 });
 
+test("thread channel changes keep linked values, literal names and empty sides distinct", () => {
+  const time = new Intl.DateTimeFormat("ru");
+  const view = (type: string, before: string, after: string) => (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.org", open: vi.fn() }}
+    >
+      <TimelinePost
+        post={{
+          ...reply,
+          id: type,
+          type,
+          rootId: null,
+          channelEvent: { kind: "change", actorName: "vera", before, after },
+        }}
+        author={() => ({ name: "Вера Ледовая" })}
+        inThread
+        locale="ru"
+        time={time}
+        titleDate={time}
+      />
+    </PublishedLinkNavigation>
+  );
+  const url = "[Релизы](https://example.org)";
+  const ui = render(view("system_header_change", "", url));
+  const text = () =>
+    ui.container.querySelector(".system-event__text")?.textContent;
+  expect(text()).toContain("Заголовок добавлен · @Вера Ледовая");
+  fireEvent.click(ui.getByRole("button", { name: "Заголовок добавлен" }));
+  expect(ui.queryByText("Было")).toBeNull();
+  expect(ui.getByRole("region", { name: "Стало" }).textContent).toBe(
+    "СталоРелизы",
+  );
+  expect(ui.getByRole("link", { name: "Релизы" })).toBeTruthy();
+  ui.rerender(view("system_purpose_change", "Сборки", ""));
+  expect(text()).toContain("Описание удалено · @Вера Ледовая");
+  expect(ui.queryByText("Было")).toBeNull();
+  fireEvent.click(ui.getByRole("button", { name: "Описание удалено" }));
+  expect(ui.getByRole("region", { name: "Было" }).textContent).toBe(
+    "БылоСборки",
+  );
+  expect(ui.queryByText("Стало")).toBeNull();
+  ui.rerender(view("system_header_change", "Сборки", url));
+  expect(text()).toContain("Заголовок: «Сборки» → «Релизы» · @Вера Ледовая");
+  expect(ui.getByRole("link", { name: "Релизы" })).toBeTruthy();
+  ui.rerender(view("system_displayname_change", "Сборки", url));
+  expect(text()).toContain(
+    `Название канала: «Сборки» → «${url}» · @Вера Ледовая`,
+  );
+  expect(ui.queryByRole("link", { name: "Релизы" })).toBeNull();
+});
+
 test.each([false, true])(
   "opens a confirmed channel mention from a post (inThread=%s)",
   async (inThread) => {

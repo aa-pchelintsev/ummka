@@ -242,13 +242,11 @@ export function IntegrationCardDisclosure({
     }
   }, [height]);
 
-  const transition = useDisclosureTransition(
-    expanded,
+  const transition = useDisclosureTransition(expanded, setExpanded, {
     viewport,
-    body,
+    content: body,
     clipped,
-    setExpanded,
-  );
+  });
 
   const text = copy[locale];
   const content = children && (

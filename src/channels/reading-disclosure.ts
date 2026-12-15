@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import "./reading-disclosure.css";
 
@@ -39,10 +40,12 @@ export const TimelineLayoutScrollOwner = createContext<
 
 export function useDisclosureTransition(
   expanded: boolean,
-  viewport: RefObject<HTMLElement | null>,
-  content: RefObject<HTMLElement | null>,
-  clipped: string,
   setExpanded: (expanded: boolean) => void,
+  clipping?: {
+    viewport: RefObject<HTMLElement | null>;
+    content: RefObject<HTMLElement | null>;
+    clipped: string;
+  },
 ) {
   const restore =
     useContext(TimelineLayoutScrollOwner)?.disclosure ??
@@ -63,7 +66,7 @@ export function useDisclosureTransition(
     onClick(event: MouseEvent<HTMLButtonElement>) {
       event.stopPropagation();
       const action = event.currentTarget;
-      const anchor = expanded ? action : (viewport.current ?? action);
+      const anchor = expanded ? action : (clipping?.viewport.current ?? action);
       const pane = action.closest<HTMLElement>(".timeline-scroll");
       position.current =
         anchor && pane
@@ -74,19 +77,22 @@ export function useDisclosureTransition(
               expanded: !expanded,
             }
           : null;
-      next.current = expanded
-        ? undefined
-        : Array.from(
-            content.current?.querySelectorAll<HTMLElement>(
-              disclosureControls,
-            ) ?? [],
-          ).find(
-            (control) =>
-              control.closest(`[${clipped}]`) &&
-              control.tabIndex >= 0 &&
-              !control.matches(":disabled") &&
-              !control.closest(`[inert]:not([${clipped}]), [hidden]`),
-          );
+      next.current =
+        expanded || !clipping
+          ? undefined
+          : Array.from(
+              clipping.content.current?.querySelectorAll<HTMLElement>(
+                disclosureControls,
+              ) ?? [],
+            ).find(
+              (control) =>
+                control.closest(`[${clipping.clipped}]`) &&
+                control.tabIndex >= 0 &&
+                !control.matches(":disabled") &&
+                !control.closest(
+                  `[inert]:not([${clipping.clipped}]), [hidden]`,
+                ),
+            );
       action.focus({ preventScroll: true });
       setExpanded(!expanded);
     },
@@ -94,6 +100,7 @@ export function useDisclosureTransition(
       next.current = undefined;
     },
     onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+      guardButtonActivation(event);
       if (event.key !== "Tab" || event.shiftKey) return;
       const target = next.current;
       next.current = undefined;

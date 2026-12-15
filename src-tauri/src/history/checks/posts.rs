@@ -64,6 +64,59 @@ fn remove(id: &str) -> PostChange {
 }
 
 #[test]
+fn channel_field_changes_survive_upgrade_and_reopening() -> Result<(), HistoryError> {
+    use crate::history::{posts::ChannelEventDetails, schema::MIGRATIONS};
+    for version in [76, 96] {
+        let root = tempfile::tempdir().unwrap();
+        let account = account(URL, ALICE);
+        let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version])?;
+        let owner = old.restore(&account)?;
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned,channel_event)
+                 VALUES (?1,?2,?3,50,51,0,'system_displayname_change','Original event','',0,?4)",
+                params![ROOT, CHANNEL, ALICE, r#"{"kind":"rename","before":"Old","after":"New","actorName":"alice"}"#],
+            )?;
+            Ok(())
+        })?;
+        let mut current = AccountHistory::open(root.path(), &account)?;
+        let change = |before: &str, after: &str| ChannelEventDetails::Change {
+            before: before.into(),
+            after: after.into(),
+            actor_name: "alice".into(),
+        };
+        assert_eq!(
+            current.read_post(ROOT)?.unwrap().channel_event.as_deref(),
+            Some(&change("Old", "New"))
+        );
+        let mut header = save(OTHER, CHANNEL, None, 52, "Server text");
+        let PostChange::Save(row) = &mut header else {
+            unreachable!()
+        };
+        row.post_type = "system_header_change".into();
+        row.channel_event = Some(Box::new(change("", "Releases 🐻")));
+        apply(&mut current, CHANNEL, &[header])?;
+        drop(current);
+        assert_eq!(
+            old.write(&owner, |_| Ok(())),
+            Err(HistoryError::UnsupportedSchema)
+        );
+        assert_eq!(
+            HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version]).err(),
+            Some(HistoryError::UnsupportedSchema)
+        );
+        let mut reopened = AccountHistory::open(root.path(), &account)?;
+        let stored = reopened.read_post(OTHER)?.unwrap();
+        assert_eq!(stored.message, "Server text");
+        assert_eq!(
+            stored.channel_event.as_deref(),
+            Some(&change("", "Releases 🐻"))
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn upgrades_cached_channel_events_and_enriches_only_the_matching_revision()
 -> Result<(), HistoryError> {
     use crate::history::{posts::ChannelEventDetails, schema::MIGRATIONS};

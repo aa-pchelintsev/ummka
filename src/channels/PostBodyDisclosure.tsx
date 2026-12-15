@@ -289,13 +289,11 @@ export function PostBodyDisclosure({
     position.current = null;
     if (place) restoreDisclosurePosition(place);
   });
-  const transition = useDisclosureTransition(
-    expanded,
+  const transition = useDisclosureTransition(expanded, setExpanded, {
     viewport,
-    body,
-    clippedControl,
-    setExpanded,
-  );
+    content: body,
+    clipped: clippedControl,
+  });
 
   return (
     <div className="post-body-disclosure" data-published-disclosure="">

@@ -210,6 +210,16 @@ function inlines(nodes: Inline[], locale: Locale, clipText?: boolean) {
   ));
 }
 
+export function PublishedParagraphText({
+  nodes,
+  locale,
+}: {
+  nodes: Inline[];
+  locale: Locale;
+}) {
+  return <span className="published-post">{inlines(nodes, locale)}</span>;
+}
+
 type TableBlock = Extract<Block, { kind: "table" }>;
 type TableProps = { table: TableBlock; locale: Locale; clipText?: boolean };
 const PostReaderOrigin = createContext<ReaderOrigin | null>(null);
