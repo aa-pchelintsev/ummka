@@ -443,6 +443,7 @@ type ImageState =
       kind: "ready";
       scope: CardImages["scope"];
       read: ReadFrame;
+      confirmed?: ReadFrame;
       size: Size;
       url: string;
       originalDigest: string;
@@ -508,7 +509,7 @@ export function PublishedCardImage({
   // An open viewer performs its own revision check. Other Markdown
   // illustrations keep their frame until the new signed read settles.
   const settled =
-    (ready && (!inline || !!viewer)) ||
+    (ready && (!inline || !!viewer || state.confirmed === read)) ||
     (state.kind !== "loading" && state.read === read);
 
   useEffect(() => {
@@ -542,6 +543,12 @@ export function PublishedCardImage({
           return;
         }
 
+        if (ready && state.originalDigest === frame.originalDigest) {
+          // Keep the mounted grant. Releasing this confirmation also releases
+          // its save action, so the viewer must still validate before saving.
+          setState({ ...state, confirmed: read });
+          return;
+        }
         commit({
           kind: "ready",
           scope,
@@ -561,7 +568,19 @@ export function PublishedCardImage({
     return () => {
       if (painted.current !== request) request.abort();
     };
-  }, [read, scope, retry, role, card, large, settled, visible, owner]);
+  }, [
+    read,
+    scope,
+    retry,
+    role,
+    card,
+    large,
+    settled,
+    visible,
+    owner,
+    ready,
+    state,
+  ]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
@@ -621,22 +640,30 @@ export function PublishedCardImage({
         )}
       </span>
     );
+  if (inline?.linked && !ready)
+    return (
+      <>
+        {description}
+        <span role="status" aria-label={text.loading} />
+      </>
+    );
   const natural = state.kind === "ready" ? state.size : hint;
   const ratio = natural ? natural.width / natural.height : 4 / 3;
-  const size =
-    inline && (inline.width || inline.height)
-      ? {
-          width: inline.width || (inline.height ?? 0) * ratio,
-          height: inline.height || (inline.width ?? 0) / ratio,
-        }
-      : natural;
+  const sized = inline && (inline.width || inline.height);
+  const size = sized
+    ? {
+        width: inline.width || (inline.height ?? 0) * ratio,
+        height: inline.height || (inline.width ?? 0) / ratio,
+      }
+    : natural;
   const failed = state.kind === "failure";
   const holdFailure = state.kind === "loading" && state.reservedFailure;
+  const maxHeight = sized && size ? size.height : 320;
   const style = size
     ? ({
-        "--image-height-limit": `${Math.min(size.height, 320)}px`,
+        "--image-height-limit": `${Math.min(size.height, maxHeight)}px`,
         "--card-image-ratio": `${size.width} / ${size.height}`,
-        "--card-image-natural": `${Math.min(size.width, (320 * size.width) / size.height)}px`,
+        "--card-image-natural": `${Math.min(size.width, (maxHeight * size.width) / size.height)}px`,
       } as CSSProperties)
     : undefined;
   const graphic = (
@@ -660,11 +687,9 @@ export function PublishedCardImage({
         </span>
       ) : (
         !ready && (
-          <span
-            role="status"
-            aria-label={inline ? label + " · " + text.loading : text.loading}
-          >
+          <span role="status" aria-label={text.loading}>
             <DraftFileIcon name="image" />
+            {inline && label}
           </span>
         )
       )}

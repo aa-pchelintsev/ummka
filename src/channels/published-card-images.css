@@ -141,6 +141,7 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
 .published-card-image[data-markdown-image][data-state="ready"] {
   inline-size: var(--card-image-natural);
   max-inline-size: 100%;
+  max-block-size: var(--image-height-limit);
 }
 @media (pointer: coarse) {
   .published-card-image[data-markdown-image][data-state="ready"] {

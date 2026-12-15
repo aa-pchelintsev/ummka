@@ -1096,7 +1096,10 @@ test("inline illustration and linked thumbnail share a signed read and keep thei
       </PublishedLinkNavigation>
     </CardImageConnection>,
   );
-  expect(screen.getByRole("link", { name: /Report/ })).toBeTruthy();
+  expect(screen.getByRole("link", { name: /Report/ }).textContent).toBe(
+    "Report",
+  );
+  expect(screen.getByText("Weekly")).toBeTruthy();
   expect(readImage).not.toHaveBeenCalled();
   show(true);
   const button = await screen.findByRole("button", {
@@ -1346,4 +1349,38 @@ test("focus follows a successful retry to Expand when images start collapsed", a
     name: isMobile ? "Open image: Chart" : "Expand Chart",
   });
   expect(document.activeElement).toBe(target);
+});
+
+test("same-source confirmations preserve the mounted portrait and its original grant", async () => {
+  const readImage = vi
+    .fn()
+    .mockResolvedValueOnce(sample(1))
+    .mockResolvedValueOnce(sample(2))
+    .mockResolvedValueOnce({ ...sample(3), originalDigest: "changed" });
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const page = (updateAt: number) => (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedPostBody
+        message="![Portrait](https://img.test/report =240x480)"
+        imagePost={{ ...post, updateAt }}
+        locale="en"
+        authorName="Bot"
+      />
+    </CardImageConnection>
+  );
+  const view = render(page(400));
+  show(true);
+  const image = await screen.findByRole("img", { name: "Portrait" });
+  const frame = image.closest<HTMLElement>("[data-markdown-image]");
+  expect(frame?.style.getPropertyValue("--card-image-natural")).toBe("240px");
+  expect(frame?.style.getPropertyValue("--image-height-limit")).toBe("480px");
+  view.rerender(page(401));
+  await waitFor(() => expect(readImage.mock.calls[1][1].aborted).toBe(true));
+  expect(readImage.mock.calls[0][1].aborted).toBe(false);
+  expect(image.getAttribute("src")).toBe(sample(1).url);
+  view.rerender(page(402));
+  await waitFor(() => expect(image.getAttribute("src")).toBe(sample(3).url));
+  expect(readImage.mock.calls[0][1].aborted).toBe(true);
 });
