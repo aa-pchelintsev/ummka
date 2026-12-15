@@ -3093,58 +3093,122 @@ test("committed card edits reach a mounted root and reply without socket events"
   reader.close();
 });
 
-test("an empty card observation supersedes a page still preparing author labels", async () => {
-  const parent = { ...local("r", 120), rootId: null };
-  const empty = {
-    ...local("a", 160),
-    userId: diskAuthor,
-    cards: [],
-    cardRevision: { updateAt: 160, dispatch: 1 },
-  };
-  const button = {
-    ...empty,
-    cards: [
+test.each(["visible", "opening", "older"] as const)(
+  "a committed clear wins during author preparation (%s reply)",
+  async (position) => {
+    const parent = { ...local("r", 120), rootId: null };
+    const empty = {
+      ...local("a", 160),
+      userId: diskAuthor,
+      cards: [],
+      cardRevision: { updateAt: 160, dispatch: 1 },
+    };
+    const button = {
+      ...empty,
+      cards: [
+        {
+          fields: [],
+          actions: [
+            {
+              kind: "button" as const,
+              id: "daily",
+              name: "Anna",
+              disabled: false,
+            },
+          ],
+        },
+      ],
+      cardRevision: { updateAt: 160, dispatch: 2 },
+    };
+    const labels = pendingPage<typeof savedProfiles>();
+    const newer = local("b", 170);
+    const readSavedProfiles = vi.fn(
+      async ({ ids }: { ids: readonly string[] }) =>
+        ids.includes(diskAuthor)
+          ? labels.promise
+          : { profiles: {}, usernames: {} },
+    );
+    const reader = openThreadReplyWindow(
       {
-        fields: [],
-        actions: [
-          {
-            kind: "button" as const,
-            id: "daily",
-            name: "Anna",
-            disabled: false,
-          },
-        ],
+        readThreadPage: async (request) =>
+          position === "older" && !request.cursor
+            ? page([newer], cursor(newer))
+            : page([button]),
+        readSavedProfiles,
       },
-    ],
-    cardRevision: { updateAt: 160, dispatch: 2 },
-  };
-  const labels = pendingPage<typeof savedProfiles>();
-  const readSavedProfiles = vi.fn(() => labels.promise);
-  const reader = openThreadReplyWindow(
-    {
-      readThreadPage: async () => page([button]),
-      readSavedProfiles,
-    },
-    scope,
-    undefined,
-    parent,
-    {
-      root: parent,
-      replies: [empty],
-      up: { status: "end" },
-      down: { status: "end" },
-    },
-  );
-  const loading = reader.open();
-  await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalled());
-  reader.confirmBodies([
-    { ...empty, kind: "save", cardRevision: { updateAt: 160, dispatch: 3 } },
-  ]);
-  labels.resolve(savedProfiles);
-  await loading;
-  expect(reader.getSnapshot().replies[0]).toMatchObject({
-    cards: [],
-    cardRevision: { updateAt: 160, dispatch: 3 },
-  });
-  reader.close();
-});
+      scope,
+      undefined,
+      parent,
+      position === "visible"
+        ? {
+            root: parent,
+            replies: [empty],
+            up: { status: "end" },
+            down: { status: "end" },
+          }
+        : undefined,
+    );
+    if (position === "older") await reader.open();
+    const loading = position === "older" ? reader.more("up") : reader.open();
+    await vi.waitFor(() =>
+      expect(
+        readSavedProfiles.mock.calls.some(([query]) =>
+          query.ids.includes(diskAuthor),
+        ),
+      ).toBe(true),
+    );
+    reader.confirmBodies([
+      { ...empty, kind: "save", cardRevision: { updateAt: 160, dispatch: 3 } },
+    ]);
+    reader.confirmBodies([{ ...button, kind: "save" }]);
+    if (position !== "visible")
+      expect(
+        reader.getSnapshot().replies.some((row) => row.id === empty.id),
+      ).toBe(false);
+    labels.resolve(savedProfiles);
+    await loading;
+    expect(reader.getSnapshot().replies[0]).toMatchObject({
+      id: empty.id,
+      cards: [],
+      cardRevision: { updateAt: 160, dispatch: 3 },
+    });
+    reader.close();
+  },
+);
+
+test.each([true, false])(
+  "the card and its revision stay paired across a signed page and its stored body (stored newer %s)",
+  async (storedNewer) => {
+    const reply = local("a", 160);
+    const older = {
+      ...reply,
+      cards: [{ fields: [], title: "old" }],
+      cardRevision: { updateAt: 160, dispatch: 2 },
+    };
+    const cleared = {
+      ...reply,
+      cards: [],
+      cardRevision: { updateAt: 160, dispatch: 3 },
+    };
+    const reader = openThreadReplyWindow(
+      {
+        readThreadPage: async () => ({
+          ...page([]),
+          replies: [
+            {
+              ...wire(storedNewer ? older : cleared),
+              storedBody: storedNewer ? cleared : older,
+            },
+          ],
+        }),
+      },
+      scope,
+    );
+    await reader.open();
+    expect(reader.getSnapshot().replies[0]).toMatchObject({
+      cards: [],
+      cardRevision: cleared.cardRevision,
+    });
+    reader.close();
+  },
+);
