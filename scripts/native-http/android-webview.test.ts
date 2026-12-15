@@ -141,8 +141,18 @@ test("external handoff requires one receipt of each kind from the original proce
     "12-02 20:05:11.807  2693  2693 I UMMKA_EXTERNAL_LINK web pid=2693";
   const mail =
     "12-02 20:08:31.523  2693  2693 I UMMKA_EXTERNAL_LINK mail pid=2693";
-  const receipts = `${web}\n${mail}\n`;
+  const phone =
+    "12-02 20:08:31.530  2693  2693 I UMMKA_EXTERNAL_LINK phone pid=2693";
+  const receipts = `${web}\n${mail}\n${phone}\n`;
   assertExternalPostLinks(receipts, "2693");
+  assert.throws(
+    () => assertExternalPostLinks(receipts.replace(phone, ""), "2693"),
+    /external phone link/u,
+  );
+  assert.throws(
+    () => assertExternalPostLinks(receipts + phone, "2693"),
+    /external phone link/u,
+  );
   assert.throws(
     () => assertExternalPostLinks(mail, "2693"),
     /external web link/u,

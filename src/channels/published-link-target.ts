@@ -1,7 +1,7 @@
 import { decodeHTMLStrict } from "entities/decode";
 
 type PublishedLinkTarget = {
-  kind: "web" | "mail" | "sitePath" | "installationPath";
+  kind: "web" | "mail" | "phone" | "sitePath" | "installationPath";
   href: string;
 };
 
@@ -21,10 +21,17 @@ export function publishedLinkHref(
 export function publishedLinkTarget(
   source: string,
 ): PublishedLinkTarget | null {
-  const href = decodeHTMLStrict(source);
+  const decoded = decodeHTMLStrict(source);
+  // Recognize the shape of an authority here. URL owns host validation
+  // and IDNA conversion, including symbols outside Unicode letter classes.
+  const bareHost =
+    /^(?:\[[\da-fA-F:.]+\]|[^\s/:@?#]+[.。．｡][^\s/:@?#]+)(?::\d+)?(?:[/?#]|$)/u;
+  const href = bareHost.test(decoded) ? `http://${decoded}` : decoded;
   if (!href || href !== href.trim() || /[\\\p{Cc}]/u.test(href)) return null;
   if (href.startsWith("/"))
     return href.startsWith("//") ? null : { kind: "sitePath", href };
+
+  if (/^tel:\+?\d+$/iu.test(href)) return { kind: "phone", href };
 
   if (/^mailto:/iu.test(href))
     return /^mailto:\//iu.test(href) ? null : { kind: "mail", href };

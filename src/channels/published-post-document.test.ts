@@ -492,6 +492,74 @@ test.each([
     true,
   ],
   ["<a@example.test>", "mail", "mailto:a@example.test", "a@example.test"],
+  ["www12.docs.test", "web", "http://www12.docs.test/", "www12.docs.test"],
+  [
+    '[news](example.org "the "latest" news")',
+    "web",
+    "http://example.org/",
+    "news",
+    true,
+  ],
+  [
+    "[plan](docs.org/June  plan)",
+    "web",
+    "http://docs.org/June%20%20plan",
+    "plan",
+    true,
+  ],
+  [
+    "[read](docs.org/June (notes)/July)",
+    "web",
+    "http://docs.org/June%20(notes)/July",
+    "read",
+    true,
+  ],
+  [
+    "[read](docs.org/June (notes))",
+    "web",
+    "http://docs.org/June%20(notes)",
+    "read",
+    true,
+  ],
+  [
+    "[read](公司。中国/新闻)",
+    "web",
+    "http://xn--55qx5d.xn--fiqs8s/%E6%96%B0%E9%97%BB",
+    "read",
+    true,
+  ],
+  [
+    "<www12.docs.test/path>",
+    "web",
+    "http://www12.docs.test/path",
+    "www12.docs.test/path",
+  ],
+  ["team.org/notes", "web", "http://team.org/notes", "team.org/notes"],
+  ["http://[::1]:8020", "web", "http://[::1]:8020/", "http://[::1]:8020"],
+  [
+    "https://пример.рф",
+    "web",
+    "https://xn--e1afmkfd.xn--p1ai/",
+    "https://пример.рф",
+  ],
+  [
+    '[read](docs.test/June notes "Title")',
+    "web",
+    "http://docs.test/June%20notes",
+    "read",
+    true,
+  ],
+  [
+    "[read](https://docs.test/June notes)",
+    "web",
+    "https://docs.test/June%20notes",
+    "read",
+    true,
+  ],
+  ["[read]([::1]:8020/notes)", "web", "http://[::1]:8020/notes", "read", true],
+  ["[team](team.org)", "web", "http://team.org/", "team", true],
+  ["tel:+15550101001", "phone", "tel:+15550101001", "tel:+15550101001"],
+  ["[call](tel:1234)", "phone", "tel:1234", "call", true],
   ["www.example.test", "web", "http://www.example.test/", "www.example.test"],
   [
     "[a](HTTPS://EXAMPLE.TEST/путь%2Fu?note=&amp;amp;#x)",
@@ -520,7 +588,30 @@ test.each([
   },
 );
 
+test("recognizes bare links inside prose without taking punctuation, email or code", () => {
+  const [block] = doc(
+    "See team.org/page, www12.docs.test, or tel:+1234. Mail a@team.org or type `team.org/demo`.",
+  );
+  if (block.kind !== "paragraph") throw Error("Missing paragraph");
+  expect(
+    block.children.flatMap((node) =>
+      node.kind === "linkLabel" ? [node.target?.href] : [],
+    ),
+  ).toEqual([
+    "http://team.org/page",
+    "http://www12.docs.test/",
+    "tel:+1234",
+    "mailto:a@team.org",
+  ]);
+});
+
 test.each([
+  "tel:+",
+  "tel:1234%23",
+  "tel://1234",
+  "tel:+1234;ext=456",
+  "tel:123?call=1",
+  "tel:*123#",
   "java&#x73;cript:run",
   "data:text/plain,hi",
   "custom://room",
@@ -804,4 +895,477 @@ test("links only whole authored hashtags at visible text boundaries", () => {
   expect(doc("&#40;#road:next")).toEqual([
     paragraph(text("("), { kind: "hashtag", text: "#road" }, text(":next")),
   ]);
+});
+
+test.each([
+  "www12.✪df.ws/1234",
+  "कंपनी.भारत/समाचार",
+  "www12.example.xn--p1ai/path",
+])("opens international domains under a label and in prose: %s", (address) => {
+  const href = new URL("http://" + address).href;
+  expect(doc(`[site](${address})`)).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      showAddress: true,
+      children: [text("site")],
+    }),
+  ]);
+  expect(doc(`See ${address}`)).toEqual([
+    paragraph(text("See "), {
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      children: [text(address)],
+    }),
+  ]);
+});
+test("keeps spaces inside balanced paths and separates a final title", () => {
+  expect(doc('[read](docs.org/(June notes) "title")')).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/(June%20notes)" },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});
+test.each([
+  "。次へ",
+  "，次へ",
+  "。",
+  "，",
+  "！",
+  "」",
+  "』",
+  "】",
+  "）",
+  "］",
+  "｝",
+])("leaves %s after the phone address", (mark) => {
+  expect(doc("電話 tel:+1234" + mark)).toEqual([
+    paragraph(
+      text("電話 "),
+      {
+        kind: "linkLabel",
+        target: { kind: "phone", href: "tel:+1234" },
+        children: [text("tel:+1234")],
+      },
+      text(mark),
+    ),
+  ]);
+});
+
+test.each([
+  ['"', '"'],
+  ["[", "]"],
+  ["«", "»"],
+  ["（", "）。"],
+  ["(", "),then"],
+  ["：", "。"],
+  ["“", "”"],
+])("keeps %s around phone links as prose", (left, right) => {
+  expect(doc("Call " + left + "tel:+1234" + right)).toEqual([
+    paragraph(
+      text("Call " + left),
+      {
+        kind: "linkLabel",
+        target: { kind: "phone", href: "tel:+1234" },
+        children: [text("tel:+1234")],
+      },
+      text(right),
+    ),
+  ]);
+});
+test.each(["”", "！", "】", "，", "。"])(
+  "keeps trailing %s outside web paths",
+  (mark) => {
+    expect(doc("See www12.docs.test/page" + mark)).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: "http://www12.docs.test/page" },
+          children: [text("www12.docs.test/page")],
+        },
+        text(mark),
+      ),
+    ]);
+  },
+);
+test.each(["www.info@example.org", "www12.info@example.org"])(
+  "keeps %s an email autolink",
+  (address) => {
+    expect(doc("Write <" + address + ">")).toEqual([
+      paragraph(text("Write "), {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:" + address },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+test("retains apostrophes inside the single quoted title", () => {
+  expect(doc("[read](docs.org/June notes 'John's notes')")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/June%20notes" },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});
+
+test.each(["www.info@example.org", "www12.info@example.org"])(
+  "keeps bare %s an email autolink",
+  (address) => {
+    expect(doc("Write " + address)).toEqual([
+      paragraph(text("Write "), {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:" + address },
+        children: [text(address)],
+      }),
+    ]);
+  },
+);
+test.each(["alpha[beta", "alpha]beta"])(
+  "preserves internal brackets in %s",
+  (path) => {
+    const href = "https://example.test/" + path;
+    expect(doc(href)).toEqual([
+      paragraph({
+        kind: "linkLabel",
+        target: { kind: "web", href },
+        children: [text(href)],
+      }),
+    ]);
+  },
+);
+test.each([
+  "custom://example.com/team.org/page",
+  "custom://example.com/(team.org/page)",
+  "See custom://example.com/(team.org/page)",
+  "custom://www12.example.com/team.org/page",
+  "custom:team.org/page",
+  "See xmpp:reader@example.org/(team.org/path)",
+  "See custom://example.org/[team.org/path]",
+  "See custom://example.org/[[team.org/path]]",
+  "See xmpp:reader@example.org/[[team.org/path]]",
+  "See xmpp:reader@example.org/[team.org/path]",
+  "See ftp://example.org/a（term.org/path）",
+  "https://reader！:password@example.org/path",
+  "custom:/example.com/(team.org/page)",
+  "custom:example.com/(team.org/page)",
+  "See custom:/foo(team.org/page)",
+  "See custom:foo(team.org/page)",
+])("does not promote part of %s to HTTP", (source) => {
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+test.each([
+  ["June '24/report", "June%20'24/report"],
+  ['June "notes"/July', "June%20%22notes%22/July"],
+  ["June (notes)", "June%20(notes)"],
+])("preserves %s without a final quoted title", (path, encoded) => {
+  expect(doc("[read](docs.org/" + path + ")")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/" + encoded },
+      showAddress: true,
+      children: [text("read")],
+    }),
+  ]);
+});
+
+test.each([
+  [
+    "https://example.test/area(甲，乙)/next",
+    "https://example.test/area(%E7%94%B2%EF%BC%8C%E4%B9%99)/next",
+  ],
+  [
+    "https://example.test/area((a(b)))/next",
+    "https://example.test/area((a(b)))/next",
+  ],
+  ["https://example。org/path", "https://example.org/path"],
+  ["https://example．org/path", "https://example.org/path"],
+  [
+    "https://example.org/a/affaire-d’hier/details",
+    "https://example.org/a/affaire-d%E2%80%99hier/details",
+  ],
+])("keeps Unicode punctuation inside %s", (source, href) => {
+  expect(doc(source)).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href },
+      children: [text(source)],
+    }),
+  ]);
+});
+
+test("a backslash cannot balance an unmatched destination parenthesis", () => {
+  expect(doc("[read](docs.org/a \\(b)")).toEqual([
+    paragraph(text("[read](docs.org/a (b)")),
+  ]);
+});
+
+test.each([
+  "tel:+1234;ext=456",
+  "tel:123?call=1",
+  "tel:+123.456",
+  "tel:1234%23",
+])("does not split a phone prefix out of %s", (source) => {
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+
+test("allows a symbol in a numbered www autolink", () => {
+  expect(doc("<www12.✪df.ws/1234>")).toEqual([
+    paragraph({
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://www12.xn--df-oiy.ws/1234" },
+      children: [text("www12.✪df.ws/1234")],
+    }),
+  ]);
+});
+
+test.each(["", " 'title\"", " \"title'"])(
+  "shares spaced destinations and quoted titles with headings %s",
+  (title) => {
+    const source = `[plan](docs.org/June notes${title})`;
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "http://docs.org/June%20notes" },
+      showAddress: true,
+      children: [text("plan")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+  },
+);
+
+test.each(["tel:+1234)456", "tel:+1234（456）", "tel:+1234］７"])(
+  "keeps digits on both sides of punctuation inert in %s",
+  (source) => {
+    expect(doc("Call " + source)).toEqual([paragraph(text("Call " + source))]);
+  },
+);
+test("keeps Markdown after a colon in prose", () => {
+  expect(doc("Task:run`npm`")).toEqual([
+    paragraph(text("Task:run"), { kind: "code", text: "npm" }),
+  ]);
+  expect(doc("Status:ready[plan](https://example.org)")).toEqual([
+    paragraph(text("Status:ready"), {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.org/" },
+      showAddress: true,
+      children: [text("plan")],
+    }),
+  ]);
+});
+
+test("keeps balanced nested parentheses in a final title", () => {
+  const source = '[read](https://example.org/a "Title (draft (1))")';
+  const link = {
+    kind: "linkLabel",
+    target: { kind: "web", href: "https://example.org/a" },
+    showAddress: true,
+    children: [text("read")],
+  };
+  expect(doc(source)).toEqual([paragraph(link)]);
+  expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+  expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+    tokens: [{ title: "Title (draft (1))" }],
+  });
+});
+
+test("preserves Markdown escapes and images beside colon-delimited prose", () => {
+  expect(doc("Task:ready\\*more")).toEqual([
+    paragraph(text("Task:ready*more")),
+  ]);
+  expect(doc("Status:ready![plan](https://example.org/plan.png)")).toEqual([
+    paragraph(text("Status:ready"), {
+      kind: "imageDescription",
+      target: { kind: "web", href: "https://example.org/plan.png" },
+      text: "plan",
+    }),
+  ]);
+});
+
+test.each(["。次へ", "！次へ", "）次へ"])(
+  "leaves %s after a URL with nested parentheses",
+  (rest) => {
+    const href = "https://example.org/area((甲，乙))/path";
+    expect(doc("See " + href + rest)).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: new URL(href).href },
+          children: [text(href)],
+        },
+        text(rest),
+      ),
+    ]);
+  },
+);
+
+test.each([
+  "https://example.org/?x=[a[b]c]",
+  "https://e.test/a[甲，乙]/next",
+  "https://www12。✪df.ws/1234",
+  "https://www12．✪df.ws/1234",
+])("preserves %s within surrounding prose", (href) => {
+  expect(doc("See [" + href + "], now")).toEqual([
+    paragraph(
+      text("See ["),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: new URL(href).href },
+        children: [text(href)],
+      },
+      text("], now"),
+    ),
+  ]);
+});
+test("preserves a domain in ordinary prose brackets", () => {
+  expect(doc("See [team.org/path]")).toEqual([
+    paragraph(
+      text("See ["),
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href: "http://team.org/path" },
+        children: [text("team.org/path")],
+      },
+      text("]"),
+    ),
+  ]);
+});
+test.each(["Title ) note", "Title ( note", "title\\"])(
+  "keeps literal characters in quoted title %s",
+  (title) => {
+    const source = '[read](https://example.test/a "' + title + '")';
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.test/a" },
+      showAddress: true,
+      children: [text("read")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+    expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+      tokens: [{ title }],
+    });
+  },
+);
+test("uses the WebApp depth limit for spaced destinations", () => {
+  const source = "[read](docs.org/June notes (((draft))))";
+  expect(doc(source)).toEqual([paragraph(text(source))]);
+});
+
+test("keeps a second link separate from a quoted path segment", () => {
+  const [block] = doc(
+    '[one](docs.org/June "notes"/day) [two](docs.org/foo "title")',
+  );
+  expect(block).toMatchObject({
+    children: [
+      {
+        kind: "linkLabel",
+        target: { href: "http://docs.org/June%20%22notes%22/day" },
+      },
+      text(" "),
+      { kind: "linkLabel", target: { href: "http://docs.org/foo" } },
+    ],
+  });
+});
+
+test.each(["before ) [after]", "title [x](y)", "](a)", "(')"])(
+  "allows literal Markdown in the title %s",
+  (title) => {
+    const source = '[read](https://example.test/a "' + title + '")';
+    const link = {
+      kind: "linkLabel",
+      target: { kind: "web", href: "https://example.test/a" },
+      showAddress: true,
+      children: [text("read")],
+    };
+    expect(doc(source)).toEqual([paragraph(link)]);
+    expect(publishedHeadingDocument(source)).toEqual([link, text("")]);
+    expect(markdown.lexPostMarkdown(source)[0]).toMatchObject({
+      tokens: [{ title }],
+    });
+  },
+);
+test.each([
+  "https://example.test/area{a，b}/next",
+  "https://example.org/?q=東京，横浜&area=all",
+])(
+  "keeps punctuation inside %s and leaves the sentence ending outside",
+  (href) => {
+    expect(doc("See " + href + "。")).toEqual([
+      paragraph(
+        text("See "),
+        {
+          kind: "linkLabel",
+          target: { kind: "web", href: new URL(href).href },
+          children: [text(href)],
+        },
+        text("。"),
+      ),
+    ]);
+  },
+);
+test.each(["tel:+1234)456", "tel:+1234（456）"])(
+  "does not partially link %s in a card heading",
+  (phone) => {
+    expect(publishedHeadingDocument("Call " + phone)).toEqual([
+      text("Call " + phone),
+    ]);
+  },
+);
+test("retains underscore delimiters after a colon", () => {
+  expect(doc("Status:ready(_note_)")).toEqual([
+    paragraph(
+      text("Status:ready("),
+      { kind: "emphasis", children: [text("note")] },
+      text(")"),
+    ),
+  ]);
+  expect(doc("Status:ready!__bold__")).toEqual([
+    paragraph(text("Status:ready!"), {
+      kind: "strong",
+      children: [text("bold")],
+    }),
+  ]);
+});
+
+test.each([
+  ["Call ", "; then send a message"],
+  ["予約、", "。"],
+  ["連絡，", "。"],
+])("matches complete phone links between %s and %s", (before, after) => {
+  const href = "tel:+1234";
+  const source = before + href + after;
+  const parts = [
+    text(before),
+    {
+      kind: "linkLabel",
+      target: { kind: "phone", href },
+      children: [text(href)],
+    },
+    text(after),
+  ];
+  expect(doc(source)).toEqual([paragraph(...parts)]);
+  expect(publishedHeadingDocument(source)).toEqual(parts);
+});
+test("does not send a prefix of a phone number with parameters from a heading", () => {
+  const source = "Call tel:+1234;ext=456";
+  expect(publishedHeadingDocument(source)).toEqual([text(source)]);
+});
+
+test("consumes ordinary spaces and emoji in the outgoing timeline", () => {
+  expect(doc("Response lost")).toEqual([paragraph(text("Response lost"))]);
+  const first = markdown.lexPostMarkdown("  **First** 🐻‍❄️\n");
+  expect(first[0]).toMatchObject({
+    type: "paragraph",
+    tokens: expect.arrayContaining([
+      { type: "text", raw: " 🐻‍❄️", text: " 🐻‍❄️", escaped: false },
+    ]),
+  });
 });
