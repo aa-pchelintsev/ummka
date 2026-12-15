@@ -44,9 +44,15 @@ export function useDiagram(host: RefObject<HTMLElement | null>, text: string) {
     // A live window resize should not spawn a new worker on every frame.
     let cancel: (() => void) | undefined;
     const id = setTimeout(() => {
-      cancel = scheduleDiagram({ text, width }, (drawing) =>
-        setLayout({ text, width, drawing }),
-      );
+      cancel = scheduleDiagram({ text, width }, (drawing) => {
+        // A responsive layout is a replacement for the same diagram. Commit
+        // the new width without discarding a working frame or its live opener.
+        const retain =
+          "error" in drawing &&
+          layout?.text === text &&
+          "svg" in layout.drawing;
+        setLayout({ text, width, drawing: retain ? layout.drawing : drawing });
+      });
     }, 80);
     return () => {
       clearTimeout(id);

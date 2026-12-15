@@ -871,19 +871,23 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
     class {
       onmessage!: (event: { data: unknown }) => void;
       terminate = stop;
-      postMessage(req: { text: string }) {
+      postMessage(req: { text: string; width: number }) {
         requests(req);
         queueMicrotask(() =>
           this.onmessage({
             data:
-              req.text === "invalid" || req.text.endsWith("A-->B[")
-                ? { error: "invalid" }
-                : {
-                    svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Request</text></svg>',
-                    width: 400,
-                    height: req.text.startsWith("sequenceDiagram") ? 3750 : 125,
-                    type: "flowchart",
-                  },
+              req.width === 798
+                ? { error: "limit" }
+                : req.text === "invalid" || req.text.endsWith("A-->B[")
+                  ? { error: "invalid" }
+                  : {
+                      svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Request</text></svg>',
+                      width: 400,
+                      height: req.text.startsWith("sequenceDiagram")
+                        ? 3750
+                        : 125,
+                      type: "flowchart",
+                    },
           }),
         );
       }
@@ -1401,3 +1405,43 @@ test("zoom limits retain keyboard focus and the diagram still receives arrow key
     expect(fireEvent.keyDown(control, { key: "ArrowDown" })).toBe(false);
   }
 });
+
+test.each([true, false])(
+  "responsive layout failure keeps the live reader and opener, dismiss during failure: %s",
+  async (dismiss) => {
+    const { resizePreview, requests, revoke } = observeMermaid({
+      width: 400,
+      height: 780,
+    });
+    render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+    const button = await screen.findByRole("button", { name: "Open diagram" });
+    fireEvent.click(button);
+    const dialog = screen.getByRole("dialog");
+    const zoom = within(dialog).getByRole("button", { name: "Zoom in" });
+    zoom.focus();
+    act(() => resizePreview(800));
+    await waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
+    expect(revoke).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("img").getAttribute("src")).toBe(
+      "blob:test1",
+    );
+    expect(document.activeElement).toBe(zoom);
+    const close = async () => {
+      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+      await waitFor(() => expect(document.activeElement).toBe(button));
+    };
+    if (dismiss) await close();
+    act(() => resizePreview(400));
+    await waitFor(() =>
+      expect(button.querySelector("img")?.getAttribute("src")).toBe(
+        "blob:test2",
+      ),
+    );
+    if (!dismiss) {
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(document.activeElement).toBe(zoom);
+      await close();
+    }
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);

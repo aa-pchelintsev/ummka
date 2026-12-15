@@ -121,7 +121,10 @@ export function PublishedDiagram(props: DiagramProps) {
               src={frame.url}
               style={{ width: w, height: h }}
               draggable={false}
-              onError={failed}
+              onError={() => {
+                open(null);
+                failed();
+              }}
             />
             <span>
               <MediaMark icon="expand" />
