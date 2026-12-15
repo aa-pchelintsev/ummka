@@ -30,6 +30,7 @@ export function PostImageDisclosure({
   retain = false,
   inline = false,
   toggleRef,
+  pending = false,
   children,
 }: {
   postId: string;
@@ -41,6 +42,7 @@ export function PostImageDisclosure({
   retain?: boolean;
   inline?: boolean;
   toggleRef?: Ref<HTMLButtonElement>;
+  pending?: boolean;
   children: ReactNode;
 }) {
   const { scope, collapsed } = useContext(MediaPreferences);
@@ -48,11 +50,12 @@ export function PostImageDisclosure({
     () => imageDisclosure(scope, postId, place, collapsed),
     [scope, postId, place, collapsed],
   );
-  const expanded = useSyncExternalStore(
+  const preferred = useSyncExternalStore(
     preference.subscribe,
     preference.read,
     () => true,
   );
+  const expanded = pending || preferred;
   const visible = !eligible || expanded || isMobile || !scope;
   const [wasVisible, setWasVisible] = useState(visible && retain);
   useLayoutEffect(() => {
@@ -77,6 +80,8 @@ export function PostImageDisclosure({
         <button
           type="button"
           ref={toggleRef}
+          disabled={pending}
+          style={pending ? { visibility: "hidden" } : undefined}
           className="post-image-toggle"
           aria-label={action + " " + label}
           title={action + " " + label}
