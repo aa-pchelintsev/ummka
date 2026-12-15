@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { isAndroid } from "../build-platform.ts";
 import { guardButtonActivation } from "./button-activation";
 import { prefersActionSheet, WindowDialog } from "./WindowDialog.tsx";
 import "./window-select.css";
@@ -206,11 +207,20 @@ export function WindowSelect<Value extends string>({
         ? new ResizeObserver(revealActive)
         : undefined;
     sizes?.observe(results);
+    // Android writes navigation insets to the root style without resizing
+    // the viewport. Older WebViews cannot observe the list size directly.
+    const insets =
+      isAndroid && !sizes ? new MutationObserver(revealActive) : undefined;
+    insets?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style"],
+    });
     window.addEventListener("resize", place);
     viewport?.addEventListener("resize", place);
     viewport?.addEventListener("scroll", place);
     return () => {
       sizes?.disconnect();
+      insets?.disconnect();
       window.removeEventListener("resize", place);
       viewport?.removeEventListener("resize", place);
       viewport?.removeEventListener("scroll", place);

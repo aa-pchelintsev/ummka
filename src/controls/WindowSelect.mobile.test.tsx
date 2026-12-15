@@ -79,17 +79,19 @@ test("an open phone search follows viewport changes and accepts an external keyb
   expect(write).not.toHaveBeenCalled();
 });
 
-test.each(["search", "command"])(
+test.each(["search", "command", "legacy command"])(
   "resizing a %s preserves manual scrolling and keeps a visible keyboard result in view",
   (mode) => {
     const search = mode === "search";
-    vi.stubGlobal("innerWidth", 900);
+    const legacy = mode === "legacy command";
+    vi.stubGlobal("innerWidth", legacy ? 390 : 900);
     vi.stubGlobal("innerHeight", 700);
     let resized!: () => void;
     const observe = vi.fn(),
       disconnect = vi.fn();
+    if (legacy) vi.stubGlobal("ResizeObserver", undefined);
     vi.stubGlobal(
-      "ResizeObserver",
+      legacy ? "MutationObserver" : "ResizeObserver",
       class {
         constructor(callback: () => void) {
           resized = callback;
@@ -136,7 +138,12 @@ test.each(["search", "command"])(
     );
     fireEvent.click(screen.getByRole("button", { name: /Zone/ }));
     const list = screen.getByRole("listbox");
-    expect(observe).toHaveBeenCalledWith(list);
+    if (legacy)
+      expect(observe).toHaveBeenCalledWith(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["style"],
+      });
+    else expect(observe).toHaveBeenCalledWith(list);
     const input = search ? screen.getByRole("combobox") : list;
     if (search) fireEvent.change(input, { target: { value: "america/" } });
     list.getBoundingClientRect = () => new DOMRect(0, 0, 320, 540);
