@@ -1780,7 +1780,6 @@ export function openThreadReplyWindow(
         const saved = cards.get(row.id);
         const current =
           saved &&
-          (saved.cards?.length || row.cards?.length) &&
           compareCardRevisions(saved.cardRevision, row.cardRevision) > 0
             ? mergePostObservation(row, saved, "refresh", {
                 allowEqualReactions: false,

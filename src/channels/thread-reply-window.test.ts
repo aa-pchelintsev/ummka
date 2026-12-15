@@ -3087,3 +3087,59 @@ test("committed card edits reach a mounted root and reply without socket events"
   expect(names()).toEqual(["Nikita", "Nikita"]);
   reader.close();
 });
+
+test("an empty card observation supersedes a page still preparing author labels", async () => {
+  const parent = { ...local("r", 120), rootId: null };
+  const empty = {
+    ...local("a", 160),
+    userId: diskAuthor,
+    cards: [],
+    cardRevision: { updateAt: 160, dispatch: 1 },
+  };
+  const button = {
+    ...empty,
+    cards: [
+      {
+        fields: [],
+        actions: [
+          {
+            kind: "button" as const,
+            id: "daily",
+            name: "Anna",
+            disabled: false,
+          },
+        ],
+      },
+    ],
+    cardRevision: { updateAt: 160, dispatch: 2 },
+  };
+  const labels = pendingPage<typeof savedProfiles>();
+  const readSavedProfiles = vi.fn(() => labels.promise);
+  const reader = openThreadReplyWindow(
+    {
+      readThreadPage: async () => page([button]),
+      readSavedProfiles,
+    },
+    scope,
+    undefined,
+    parent,
+    {
+      root: parent,
+      replies: [empty],
+      up: { status: "end" },
+      down: { status: "end" },
+    },
+  );
+  const loading = reader.open();
+  await vi.waitFor(() => expect(readSavedProfiles).toHaveBeenCalled());
+  reader.confirmBodies([
+    { ...empty, kind: "save", cardRevision: { updateAt: 160, dispatch: 3 } },
+  ]);
+  labels.resolve(savedProfiles);
+  await loading;
+  expect(reader.getSnapshot().replies[0]).toMatchObject({
+    cards: [],
+    cardRevision: { updateAt: 160, dispatch: 3 },
+  });
+  reader.close();
+});
