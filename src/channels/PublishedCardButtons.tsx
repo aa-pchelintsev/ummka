@@ -212,6 +212,7 @@ export function usePublishedCardButtons(
                   busy: sending,
                   revision: JSON.stringify(action),
                   onMount: keepFocus,
+                  onOpenChange: scope.setCardPickerOpen,
                 }}
                 disabled={disabled}
                 commitUnchanged

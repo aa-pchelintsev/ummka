@@ -166,6 +166,11 @@ test("a short Android sheet stays bottom anchored as native navigation changes i
     expect(panel.hasAttribute("data-sheet")).toBe(true);
     expect(panel.style.bottom).toBe("0px");
     expect(panel.style.top).toBe("auto");
+    vi.stubGlobal("innerHeight", 250);
+    fireEvent(window, new Event("resize"));
+    expect(Number.parseFloat(panel.style.maxHeight)).toBeGreaterThanOrEqual(
+      82 + 48 + 44,
+    );
     vi.stubGlobal("innerWidth", 1000);
     vi.stubGlobal("innerHeight", 900);
     fireEvent(window, new Event("resize"));

@@ -277,6 +277,7 @@ export type QuoteDraft = {
 export const PostActionScope = createContext<
   | (ReturnType<typeof usePostActionScope> & {
       cardCommands?: ReturnType<typeof cardCommandsFor>;
+      setCardPickerOpen?: (open: boolean) => void;
       quoteDrafts?: { channel: QuoteDraft | null; thread: QuoteDraft | null };
     })
   | null

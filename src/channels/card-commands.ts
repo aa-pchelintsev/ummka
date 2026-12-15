@@ -75,7 +75,10 @@ function retain(state?: State) {
 // message at once. Claim it synchronously, before React commits either view.
 type Account = Pick<
   WorkspaceConnection,
-  "executeCardAction" | "readPermalinkPost" | "lifetime"
+  | "executeCardAction"
+  | "readPermalinkPost"
+  | "lifetime"
+  | "subscribeToChannelHistory"
 >;
 type SessionIssue = (issue: "session" | "unauthorized") => void;
 const byAccount = new WeakMap<Account, ReturnType<typeof createCardCommands>>();
@@ -198,6 +201,42 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         });
     }
   }
+  // A bot can change a card and restore its previous contents at the
+  // same timestamp. Advance the observation on identical reads too, so
+  // a lagging second view cannot retire a still-current selection.
+  function observe(post: Displayed) {
+    const latest = verified.get(post.id);
+    if (!latest || order(post, latest) <= 0) return;
+    const choices = selections(post);
+    verified.set(post.id, { ...version(post), selections: choices });
+    if (!choices) {
+      const state = states.get(post.id);
+      if (state) publish(post.id, { ...state });
+    }
+  }
+  // Subscriptions are owned by this connection's history and close with it.
+  // Observe only channels where a user has made a selection. The row can
+  // be virtualized or the user can navigate away before the bot responds.
+  const watched = new Set<string>();
+  function watch(channelId: string) {
+    if (watched.has(channelId)) return;
+    watched.add(channelId);
+    account.subscribeToChannelHistory(channelId, (_, changes) => {
+      for (const change of changes ?? []) {
+        if (change.kind === "remove") {
+          const latest = verified.get(change.id);
+          if (!latest) continue;
+          verified.set(change.id, {
+            ...latest,
+            content: "",
+            selections: undefined,
+          });
+          const state = states.get(change.id);
+          if (state) publish(change.id, { ...state });
+        } else if (change.cardRevision || change.cards) observe(change);
+      }
+    });
+  }
   return {
     subscribe(id: string, notify: () => void) {
       const group = listeners.get(id) ?? new Set();
@@ -212,19 +251,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         }
       };
     },
-    // A bot can change a card and restore its previous contents at the
-    // same timestamp. Advance the observation on identical reads too, so
-    // a lagging second view cannot retire a still-current selection.
-    observe(post: Displayed) {
-      const latest = verified.get(post.id);
-      if (!latest || order(post, latest) <= 0) return;
-      const choices = selections(post);
-      verified.set(post.id, { ...version(post), selections: choices });
-      if (!choices) {
-        const state = states.get(post.id);
-        if (state) publish(post.id, { ...state });
-      }
-    },
+    observe,
     blocked,
     state: (id: string) => states.get(id),
     selection: (post: Displayed, action: string) =>
@@ -262,6 +289,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       if (selection !== undefined && !selections(post)) {
         // Start observing before the first send. A different snapshot retires
         // this map even when the bot restores the original before our read.
+        watch(channelId);
         verified.set(id, { ...before, selections: new Map() });
       }
       publish(id, {

@@ -41,7 +41,10 @@ function placePanel(
 
   if (sheet) {
     panel.style.width = `${width}px`;
-    panel.style.maxHeight = `${search ? height : height / 2}px`;
+    // Reserve room for the heading, navigation inset and at least one
+    // touch target in landscape. The list still scrolls independently.
+    const cap = Math.min(height - 8, Math.max(height / 2, 220));
+    panel.style.maxHeight = `${search ? height : cap}px`;
     panel.style.left = `${left}px`;
     // Keep a short sheet anchored when native navigation insets change
     // without resizing the WebView.
@@ -96,6 +99,7 @@ export function WindowSelect<Value extends string>({
     className: string;
     busy: boolean;
     revision: string;
+    onOpenChange?: (open: boolean) => void;
     onMount: (control: HTMLButtonElement) => (() => void) | undefined;
   };
   options: readonly Option<Value>[];
@@ -214,6 +218,12 @@ export function WindowSelect<Value extends string>({
     };
   }, [open]);
 
+  const onOpenChange = command?.onOpenChange;
+  useLayoutEffect(() => {
+    if (!open || !onOpenChange) return;
+    onOpenChange(true);
+    return () => onOpenChange(false);
+  }, [open, onOpenChange]);
   const onMount = command?.onMount;
   useLayoutEffect(() => {
     if (trigger.current) return onMount?.(trigger.current);

@@ -291,3 +291,12 @@
   max-height: 3.75rem;
   overflow: hidden;
 }
+
+@media (max-height: 200px) {
+  .window-select__panel[data-sheet] .window-select__heading[data-command] {
+    max-height: 1.25rem;
+    padding: 4px 8px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

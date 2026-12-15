@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
@@ -52,7 +53,9 @@ const bot: LocalPost = {
 
 function setup() {
   const owner = new AbortController();
+  const changes = createChannelHistoryChanges();
   const account = {
+    subscribeToChannelHistory: changes.subscribe,
     lifetime: owner.signal,
     executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
     readPermalinkPost: vi.fn().mockResolvedValue(bot),
@@ -64,7 +67,7 @@ function setup() {
   };
   const issue = vi.fn();
   const commands = cardCommandsFor(account, issue);
-  return { account, commands, issue, owner };
+  return { account, commands, issue, owner, changes };
 }
 function Timeline({
   fixture: { account, commands, issue },
@@ -989,3 +992,31 @@ test.each([
     expect(fixture.commands.blocked(version(2, []))).toBe(true);
   },
 );
+
+test("committed observations retire restored choices while both views are closed", async () => {
+  const fixture = setup();
+  const post = withStage({ ...stage, defaultOption: "dev" });
+  const version = (dispatch: number, cards = post.cards) => ({
+    ...post,
+    cards,
+    cardRevision: { updateAt: post.updateAt, dispatch },
+  });
+  const commit = (dispatch: number, cards = post.cards) =>
+    fixture.changes.notify(post.channelId, undefined, [
+      { ...version(dispatch, cards), kind: "save" },
+    ]);
+  fixture.account.readPermalinkPost.mockResolvedValueOnce(version(2));
+  await fixture.commands.send(version(1), stage.id, true, 2);
+  commit(3);
+  const view = render(<Timeline fixture={fixture} post={version(3)} />);
+  expect(screen.getByRole("button", { name: /^Stage/ }).textContent).toBe(
+    "Stage: Live",
+  );
+  view.unmount();
+  commit(4, withStage({ ...stage, defaultOption: "qa" }).cards);
+  commit(5);
+  render(<Timeline fixture={fixture} post={version(5)} />);
+  expect(screen.getByRole("button", { name: /^Stage/ }).textContent).toBe(
+    "Stage: Test",
+  );
+});

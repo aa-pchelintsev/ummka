@@ -4624,6 +4624,7 @@ export function ChannelsWorkspace({
     [serverUrl, userId, settings?.display],
   );
   const cardCommands = cardCommandsFor(connection, sessionIssue);
+  const [cardPickerOpen, setCardPickerOpen] = useState(false);
   const cardImages = useMemo(
     () => ({ connection, modal: setCardViewer }),
     [connection],
@@ -4971,7 +4972,7 @@ export function ChannelsWorkspace({
         }
       : null;
   useWorkspaceBack(
-    attachments.backOwner ?? overlayOpen,
+    attachments.backOwner ?? (overlayOpen || cardPickerOpen),
     backWorkspace,
     readingBackVisible &&
       !drawerOpener &&
@@ -7528,6 +7529,7 @@ export function ChannelsWorkspace({
                                         value={{
                                           ...actions,
                                           cardCommands,
+                                          setCardPickerOpen,
                                           quoteDrafts: {
                                             channel: channelQuote,
                                             thread: threadQuote,
