@@ -428,34 +428,37 @@ export function ChannelsFrame({
     returningToAddress,
   ]);
   const inboxSplit = !showingPanel && Boolean(inboxPlaceholder);
-  const split =
-    inboxSplit || (showingPanel ? !standalonePanel : Boolean(openThread));
-  const panes = usePaneWidths(
-    root,
-    inboxSplit ? "thread" : split ? "right" : "closed",
-  );
+  const paneMode = inboxSplit
+    ? "thread"
+    : contentPage === "thread"
+      ? "channelThread"
+      : showingPanel && !standalonePanel
+        ? "right"
+        : "closed";
+  const panes = usePaneWidths(root, paneMode);
   const geometry = panes.geometry;
-  const inboxSingle = inboxSplit && geometry?.single;
+  const singleThread = geometry?.single;
   const mentions = useContext(PublishedMentionProfiles);
   const conversationVisible =
     !(showingPanel && standalonePanel) &&
     (compact
       ? visiblePage === "conversation"
-      : !(inboxSingle && visiblePage === "thread"));
+      : !(singleThread && visiblePage === "thread"));
   const adjustable =
-    split &&
+    paneMode !== "closed" &&
     geometry &&
+    !singleThread &&
     (!inboxSplit || geometry.right.min !== geometry.right.max);
   const canTogglePane =
     adjustable &&
     (inboxSplit ||
       panes.expanded ||
       geometry.right.expanded > geometry.right.max);
-  const threadCloseLabel = inboxSingle
-    ? language === "ru"
-      ? "К тредам"
-      : "Back to threads"
-    : labels.closeThread;
+  const threadCloseLabel = !singleThread
+    ? labels.closeThread
+    : inboxSplit
+      ? workspaceCopy[language].backToThreads
+      : (conversationBack?.label ?? workspaceCopy[language].backToChannel);
   const widthStyles =
     geometry &&
     ({
@@ -468,7 +471,7 @@ export function ChannelsFrame({
     openThread,
     conversationFocus,
     showingPanel,
-    inboxSingle,
+    singleThread,
   });
   const unavailableThread = thread?.unavailable;
 
@@ -510,7 +513,7 @@ export function ChannelsFrame({
       openThread,
       conversationFocus,
       showingPanel,
-      inboxSingle,
+      singleThread,
     };
     // The results heading owns focus when search replaces a collection or channel details.
     if (searchOpen || (showingPanel && !drawerOpen)) return;
@@ -525,7 +528,7 @@ export function ChannelsFrame({
         focusNavigation();
         return;
       }
-      if (openThread && inboxSingle) {
+      if (openThread && singleThread && inboxSplit) {
         threadHeading.current?.focus({ preventScroll: true });
         return;
       }
@@ -600,15 +603,15 @@ export function ChannelsFrame({
     if (!scene) return;
     const focused = lastFocus.current;
     if (
-      inboxSingle &&
-      !old.inboxSingle &&
+      singleThread &&
+      !old.singleThread &&
       openThread &&
       focused &&
       focused.getClientRects().length === 0 &&
       (document.activeElement === document.body ||
         document.activeElement === focused)
     )
-      focusVisiblePane();
+      threadHeading.current?.focus({ preventScroll: true });
     const observer = new ResizeObserver(() => {
       const el = lastFocus.current;
       if (!el?.isConnected || el.getClientRects().length > 0) return;
@@ -632,7 +635,8 @@ export function ChannelsFrame({
     searchOpen,
     showingPanel,
     retainOpener,
-    inboxSingle,
+    inboxSplit,
+    singleThread,
   ]);
 
   // Keep the focused button mounted when it moves between Back and Close.
@@ -645,7 +649,7 @@ export function ChannelsFrame({
       onClick={thread.close}
     >
       <span className="thread-back-icon">
-        {inboxSingle ? (
+        {singleThread ? (
           <PaneActionIcon name="back" />
         ) : (
           <Chevron direction="back" />
@@ -811,7 +815,9 @@ export function ChannelsFrame({
             : undefined
         }
         data-drawer-open={drawerOpen || undefined}
-        data-inbox-single={inboxSingle || undefined}
+        data-thread-single={
+          singleThread ? (inboxSplit ? "inbox" : "channel") : undefined
+        }
       >
         <nav
           ref={sidebar}
@@ -999,10 +1005,10 @@ export function ChannelsFrame({
           {!showingPanel && thread && (
             <aside className="channels-thread" aria-labelledby={threadId}>
               <header className="channels-pane-head channels-thread-head">
-                {inboxSingle && threadClose}
+                {singleThread && threadClose}
                 <div className="thread-heading">
                   <div className="thread-heading-title">
-                    {!inboxSingle && <ThreadMark />}
+                    {!singleThread && <ThreadMark />}
                     <h2
                       id={threadId}
                       ref={threadHeading}
@@ -1045,7 +1051,7 @@ export function ChannelsFrame({
                   />
                 )}
                 <PaneSizeToggle />
-                {!inboxSingle && threadClose}
+                {!singleThread && threadClose}
               </header>
               {threadReturn ?? (returnInThread && resultReturn)}
               <div className="channels-pane-body">
@@ -1076,7 +1082,7 @@ export function ChannelsFrame({
             showingPanel && standalonePanel
               ? "details"
               : !showingPanel &&
-                  (thread || (inboxSingle && !conversationVisible))
+                  (thread || (singleThread && !conversationVisible))
                 ? "thread"
                 : "conversation"
           }

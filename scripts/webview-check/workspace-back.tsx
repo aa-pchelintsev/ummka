@@ -689,9 +689,26 @@ export async function verifyWorkspaceBack(
             );
         });
         frame.style.height = "260px";
-        for (const width of [748, 820]) {
+        for (const width of [748, 820, 947, 976, 1024]) {
           frame.style.width = `${width}px`;
           await waitFor(() => {
+            if (width < 976) {
+              const thread = reply
+                .closest(".channels-thread")
+                ?.getBoundingClientRect();
+              const drawer = layer.getBoundingClientRect();
+              if (
+                channel.getClientRects().length ||
+                !thread ||
+                thread.width === 0 ||
+                Math.abs(drawer.width - thread.width) > 1 ||
+                Math.abs(drawer.left - thread.left) > 1
+              )
+                throw Error(
+                  `Search must cover the single thread at ${width}px`,
+                );
+              return;
+            }
             for (const control of [channel, channelSend]) {
               const box = control.getBoundingClientRect();
               const hit = document.elementFromPoint(
