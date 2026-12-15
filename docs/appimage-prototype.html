@@ -52,23 +52,6 @@
     <p hidden>Ummka 1.2.0 downloaded</p>
   </details>
 </details>
-<script>
-  const installed = document.getElementById("installed");
-  for (const retry of document.querySelectorAll('details[name="result"] button')) {
-    retry.onclick = () => {
-      const progress = retry.nextElementSibling;
-      retry.disabled = true;
-      progress.hidden = false;
-      setTimeout(() => {
-        progress.hidden = true;
-        retry.disabled = false;
-        retry.closest("details").open = false;
-        installed.open = true;
-        installed.querySelector(":scope > details > summary").focus();
-      }, 800);
-    };
-  }
-</script>
 <details id="entry">
   <summary>First launch and sign-in</summary>
   <button type="button" id="complete">Finish background update in 2 seconds</button>
@@ -120,6 +103,30 @@
   document.getElementById("connect").onclick = () => advance(1);
   document.getElementById("signin").onclick = () => advance(2);
   const complete = document.getElementById("complete");
+  const installed = document.getElementById("installed");
+  for (const retry of document.querySelectorAll('details[name="result"] button')) {
+    retry.onclick = () => {
+      const progress = retry.nextElementSibling;
+      retry.disabled = true;
+      progress.hidden = false;
+      setTimeout(() => {
+        progress.hidden = true;
+        retry.disabled = false;
+        retry.closest("details").open = false;
+        finishUpdate();
+        installed.querySelector(":scope > details > summary").focus();
+      }, 800);
+    };
+  }
+  let backgroundUpdate;
+  function finishUpdate() {
+    clearTimeout(backgroundUpdate);
+    complete.hidden = true;
+    installed.open = true;
+    card.hidden = false;
+    message.textContent = installed.querySelector("p").textContent;
+    restart.textContent = "Restart";
+  }
   document.getElementById("leave").onclick = event => {
     event.currentTarget.closest("details").open = false;
     document.getElementById("entry").open = true;
@@ -130,10 +137,7 @@
     if (complete.hidden) return;
     focusStep();
     complete.hidden = true;
-    setTimeout(() => {
-      installed.open = true;
-      message.textContent = installed.querySelector("p").textContent;
-    }, 2000);
+    backgroundUpdate = setTimeout(finishUpdate, 2000);
   };
   const hide = document.getElementById("hide");
   hide.onclick = () => {
