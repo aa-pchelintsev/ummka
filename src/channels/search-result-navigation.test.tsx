@@ -1543,6 +1543,21 @@ test.each([
   },
 );
 
+function holdNextPostRead(account: ReturnType<typeof fixture>["account"]) {
+  const read = account.readPostAnchor.getMockImplementation();
+  if (!read) throw Error("Missing signed post fixture");
+  let release!: () => void;
+  let interrupted: AbortSignal | undefined;
+  account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
+    interrupted = signal;
+    await new Promise<void>((done) => {
+      release = done;
+    });
+    return read(id, signal);
+  });
+  return { signal: () => interrupted, release: () => release() };
+}
+
 test.each(["keyboard", "header"])(
   "%s Back cancels a pending search step before it returns to the confirmed result",
   async (control) => {
@@ -1556,17 +1571,7 @@ test.each(["keyboard", "header"])(
       await screen.findByText(header ? reply.message : root.message)
     ).closest("article");
     const bar = within(await screen.findByRole("group", { name: "«window»" }));
-    const read = account.readPostAnchor.getMockImplementation();
-    if (!read) throw Error("Missing signed post fixture");
-    let release!: () => void;
-    let interrupted: AbortSignal | undefined;
-    account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
-      interrupted = signal;
-      await new Promise<void>((done) => {
-        release = done;
-      });
-      return read(id, signal);
-    });
+    const pending = holdNextPostRead(account);
     const next = bar.getByRole("button", {
       name: header ? "Previous result" : "Next result",
     });
@@ -1585,12 +1590,12 @@ test.each(["keyboard", "header"])(
     };
     act(back);
     await waitFor(() => expect(next.getAttribute("aria-busy")).toBeNull());
-    expect(interrupted?.aborted).toBe(true);
+    expect(pending.signal()?.aborted).toBe(true);
     expect(bar.getByRole("status").textContent).toBe(
       header ? "2 of 2" : "1 of 2",
     );
     expect(addressed?.isConnected).toBe(true);
-    await act(async () => release());
+    await act(async () => pending.release());
     expect(addressed?.isConnected).toBe(true);
     if (!header) expect(screen.queryByText(reply.message)).toBeNull();
     act(back);
@@ -3868,6 +3873,61 @@ test("the channel heading can receive WebKit's pointer focus before a pin-menu c
     await screen.findByRole("complementary", { name: "Pinned messages" }),
   ).toBeTruthy();
 });
+
+test.each(["header", "keyboard", "bar"])(
+  "%s Back cancels a pending mention step before restoring the selected row",
+  async (control) => {
+    resizeWorkspace(947, ".workspace-window, .channels-frame");
+    const { account } = fixture();
+    account.openRecentMentions.mockResolvedValue({
+      filterKey: "mentions",
+      readPage: vi.fn().mockResolvedValue({
+        items: [
+          { ...reply, message: "Selected mention" },
+          { ...root, message: "Earlier mention" },
+        ],
+        nextPage: null,
+        firstInaccessiblePostTime: 0,
+      }),
+    });
+    const trigger = await screen.findByRole("button", { name: "Mentions" });
+    await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(trigger);
+    const item = { name: /Selected mention/ };
+    fireEvent.click(await screen.findByRole("button", item));
+    const thread = await screen.findByRole("complementary", { name: "Thread" });
+    const pane = within(thread);
+    await pane.findByText(reply.message);
+    const pending = holdNextPostRead(account);
+    fireEvent.click(pane.getByRole("button", { name: "Next in list" }));
+    await waitFor(() => expect(pending.signal()?.aborted).toBe(false));
+    const back = () => {
+      if (control === "keyboard") {
+        if (nativeBack) nativeBack();
+        else fireEvent.keyDown(window, { key: "Escape" });
+      } else {
+        const area =
+          control === "header"
+            ? thread.querySelector("header")
+            : pane.getByRole("group", { name: "Mentions" });
+        if (!area) throw Error("Missing thread header");
+        fireEvent.click(
+          within(area).getByRole("button", { name: "Back to mentions" }),
+        );
+      }
+    };
+    act(back);
+    expect(pending.signal()?.aborted).toBe(true);
+    await act(async () => pending.release());
+    expect(thread.isConnected).toBe(true);
+    expect(pane.getByText(reply.message)).toBeTruthy();
+    expect(pane.getByRole("button", { name: "Next in list" })).toBeTruthy();
+    act(back);
+    const restored = await screen.findByRole("button", item);
+    await waitFor(() => expect(document.activeElement).toBe(restored));
+    expect(restored.getAttribute("aria-current")).toBe("true");
+  },
+);
 
 test("opens a mentioned reply and returns to its row, scroll position and toolbar opener", async () => {
   const { account } = fixture();

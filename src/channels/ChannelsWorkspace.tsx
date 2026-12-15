@@ -2714,7 +2714,9 @@ export function ChannelsWorkspace({
     if (focusRequest) restoreCollection(focusRequest.post.id);
   }
   function restoreCollection(id: string) {
-    collections.abort();
+    // Back cancels the step before leaving the last confirmed row.
+    const pending = collections.abort();
+    if (pending && pending !== id) return;
     const source = collections.restoreRow(id);
     restoreConversation(source?.channelId ?? null, source?.reading ?? null);
     if (pinsFromInfo && search.panel) search.dismiss();
