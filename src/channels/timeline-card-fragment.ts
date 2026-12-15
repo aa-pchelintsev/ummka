@@ -37,7 +37,13 @@ export function captureCardFragment(
   // next paragraph in this same post stays on screen.
   if (image && image.getBoundingClientRect().top <= top) {
     const body = image.closest(".published-post");
-    if (body) for (const block of body.children) includeVisible(block);
+    if (body) {
+      // The list top is fixed even when a pending caption moves later items.
+      for (const block of body.querySelectorAll(
+        ":scope > :not(ul,ol,blockquote), li, blockquote > p",
+      ))
+        includeVisible(block);
+    }
     if (parts.length) return { row, parts };
   }
   if (!cards || !firstCard || firstCard.getBoundingClientRect().top > top)

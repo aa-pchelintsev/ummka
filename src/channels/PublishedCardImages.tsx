@@ -30,7 +30,7 @@ import {
 } from "./MediaViewer.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { PostImageDisclosure } from "./PostImageDisclosure.tsx";
-import { PublishedPostLink } from "./PublishedPostLink.tsx";
+import { LinkActions, PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import type { InlineIllustration } from "./published-post-document.ts";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
@@ -45,18 +45,6 @@ type Frame = NonNullable<Awaited<ReturnType<NativeView["readImage"]>>>;
 type Role = Extract<ReadRequest["role"], string> | InlineIllustration;
 type Target = Pick<LocalPost, "channelId" | "id" | "updateAt">;
 type Size = { width: number; height: number };
-
-// A linked picture follows its enclosing anchor. Keep retry outside that anchor.
-const LinkActions = createContext<HTMLSpanElement | null>(null);
-export function IllustratedLink({ children }: { children: ReactNode }) {
-  const [actions, setActions] = useState<HTMLSpanElement | null>(null);
-  return (
-    <LinkActions value={actions}>
-      {children}
-      <span ref={setActions} />
-    </LinkActions>
-  );
-}
 
 export const CardImageConnection = createContext<{
   connection: Connection;
@@ -474,6 +462,7 @@ export function PublishedCardImage({
   const text = copy[locale];
   const actions = useContext(LinkActions);
   const inline = typeof role === "object" ? role : undefined;
+  const linked = !!inline && actions !== undefined;
   const large = role === "image" || !!inline;
   const box = useRef<HTMLSpanElement>(null);
   const scroll = useRef<{
@@ -609,7 +598,7 @@ export function PublishedCardImage({
   }
   if (state.kind === "absent")
     return description ? <span ref={box}>{description}</span> : null;
-  if (inline?.linked && state.kind === "failure")
+  if (linked && state.kind === "failure")
     return (
       <>
         {description}
@@ -669,7 +658,7 @@ export function PublishedCardImage({
     : undefined;
   const reserve = !!sized && !ready && !failed && !holdFailure;
   const separate = reserve && size && (size.width < 100 || size.height < 100);
-  if (inline?.linked && !ready && !reserve)
+  if (linked && !ready && !reserve)
     return (
       <>
         {description}
@@ -690,7 +679,7 @@ export function PublishedCardImage({
     <img
       src={state.url}
       alt={inline ? label : ""}
-      data-tooltip={inline?.linked ? inline.title : undefined}
+      data-tooltip={linked ? inline.title : undefined}
       onError={() => invalidate("failure")}
     />
   );
@@ -724,7 +713,7 @@ export function PublishedCardImage({
       ) : (
         !ready && !reserve && caption
       )}
-      {inline?.linked ? (
+      {linked ? (
         illustration
       ) : site && ready ? (
         <PublishedPostLink target={publishedLinkTarget(site)} label={label}>
@@ -782,7 +771,7 @@ export function PublishedCardImage({
       frame
     );
   const graphic =
-    !inline || inline.linked ? (
+    !inline || linked ? (
       content
     ) : (
       <PostImageDisclosure

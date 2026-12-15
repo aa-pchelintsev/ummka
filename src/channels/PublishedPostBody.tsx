@@ -25,7 +25,6 @@ import {
 } from "./IntegrationCardDisclosure.tsx";
 import { MessageLinkPreview } from "./MessageLinkPreview.tsx";
 import {
-  IllustratedLink,
   PublishedCardImage,
   useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
@@ -303,8 +302,9 @@ function inlineNode(
     case "linkLabel": {
       const pictures = linkImages(node.children);
       const titles = pictures.map((picture) => picture.title).filter(Boolean);
-      const link = (
+      return (
         <PublishedPostLink
+          illustrated={pictures.length > 0}
           target={node.target}
           label={publishedInlineText(node.children)}
           showAddress={node.showAddress}
@@ -313,7 +313,6 @@ function inlineNode(
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>
       );
-      return pictures.length ? <IllustratedLink>{link}</IllustratedLink> : link;
     }
   }
 }

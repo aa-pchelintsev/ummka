@@ -23,7 +23,6 @@ export type InlineIllustration = {
   width?: number;
   height?: number;
   title?: string;
-  linked?: boolean;
 };
 
 export type PublishedInline =
@@ -653,7 +652,6 @@ function inline(
                 width: imageDimension(size?.[1]),
                 height: imageDimension(size?.[2]),
                 title: token.title ? decodeHTMLStrict(token.title) : undefined,
-                linked: linked || undefined,
               }
             : undefined;
         nodes.push({
