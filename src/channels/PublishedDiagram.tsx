@@ -350,6 +350,7 @@ function DiagramDialog({
               </button>
             </div>
           )}
+          {!source && <span className="diagram-divider" aria-hidden="true" />}
           <CodeCopy source={text} locale={locale} permission={permission} />
           {!file && !isAndroid && (
             <button

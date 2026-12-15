@@ -4,12 +4,22 @@
   block-size: 0;
   vertical-align: text-top;
 }
+.post-body-disclosure,
 .post-body-disclosure-content {
   display: flow-root;
+}
+/* Leave room for focus rings outside the text without changing line wraps. */
+.post-body-disclosure-viewport {
+  box-sizing: content-box;
+  margin: -4px;
+  padding: 4px;
 }
 .post-body-disclosure-viewport[data-collapsed] {
   overflow: clip;
 }
 .post-body-disclosure-viewport[data-folded] {
+  /* Keep the fade and the cutoff for hidden controls at the original fold. */
+  margin-block-end: 0;
+  padding-block-end: 0;
   mask-image: linear-gradient(#000 calc(100% - 2.5rem), transparent);
 }

@@ -47,6 +47,19 @@ const bodies = [
   "| Header only |\n| --- |",
 ];
 
+function checkFocusSpace(content: Element, folded: boolean) {
+  const box = content.getBoundingClientRect();
+  const clip = content.parentElement?.getBoundingClientRect();
+  if (
+    !clip ||
+    Math.round(box.left - clip.left) < 4 ||
+    Math.round(clip.right - box.right) < 4 ||
+    Math.round(box.top - clip.top) < 4 ||
+    (!folded && Math.round(clip.bottom - box.bottom) < 4)
+  )
+    throw Error("Message boundary clips the standard outer focus ring");
+}
+
 function checkDisclosure(host: HTMLElement, width: number) {
   const row = host.querySelector('[data-post-id="disclosure"]');
   const viewport = row?.querySelector<HTMLElement>(
@@ -58,12 +71,16 @@ function checkDisclosure(host: HTMLElement, width: number) {
   const content = viewport?.firstElementChild;
   if (!viewport || !action || !content)
     throw Error(`Long post disclosure is missing at ${width}px`);
-  const measure = (node: Element) => node.getBoundingClientRect().height;
+  const heightFromTextTop = () =>
+    viewport.getBoundingClientRect().bottom -
+    content.getBoundingClientRect().top;
   const near = (a: number, b: number) => Math.abs(a - b) <= 1;
   // RFC 0569's desktop limit applies even to a 320px-wide reading column.
   const limit = isAndroid ? Math.round(innerHeight / 2 + 54) : 720;
-  const full = measure(content);
-  const folded = measure(viewport);
+  checkFocusSpace(content, true);
+  const initial = content.getBoundingClientRect();
+  const full = initial.height;
+  const folded = heightFromTextTop();
   if (
     full <= limit ||
     !near(folded, limit) ||
@@ -77,11 +94,13 @@ function checkDisclosure(host: HTMLElement, width: number) {
 
   action.scrollIntoView({ block: "nearest" });
   action.focus({ preventScroll: true });
-  const top = viewport.getBoundingClientRect().top;
+  const top = content.getBoundingClientRect().top;
   flushSync(() => action.click());
+  const expanded = content.getBoundingClientRect();
   if (
-    !near(measure(viewport), full) ||
-    !near(viewport.getBoundingClientRect().top, top) ||
+    !near(heightFromTextTop(), full + 4) ||
+    !near(expanded.width, initial.width) ||
+    !near(expanded.top, top) ||
     action.getAttribute("aria-expanded") !== "true" ||
     String(action.textContent) !== "Collapse message" ||
     document.activeElement !== action
@@ -97,7 +116,7 @@ function checkDisclosure(host: HTMLElement, width: number) {
   const timeline = action.closest(".timeline-scroll")?.getBoundingClientRect();
   if (
     !timeline ||
-    !near(measure(viewport), limit) ||
+    !near(heightFromTextTop(), limit) ||
     !near(bounds.top, end) ||
     bounds.top < timeline.top - 1 ||
     bounds.bottom > timeline.bottom + 1 ||
@@ -1205,6 +1224,9 @@ export async function checkChannelFormatting(
       if (Math.abs(gap - expectedGap) > 1)
         throw Error("Published Markdown headings lost their block spacing");
       checkPostLists(host);
+      const short = heading.closest(".post-body-disclosure-content");
+      if (!short) throw Error("Missing short message body");
+      checkFocusSpace(short, false);
       const task = host.querySelector<HTMLInputElement>(
         ".published-post input",
       );

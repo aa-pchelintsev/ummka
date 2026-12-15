@@ -79,6 +79,28 @@ export async function checkDiagram() {
       name: "Diagram",
     });
     const ui = within(dialog);
+    const divider = dialog
+      .querySelector(".diagram-divider")
+      ?.getBoundingClientRect();
+    const plus = ui
+      .getByRole("button", { name: "Zoom in" })
+      .getBoundingClientRect();
+    if (matchMedia("(max-width: 32.5em)").matches) {
+      if (divider?.width || Math.round(Math.min(plus.width, plus.height)) < 44)
+        throw Error("Unexpected divider or small floating zoom target");
+    } else {
+      const copy = dialog
+        .querySelector(".post-code-copy")
+        ?.getBoundingClientRect();
+      if (
+        !divider ||
+        !copy ||
+        !divider.width ||
+        divider.left - plus.right < 4 ||
+        Math.abs(divider.left - plus.right - (copy.left - divider.right)) > 1
+      )
+        throw Error("Uneven spacing around the diagram zoom divider");
+    }
     for (const name of [
       "Zoom in",
       /^Fit or show at original size/,
