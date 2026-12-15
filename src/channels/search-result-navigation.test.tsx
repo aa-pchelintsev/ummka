@@ -3874,26 +3874,53 @@ test("the channel heading can receive WebKit's pointer focus before a pin-menu c
   ).toBeTruthy();
 });
 
-test.each(["header", "keyboard", "bar"])(
-  "%s Back cancels a pending mention step before restoring the selected row",
-  async (control) => {
+test.each(
+  ["Mentions", "Saved messages", "Pinned messages"].flatMap((source) =>
+    ["header", "keyboard", "bar"].map((control) => [control, source]),
+  ),
+)(
+  "%s Back cancels a pending %s step before restoring the selected row",
+  async (control, source) => {
     resizeWorkspace(947, ".workspace-window, .channels-frame");
     const { account } = fixture();
-    account.openRecentMentions.mockResolvedValue({
-      filterKey: "mentions",
-      readPage: vi.fn().mockResolvedValue({
-        items: [
-          { ...reply, message: "Selected mention" },
-          { ...root, message: "Earlier mention" },
-        ],
-        nextPage: null,
+    const items = [
+      { ...reply, message: "Selected reply" },
+      { ...root, message: "Earlier message" },
+    ];
+    if (source === "Pinned messages") {
+      account.readPinnedChannelPosts.mockResolvedValue({
+        items: items.map(({ id, channelId, message, userId, rootId }) => ({
+          id,
+          channelId,
+          userId,
+          message,
+          rootId: rootId ?? undefined,
+          isPinned: true,
+          cards: [],
+        })),
         firstInaccessiblePostTime: 0,
-      }),
-    });
-    const trigger = await screen.findByRole("button", { name: "Mentions" });
-    await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
-    fireEvent.click(trigger);
-    const item = { name: /Selected mention/ };
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+      await openPins("Design");
+    } else {
+      if (source === "Mentions") {
+        account.openRecentMentions.mockResolvedValue({
+          filterKey: "mentions",
+          readPage: vi.fn().mockResolvedValue({
+            items,
+            nextPage: null,
+            firstInaccessiblePostTime: 0,
+          }),
+        });
+      }
+      const trigger = await screen.findByRole("button", { name: source });
+      await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+      fireEvent.click(trigger);
+    }
+    const item = {
+      name:
+        source === "Saved messages" ? /Saved reply preview/ : /Selected reply/,
+    };
     fireEvent.click(await screen.findByRole("button", item));
     const thread = await screen.findByRole("complementary", { name: "Thread" });
     const pane = within(thread);
@@ -3909,10 +3936,12 @@ test.each(["header", "keyboard", "bar"])(
         const area =
           control === "header"
             ? thread.querySelector("header")
-            : pane.getByRole("group", { name: "Mentions" });
+            : pane.getByRole("group", { name: new RegExp(source) });
         if (!area) throw Error("Missing thread header");
         fireEvent.click(
-          within(area).getByRole("button", { name: "Back to mentions" }),
+          within(area).getByRole("button", {
+            name: `Back to ${source.toLowerCase()}`,
+          }),
         );
       }
     };

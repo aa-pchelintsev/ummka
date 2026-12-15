@@ -318,10 +318,7 @@ export function CollectionResultSteps({
           search?.backName ?? (sourceTeam && saved.savedBackIn(sourceTeam))
         }
         disabled={Boolean(sourceTeam) && blocked}
-        aria-disabled={(!search && steps?.pending) || undefined}
-        onClick={(event) => {
-          if (search || !steps?.pending) back(event.currentTarget);
-        }}
+        onClick={(event) => back(event.currentTarget)}
       >
         {backLabel}
       </CollectionReturnButton>
