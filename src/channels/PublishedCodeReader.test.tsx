@@ -901,9 +901,27 @@ test("Mermaid respects Android clipboard changes and edit lifetime, search and q
   fireEvent.click(anchor);
   const dialog = screen.getByRole("dialog", { name: "Diagram" });
   const ui = within(dialog);
+  const menu = (detail: string) =>
+    document.dispatchEvent(
+      new CustomEvent("ummka-zoom", { cancelable: true, detail }),
+    );
+  act(() => {
+    expect(menu("zoom-in")).toBe(false);
+  });
+  expect(ui.getByText("156%")).toBeTruthy();
+  act(() => {
+    expect(menu("zoom-out")).toBe(false);
+  });
+  expect(ui.getByText("125%")).toBeTruthy();
+  act(() => {
+    expect(menu("zoom-reset")).toBe(false);
+  });
+  expect(ui.getByText("100%")).toBeTruthy();
+  fireEvent.click(ui.getByTitle("Fit or show at original size"));
   expect(ui.queryByRole("button", { name: "Copy code" })).toBeNull();
   fireEvent.click(ui.getByRole("button", { name: "Zoom in" }));
   fireEvent.click(ui.getByRole("button", { name: "Source" }));
+  expect(menu("zoom-in")).toBe(true);
   expect(dialog.querySelector("code")?.textContent).toBe(source);
   policy(true);
   fireEvent.click(ui.getByRole("button", { name: "Copy code" }));
@@ -914,6 +932,7 @@ test("Mermaid respects Android clipboard changes and edit lifetime, search and q
   expect(ui.getByText("156%")).toBeTruthy();
   rerender(<Workspace message="updated" />);
   expect(dialog.isConnected).toBe(false);
+  expect(menu("zoom-reset")).toBe(true);
   expect(revoke).toHaveBeenCalledWith("blob:test1");
 });
 

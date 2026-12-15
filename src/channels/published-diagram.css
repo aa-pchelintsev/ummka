@@ -165,6 +165,12 @@
   -webkit-user-select: none;
   user-select: none;
 }
+.diagram-heading {
+  padding-inline-start: var(--media-title-inset, 4px);
+}
+.diagram-heading h2 {
+  padding-inline-start: 0;
+}
 @media (max-width: 45em) {
   .diagram-heading button:not([data-back]) {
     display: grid;
@@ -176,26 +182,27 @@
     grid-template-columns: minmax(0, 1fr) 0 auto;
     column-gap: 0;
   }
-  .diagram-heading h2 {
-    padding-inline-start: 0;
-  }
 }
 @media (max-width: 32.5em) {
   .diagram-zoom {
-    display: none;
+    position: fixed;
+    bottom: calc(14px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--canvas);
+    border: 1px solid var(--divider);
+    border-radius: 12px;
+    box-shadow: 0 2px 6px #0001;
+    z-index: 3;
   }
-  .diagram-dialog .media-header {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  .diagram-zoom button {
+    min-width: 44px;
+    min-height: 44px;
   }
-  .diagram-dialog .media-header[data-modes] .media-modes {
-    grid-column: 2;
-    grid-row: 1;
+  .diagram-content .media-stage {
+    margin-bottom: 74px;
   }
-  .diagram-heading h2 {
-    display: none;
-  }
-}
-@media (max-width: 520px) {
+
   .post-diagram[data-copy] {
     padding-inline-end: 0;
   }

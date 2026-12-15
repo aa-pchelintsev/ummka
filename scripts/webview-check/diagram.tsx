@@ -39,7 +39,33 @@ export async function checkDiagram() {
     const dialog = await within(document.body).findByRole("dialog", {
       name: "Diagram",
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Source" }));
+    const ui = within(dialog);
+    for (const name of [
+      "Zoom in",
+      /^Fit or show at original size/,
+      "Zoom out",
+    ]) {
+      const control = ui.getByRole("button", { name });
+      const rect = control.getBoundingClientRect();
+      if (
+        !rect.width ||
+        !rect.height ||
+        rect.bottom > innerHeight + 1 ||
+        control.tabIndex < 0
+      )
+        throw Error("Inaccessible diagram zoom control");
+      control.focus();
+      if (document.activeElement !== control)
+        throw Error("Diagram zoom could not receive focus");
+      fireEvent.click(control);
+    }
+    const reset = new CustomEvent("ummka-zoom", {
+      cancelable: true,
+      detail: "zoom-reset",
+    });
+    if (document.dispatchEvent(reset)) throw Error("Diagram lost native zoom");
+    await waitFor(() => ui.getByText("100%"));
+    fireEvent.click(ui.getByRole("button", { name: "Source" }));
     await waitFor(() => {
       if (dialog.querySelector("code")?.textContent !== source)
         throw Error("Wrong Mermaid source");

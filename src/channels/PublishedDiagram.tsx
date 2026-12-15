@@ -1,7 +1,18 @@
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { isAndroid } from "../build-platform.ts";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
+import {
+  onDocumentZoom,
+  type ZoomAction,
+  zoomKey,
+} from "../desktop/zoom-key.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { Chevron } from "./ChannelsFrame.tsx";
 import { fencedMarkdown } from "./composer-markdown.ts";
@@ -161,7 +172,22 @@ function DiagramDialog({
   const room = useContext(PublishedReaderWindow)?.roomTitle;
   const location =
     file || [origin?.authorName, room].filter(Boolean).join(" · ");
-  const change = (next: number) => setZoom(Math.min(4, Math.max(0.2, next)));
+  const step = useCallback(
+    (action: ZoomAction) => {
+      setZoom((current) => {
+        if (action === "zoom-reset") return 1;
+        const scale = current ?? fit;
+        return Math.min(
+          4,
+          Math.max(0.2, action === "zoom-in" ? scale * 1.25 : scale / 1.25),
+        );
+      });
+    },
+    [fit],
+  );
+  useLayoutEffect(() => {
+    if (!source) return onDocumentZoom(step, content.current);
+  }, [source, step]);
   useLayoutEffect(() => {
     const box = content.current;
     if (!box) return;
@@ -195,15 +221,11 @@ function DiagramDialog({
         close();
       }}
       onKeyDown={(event) => {
-        if (
-          source ||
-          !(event.ctrlKey || event.metaKey) ||
-          !["-", "=", "+", "0"].includes(event.key)
-        )
-          return;
+        if (source) return;
+        const action = zoomKey(event.nativeEvent);
+        if (!action) return;
         event.preventDefault();
-        if (event.key === "0") setZoom(undefined);
-        else change(event.key === "-" ? scale / 1.25 : scale * 1.25);
+        step(action);
       }}
     >
       <header className="media-header" data-modes>
@@ -246,7 +268,7 @@ function DiagramDialog({
                 type="button"
                 aria-label={labels.less}
                 disabled={scale <= 0.2}
-                onClick={() => change(scale / 1.25)}
+                onClick={() => step("zoom-out")}
               >
                 −
               </button>
@@ -254,6 +276,7 @@ function DiagramDialog({
                 className="media-action"
                 type="button"
                 title={labels.fit}
+                aria-label={`${labels.fit} (${Math.round(scale * 100)}%)`}
                 onClick={() => setZoom(scale === fit ? 1 : undefined)}
               >
                 {Math.round(scale * 100)}%
@@ -263,7 +286,7 @@ function DiagramDialog({
                 type="button"
                 aria-label={labels.more}
                 disabled={scale >= 4}
-                onClick={() => change(scale * 1.25)}
+                onClick={() => step("zoom-in")}
               >
                 +
               </button>
