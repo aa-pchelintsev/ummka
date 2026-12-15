@@ -19,7 +19,9 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
-import { PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { quoteSelection } from "./quote-selection.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 
 const observers = new Set<(visible: boolean) => void>();
@@ -89,6 +91,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   observers.clear();
   layoutObservers.clear();
 
@@ -1065,5 +1068,507 @@ test.each(["card", "viewer"])(
     });
     expect(restored.querySelector("img")?.src).toBe(sample(2).url);
     expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+test("inline illustration and linked thumbnail share a signed read and keep their destinations separate", async () => {
+  const markdown = "https://images.test/weekly.png";
+  const message = `![Weekly](${markdown} \n=360 "Summary")\n\n[![Report](${markdown}\n=75x40 "Report title")](https://reports.test/weekly)`;
+  const readImage = vi
+    .fn()
+    .mockResolvedValue({ ...sample(1), sourceWidth: 1200, sourceHeight: 640 });
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const open = vi.fn();
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+        <MediaPreferences
+          value={{ scope: "demo", collapsed: false, linkPreviews: true }}
+        >
+          <PublishedPostBody
+            message={message}
+            imagePost={post}
+            locale="en"
+            authorName="Build"
+          />
+        </MediaPreferences>
+      </PublishedLinkNavigation>
+    </CardImageConnection>,
+  );
+  expect(screen.getByRole("link", { name: /Report/ }).textContent).toBe(
+    "Report",
+  );
+  expect(screen.getByText("Weekly")).toBeTruthy();
+  expect(readImage).not.toHaveBeenCalled();
+  show(true);
+  const button = await screen.findByRole("button", {
+    name: /Open image.*Weekly/i,
+  });
+  expect(button.getAttribute("data-tooltip")).toBe("Summary");
+  const link = screen.getByRole("link", { name: "Report" });
+  expect(link.querySelector(".markdown-image-sized img")).toBeTruthy();
+  expect(link.querySelector("button")).toBeNull();
+  link.focus();
+  expect(link.getAttribute("data-tooltip")).toBe(
+    "Report title · https://reports.test/weekly",
+  );
+  expect(link.querySelector("img")?.getAttribute("data-tooltip")).toBe(
+    "Report title",
+  );
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledWith("https://reports.test/weekly", link);
+  expect(connection.openCardImageView).toHaveBeenCalledTimes(1);
+  expect(readImage).toHaveBeenCalledTimes(2);
+  expect(readImage.mock.calls[0][0].role.markdown).toBe(markdown);
+  if (!isMobile) {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Weekly" }));
+    await waitFor(() => expect(button.isConnected).toBe(false));
+    expect(JSON.stringify(localStorage)).not.toContain(markdown);
+    fireEvent.click(screen.getByRole("button", { name: "Expand Weekly" }));
+  }
+});
+test("an absent signed image keeps its description and never loads the remote URL", async () => {
+  const message = "![Roadmap](https://images.test/hidden.png)";
+  const readImage = vi.fn().mockResolvedValue(null);
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedPostBody
+        message={message}
+        imagePost={post}
+        locale="en"
+        authorName="Build"
+      />
+    </CardImageConnection>,
+  );
+  show(true);
+  expect(await screen.findByText("Roadmap")).toBeTruthy();
+  expect(document.querySelector("img")).toBeNull();
+});
+
+test("repeated Markdown illustrations have independent controls and escaped descriptions", async () => {
+  const message =
+    "See ![&#42;&#42;Budget&#42;&#42;](https://images.test/report =350) here.\n\n![Other](https://images.test/report =270)";
+  const readImage = vi
+    .fn()
+    .mockResolvedValue({ ...sample(1), sourceWidth: 600, sourceHeight: 480 });
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const { container } = render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <MediaPreferences
+        value={{ scope: "demo", collapsed: false, linkPreviews: true }}
+      >
+        <PublishedPostBody
+          message={message}
+          imagePost={post}
+          locale="en"
+          authorName="Build"
+        />
+      </MediaPreferences>
+    </CardImageConnection>,
+  );
+  show(true);
+  await screen.findByRole("button", { name: /Open image.*Other/ });
+  const first = container.querySelector("p");
+  if (!first) throw Error("missing text");
+  const range = document.createRange();
+  range.selectNodeContents(first);
+  expect(quoteSelection(range, first)).toBe(
+    "> See \\*\\*Budget\\*\\* here.\n\n",
+  );
+  if (!isMobile) {
+    fireEvent.click(screen.getByRole("button", { name: /Collapse .*Budget/ }));
+    expect(
+      screen.getByRole("button", { name: /Open image.*Other/ }),
+    ).toBeTruthy();
+  }
+});
+test("keeps the description beside a failed illustration", async () => {
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({
+      readImage: vi.fn().mockRejectedValue(Error("offline")),
+    }),
+  };
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedPostBody
+        message="![Weekly Roadmap](https://images.test/report)"
+        imagePost={post}
+        locale="en"
+        authorName="Build"
+      />
+    </CardImageConnection>,
+  );
+  const pending = screen.getByText("Weekly Roadmap").lastChild;
+  const postBody =
+    pending?.parentElement?.closest<HTMLElement>(".published-post");
+  if (!pending || !postBody) throw Error("missing loading text");
+  const part = document.createRange();
+  part.setStart(pending, 7);
+  part.setEnd(pending, 14);
+  expect(quoteSelection(part, postBody)).toBe("> Roadmap\n\n");
+  show(true);
+  const alert = await screen.findByRole("alert");
+  const label = alert.firstChild;
+  const body = alert.closest<HTMLElement>(".published-post");
+  if (!label || !body) throw Error("missing label");
+  const selection = document.createRange();
+  selection.setStart(label, 7);
+  selection.setEnd(label, 14);
+  expect(quoteSelection(selection, body)).toBe("> Roadmap\n\n");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+test("a retried illustration keeps focus and revalidates the open viewer on a reply", async () => {
+  const readImage = vi
+    .fn()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({
+      ...sample(1),
+      sourceWidth: 720,
+      sourceHeight: 360,
+    })
+    .mockResolvedValueOnce(sample(2))
+    .mockResolvedValueOnce(null);
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const page = (updateAt: number) => (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <MediaPreferences
+        value={{ scope: "retry", collapsed: false, linkPreviews: true }}
+      >
+        <PublishedPostBody
+          message="![Roadmap](https://images.test/report)"
+          imagePost={{ ...post, updateAt }}
+          locale="en"
+          authorName="Build"
+        />
+      </MediaPreferences>
+    </CardImageConnection>
+  );
+  const { rerender } = render(page(400));
+  show(true);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  const open = await screen.findByRole("button", {
+    name: "Open image: Roadmap",
+  });
+  expect(document.activeElement).toBe(open);
+  if (!isMobile)
+    expect(
+      screen.getByRole("button", { name: "Collapse Roadmap" }),
+    ).toBeTruthy();
+  fireEvent.click(open);
+  const dialog = screen.getByRole("dialog");
+  rerender(page(401));
+  await waitFor(() => expect(readImage.mock.calls[2][0].updateAt).toBe(401));
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  rerender(page(402));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(readImage.mock.calls[3][0].updateAt).toBe(402);
+});
+
+test("linked pictures keep their title and destination through retry and removal", async () => {
+  const readImage = vi
+    .fn()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce(sample(1))
+    .mockResolvedValueOnce(null);
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const open = vi.fn();
+  const view = (updateAt: number) => (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+        <PublishedPostBody
+          message={
+            '[**![Chart](https://img.test/report "Weekly")**](https://reports.test)'
+          }
+          imagePost={{ ...post, updateAt }}
+          locale="en"
+          authorName="Bot"
+        />
+      </PublishedLinkNavigation>
+    </CardImageConnection>
+  );
+  const page = render(view(400));
+  show(true);
+  const retry = await screen.findByRole("button", { name: /Retry.*Chart/ });
+  const link = screen.getByRole("link", { name: "Chart" });
+  expect(link.contains(retry)).toBe(false);
+  expect(link.getAttribute("data-tooltip")).toBe(
+    "Weekly · https://reports.test/",
+  );
+  retry.focus();
+  fireEvent.click(retry);
+  await screen.findByRole("img", { name: "Chart" });
+  expect(open).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(link);
+  page.rerender(view(401));
+  await waitFor(() => expect(link.querySelector("img")).toBeNull());
+  expect(readImage.mock.calls[2][0].updateAt).toBe(401);
+  expect(link.textContent).toBe("Chart");
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledWith("https://reports.test/", link);
+});
+
+test("focus follows a successful retry to Expand when images start collapsed", async () => {
+  const readImage = vi
+    .fn()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({
+      ...sample(1),
+      sourceWidth: 600,
+      sourceHeight: 300,
+    });
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <MediaPreferences
+        value={{
+          scope: "start-collapsed",
+          collapsed: true,
+          linkPreviews: true,
+        }}
+      >
+        <PublishedPostBody
+          message="![Chart](https://img.test/report)"
+          imagePost={post}
+          locale="en"
+          authorName="Bot"
+        />
+      </MediaPreferences>
+    </CardImageConnection>,
+  );
+  show(true);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  const target = await screen.findByRole("button", {
+    name: isMobile ? "Open image: Chart" : "Expand Chart",
+  });
+  expect(document.activeElement).toBe(target);
+});
+
+test("same-source confirmations preserve the mounted portrait and its original grant", async () => {
+  const readImage = vi
+    .fn()
+    .mockResolvedValueOnce(sample(1))
+    .mockResolvedValueOnce(sample(2))
+    .mockResolvedValueOnce({ ...sample(3), originalDigest: "changed" });
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const page = (updateAt: number) => (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedPostBody
+        message="![Portrait](https://img.test/report =240x480)"
+        imagePost={{ ...post, updateAt }}
+        locale="en"
+        authorName="Bot"
+      />
+    </CardImageConnection>
+  );
+  const view = render(page(400));
+  show(true);
+  const image = await screen.findByRole("img", { name: "Portrait" });
+  const frame = image.closest<HTMLElement>("[data-markdown-image]");
+  expect(frame?.style.getPropertyValue("--card-image-natural")).toBe("240px");
+  expect(frame?.style.getPropertyValue("--image-height-limit")).toBe("480px");
+  view.rerender(page(401));
+  await waitFor(() => expect(readImage.mock.calls[1][1].aborted).toBe(true));
+  expect(readImage.mock.calls[0][1].aborted).toBe(false);
+  expect(image.getAttribute("src")).toBe(sample(1).url);
+  view.rerender(page(402));
+  await waitFor(() => expect(image.getAttribute("src")).toBe(sample(3).url));
+  expect(readImage.mock.calls[0][1].aborted).toBe(true);
+});
+
+test.skipIf(isMobile).each([
+  [true, true],
+  [true, false],
+  [false, true],
+  [false, false],
+])(
+  "a replacement transfers only the removed toggle's focus (focused %s, error %s)",
+  async (focused, failure) => {
+    const readImage = vi.fn().mockResolvedValueOnce({
+      ...sample(1),
+      sourceWidth: 600,
+      sourceHeight: 300,
+    });
+    if (failure) readImage.mockRejectedValueOnce(Error("offline"));
+    else
+      readImage.mockResolvedValueOnce({
+        ...sample(2),
+        sourceWidth: 600,
+        sourceHeight: 40,
+        originalDigest: "short",
+      });
+    const connection = {
+      openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+    };
+    const page = (updateAt: number) => (
+      <CardImageConnection value={{ connection, modal() {} }}>
+        <button type="button">Other</button>
+        <MediaPreferences
+          value={{ scope: "replacement", collapsed: false, linkPreviews: true }}
+        >
+          <PublishedPostBody
+            message="![Roadmap](https://img.test/report)"
+            imagePost={{ ...post, updateAt }}
+            locale="en"
+            authorName="Bot"
+          />
+        </MediaPreferences>
+      </CardImageConnection>
+    );
+    const view = render(page(400));
+    show(true);
+    const toggle = await screen.findByRole("button", {
+      name: "Collapse Roadmap",
+    });
+    const other = screen.getByRole("button", { name: "Other" });
+    (focused ? toggle : other).focus();
+    view.rerender(page(401));
+    await waitFor(() => expect(toggle.isConnected).toBe(false));
+    expect(document.activeElement).toBe(
+      focused
+        ? screen.getByRole("button", {
+            name: failure ? "Retry" : "Open image: Roadmap",
+          })
+        : other,
+    );
+  },
+);
+
+test("an illustrated link exposes every title at its single keyboard stop", async () => {
+  const readImage = vi.fn().mockResolvedValue(sample(1));
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  render(
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.test", open: vi.fn() }}
+      >
+        <PublishedPostBody
+          message={
+            '[![Map](https://img.test/map "Weekly") ![Chart](https://img.test/chart "Regional")](https://reports.test)'
+          }
+          imagePost={post}
+          locale="en"
+          authorName="Bot"
+        />
+      </PublishedLinkNavigation>
+    </CardImageConnection>,
+  );
+  show(true);
+  await screen.findByRole("img", { name: "Chart" });
+  const link = screen.getByRole("link");
+  link.focus();
+  expect(link.getAttribute("data-tooltip")).toBe(
+    "Weekly · Regional · https://reports.test/",
+  );
+  expect(link.querySelector("button")).toBeNull();
+});
+
+test.each(["opener", "toggle", "retry", "elsewhere"])(
+  "focus after a signed image disappears from %s",
+  async (control) => {
+    const readImage = vi.fn();
+    if (control === "retry") readImage.mockRejectedValueOnce(Error("offline"));
+    else
+      readImage.mockResolvedValueOnce({
+        ...sample(1),
+        sourceWidth: 600,
+        sourceHeight: 300,
+      });
+    readImage.mockResolvedValueOnce(null);
+    const connection = {
+      openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+    };
+    const page = (updateAt: number) => (
+      <CardImageConnection value={{ connection, modal() {} }}>
+        <button type="button">Elsewhere</button>
+        <PublishedLinkNavigation
+          value={{ serverUrl: "https://chat.test", open: vi.fn() }}
+        >
+          <MediaPreferences
+            value={{ scope: "absent", collapsed: false, linkPreviews: true }}
+          >
+            <PublishedPostBody
+              message="![Roadmap](https://img.test/report)"
+              imagePost={{ ...post, updateAt }}
+              locale="en"
+              authorName="Bot"
+            />
+          </MediaPreferences>
+        </PublishedLinkNavigation>
+      </CardImageConnection>
+    );
+    const view = render(page(400));
+    show(true);
+    const opener = await screen.findByRole("button", {
+      name: control === "retry" ? "Retry" : "Open image: Roadmap",
+    });
+    const button =
+      control === "toggle" && !isMobile
+        ? screen.getByRole("button", { name: "Collapse Roadmap" })
+        : control === "elsewhere"
+          ? screen.getByRole("button", { name: "Elsewhere" })
+          : opener;
+    button.focus();
+    if (control === "retry") fireEvent.click(button);
+    else view.rerender(page(401));
+    const link = await screen.findByRole("link", { name: "Roadmap" });
+    expect(document.activeElement).toBe(
+      control === "elsewhere" ? button : link,
+    );
+  },
+);
+
+test.each(["#summary", "javascript:void(0)"])(
+  "a discarded %s destination keeps a standalone verified opener",
+  async (destination) => {
+    const readImage = vi.fn().mockResolvedValue(sample(1));
+    const connection = {
+      openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+    };
+    const open = vi.fn();
+    render(
+      <CardImageConnection value={{ connection, modal() {} }}>
+        <PublishedLinkNavigation
+          value={{ serverUrl: "https://chat.test", open }}
+        >
+          <PublishedPostBody
+            message={`[![Plan](https://img.test/plan.png)](${destination})`}
+            imagePost={post}
+            locale="en"
+            authorName="Bot"
+          />
+        </PublishedLinkNavigation>
+      </CardImageConnection>,
+    );
+    show(true);
+    const opener = await screen.findByRole("button", {
+      name: "Open image: Plan",
+    });
+    expect(readImage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(opener);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(open).not.toHaveBeenCalled();
   },
 );

@@ -736,6 +736,7 @@ export function TimelinePost({
           ) : (
             <PostBodyDisclosure locale={locale}>
               <PublishedPostBody
+                imagePost={post.outgoing ? undefined : post}
                 quoteVersion={quotable ? post.updateAt : undefined}
                 message={post.message}
                 source={post}

@@ -3,6 +3,8 @@ import {
   createContext,
   Fragment,
   memo,
+  type ReactNode,
+  type RefObject,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -50,6 +52,7 @@ import {
 } from "./PublishedReaderWindow.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import {
+  type InlineIllustration,
   publishedInlineText,
   publishedPostDocument,
 } from "./published-post-document.ts";
@@ -143,6 +146,62 @@ function bodyText(text: string, clipText?: boolean) {
   return clipText ? <CardBodyText>{text}</CardBodyText> : text;
 }
 
+type ImagePost = Parameters<typeof useVisibleCardImages>[1];
+const InlineImages =
+  createContext<ReturnType<typeof useVisibleCardImages>>(null);
+
+function MarkdownImages({
+  body,
+  post,
+  children,
+}: {
+  body: RefObject<HTMLDivElement | null>;
+  post: ImagePost;
+  children: ReactNode;
+}) {
+  const images = useVisibleCardImages(body, post, "markdown");
+  return <InlineImages value={images}>{children}</InlineImages>;
+}
+
+function InlinePicture({
+  node,
+  locale,
+  clipText,
+}: {
+  node: Extract<Inline, { kind: "imageDescription" }>;
+  locale: Locale;
+  clipText?: boolean;
+}) {
+  const images = useContext(InlineImages);
+  const label = node.text || labels[locale].image;
+  const description = (
+    <PublishedPostLink target={node.target} label={label}>
+      {bodyText(label, clipText)}
+    </PublishedPostLink>
+  );
+  const source = node.illustration;
+  if (!images || !source) return description;
+  return (
+    <PublishedCardImage
+      key={JSON.stringify([images.postKey, source.markdown])}
+      images={images}
+      card={0}
+      role={source}
+      label={label}
+      locale={locale}
+      description={description}
+    />
+  );
+}
+
+function linkImages(nodes: Inline[]): InlineIllustration[] {
+  return nodes.flatMap((node): InlineIllustration[] => {
+    if (node.kind === "imageDescription" && node.illustration)
+      return [node.illustration];
+    return "children" in node ? linkImages(node.children) : [];
+  });
+}
+
 function inlineNode(
   node: Inline,
   locale: Locale,
@@ -176,30 +235,29 @@ function inlineNode(
       return <code>{bodyText(node.text, clipText)}</code>;
     case "lineBreak":
       return <br />;
-    case "imageDescription": {
-      const label = node.text || labels[locale].image;
-      return (
-        <PublishedPostLink target={node.target} label={label}>
-          {bodyText(label, clipText)}
-        </PublishedPostLink>
-      );
-    }
+    case "imageDescription":
+      return <InlinePicture node={node} locale={locale} clipText={clipText} />;
     case "emphasis":
       return <em>{inlines(node.children, locale, clipText)}</em>;
     case "strong":
       return <strong>{inlines(node.children, locale, clipText)}</strong>;
     case "strike":
       return <del>{inlines(node.children, locale, clipText)}</del>;
-    case "linkLabel":
+    case "linkLabel": {
+      const pictures = linkImages(node.children);
+      const titles = pictures.map((picture) => picture.title).filter(Boolean);
       return (
         <PublishedPostLink
+          illustrated={pictures.length > 0}
           target={node.target}
           label={publishedInlineText(node.children)}
           showAddress={node.showAddress}
+          description={titles.join(" · ") || undefined}
         >
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>
       );
+    }
   }
 }
 
@@ -335,12 +393,14 @@ function TablePreview({ table, locale, clipText }: TableProps) {
         <PublishedLinkNavigation.Provider value={null}>
           <PublishedMentionActions value={false}>
             <DisclosureMentionVisibility value={permits}>
-              <TableGrid
-                table={table}
-                locale={locale}
-                limit={limit}
-                clipText={clipText}
-              />
+              <InlineImages value={null}>
+                <TableGrid
+                  table={table}
+                  locale={locale}
+                  limit={limit}
+                  clipText={clipText}
+                />
+              </InlineImages>
             </DisclosureMentionVisibility>
           </PublishedMentionActions>
         </PublishedLinkNavigation.Provider>
@@ -739,8 +799,10 @@ export const PublishedPostBody = memo(function PublishedPostBody({
   inlineBlocks,
   documentSpacing,
   quoteVersion,
+  imagePost,
 }: {
   documentSpacing?: boolean;
+  imagePost?: ImagePost;
   quoteVersion?: number;
   message: string;
   source?: Parameters<typeof publishedPostDocument>[0];
@@ -763,6 +825,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
     [message, channelMentions],
   );
   const body = useRef<HTMLDivElement>(null);
+
   useLayoutEffect(() => {
     if (
       !highlight ||
@@ -799,7 +862,7 @@ export const PublishedPostBody = memo(function PublishedPostBody({
     };
   }, [document, highlight]);
   if (!document.length) return null;
-  const contents = (
+  const messageBody = (
     <div
       className="published-post"
       data-document-spacing={documentSpacing ? "" : undefined}
@@ -809,6 +872,14 @@ export const PublishedPostBody = memo(function PublishedPostBody({
       {blocks(document, locale, { inlineBlocks })}
     </div>
   );
+  const contents =
+    imagePost && message.includes("![") ? (
+      <MarkdownImages post={imagePost} body={body}>
+        {messageBody}
+      </MarkdownImages>
+    ) : (
+      messageBody
+    );
   const profiles = mentionProfiles;
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>

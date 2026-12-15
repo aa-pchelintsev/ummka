@@ -296,6 +296,17 @@ const postInlineRules = {
   ),
 };
 
+// Isolate the image-only size field between the destination and title.
+// Marked then handles the destination itself, including <angle brackets>.
+const sizedImage = new RegExp(
+  postInlineRules.link.source
+    .replace("^!?", "^(!")
+    .replace(
+      String.raw`)(?:(?:[ \t]+`,
+      String.raw`))([ \t\n]+=(?:\d+(?:[xX]\d*)?|[xX]\d+))(?:(?:[ \t]+`,
+    ),
+);
+
 class PostTokenizer extends Tokenizer {
   private inList = false;
   private readonly projection: PostMarkdownProjection;
@@ -339,7 +350,12 @@ class PostTokenizer extends Tokenizer {
   }
 
   override link(source: string) {
-    const link = super.link(source);
+    const sized = source.startsWith("![") ? sizedImage.exec(source) : null;
+    const link = super.link(
+      sized
+        ? sized[1] + source.slice(sized[1].length + sized[4].length)
+        : source,
+    );
     // For spaced paths the WebApp balances literal parentheses. Ordinary
     // destinations keep Marked escapes used by paste and quote selection.
     if (link?.href.includes(" ")) {
@@ -349,6 +365,10 @@ class PostTokenizer extends Tokenizer {
         if (char === ")" && --depth < 0) return;
       }
       if (depth !== 0) return;
+    }
+    if (sized && link?.type === "image") {
+      link.raw = sized[0];
+      link.href += sized[4];
     }
     return link;
   }

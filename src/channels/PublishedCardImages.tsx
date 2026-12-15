@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   createContext,
+  type ReactNode,
   type RefObject,
   useContext,
   useEffect,
@@ -28,8 +29,10 @@ import {
   MediaSave,
 } from "./MediaViewer.tsx";
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
-import { PublishedPostLink } from "./PublishedPostLink.tsx";
+import { PostImageDisclosure } from "./PostImageDisclosure.tsx";
+import { LinkActions, PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
+import type { InlineIllustration } from "./published-post-document.ts";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -39,7 +42,7 @@ type Connection = Pick<WorkspaceConnection, "openCardImageView">;
 type NativeView = Awaited<ReturnType<Connection["openCardImageView"]>>;
 type ReadRequest = Parameters<NativeView["readImage"]>[0];
 type Frame = NonNullable<Awaited<ReturnType<NativeView["readImage"]>>>;
-type Role = Extract<ReadRequest["role"], string>;
+type Role = Extract<ReadRequest["role"], string> | InlineIllustration;
 type Target = Pick<LocalPost, "channelId" | "id" | "updateAt">;
 type Size = { width: number; height: number };
 
@@ -132,18 +135,22 @@ type ReadFrame = ReturnType<typeof openObservation>;
 export function useVisibleCardImages(
   root: RefObject<HTMLElement | null>,
   target: Target | undefined,
-  cards: readonly IntegrationCard[],
+  cards: readonly IntegrationCard[] | "markdown",
 ) {
   const account = useContext(CardImageConnection);
   const enabled = Boolean(
     account?.connection.openCardImageView &&
       target &&
-      cards.some(
-        (card) =>
-          card.authorIcon || card.thumbnail || card.image || card.footerIcon,
-      ),
+      (cards === "markdown" ||
+        cards.some(
+          (card) =>
+            card.authorIcon || card.thumbnail || card.image || card.footerIcon,
+        )),
   );
-  const order = useMemo(() => orderedImagePlaces(cards), [cards]);
+  const order = useMemo(
+    () => (cards === "markdown" ? cards : orderedImagePlaces(cards)),
+    [cards],
+  );
   const { channelId, id, updateAt } = target ?? {};
   const postKey = JSON.stringify([channelId, id]);
   const connection = account?.connection;
@@ -207,8 +214,14 @@ export function useVisibleCardImages(
     denied.connection === connection &&
     denied.postKey === postKey &&
     denied.updateAt === updateAt;
-  return enabled && !hidden
-    ? { postKey, scope, read, near: visible?.near === true }
+  return enabled && !hidden && id
+    ? {
+        postId: id,
+        postKey,
+        scope,
+        read,
+        near: visible?.near === true,
+      }
     : null;
 }
 
@@ -241,7 +254,7 @@ const copy = {
 
 function imageBounds(role: Role) {
   const scale = window.devicePixelRatio || 1;
-  if (role !== "image") {
+  if (typeof role === "string" && role !== "image") {
     const size = Math.ceil((role === "thumbnail" ? 56 : 16) * scale);
     return { maxWidth: size, maxHeight: size };
   }
@@ -255,6 +268,7 @@ function CardImageViewer({
   frame,
   read,
   card,
+  role,
   onUnavailable,
   origin,
   close,
@@ -264,6 +278,7 @@ function CardImageViewer({
   frame: Extract<ImageState, { kind: "ready" }>;
   read: ReadFrame;
   card: number;
+  role: Role;
   onUnavailable: (kind: "failure" | "absent") => void;
   origin: HTMLButtonElement;
   close: () => void;
@@ -281,11 +296,7 @@ function CardImageViewer({
   useEffect(() => {
     if (read === frame.read) return;
     const request = new AbortController();
-    void read(
-      { card, role: "image", ...imageBounds("image") },
-      request.signal,
-      attempt > 0,
-    )
+    void read({ card, role, ...imageBounds(role) }, request.signal, attempt > 0)
       .then((current) => {
         if (request.signal.aborted) return;
         if (!current) unavailable("absent");
@@ -300,7 +311,7 @@ function CardImageViewer({
         else unavailable("failure");
       });
     return () => request.abort();
-  }, [read, frame, attempt, card]);
+  }, [read, frame, attempt, card, role]);
   const confirmed =
     read === frame.read
       ? { save: frame.save, issue: undefined }
@@ -420,6 +431,7 @@ type ImageState =
       kind: "ready";
       scope: CardImages["scope"];
       read: ReadFrame;
+      confirmed?: ReadFrame;
       size: Size;
       url: string;
       originalDigest: string;
@@ -432,6 +444,7 @@ export function PublishedCardImage({
   images,
   card,
   role,
+  description,
   hint,
   site,
   label,
@@ -440,14 +453,18 @@ export function PublishedCardImage({
   images: CardImages;
   card: number;
   role: Role;
+  description?: ReactNode;
   hint?: Size;
   site?: string;
   label: string;
   locale: EntryLanguage;
 }) {
   const text = copy[locale];
-  const large = role === "image";
-  const box = useRef<HTMLDivElement>(null);
+  const actions = useContext(LinkActions);
+  const inline = typeof role === "object" ? role : undefined;
+  const linked = !!inline && actions !== undefined;
+  const large = role === "image" || !!inline;
+  const box = useRef<HTMLSpanElement>(null);
   const scroll = useRef<{
     pane: HTMLElement;
     before: number;
@@ -456,6 +473,23 @@ export function PublishedCardImage({
   const [state, setState] = useState<ImageState>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
   const retried = useRef(0);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (
+      state.kind !== "loading" &&
+      restoreFocus.current &&
+      document.activeElement === document.body
+    ) {
+      const control =
+        toggle.current ??
+        box.current?.querySelector<HTMLButtonElement>(
+          ".published-card-image-open, .published-card-image-retry, a[href]",
+        );
+      control?.focus({ preventScroll: true });
+    }
+    restoreFocus.current = false;
+  }, [state]);
   const [opening, open] = useState<{
     button: HTMLButtonElement;
     scope: AbortSignal;
@@ -466,7 +500,11 @@ export function PublishedCardImage({
   const ready = state.kind === "ready" && state.scope === scope && !!scope;
   const viewer = opening?.scope === scope ? opening?.button : undefined;
   const visible = images.near;
-  const settled = ready || (state.kind !== "loading" && state.read === read);
+  // An open viewer performs its own revision check. Other Markdown
+  // illustrations keep their frame until the new signed read settles.
+  const settled =
+    (ready && (!inline || !!viewer || state.confirmed === read)) ||
+    (state.kind !== "loading" && state.read === read);
 
   useEffect(() => {
     if (!read || settled || !visible) return;
@@ -475,6 +513,9 @@ export function PublishedCardImage({
     retried.current = retry;
     const commit = (status: ImageState) => {
       const image = box.current;
+      restoreFocus.current =
+        !!image?.contains(document.activeElement) ||
+        (!!toggle.current && toggle.current === document.activeElement);
       if (!owner && large && image) {
         const pane = image.closest<HTMLElement>(".timeline-scroll");
         if (pane) {
@@ -497,6 +538,12 @@ export function PublishedCardImage({
           return;
         }
 
+        if (ready && state.originalDigest === frame.originalDigest) {
+          // Keep the mounted grant. Releasing this confirmation also releases
+          // its save action, so the viewer must still validate before saving.
+          setState({ ...state, confirmed: read });
+          return;
+        }
         commit({
           kind: "ready",
           scope,
@@ -516,7 +563,19 @@ export function PublishedCardImage({
     return () => {
       if (painted.current !== request) request.abort();
     };
-  }, [read, scope, retry, role, card, large, settled, visible, owner]);
+  }, [
+    read,
+    scope,
+    retry,
+    role,
+    card,
+    large,
+    settled,
+    visible,
+    owner,
+    ready,
+    state,
+  ]);
 
   useLayoutEffect(() => {
     const anchor = scroll.current;
@@ -533,7 +592,36 @@ export function PublishedCardImage({
     setState((current) => (current === state ? { kind, read } : current));
     open(undefined);
   }
-  if (state.kind === "absent") return null;
+  function retryImage() {
+    setState({ kind: "loading", reservedFailure: true });
+    setRetry((value) => value + 1);
+  }
+  if (state.kind === "absent")
+    return description ? <span ref={box}>{description}</span> : null;
+  if (linked && state.kind === "failure")
+    return (
+      <>
+        {description}
+        {actions &&
+          createPortal(
+            <button
+              type="button"
+              className="published-card-image-retry"
+              aria-label={text.retry + " · " + label}
+              onAuxClick={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                if (actions.previousElementSibling instanceof HTMLAnchorElement)
+                  actions.previousElementSibling.focus({ preventScroll: true });
+                retryImage();
+              }}
+            >
+              {text.retry}
+            </button>,
+            actions,
+          )}
+      </>
+    );
   if (!large)
     return (
       <span
@@ -548,20 +636,66 @@ export function PublishedCardImage({
         )}
       </span>
     );
-  const size = state.kind === "ready" ? state.size : hint;
+  const natural = state.kind === "ready" ? state.size : hint;
+  const ratio = natural ? natural.width / natural.height : 4 / 3;
+  const sized = inline && (inline.width || inline.height);
+  const size = sized
+    ? {
+        width: inline.width || (inline.height ?? 0) * ratio,
+        height: inline.height || (inline.width ?? 0) / ratio,
+      }
+    : natural;
   const failed = state.kind === "failure";
   const holdFailure = state.kind === "loading" && state.reservedFailure;
+  const maxHeight = sized && size ? size.height : 320;
   const style = size
     ? ({
-        "--image-height-limit": `${Math.min(size.height, 320)}px`,
+        "--image-height-limit": `${Math.min(size.height, maxHeight)}px`,
+        "--image-height-percent": `${(100 * size.height) / size.width}%`,
         "--card-image-ratio": `${size.width} / ${size.height}`,
-        "--card-image-natural": `${Math.min(size.width, (320 * size.width) / size.height)}px`,
+        "--card-image-natural": `${Math.min(size.width, (maxHeight * size.width) / size.height)}px`,
       } as CSSProperties)
     : undefined;
-  return (
-    <div
+  const reserve = !!sized && !ready && !failed && !holdFailure;
+  const separate = reserve && size && (size.width < 100 || size.height < 100);
+  if (linked && !ready && !reserve)
+    return (
+      <>
+        {description}
+        <span role="status" aria-label={text.loading} />
+      </>
+    );
+  const caption = (
+    <span
+      role="status"
+      className={separate ? "markdown-image-caption" : undefined}
+      aria-label={inline ? undefined : text.loading}
+      aria-description={inline ? text.loading : undefined}
+    >
+      {inline ? label : <DraftFileIcon name="image" />}
+    </span>
+  );
+  const raster = ready && (
+    <img
+      src={state.url}
+      alt={inline ? label : ""}
+      data-tooltip={linked ? inline.title : undefined}
+      onError={() => invalidate("failure")}
+    />
+  );
+  // Size the pixels independently of the minimum touch target.
+  const illustration =
+    raster && inline?.width && inline.height ? (
+      <span className="markdown-image-sized">{raster}</span>
+    ) : (
+      raster
+    );
+  const frame = (
+    <span
       ref={box}
       className="published-card-image"
+      data-markdown-image={inline ? label : undefined}
+      data-image-frame={inline && (ready || reserve) ? "" : undefined}
       data-card-role="image"
       data-published-card-part="image"
       data-state={ready ? "ready" : failed ? "failed" : "loading"}
@@ -569,15 +703,19 @@ export function PublishedCardImage({
       style={style}
     >
       {failed ? (
-        <span role="alert">{text.unavailable}</span>
-      ) : (
-        !ready && (
-          <span role="status" aria-label={text.loading}>
-            <DraftFileIcon name="image" />
+        <span role="alert">
+          {inline && label}
+          <span data-image-status="">
+            {inline && " · "}
+            {text.unavailable}
           </span>
-        )
+        </span>
+      ) : (
+        !ready && !reserve && caption
       )}
-      {site && ready ? (
+      {linked ? (
+        illustration
+      ) : site && ready ? (
         <PublishedPostLink target={publishedLinkTarget(site)} label={label}>
           <img
             src={state.url}
@@ -591,6 +729,7 @@ export function PublishedCardImage({
             ready ? "published-card-image-open" : "published-card-image-retry"
           }
           type="button"
+          data-tooltip={ready ? inline?.title : undefined}
           tabIndex={ready || failed ? undefined : -1}
           aria-disabled={!ready && !failed ? true : undefined}
           aria-label={
@@ -598,16 +737,11 @@ export function PublishedCardImage({
           }
           onClick={(event) => {
             if (ready) open({ button: event.currentTarget, scope });
-            else if (failed) {
-              setState({ kind: "loading", reservedFailure: true });
-              setRetry((value) => value + 1);
-            }
+            else if (failed) retryImage();
           }}
         >
           {failed && text.retry}
-          {ready && (
-            <img src={state.url} alt="" onError={() => invalidate("failure")} />
-          )}
+          {illustration}
         </button>
       )}
       {ready && viewer && read && (
@@ -615,6 +749,7 @@ export function PublishedCardImage({
           frame={state}
           read={read}
           card={card}
+          role={role}
           onUnavailable={invalidate}
           origin={viewer}
           close={() => open(undefined)}
@@ -622,6 +757,40 @@ export function PublishedCardImage({
           locale={locale}
         />
       )}
-    </div>
+    </span>
+  );
+  // Share the grid cell so long labels can continue below the reserved
+  // image without changing its aspect ratio or adding a disclosure column.
+  const content =
+    reserve && !separate ? (
+      <span className="markdown-image-pending" style={style}>
+        {frame}
+        {caption}
+      </span>
+    ) : (
+      frame
+    );
+  const graphic =
+    !inline || linked ? (
+      content
+    ) : (
+      <PostImageDisclosure
+        inline
+        language={locale}
+        label={label}
+        postId={images.postId}
+        toggleRef={toggle}
+        eligible={(ready || reserve) && !!size && size.height >= 100}
+        pending={reserve}
+        place={`markdown:${inline.index}:${ready ? state.originalDigest : ""}`}
+      >
+        {content}
+      </PostImageDisclosure>
+    );
+  return (
+    <>
+      {graphic}
+      {separate && caption}
+    </>
   );
 }
