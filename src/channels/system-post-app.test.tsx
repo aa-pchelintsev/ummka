@@ -954,6 +954,10 @@ for (const surface of ["channel", "thread"] as const) {
     ["horizontal swipe before reveal", 480],
     ["diagonal swipe before reveal inside code", 480],
     ["diagonal wheel before reveal inside code", 480],
+    ["diagonal wheel after small reveal inside code", 480],
+    ["diagonal wheel after equal reveal inside code", 480],
+    ["Ctrl+Home", 0],
+    ["Ctrl+End", 1700],
     ["diagonal wheel down before reveal inside code", 480],
     ["diagonal wheel after native movement inside code", 1290],
     ["trackpad pinch", 480],
@@ -996,6 +1000,14 @@ for (const surface of ["channel", "thread"] as const) {
               pane.scrollTop = top;
               if (!gesture.includes("before reveal")) fireEvent.scroll(pane);
               top = 600;
+              if (gesture.startsWith("Ctrl+")) {
+                fireEvent.keyDown(active, {
+                  ctrlKey: true,
+                  key: gesture.slice(5),
+                });
+                pane.scrollTop = gesture === "Ctrl+Home" ? 0 : 1700;
+                fireEvent.scroll(pane);
+              }
               if (gesture === "focus inline link") {
                 const link = active.appendChild(document.createElement("a"));
                 link.href = "#inline";
@@ -1020,6 +1032,8 @@ for (const surface of ["channel", "thread"] as const) {
                 const target = code ?? active;
                 if (gesture.includes("after native movement"))
                   pane.scrollTop = 1290;
+                if (gesture.includes("small reveal")) pane.scrollTop = 1340;
+                if (gesture.includes("equal reveal")) pane.scrollTop = 1290;
                 if (gesture.includes("swipe")) {
                   fireEvent.touchStart(target, {
                     touches: [{ clientX: 160, clientY: 100 }],
@@ -1029,6 +1043,7 @@ for (const surface of ["channel", "thread"] as const) {
                   });
                 } else
                   fireEvent.wheel(target, {
+                    cancelable: !gesture.includes("after native movement"),
                     deltaX: 135,
                     deltaY: gesture.includes("down") ? 110 : -110,
                   });
@@ -1060,7 +1075,7 @@ for (const surface of ["channel", "thread"] as const) {
                 fireEvent.scroll(code);
                 code.remove();
               }
-              if (gesture.includes("before reveal")) fireEvent.scroll(pane);
+              if (gesture.includes("reveal")) fireEvent.scroll(pane);
               if (gesture === "touch pinch" || gesture === "swipe") {
                 fireEvent.pointerDown(pane, {
                   pointerType: "touch",

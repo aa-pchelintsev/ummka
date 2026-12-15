@@ -24,6 +24,7 @@ export function showPostArrival(row: HTMLElement) {
 export class PostCentering {
   private frame?: number;
   private scale = 1;
+  private wheel?: AbortController;
   private gesture?: () => boolean;
 
   // A diagonal gesture may scroll only a nested code block. Check the
@@ -60,13 +61,29 @@ export class PostCentering {
     // A zoom or previous route can still have an undelivered scroll event.
     observeTimelineOffset(pane);
     this.scale = timelinePixelScale(pane);
+    // React delegates wheels passively. For this single frame, sample
+    // before native scrolling so a queued focus reveal has its own offset.
+    // Leave the browser's default action intact.
+    this.wheel = new AbortController();
+    pane.addEventListener(
+      "wheel",
+      (event) => {
+        if (
+          event.cancelable &&
+          event.deltaY &&
+          Math.abs(event.deltaX) >= Math.abs(event.deltaY)
+        )
+          observeTimelineOffset(pane);
+      },
+      { capture: true, passive: false, signal: this.wheel.signal },
+    );
     const focused = pane.ownerDocument.activeElement;
     const ownsFocus =
       focused === row || focused === row.closest("article[data-post-id]");
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
       const moved = this.gesture;
-      this.gesture = undefined;
+      this.cancel();
       // Following an inline link can move focus before placement. Keep
       // that source in view. A reply's channel context never took focus.
       if (ownsFocus && pane.ownerDocument.activeElement !== focused) return;
@@ -75,6 +92,8 @@ export class PostCentering {
   }
 
   cancel() {
+    this.wheel?.abort();
+    this.wheel = undefined;
     this.gesture = undefined;
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;

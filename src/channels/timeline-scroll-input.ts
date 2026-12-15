@@ -50,15 +50,14 @@ function chainsToTimeline(pane: HTMLElement, target: Node, delta: number) {
   return true;
 }
 
-// A passive wheel listener can run after native scrolling. Attribute an
-// outstanding movement only if the wheel could have produced it. A larger
-// jump or a movement in the opposite direction may be the focus reveal.
+// A non-cancelable wheel may have been applied by the compositor already.
+// Only its pixel displacement is evidence of that movement.
 function appliedWheel(pane: HTMLElement, event: WheelEvent<HTMLElement>) {
+  if (event.cancelable || event.deltaMode !== 0) return false;
   const movement = pendingTimelineMovement(pane);
   return (
     movement * event.deltaY > 0 &&
-    (event.deltaMode !== 0 ||
-      Math.abs(movement) <= Math.abs(event.deltaY) + scrollRangeRounding(pane))
+    Math.abs(movement - event.deltaY) <= scrollRangeRounding(pane)
   );
 }
 
@@ -142,7 +141,7 @@ export function createTimelineScrollInput(
         if (
           event.defaultPrevented ||
           event.altKey ||
-          event.ctrlKey ||
+          (event.ctrlKey && event.key !== "Home" && event.key !== "End") ||
           event.metaKey
         )
           return;
