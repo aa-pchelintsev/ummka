@@ -285,7 +285,6 @@ test("drops ambiguous and unusable controls without losing their neighbors", () 
               { id: "same" },
               { id: "../x", name: "Invalid" },
               { id: "unknown", type: "other", name: "Unknown" },
-              { id: "locked", name: "Locked", disabled: "true" },
               {
                 id: "empty",
                 type: "select",
@@ -339,3 +338,53 @@ test("drops ambiguous and unusable controls without losing their neighbors", () 
     },
   ]);
 });
+
+test.each([
+  { actions: [{ disabled: "true" }] },
+  { actions: [{ options: [{ value: 1 }] }] },
+  { actions: [{ integration: { context: "wrong" } }] },
+  { title: 123 },
+  { fields: [{ title: 42 }] },
+])(
+  "rejects an undecodable attachment before counting action IDs (%j)",
+  (malformed) => {
+    const { actions = [], ...fields } = malformed as { actions?: unknown[] };
+    const cards = receivedIntegrationCards(
+      PostFromJSON({
+        metadata: { embeds: [embed] },
+        props: {
+          attachments: [
+            {
+              text: "Keep the text",
+              ...fields,
+              actions: [
+                { id: "duplicate", name: "Not available" },
+                { id: "bad", name: "Unreachable" },
+                ...actions,
+              ],
+            },
+            {
+              actions: [
+                { id: "duplicate", name: "Available", style: "buttonBg" },
+                { id: "two", name: "Later", style: "notAColor" },
+              ],
+            },
+          ],
+        },
+      }),
+      "complete",
+    );
+    expect(cards[0].text).toBe("Keep the text");
+    expect(cards[0].actions).toBeUndefined();
+    expect(cards[1].actions).toEqual([
+      {
+        id: "duplicate",
+        kind: "button",
+        name: "Available",
+        style: "buttonBg",
+        disabled: false,
+      },
+      { id: "two", kind: "button", name: "Later", disabled: false },
+    ]);
+  },
+);

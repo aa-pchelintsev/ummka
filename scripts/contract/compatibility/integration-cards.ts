@@ -64,7 +64,7 @@ export async function checkIntegrationCards(
       {
         id: "details",
         name: "Details",
-        style: "primary",
+        style: "buttonBg",
         disabled: true,
         type: "button",
         integration: {
@@ -127,7 +127,7 @@ export async function checkIntegrationCards(
         name: "Details",
         kind: "button",
         disabled: true,
-        style: "primary",
+        style: "buttonBg",
         tooltip: undefined,
       },
       {

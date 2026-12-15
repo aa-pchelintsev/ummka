@@ -87,11 +87,46 @@ function attachmentRecords(post: Pick<Post, "props">) {
   return records(record(post.props)?.attachments);
 }
 
+// WebApp resolves status names and theme colors before considering hex colors.
+// https://github.com/mattermost/mattermost/blob/v12.1.0/webapp/channels/src/packages/mattermost-redux/src/selectors/entities/preferences.ts
+const buttonColors = new Set([
+  "default",
+  "primary",
+  "success",
+  "good",
+  "warning",
+  "danger",
+  "sidebarBg",
+  "sidebarText",
+  "sidebarUnreadText",
+  "sidebarTextHoverBg",
+  "sidebarTextActiveBorder",
+  "sidebarTextActiveColor",
+  "sidebarHeaderBg",
+  "sidebarTeamBarBg",
+  "sidebarHeaderTextColor",
+  "onlineIndicator",
+  "awayIndicator",
+  "dndIndicator",
+  "mentionBg",
+  "mentionBj",
+  "mentionColor",
+  "centerChannelBg",
+  "centerChannelColor",
+  "newMessageSeparator",
+  "linkColor",
+  "buttonBg",
+  "buttonColor",
+  "errorTextColor",
+  "mentionHighlightBg",
+  "mentionHighlightLink",
+]);
+
 function cardAction(raw: Record<string, unknown>): CardAction | undefined {
   const id = sourceText(raw.id);
   const name = sourceText(raw.name);
   if (!id || !/^[a-zA-Z0-9_-]+$/u.test(id) || !name?.trim()) return;
-  if (raw.disabled !== undefined && typeof raw.disabled !== "boolean") return;
+
   const base = { id, name, disabled: raw.disabled === true };
   if (raw.type === "select") {
     const source = raw.data_source;
@@ -118,21 +153,87 @@ function cardAction(raw: Record<string, unknown>): CardAction | undefined {
     kind: "button",
     style:
       style &&
-      /^(?:default|primary|success|good|warning|danger|#(?:[0-9a-fA-F]{3}){1,2})$/u.test(
-        style,
-      )
+      (buttonColors.has(style) || /^#(?:[0-9a-fA-F]{3}){1,2}$/u.test(style))
         ? style
         : undefined,
     tooltip: sourceText(raw.tooltip),
   };
 }
 
+// Post.Attachments decodes each complete attachment into a Go struct before
+// GetAction searches for an ID. A type mismatch invalidates the whole group,
+// whereas absent fields, null pointers and unknown fields are permitted.
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/post.go#L1338-L1370
+function stringFields(item: Record<string, unknown>, keys: string[]) {
+  return keys.every(
+    (key) => item[key] == null || typeof item[key] === "string",
+  );
+}
+function objectList(
+  value: unknown,
+  accepts: (item: Record<string, unknown>) => boolean,
+) {
+  return (
+    value == null ||
+    (Array.isArray(value) &&
+      value.every((item) => item === null || (record(item) && accepts(item))))
+  );
+}
+function decodableAttachment(item: Record<string, unknown>) {
+  return (
+    (item.id == null || Number.isSafeInteger(item.id)) &&
+    stringFields(item, [
+      "fallback",
+      "color",
+      "pretext",
+      "author_name",
+      "author_link",
+      "author_icon",
+      "title",
+      "title_link",
+      "text",
+      "image_url",
+      "thumb_url",
+      "footer",
+      "footer_icon",
+    ]) &&
+    objectList(item.fields, (field) => stringFields(field, ["title"])) &&
+    objectList(item.actions, (action) => {
+      const integration = record(action.integration);
+      return (
+        stringFields(action, [
+          "id",
+          "name",
+          "type",
+          "style",
+          "tooltip",
+          "data_source",
+          "default_option",
+          "cookie",
+        ]) &&
+        (action.disabled == null || typeof action.disabled === "boolean") &&
+        (action.integration == null ||
+          Boolean(
+            integration &&
+              stringFields(integration, ["url"]) &&
+              (integration.context == null || record(integration.context)),
+          )) &&
+        objectList(action.options, (option) =>
+          stringFields(option, ["text", "value"]),
+        )
+      );
+    })
+  );
+}
+
 // Mattermost resolves the first matching ID across the entire post, even if
 // that action is malformed or invisible here. Never offer an ambiguous ID.
 function postActionGroups(attachments: Record<string, unknown>[]) {
   const counts = new Map<string, number>();
-  const groups = attachments.map(
-    (attachment) => records(attachment.actions) ?? [],
+  const groups = attachments.map((attachment) =>
+    attachment.actions && decodableAttachment(attachment)
+      ? (records(attachment.actions) ?? [])
+      : [],
   );
   for (const group of groups) {
     for (const { id } of group) {
