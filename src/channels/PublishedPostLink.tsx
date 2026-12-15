@@ -73,7 +73,11 @@ export function PublishedPostLink({
   const navigation = useContext(PublishedLinkNavigation);
   const href = publishedLinkHref(target, navigation?.serverUrl);
   if (!href || !navigation) return children;
-  const hint = showAddress ? href : description;
+  const hint = showAddress
+    ? description
+      ? `${description} · ${href}`
+      : href
+    : description;
   const open = (anchor: HTMLAnchorElement) => {
     const origin = prepareOrigin ? prepareOrigin() : anchor;
     if (origin) navigation.open(href, origin);

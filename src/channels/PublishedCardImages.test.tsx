@@ -1105,6 +1105,10 @@ test("inline illustration and linked thumbnail share a signed read and keep thei
   expect(button.getAttribute("data-tooltip")).toBe("Summary");
   const link = screen.getByRole("link", { name: "Report" });
   expect(link.querySelector("button")).toBeNull();
+  link.focus();
+  expect(link.getAttribute("data-tooltip")).toBe(
+    "Report title · https://reports.test/weekly",
+  );
   expect(link.querySelector("img")?.getAttribute("data-tooltip")).toBe(
     "Report title",
   );
@@ -1199,4 +1203,55 @@ test("keeps the description beside a failed illustration", async () => {
   show(true);
   expect((await screen.findByRole("alert")).textContent).toContain("Roadmap");
   expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+});
+
+test("a retried illustration keeps focus and revalidates the open viewer on a reply", async () => {
+  const readImage = vi
+    .fn()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({
+      ...sample(1),
+      sourceWidth: 720,
+      sourceHeight: 360,
+    })
+    .mockResolvedValueOnce(sample(2))
+    .mockResolvedValueOnce(null);
+  const connection = {
+    openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+  };
+  const page = (updateAt: number) => (
+    <CardImageConnection value={{ connection, modal() {} }}>
+      <MediaPreferences
+        value={{ scope: "retry", collapsed: false, linkPreviews: true }}
+      >
+        <PublishedPostBody
+          message="![Roadmap](https://images.test/report)"
+          imagePost={{ ...post, updateAt }}
+          locale="en"
+          authorName="Build"
+        />
+      </MediaPreferences>
+    </CardImageConnection>
+  );
+  const { rerender } = render(page(400));
+  show(true);
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  retry.focus();
+  fireEvent.click(retry);
+  const open = await screen.findByRole("button", {
+    name: "Open image: Roadmap",
+  });
+  expect(document.activeElement).toBe(open);
+  if (!isMobile)
+    expect(
+      screen.getByRole("button", { name: "Collapse Roadmap" }),
+    ).toBeTruthy();
+  fireEvent.click(open);
+  const dialog = screen.getByRole("dialog");
+  rerender(page(401));
+  await waitFor(() => expect(readImage.mock.calls[2][0].updateAt).toBe(401));
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  rerender(page(402));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(readImage.mock.calls[3][0].updateAt).toBe(402);
 });

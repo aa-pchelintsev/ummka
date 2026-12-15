@@ -217,7 +217,6 @@ export function useVisibleCardImages(
   return enabled && !hidden && id
     ? {
         postId: id,
-        updateAt,
         postKey,
         scope,
         read,
@@ -670,15 +669,16 @@ export function PublishedCardImage({
       )}
     </span>
   );
-  if (!ready || !inline || inline.linked || !size || size.height < 100)
-    return graphic;
+  if (!inline || inline.linked) return graphic;
+  // Keep the same button mounted when Retry becomes Open inside a disclosure.
   return (
     <PostImageDisclosure
       inline
       language={locale}
       label={label}
       postId={images.postId}
-      place={`markdown:${inline.index}:${state.originalDigest}`}
+      eligible={ready && !!size && size.height >= 100}
+      place={`markdown:${inline.index}:${ready ? state.originalDigest : ""}`}
     >
       {graphic}
     </PostImageDisclosure>

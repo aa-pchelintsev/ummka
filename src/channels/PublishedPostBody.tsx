@@ -182,7 +182,7 @@ function InlinePicture({
   if (!images || !source) return description;
   return (
     <PublishedCardImage
-      key={JSON.stringify([images.postKey, images.updateAt, source.markdown])}
+      key={JSON.stringify([images.postKey, source.markdown])}
       images={images}
       card={0}
       role={source}
@@ -240,6 +240,12 @@ function inlineNode(
           target={node.target}
           label={publishedInlineText(node.children)}
           showAddress={node.showAddress}
+          description={
+            node.children.length === 1 &&
+            node.children[0].kind === "imageDescription"
+              ? node.children[0].illustration?.title
+              : undefined
+          }
         >
           {inlines(node.children, locale, clipText)}
         </PublishedPostLink>

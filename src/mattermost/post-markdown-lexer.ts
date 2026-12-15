@@ -281,7 +281,10 @@ const postInlineRules = {
   // Quoted titles still begin a separate field.
   link: new RegExp(
     gfm.link.source
-      .replace("(?!<)(?:", String.raw`(?![< ])(?: +(?=[^ \t\n)])|`)
+      .replace(
+        "(?!<)(?:",
+        String.raw`(?![< ])(?:[ \t]+(?==(?:\d|x\d))| +(?=[^ \t\n)])|`,
+      )
       // Prefer a complete quoted title, otherwise spaces and quotes belong
       // to the path. Mattermost does not use a parenthesized title.
       .replace(String.raw`+|(?=\))`, String.raw`+?|(?=\))`)
