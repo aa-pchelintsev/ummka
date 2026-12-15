@@ -49,8 +49,8 @@ function useField(
     const inline =
       blocks.length === 1 &&
       first.kind === "paragraph" &&
-      !/[\r\n]/u.test(message) &&
-      Array.from(publishedInlineText(first.children)).length <= 80
+      !/[\r\n\u2028\u2029]/u.test(message) &&
+      /^[^\r\n\u2028\u2029]{1,80}$/u.test(publishedInlineText(first.children))
         ? first.children
         : undefined;
     return { source, inline };

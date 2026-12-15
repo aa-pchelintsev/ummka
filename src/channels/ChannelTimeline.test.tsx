@@ -365,8 +365,19 @@ test.each(["system_header_change", "system_purpose_change"])(
     expect(within(row).queryByRole("region")).toBeNull();
     expect(document.activeElement).toBe(toggle);
     fireEvent.click(toggle);
-    for (const before of ["one\ntwo", "x".repeat(81), "- item"]) {
+    for (const before of [
+      "one\ntwo",
+      "Preview&NewLine;Stable",
+      "**one&#10;two**",
+      "x".repeat(81),
+      "- item",
+    ]) {
       ui.rerender(view(before, "short"));
+      if (before.includes("&")) {
+        expect(
+          screen.getByRole("region", { name: "Было" }).querySelector("br"),
+        ).toBeTruthy();
+      }
       expect(screen.getByRole("region", { name: "Стало" }).textContent).toBe(
         "Сталоshort",
       );
