@@ -109,3 +109,72 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+.published-commands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.published-commands:not(:first-child),
+.published-command-note {
+  margin-block-start: 8px;
+}
+.published-command-note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.published-command-note button {
+  display: block;
+  margin-block-start: 4px;
+}
+.published-command {
+  max-inline-size: 100%;
+  min-block-size: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.published-command[aria-disabled="true"] {
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
+.published-command[data-primary][aria-disabled="false"] {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.published-command:not([aria-disabled="true"], [data-primary]):hover {
+  background: var(--row-hover);
+}
+.published-command[data-primary]:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.published-command[data-danger][aria-disabled="false"] {
+  color: var(--error);
+}
+.published-command:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+@container (max-width: 256px) {
+  .published-commands .published-command {
+    inline-size: 100%;
+  }
+}
+@media (any-pointer: coarse) {
+  .published-commands {
+    gap: 8px;
+  }
+  .published-command {
+    min-block-size: 44px;
+  }
+}

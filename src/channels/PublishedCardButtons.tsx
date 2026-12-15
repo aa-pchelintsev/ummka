@@ -1,0 +1,171 @@
+import { useCallback, useContext, useSyncExternalStore } from "react";
+import { guardButtonActivation } from "../controls/button-activation.ts";
+import type { IntegrationCard } from "../mattermost/integration-cards.ts";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import { blocked } from "./card-commands.ts";
+import { PostActionScope } from "./post-action-scope.ts";
+
+const text = {
+  en: {
+    sending: "Sending…",
+    checking: "Checking the card…",
+    accepted: "The bot accepted the command.",
+    unavailable: "This action is no longer available.",
+    offline: "Offline. The command was not sent.",
+    changed:
+      "The card changed. The bot may have run the command. Pressing again will send it again.",
+    unchanged:
+      "The card is unchanged. The bot may have run the command. Pressing again will send it again.",
+    failed: "Couldn’t check the card. Try again.",
+    check: "Check card",
+  },
+  ru: {
+    sending: "Отправляем…",
+    checking: "Проверяем карточку…",
+    accepted: "Бот принял команду.",
+    unavailable: "Действие больше недоступно.",
+    offline: "Нет связи. Команда не отправлена.",
+    changed:
+      "Карточка обновилась. Выполнено ли действие, неизвестно. Повторное нажатие отправит команду ещё раз.",
+    unchanged:
+      "Карточка прежняя. Бот мог выполнить действие. Повторное нажатие отправит команду ещё раз.",
+    failed: "Не удалось проверить карточку. Попробуйте ещё раз.",
+    check: "Проверить карточку",
+  },
+};
+
+function keepFocus(button: HTMLButtonElement | null) {
+  if (button)
+    return () => {
+      if (button === button.ownerDocument.activeElement)
+        button
+          .closest<HTMLElement>(".timeline-post")
+          ?.focus({ preventScroll: true });
+    };
+}
+
+function border(style?: string) {
+  if (!style || style === "default") return;
+  if (/^#(?:[\da-f]{3}){1,2}$/iu.test(style)) return style;
+  switch (style) {
+    case "danger":
+    case "errorTextColor":
+    case "dndIndicator":
+      return "var(--error)";
+    case "good":
+    case "success":
+    case "onlineIndicator":
+      return "var(--profile-presence)";
+    case "warning":
+    case "awayIndicator":
+      return "var(--profile-away)";
+    case "linkColor":
+    case "mentionHighlightLink":
+      return "var(--link)";
+    case "sidebarBg":
+      return "var(--navigation)";
+    case "mentionBg":
+    case "newMessageSeparator":
+      return "var(--notification)";
+    case "sidebarHeaderBg":
+    case "sidebarTeamBarBg":
+      return "var(--topbar)";
+    case "centerChannelColor":
+      return "var(--text)";
+    case "sidebarText":
+    case "sidebarUnreadText":
+      return "var(--on-navigation)";
+    case "buttonColor":
+    case "mentionColor":
+    case "sidebarHeaderTextColor":
+      return "var(--on-accent)";
+    case "centerChannelBg":
+      return "var(--canvas)";
+    case "sidebarTextHoverBg":
+      return "var(--navigation-hover)";
+    default:
+      return "var(--accent)";
+  }
+}
+
+export function usePublishedCardButtons(
+  post: Pick<LocalPost, "id" | "channelId" | "updateAt"> | undefined,
+  locale: keyof typeof text,
+) {
+  const scope = useContext(PostActionScope);
+  const commands = scope?.cardCommands;
+  const id = post?.id;
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      commands && id ? commands.subscribe(id, notify) : () => {},
+    [commands, id],
+  );
+  const state = useSyncExternalStore(subscribe, () =>
+    id ? commands?.state(id) : undefined,
+  );
+  const copy = text[locale];
+  const note = state &&
+    commands &&
+    id &&
+    (state.phase !== "accepted" ||
+      state.target.updateAt === post?.updateAt) && (
+      <div className="published-command-note" role="status">
+        {copy[state.phase]}
+        {state.phase === "failed" && (
+          <button
+            type="button"
+            ref={keepFocus}
+            className="published-command"
+            onClick={() => void commands.retryRead(id)}
+            onKeyDown={(event) => guardButtonActivation(event)}
+          >
+            {copy.check}
+          </button>
+        )}
+      </div>
+    );
+  function controls(card: IntegrationCard) {
+    if (!scope || !commands || !post || !card.actions) return;
+    const buttons = card.actions.filter((action) => action.kind === "button");
+    if (!buttons.length) return;
+    return (
+      <div className="published-commands">
+        {buttons.map((action) => {
+          const disabled = action.disabled || blocked(state);
+          const primary = action.style === "primary";
+          return (
+            <button
+              type="button"
+              key={action.id}
+              ref={keepFocus}
+              className="published-command"
+              data-primary={primary || undefined}
+              data-danger={action.style === "danger" || undefined}
+              aria-description={action.tooltip}
+              data-tooltip={action.tooltip}
+              aria-disabled={disabled}
+              aria-busy={
+                (state?.action === action.id && state.phase === "sending") ||
+                undefined
+              }
+              style={
+                disabled || primary
+                  ? undefined
+                  : { borderColor: border(action.style) }
+              }
+              onKeyDown={(event) => guardButtonActivation(event, disabled)}
+              onClick={(event) => {
+                if (disabled) return;
+                event.currentTarget.focus({ preventScroll: true });
+                void commands.send(post, action.id, scope.online);
+              }}
+            >
+              {action.name}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+  return { controls, note };
+}

@@ -1,0 +1,284 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import type { LocalPost } from "../mattermost/local-history.ts";
+import { ChannelTimeline } from "./ChannelTimeline.tsx";
+import { createCardCommands } from "./card-commands.ts";
+import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
+import "./workspace-dom.test-utils.ts";
+
+afterEach(cleanup);
+const button = {
+  kind: "button" as const,
+  id: "5421",
+  name: "Anna",
+  disabled: false,
+};
+const bot: LocalPost = {
+  channelId: "c".repeat(26),
+  id: "p".repeat(26),
+  rootId: null,
+  userId: "u".repeat(26),
+  createAt: 41,
+  updateAt: 41,
+  editAt: 0,
+  type: "",
+  message: "Daily",
+  messageSource: null,
+  hashtags: "",
+  isPinned: false,
+  cards: [
+    {
+      fields: [],
+      actions: [
+        button,
+        {
+          ...button,
+          id: "later",
+          name: "Later",
+          disabled: true,
+          tooltip: "Expired",
+        },
+      ],
+    },
+  ],
+};
+
+function setup() {
+  const owner = new AbortController();
+  const account = {
+    lifetime: owner.signal,
+    executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
+    readPermalinkPost: vi.fn().mockResolvedValue(bot),
+    getSavedPostState: vi.fn(),
+    getSavedPostPresentation: vi.fn(),
+    isSavedPostPending: vi.fn(),
+    subscribeToSavedPostState: () => () => {},
+    setPostSaved: vi.fn(),
+  };
+  const issue = vi.fn();
+  const commands = createCardCommands(account, issue);
+  return { account, commands, issue, owner };
+}
+function Timeline({
+  fixture: { account, commands, issue },
+  post = bot,
+  online = true,
+}: {
+  fixture: ReturnType<typeof setup>;
+  post?: LocalPost;
+  online?: boolean;
+}) {
+  const scope = usePostActionScope(
+    "timeline",
+    "https://chat.example.test",
+    "team",
+    "me",
+    "en",
+    false,
+    account,
+    online,
+    issue,
+    vi.fn(),
+  );
+  return (
+    <PostActionScope value={{ ...scope, cardCommands: commands }}>
+      <ChannelTimeline
+        channelId={post.channelId}
+        locale="en"
+        offline={!online}
+        author={() => ({ name: "Bot" })}
+        page={{
+          posts: [post],
+          older: { kind: "end" },
+          newer: { kind: "end" },
+          firstInaccessiblePostTime: 0,
+        }}
+      />
+    </PostActionScope>
+  );
+}
+
+test("a button-only attachment locks both views and only a new post removes a button", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  let finish!: () => void;
+  account.executeCardAction.mockReturnValue(
+    new Promise((resolve) => {
+      finish = () => resolve({ kind: "accepted" });
+    }),
+  );
+  const view = render(
+    <>
+      <Timeline fixture={fixture} />
+      <Timeline fixture={fixture} />
+    </>,
+  );
+  const [first, other] = screen.getAllByRole("button", { name: "Anna" });
+  const later = screen.getAllByRole("button", { name: "Later" })[0];
+  expect(later.dataset.tooltip).toBe("Expired");
+  expect(later.getAttribute("aria-description")).toBe("Expired");
+  fireEvent.click(later);
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(first, { key: "Enter", repeat: true })).toBe(false);
+  fireEvent.click(first);
+  expect(other.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(other);
+  expect(account.executeCardAction.mock.calls).toEqual([[bot.id, button.id]]);
+  await act(async () => finish());
+  expect(account.readPermalinkPost).toHaveBeenCalledOnce();
+  expect(screen.getAllByText("The bot accepted the command.")).toHaveLength(2);
+  expect(document.activeElement).toBe(first);
+  const updated = {
+    ...bot,
+    updateAt: 42,
+    cards: [{ fields: [], text: "✓ Anna" }],
+  };
+  view.rerender(
+    <>
+      <Timeline fixture={fixture} post={updated} />
+      <Timeline fixture={fixture} post={updated} />
+    </>,
+  );
+  expect(screen.queryByRole("button", { name: "Anna" })).toBeNull();
+  expect(document.activeElement?.getAttribute("data-post-id")).toBe(bot.id);
+  expect(screen.queryByText("The bot accepted the command.")).toBeNull();
+});
+
+test("a failed check only retries the read, never the command", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.executeCardAction.mockResolvedValue({ kind: "unconfirmed" });
+  account.readPermalinkPost.mockRejectedValueOnce(new Error("network"));
+  render(<Timeline fixture={fixture} />);
+  const anna = screen.getByRole("button", { name: "Anna" });
+  fireEvent.click(anna);
+  const check = await screen.findByText("Check card");
+  fireEvent.click(anna);
+  fireEvent.click(check);
+  await screen.findByText(/The card is unchanged/);
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  expect(account.readPermalinkPost).toHaveBeenCalledTimes(2);
+  expect(anna.getAttribute("aria-disabled")).toBe("false");
+});
+
+test("offline actions are never queued, refusal and session expiry remain distinct", async () => {
+  const fixture = setup();
+  const { account, issue } = fixture;
+  const view = render(<Timeline fixture={fixture} online={false} />);
+  const press = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  press();
+  await screen.findByText(/Offline. The command/);
+  view.rerender(<Timeline fixture={fixture} />);
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+  account.executeCardAction.mockResolvedValueOnce({ kind: "unavailable" });
+  press();
+  await screen.findByText(/no longer available/);
+  account.executeCardAction.mockResolvedValueOnce({ kind: "unauthorized" });
+  press();
+  await waitFor(() => expect(issue).toHaveBeenCalledWith("unauthorized"));
+  expect(account.readPermalinkPost).toHaveBeenCalledOnce();
+});
+
+test("an earlier account cannot issue a read or retire the new login", async () => {
+  const fixture = setup();
+  const { account, owner, issue } = fixture;
+  account.executeCardAction.mockImplementation(async () => {
+    owner.abort();
+    return { kind: "unauthorized" };
+  });
+  render(<Timeline fixture={fixture} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  });
+  expect(issue).not.toHaveBeenCalled();
+  expect(account.readPermalinkPost).not.toHaveBeenCalled();
+});
+
+test("a lost reply receipt checks the reply itself and reports a concurrent edit", async () => {
+  const fixture = setup();
+  const { account, commands } = fixture;
+  const reply = { ...bot, id: "r".repeat(26), rootId: bot.id };
+  const stop = commands.subscribe(reply.id, () => {});
+  account.executeCardAction.mockRejectedValueOnce(new Error("lost reply"));
+  account.readPermalinkPost.mockResolvedValueOnce({ ...reply, updateAt: 42 });
+  await commands.send(reply, button.id, true);
+  expect(account.executeCardAction.mock.calls).toEqual([[reply.id, button.id]]);
+  expect(commands.state(reply.id)?.phase).toBe("changed");
+  stop();
+  expect(commands.state(reply.id)).toBeUndefined();
+});
+
+test("the bot can remove the chosen action before the response without moving focus back", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  let finish!: () => void;
+  account.executeCardAction.mockReturnValue(
+    new Promise((resolve) => {
+      finish = () => resolve({ kind: "accepted" });
+    }),
+  );
+  const view = render(
+    <>
+      <Timeline fixture={fixture} />
+      <input aria-label="Draft" />
+    </>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  const draft = screen.getByRole("textbox");
+  draft.focus();
+  const edited = {
+    ...bot,
+    updateAt: 42,
+    cards: [
+      {
+        fields: [],
+        text: "✓ Anna",
+        actions: [{ ...button, id: "other", name: "Nikita" }],
+      },
+    ],
+  };
+  account.readPermalinkPost.mockResolvedValue(edited);
+  view.rerender(
+    <>
+      <Timeline fixture={fixture} post={edited} />
+      <input aria-label="Draft" />
+    </>,
+  );
+  const nikita = screen.getByRole("button", { name: "Nikita" });
+  expect(nikita.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(nikita);
+  await act(async () => finish());
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  expect(nikita.getAttribute("aria-disabled")).toBe("false");
+  expect(document.activeElement).toBe(draft);
+});
+
+test("returning to a card after a failed verification still requires only a read", async () => {
+  const fixture = setup();
+  const { account, commands } = fixture;
+  account.executeCardAction.mockResolvedValueOnce({ kind: "unconfirmed" });
+  account.readPermalinkPost.mockRejectedValueOnce(new Error("network"));
+  const view = render(<Timeline fixture={fixture} />);
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  await screen.findByText("Check card");
+  view.unmount();
+  expect(commands.state(bot.id)?.target).toEqual({
+    id: bot.id,
+    channelId: bot.channelId,
+    updateAt: bot.updateAt,
+  });
+  render(<Timeline fixture={fixture} />);
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check card" }));
+  await screen.findByText(/The card is unchanged/);
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  expect(account.readPermalinkPost).toHaveBeenCalledTimes(2);
+});

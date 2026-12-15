@@ -110,6 +110,7 @@ import {
   useChannelSwitchFade,
 } from "./ConversationTimeline.tsx";
 import { CreateTeamChannelDialog } from "./CreateTeamChannelDialog.tsx";
+import { createCardCommands } from "./card-commands.ts";
 import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
 import { channelDraftActions } from "./channel-draft-actions.ts";
@@ -4600,6 +4601,10 @@ export function ChannelsWorkspace({
     }),
     [serverUrl, userId, settings?.display],
   );
+  const cardCommands = useMemo(
+    () => createCardCommands(connection, sessionIssue),
+    [connection, sessionIssue],
+  );
   const cardImages = useMemo(
     () => ({ connection, modal: setCardViewer }),
     [connection],
@@ -7500,6 +7505,7 @@ export function ChannelsWorkspace({
                                       <PostActionScope
                                         value={{
                                           ...actions,
+                                          cardCommands,
                                           quoteDrafts: {
                                             channel: channelQuote,
                                             thread: threadQuote,
