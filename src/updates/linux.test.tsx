@@ -145,6 +145,36 @@ test("after cancellation Check now preserves a verified deb offline and finds ne
   expect(screen.queryByText("Установить")).toBeNull();
 });
 
+test("Check now joins an AppImage download without losing progress", async () => {
+  let finish!: () => void;
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "check_app_update")
+      return { version: "1.2.0", downloaded: false, appImage: true };
+    if (cmd === "download_app_update")
+      return new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    return null;
+  });
+  render(
+    <AppUpdates language="en">
+      <UpdateSettings language="en" />
+    </AppUpdates>,
+  );
+  const progress = "Downloading Ummka 1.2.0…";
+  await screen.findByText(progress);
+  const download = screen.getByRole("button", { name: "Download" });
+  await click("Check now");
+  expect(screen.getByRole("status").textContent).toBe(progress);
+  expect(screen.getByRole("button", { name: "Download" })).toBe(download);
+  expect(download.getAttribute("aria-disabled")).toBe("true");
+  finish();
+  await screen.findByRole("button", { name: "Restart" });
+  expect(calls("check_app_update")).toHaveLength(1);
+  expect(calls("download_app_update")).toHaveLength(1);
+  expect(calls("install_app_update")).toHaveLength(1);
+});
+
 test("closing Application during replacement hands Restart to the workspace", async () => {
   const version = "1.2.0";
   let available = false;

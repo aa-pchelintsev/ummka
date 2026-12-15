@@ -628,7 +628,9 @@ function UpdateProvider({
       if (manual) {
         if (pendingCheck.current) {
           pendingCheck.current = source;
-          setPhase("checking");
+          setPhase((current) =>
+            current === "downloading" ? current : "checking",
+          );
         }
         dismissed.current = false;
         showResult(source);
