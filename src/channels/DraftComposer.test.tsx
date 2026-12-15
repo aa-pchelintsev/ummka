@@ -3105,13 +3105,24 @@ test.each([
         button: 0,
         buttons: 1,
       };
-      // Android 7 WebView can deliver only touch events before the click.
+      // Android 7 WebView delivers mouse events for both a tap and a physical mouse.
+      const mouseDown = (firesTouchEvents: boolean) => {
+        const down = new MouseEvent("mousedown", { bubbles: true, button: 0 });
+        Object.defineProperty(down, "sourceCapabilities", {
+          value: { firesTouchEvents },
+        });
+        fireEvent(send, down);
+      };
       if (rootId) fireEvent.pointerDown(send, pointer);
       else fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
       await finish();
       await act(async () => {
         if (rootId) fireEvent.pointerUp(send, { ...pointer, buttons: 0 });
-        else fireEvent.touchEnd(send, { touches: [] });
+        else {
+          fireEvent.touchEnd(send, { touches: [] });
+          mouseDown(true);
+          fireEvent.mouseUp(send);
+        }
         fireEvent.click(send, { detail: 1 });
       });
       expect(props.sendContext.route).toHaveBeenCalledTimes(1);
@@ -3180,6 +3191,30 @@ test.each([
         fireEvent.pointerUp(send, { ...mouse, button: 1, buttons: 0 });
       });
       expect(native.submit).toHaveBeenCalledTimes(2);
+
+      const finishLegacy = await holdRead();
+      if (rootId) mouseDown(false);
+      else {
+        fireEvent.touchStart(send, { touches: [{ identifier: 1 }] });
+        fireEvent.touchEnd(send, { touches: [] });
+        mouseDown(true);
+        fireEvent.mouseUp(send);
+        fireEvent.click(send, { detail: 1 });
+      }
+      await finishLegacy();
+      if (rootId)
+        await act(async () => {
+          fireEvent.mouseUp(send);
+          fireEvent.click(send, { detail: 1 });
+        });
+      expect(native.submit).toHaveBeenCalledTimes(2);
+      native.submit.mockRejectedValueOnce("files_changed");
+      await act(async () => {
+        mouseDown(false);
+        fireEvent.mouseUp(send);
+        fireEvent.click(send, { detail: 1 });
+      });
+      expect(native.submit).toHaveBeenCalledTimes(3);
     } finally {
       view.unmount();
       workspace.close();

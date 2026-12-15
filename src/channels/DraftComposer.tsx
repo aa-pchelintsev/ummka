@@ -1276,6 +1276,17 @@ function DraftField({
               if (event.touches.length === 1)
                 pressedWhileChecking.current = checkingFiles;
             }}
+            onMouseDown={(event) => {
+              // Chrome 51 dispatches compatibility mouse events at the end of a tap.
+              const { sourceCapabilities } = event.nativeEvent as MouseEvent & {
+                sourceCapabilities?: { firesTouchEvents: boolean } | null;
+              };
+              if (
+                event.button === 0 &&
+                sourceCapabilities?.firesTouchEvents === false
+              )
+                pressedWhileChecking.current = checkingFiles;
+            }}
             onPointerDown={trackSendPress}
             onPointerMove={trackSendPress}
             onClick={(event) => {
