@@ -483,6 +483,18 @@ export function PublishedCardImage({
   const [state, setState] = useState<ImageState>({ kind: "loading" });
   const [retry, setRetry] = useState(0);
   const retried = useRef(0);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const retryFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (
+      state.kind === "ready" &&
+      retryFocus.current &&
+      toggle.current?.getAttribute("aria-expanded") === "false" &&
+      document.activeElement === document.body
+    )
+      toggle.current.focus({ preventScroll: true });
+    retryFocus.current = false;
+  }, [state]);
   const [opening, open] = useState<{
     button: HTMLButtonElement;
     scope: AbortSignal;
@@ -506,6 +518,8 @@ export function PublishedCardImage({
     retried.current = retry;
     const commit = (status: ImageState) => {
       const image = box.current;
+      retryFocus.current =
+        deliberate && !!image?.contains(document.activeElement);
       if (!owner && large && image) {
         const pane = image.closest<HTMLElement>(".timeline-scroll");
         if (pane) {
@@ -721,6 +735,7 @@ export function PublishedCardImage({
       language={locale}
       label={label}
       postId={images.postId}
+      toggleRef={toggle}
       eligible={ready && !!size && size.height >= 100}
       place={`markdown:${inline.index}:${ready ? state.originalDigest : ""}`}
     >
