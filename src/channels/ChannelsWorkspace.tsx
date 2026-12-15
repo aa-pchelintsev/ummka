@@ -4949,6 +4949,7 @@ export function ChannelsWorkspace({
     workspace.messages.dialogOpen ||
     Boolean(attachments.selected) ||
     cardViewer !== null ||
+    cardPickerOpen ||
     Boolean(reader.opening) ||
     Boolean(actions.anchor) ||
     composerEmoji !== null ||
@@ -4982,7 +4983,7 @@ export function ChannelsWorkspace({
         }
       : null;
   useWorkspaceBack(
-    attachments.backOwner ?? (overlayOpen || cardPickerOpen),
+    attachments.backOwner ?? overlayOpen,
     backWorkspace,
     readingBackVisible &&
       !drawerOpener &&

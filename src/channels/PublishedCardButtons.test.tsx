@@ -8,7 +8,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  type LocalPost,
+  localHistoryWindowLimit,
+} from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
@@ -56,6 +59,7 @@ function setup() {
   const changes = createChannelHistoryChanges();
   const account = {
     subscribeToChannelHistory: changes.subscribe,
+    readSavedPost: vi.fn().mockResolvedValue(bot),
     lifetime: owner.signal,
     executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
     readPermalinkPost: vi.fn().mockResolvedValue(bot),
@@ -1270,6 +1274,57 @@ test.each(["before", "after"])(
       "qa",
     );
     expect(trigger.textContent).toBe("Stage: Test");
+    leave();
+  },
+);
+
+test.each(["removed", "current", "changed during lookup"])(
+  "bounded history rechecks the first evicted menu locally (%s)",
+  async (mode) => {
+    const fixture = setup();
+    const { commands, account } = fixture;
+    const leave = commands.openingChannel(bot.channelId);
+    const old = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
+    const removed = {
+      ...bot,
+      cards: [],
+      cardRevision: { updateAt: 41, dispatch: 2 },
+    };
+    commands.committed(bot.channelId, {
+      ...(mode === "removed" ? removed : old),
+      kind: "save",
+    });
+    for (let i = 0; i < localHistoryWindowLimit; i++) {
+      const text = { ...removed, id: String(i) };
+      commands.committed(bot.channelId, { ...text, kind: "save" });
+      commands.observe(text);
+    }
+    expect(account.readSavedPost).not.toHaveBeenCalled();
+    let resolve!: (row: LocalPost) => void;
+    account.readSavedPost.mockReturnValueOnce(
+      new Promise<LocalPost>((done) => {
+        resolve = done;
+      }),
+    );
+    render(<Timeline fixture={fixture} post={old} />);
+    const trigger = screen.getByRole("button", { name: "Stage" });
+    expect(account.readSavedPost).toHaveBeenCalledExactlyOnceWith(
+      bot.channelId,
+      bot.id,
+    );
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    if (mode === "changed during lookup")
+      act(() =>
+        fixture.changes.notify(bot.channelId, undefined, [
+          { ...removed, kind: "save" },
+        ]),
+      );
+    await act(async () => resolve(mode === "removed" ? removed : old));
+    fireEvent.click(trigger);
+    expect(Boolean(screen.queryByRole("listbox"))).toBe(mode === "current");
+    expect(account.executeCardAction).not.toHaveBeenCalled();
+    expect(account.readPermalinkPost).not.toHaveBeenCalled();
     leave();
   },
 );

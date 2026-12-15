@@ -1,7 +1,10 @@
 import { hash } from "@stablelib/sha256";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import { compareCardRevisions } from "../mattermost/integration-cards.ts";
-import type { LocalPost } from "../mattermost/local-history.ts";
+import {
+  type LocalPost,
+  localHistoryWindowLimit,
+} from "../mattermost/local-history.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
@@ -78,6 +81,7 @@ type Account = Pick<
   WorkspaceConnection,
   | "executeCardAction"
   | "readPermalinkPost"
+  | "readSavedPost"
   | "lifetime"
   | "subscribeToChannelHistory"
 >;
@@ -264,24 +268,32 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     return { ...version(change), updateAt };
   }
   // The workspace can receive a commit while it is still resolving quotes
-  // for the first row. Keep its revision only until that menu mounts or
-  // the user leaves the channel. Never retain the post or option labels.
-  const opening = new Map<string, Map<string, Opening | null>>();
+  // for the first row. Keep at most one history window per open channel.
+  const opening = new Map<
+    string,
+    { rows: Map<string, Opening | null>; truncated: boolean }
+  >();
   function openingChannel(channelId: string) {
     const rows = new Map<string, Opening | null>();
-    opening.set(channelId, rows);
+    opening.set(channelId, { rows, truncated: false });
     return () => {
       opening.delete(channelId);
     };
   }
   function committed(channelId: string, change: ChannelPostChange) {
-    const rows = opening.get(channelId);
-    if (!rows || verified.has(change.id)) return;
+    const window = opening.get(channelId);
+    if (!window || verified.has(change.id)) return;
+    const { rows } = window;
     if (change.kind === "remove") {
       rows.set(change.id, null);
     } else if (change.cardRevision || change.cards) {
       const prior = rows.get(change.id);
       if (prior !== null) rows.set(change.id, publication(change, prior));
+    }
+    if (rows.size > localHistoryWindowLimit) {
+      const oldest = rows.keys().next();
+      if (!oldest.done) rows.delete(oldest.value);
+      window.truncated = true;
     }
   }
   // Subscriptions are owned by this connection's history and close with it.
@@ -307,21 +319,43 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       }
     });
   }
-  function track(post: Displayed) {
-    watch(post.channelId);
-    if (!verified.has(post.id)) {
-      const rows = opening.get(post.channelId);
-      const prior = rows?.get(post.id);
-      rows?.delete(post.id);
-      record(
-        post.id,
-        prior === null
-          ? { ...version(post), content: "" }
-          : prior
-            ? { ...prior, updateAt: prior.updateAt ?? post.updateAt }
-            : version(post),
-      );
+  function track(post: Displayed, picker: boolean) {
+    const { channelId, id } = post;
+    watch(channelId);
+    if (verified.has(id)) return;
+    const window = opening.get(channelId);
+    const prior = window?.rows.get(id);
+    window?.rows.delete(id);
+    if (prior) {
+      record(id, { ...prior, updateAt: prior.updateAt ?? post.updateAt });
+      return;
     }
+    const checkLocal = picker && prior === undefined && window?.truncated;
+    const before = version(post);
+    record(
+      id,
+      prior === null || checkLocal ? { ...before, content: "" } : before,
+    );
+    if (!checkLocal) return;
+    // A discarded entry may have removed every action. Keep the menu
+    // blocked until SQLite confirms it. A concurrent commit wins.
+    const pending = verified.get(id);
+    void account.readSavedPost(channelId, id).then(
+      (current) => {
+        if (
+          !current ||
+          account.lifetime.aborted ||
+          verified.get(id) !== pending
+        )
+          return;
+        record(id, version(current));
+        const state = states.get(id);
+        publish(id, state && { ...state });
+      },
+      () => {
+        /* A new committed observation can still restore the menu. */
+      },
+    );
   }
   return {
     openingChannel,
@@ -346,7 +380,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           card.actions?.some((action) => action.kind === "options"),
         )
       ) {
-        track(post);
+        track(post, true);
       }
       observe(post);
     },
@@ -363,7 +397,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       const { id, channelId, updateAt } = post;
       const target = { id, channelId, updateAt };
       if (account.lifetime.aborted) return;
-      track(post);
+      track(post, selection !== undefined);
       if (blocked(post)) return;
       let value: string | undefined;
       if (selection !== undefined) {
