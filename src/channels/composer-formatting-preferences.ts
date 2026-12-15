@@ -69,12 +69,28 @@ export const ComposerFormattingPreferences = createContext<ReturnType<
   typeof observeComposerFormatting
 > | null>(null);
 
-export function observeComposerFormatting(account: Account) {
+// Retain only the unverified choice for this login. The old connection and
+// its listeners are still closed when leaving a saved server.
+export type FormattingVerifications = Map<
+  FormattingBarContext,
+  Pick<Attempt, "hidden" | "queued">
+>;
+
+export function observeComposerFormatting(
+  account: Account,
+  pending: FormattingVerifications = new Map(),
+) {
   const preferences = {
     post: unknownFormatting,
     comment: unknownFormatting,
     edit: unknownFormatting,
   };
+  for (const [key, choice] of pending) {
+    preferences[key] = {
+      hidden: null,
+      attempt: { ...choice, kind: "unknown", source: Symbol() },
+    };
+  }
   const publishedRead = { post: 0, comment: 0, edit: 0 };
   const listeners = new Set<() => void>();
   const lifetime = new AbortController();
@@ -328,6 +344,18 @@ export function observeComposerFormatting(account: Account) {
     toggle,
     verify,
     close() {
+      if (signal.aborted) return;
+      pending.clear();
+      for (const key of keys) {
+        const { attempt } = preferences[key];
+        if (
+          attempt &&
+          (formattingIsSaving(attempt) ||
+            formattingNeedsRead(attempt) ||
+            attempt.kind === "checking")
+        )
+          pending.set(key, { hidden: attempt.hidden, queued: attempt.queued });
+      }
       lifetime.abort("cancelled");
       unsubscribe();
       listeners.clear();

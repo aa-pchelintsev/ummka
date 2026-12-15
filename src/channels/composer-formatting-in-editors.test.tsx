@@ -616,3 +616,43 @@ test.each([
     expect(a().getAttribute("aria-expanded")).toBe(String(!saved));
   },
 );
+
+test.each([true, false])(
+  "a refused Formatting expansion restores only focus inside the closing panel: %s",
+  async (inside) => {
+    const { account } = fixture({
+      readFormatting: async () => ({
+        formattingBarHidden: { ...base.formattingBarHidden, post: true },
+      }),
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a, ui } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-disabled")).toBeNull());
+    let refuse!: (error: Error) => void;
+    account.updateFormattingBarPreference.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    fireEvent.click(a());
+    const bold = ui.getByRole("button", { name: "Bold" });
+    bold.focus();
+    expect(document.activeElement).toBe(bold);
+    if (!inside) field.focus();
+    await act(async () =>
+      refuse(
+        new ResponseError(
+          Response.json(
+            { id: "api.preference.refused", status_code: 400 },
+            { status: 400 },
+          ),
+        ),
+      ),
+    );
+    expect(bold.isConnected).toBe(false);
+    expect(document.activeElement).toBe(inside ? a() : field);
+  },
+);

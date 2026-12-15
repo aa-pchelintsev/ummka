@@ -84,6 +84,14 @@ export function useComposerTools({
     useComposerFormatting(formattingKey);
   const [source] = useState(() => Symbol());
   const formattingStatusId = useId();
+  const formattingButton = useRef<HTMLButtonElement>(null);
+  const formattingRow = useCallback((row: HTMLFieldSetElement | null) => {
+    if (!row) return;
+    return () => {
+      if (row.contains(document.activeElement))
+        formattingButton.current?.focus({ preventScroll: true });
+    };
+  }, []);
   const checking = snapshot.attempt?.kind === "checking";
   const formattingBusy = formattingIsSaving(snapshot.attempt) || checking;
   const formattingBlocked =
@@ -481,6 +489,8 @@ export function useComposerTools({
     formattingUnknown: snapshot.hidden === null,
     formattingAttempt: snapshot.attempt,
     formattingStatusId,
+    formattingButton,
+    formattingRow,
     formattingResult:
       snapshot.announcement?.source === source ? snapshot.announcement : null,
     formattingAnnouncement: snapshot.attempt?.source === source,
