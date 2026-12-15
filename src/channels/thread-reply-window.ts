@@ -18,9 +18,10 @@ import {
   type StoredPostReminder,
   withStoredDiscussion,
 } from "../mattermost/channel-post-records.ts";
-import type {
-  CardRevision,
-  IntegrationCard,
+import {
+  type CardRevision,
+  compareCardRevisions,
+  type IntegrationCard,
 } from "../mattermost/integration-cards.ts";
 import {
   applyReactionPublication,
@@ -165,7 +166,6 @@ export type StoredThreadSeed = {
   savedAuthorsPrepared?: boolean;
   up: RetainedEdge;
   down: RetainedEdge;
-  cardRevisions: ReadonlyMap<string, CardRevision>;
 };
 type ReadLocalEdge = (
   direction: Direction,
@@ -199,7 +199,6 @@ export function threadHistorySeed(
     replies: window.replies,
     up: localEdge(window.up, read),
     down: localEdge(window.down, read),
-    cardRevisions: new Map(),
   };
 }
 const cursorFor = ({ id, createAt }: Cursor): Cursor => ({ id, createAt });
@@ -445,7 +444,6 @@ export function openThreadReplyWindow(
   for (const row of [state.root, ...state.replies])
     if (row?.reactionObservation !== undefined)
       storedReactions.set(row.id, BigInt(row.reactionObservation));
-  const cardsByPost = new Map(parked?.cardRevisions);
   const deleted = new Set<string>();
   const withheld = new Set<string>();
   const confirmedBelowCutoff = new Set<string>();
@@ -560,7 +558,6 @@ export function openThreadReplyWindow(
     storedReactions.clear();
     reminderEdits.clear();
     channelMentionEdits.clear();
-    cardsByPost.clear();
     deleted.clear();
     publish({
       unavailable: unavailable === "missing" ? "forbidden" : unavailable,
@@ -749,11 +746,7 @@ export function openThreadReplyWindow(
   }
   function merge(
     prior: LocalPost | null | undefined,
-    {
-      cardRevision,
-      reactionObservation,
-      ...row
-    }: ReturnType<typeof visibleRow>,
+    { reactionObservation, ...row }: ReturnType<typeof visibleRow>,
     equal: "keep" | "refresh",
     stamp: number,
   ) {
@@ -795,23 +788,12 @@ export function openThreadReplyWindow(
       : priorReactions === undefined
         ? merged.reactions
         : prior?.reactions;
-    const previousRevision = cardsByPost.get(row.id);
-    const accepted =
-      cardRevision &&
-      (!previousRevision ||
-        cardRevision.updateAt > previousRevision.updateAt ||
-        (cardRevision.updateAt === previousRevision.updateAt &&
-          cardRevision.dispatch > previousRevision.dispatch));
-    if (accepted) cardsByPost.set(row.id, cardRevision);
-    const cards = accepted ? row.cards : prior?.cards;
     const acceptedReactionObservation = storedReactions.get(row.id)?.toString();
-    return merged.cards === cards &&
-      merged.reactions === reactions &&
+    return merged.reactions === reactions &&
       merged.reactionObservation === acceptedReactionObservation
       ? merged
       : {
           ...merged,
-          cards,
           reactions,
           reactionObservation: acceptedReactionObservation,
         };
@@ -1741,6 +1723,7 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       if (changes.length) ahead.cancel();
       const restored = [];
+      const cards = new Map<string, LocalPost>();
       let mentionsChanged = false;
       let removed = false;
       let root = state.root;
@@ -1769,6 +1752,7 @@ export function openThreadReplyWindow(
         )
           root = withStoredDiscussion(root, change);
         if (change.cachedProjection) continue;
+        if (change.cardRevision) cards.set(change.id, change);
         mentionsChanged = rememberChannelMentions(change) || mentionsChanged;
         if (change.id === rootId) continue;
         verified.add(change.id);
@@ -1783,18 +1767,33 @@ export function openThreadReplyWindow(
         }
       }
       if (
+        !cards.size &&
         !restored.length &&
         !removed &&
         !mentionsChanged &&
         root === state.root
       )
         return;
-      if (root) root = withCommittedChannelMentions(root);
+      // A command reread commits through normal history, even without a
+      // socket edit. Only project into rows this window can already display.
+      const project = (row: LocalPost) => {
+        const saved = cards.get(row.id);
+        const current =
+          saved &&
+          (saved.cards?.length || row.cards?.length) &&
+          compareCardRevisions(saved.cardRevision, row.cardRevision) > 0
+            ? mergePostObservation(row, saved, "refresh", {
+                allowEqualReactions: false,
+              })
+            : row;
+        return withCommittedChannelMentions(current);
+      };
+      if (root) root = project(root);
       const replies = (
         removed
           ? state.replies.filter((row) => !deleted.has(row.id))
           : state.replies
-      ).map(withCommittedChannelMentions);
+      ).map(project);
       if (
         removed ||
         restored.length ||

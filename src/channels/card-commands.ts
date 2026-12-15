@@ -1,8 +1,42 @@
+import { hash } from "@stablelib/sha256";
+import { compareCardRevisions } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 type Target = Pick<LocalPost, "id" | "channelId" | "updateAt">;
+type Displayed = Target & Pick<LocalPost, "cards" | "cardRevision">;
+type Version = Pick<Displayed, "updateAt" | "cardRevision"> & {
+  content: string;
+};
+
+// Retain no card text in the account's command history. Both views use the
+// same serialized public cards from SQLite, including labels and fields.
+const fingerprints = new WeakMap<NonNullable<Displayed["cards"]>, string>();
+function fingerprint({ cards }: Displayed) {
+  if (!cards?.length) return "";
+  let result = fingerprints.get(cards);
+  if (!result) {
+    result = hash(new TextEncoder().encode(JSON.stringify(cards))).join(".");
+    fingerprints.set(cards, result);
+  }
+  return result;
+}
+
+function version(post: Displayed): Version {
+  return {
+    updateAt: post.updateAt,
+    cardRevision: post.cardRevision,
+    content: fingerprint(post),
+  };
+}
+
+export function cardChanged(post: Displayed, before: Version) {
+  return (
+    post.updateAt !== before.updateAt || fingerprint(post) !== before.content
+  );
+}
+
 type Outcome = "accepted" | "unconfirmed" | "unavailable";
 type Phase =
   | "sending"
@@ -18,6 +52,7 @@ type State = {
   action: string;
   target: Target;
   outcome?: Outcome;
+  before?: Version;
   offlinePress?: boolean;
 };
 
@@ -55,19 +90,17 @@ export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
 
 function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   const states = new Map<string, State>();
-  // SQLite can accept a new card observation without changing the post
-  // timestamp. Keep only the IDs executable at that revision, not the post.
-  const verified = new Map<
-    string,
-    { updateAt: number; enabled: Set<string> }
-  >();
-  function blocked({ id, updateAt }: Target, action: string) {
-    if (pending(states.get(id))) return true;
-    const latest = verified.get(id);
+  const verified = new Map<string, Version>();
+  function blocked(post: Displayed) {
+    if (pending(states.get(post.id))) return true;
+    const latest = verified.get(post.id);
     if (!latest) return false;
-    return latest.updateAt === updateAt
-      ? !latest.enabled.has(action)
-      : latest.updateAt > updateAt;
+    if (post.updateAt !== latest.updateAt)
+      return post.updateAt < latest.updateAt;
+    return (
+      compareCardRevisions(post.cardRevision, latest.cardRevision) <= 0 &&
+      cardChanged(post, latest)
+    );
   }
   const listeners = new Map<string, Set<() => void>>();
   function publish(id: string, state?: State) {
@@ -75,7 +108,12 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     else states.delete(id);
     for (const notify of listeners.get(id) ?? []) notify();
   }
-  async function check(target: Target, action: string, outcome: Outcome) {
+  async function check(
+    target: Target,
+    action: string,
+    outcome: Outcome,
+    before: Version,
+  ) {
     const { id, channelId } = target;
     publish(id, { target, action, phase: "checking", outcome });
     try {
@@ -87,24 +125,16 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       );
       // A history write notifies each surface before its async projection has
       // necessarily caught up. Older rows must not execute a second command.
-      const enabled = new Set<string>();
-      for (const card of current?.cards ?? []) {
-        for (const item of card.actions ?? []) {
-          if (item.kind === "button" && !item.disabled) enabled.add(item.id);
-        }
-      }
-      const updateAt = current?.updateAt ?? target.updateAt;
-      if (updateAt >= (verified.get(id)?.updateAt ?? 0))
-        verified.set(id, { updateAt, enabled });
+      verified.set(id, current ? version(current) : { ...before, content: "" });
       const phase =
         !current || outcome === "unavailable"
           ? "unavailable"
           : outcome === "accepted"
             ? "accepted"
-            : updateAt === target.updateAt && enabled.has(action)
-              ? "unchanged"
-              : "changed";
-      publish(id, { target, action, phase });
+            : cardChanged(current, before)
+              ? "changed"
+              : "unchanged";
+      publish(id, { target, action, phase, before });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
       if (account.lifetime.aborted) {
@@ -114,7 +144,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       if (issue === "session" || issue === "unauthorized") {
         publish(id);
         sessionIssue(issue);
-      } else publish(id, { target, action, phase: "failed", outcome });
+      } else publish(id, { target, action, phase: "failed", outcome, before });
     }
   }
   return {
@@ -133,13 +163,10 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     },
     blocked,
     state: (id: string) => states.get(id),
-    async send(
-      { id, channelId, updateAt }: Target,
-      action: string,
-      online: boolean,
-    ) {
+    async send(post: Displayed, action: string, online: boolean) {
+      const { id, channelId, updateAt } = post;
       const target = { id, channelId, updateAt };
-      if (account.lifetime.aborted || blocked(target, action)) return;
+      if (account.lifetime.aborted || blocked(post)) return;
       if (!online) {
         // An offline press sends nothing and cannot resolve an earlier receipt.
         const prior = states.get(id);
@@ -151,6 +178,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         );
         return;
       }
+      const before = version(post);
       publish(id, { target, action, phase: "sending" });
       const result = await account
         .executeCardAction(id, action)
@@ -164,12 +192,12 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         sessionIssue(result.kind);
         return;
       }
-      await check(target, action, result.kind);
+      await check(target, action, result.kind, before);
     },
     retryRead(id: string) {
       const state = states.get(id);
-      if (state?.phase === "failed" && state.outcome)
-        return check(state.target, state.action, state.outcome);
+      if (state?.phase === "failed" && state.outcome && state.before)
+        return check(state.target, state.action, state.outcome, state.before);
     },
   };
 }

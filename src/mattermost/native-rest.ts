@@ -417,6 +417,11 @@ import {
   loadWorkspaceConfiguration,
 } from "./workspace-server.ts";
 
+function cardRevision(snapshot: CardSnapshot | null): CardRevision | undefined {
+  if (snapshot)
+    return { updateAt: snapshot.updateAt, dispatch: snapshot.dispatch };
+}
+
 export async function getCurrentAccountId(
   serverUrl: string,
 ): Promise<string | null> {
@@ -2410,12 +2415,7 @@ export async function openAccountRestConnection(
             ...stored.channelMentionSnapshots?.[post.id],
             ...(current.type === "reminder" && stored.reminders?.[index]),
             cards: snapshot?.cards,
-            cardRevision: snapshot
-              ? {
-                  updateAt: snapshot.updateAt,
-                  dispatch: snapshot.dispatch,
-                }
-              : undefined,
+            cardRevision: cardRevision(snapshot),
           };
         };
         return {
@@ -3184,6 +3184,7 @@ export async function openAccountRestConnection(
                 post: {
                   ...post,
                   cards: accepted.cards?.cards,
+                  cardRevision: cardRevision(accepted.cards),
                   acknowledgements: accepted.acknowledgements ?? undefined,
                   channelMentions:
                     accepted.channelMentions ?? post.channelMentions,

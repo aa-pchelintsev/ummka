@@ -595,7 +595,6 @@ test("a committed reaction revision survives a late higher-version page, another
       replies: persisted.replies,
       up: { status: "end" },
       down: { status: "end" },
-      cardRevisions: new Map(),
     },
   );
   restored.applyReactionSnapshot({
@@ -665,7 +664,6 @@ test("publishes replies with only one local batch for the unknown visible author
     replies: snapshot.replies,
     up: { status: "end" as const },
     down: { status: "end" as const },
-    cardRevisions: new Map(),
   };
   reader.close();
   account.readThreadPage.mockResolvedValueOnce(page([]));
@@ -805,7 +803,6 @@ test("parks a bounded interval around the visible reply and quietly reads after 
     replies: rows.slice(35, 155),
     up: { status: "ready" as const, cursor: cursor(rows[35]) },
     down: { status: "ready" as const, cursor: cursor(rows[154]) },
-    cardRevisions: new Map(),
   };
   original.close();
   const request = pendingPage();
@@ -851,7 +848,6 @@ test("an earlier edge denial hides a resumed window and discards its pending lat
     replies: snapshot.replies,
     up: { status: "ready" as const, cursor: cursor(oldest) },
     down: { status: "end" as const },
-    cardRevisions: new Map(),
   };
   previous.close();
   const stale = pendingPage();
@@ -2287,7 +2283,6 @@ test.each(["reading", "prepared", "applying"] as const)(
       {
         root: parent,
         replies: [anchor],
-        cardRevisions: new Map(),
         up: { status: "ready", cursor: anchor, local: read },
         down: { status: "end" },
       },
@@ -2354,7 +2349,6 @@ test("preparation never changes the window on reversal, failure, access change o
     {
       root: parent,
       replies: [anchor],
-      cardRevisions: new Map(),
       up: { status: "ready", cursor: anchor, local: read },
       down: { status: "ready", cursor: anchor, local: read },
     },
@@ -2423,7 +2417,6 @@ test.each(["up", "down"] as const)(
       {
         root,
         replies: opening,
-        cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
         [direction]: {
@@ -2477,7 +2470,6 @@ test("paging backward and returning across stored replies keeps only a bounded v
       replies: rows.slice(60),
       up: { status: "ready", cursor: rows[60], local: read },
       down: { status: "end" },
-      cardRevisions: new Map(),
     },
   );
   const opening = reader.getSnapshot();
@@ -2550,7 +2542,6 @@ test.each([
       {
         root: parent,
         replies: [anchor],
-        cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
         [direction]: { status: "ready", local: read, cursor: anchor },
@@ -2630,7 +2621,6 @@ test.each([
             : direction === "up"
               ? [anchor, neighbor]
               : [neighbor, anchor],
-        cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
         [direction]: { status: "ready", local: read, cursor: cursor(anchor) },
@@ -2698,7 +2688,6 @@ test.each(["up", "down"] as const)(
       {
         root: parent,
         replies: direction === "up" ? [anchor, neighbor] : [neighbor, anchor],
-        cardRevisions: new Map(),
         up: { status: "end" },
         down: { status: "end" },
         [direction]: { status: "ready", cursor: anchor },
@@ -2741,7 +2730,6 @@ test("losing a refreshed reply cursor keeps the root live for a later signed del
       replies: [older, hidden],
       up: { status: "end" },
       down: { status: "end" },
-      cardRevisions: new Map(),
     },
   );
   await view.open();
@@ -2771,7 +2759,6 @@ test("a saved latest window opens at the end before a signed refresh and reports
     opensAtEnd: true,
     up: { status: "end" as const },
     down: { status: "ready" as const, cursor: row, local: vi.fn() },
-    cardRevisions: new Map(),
   };
   const reads = vi
     .fn()
@@ -2814,7 +2801,6 @@ test("returning to reply 211 keeps its window while the unread boundary before r
     replies: rows,
     up: { status: "ready" as const, cursor: rows[0] },
     down: { status: "ready" as const, cursor: rows[119] },
-    cardRevisions: new Map(),
   };
   const readThreadPage = vi.fn(async () => {
     await held;
@@ -3058,3 +3044,46 @@ test.each([true, false])(
     reader.close();
   },
 );
+
+test("committed card edits reach a mounted root and reply without socket events", async () => {
+  const post = (body: LocalPost, dispatch: number, name: string) => ({
+    ...body,
+    cardRevision: { updateAt: body.updateAt, dispatch },
+    cards: [
+      {
+        fields: [],
+        actions: [
+          { kind: "button" as const, id: "daily", name, disabled: false },
+        ],
+      },
+    ],
+  });
+  const reply = local("a", 160);
+  const parent = { ...local("r", 120), rootId: null };
+  const page1 = {
+    ...page([post(reply, 1, "Anna")]),
+    root: wire(post(parent, 1, "Anna")),
+  };
+  const reader = openThreadReplyWindow(
+    { readThreadPage: async () => page1 },
+    scope,
+  );
+  await reader.open();
+  const names = () =>
+    [reader.getSnapshot().root, ...reader.getSnapshot().replies].map(
+      (row) => row?.cards?.[0].actions?.[0].name,
+    );
+  expect(names()).toEqual(["Anna", "Anna"]);
+  const update = (dispatch: number, name: string) =>
+    reader.confirmBodies(
+      [parent, reply].map((row) => ({
+        ...post(row, dispatch, name),
+        kind: "save" as const,
+      })),
+    );
+  update(3, "Nikita");
+  expect(names()).toEqual(["Nikita", "Nikita"]);
+  update(2, "Anna");
+  expect(names()).toEqual(["Nikita", "Nikita"]);
+  reader.close();
+});

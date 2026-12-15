@@ -2,6 +2,7 @@ import { useCallback, useContext, useId, useSyncExternalStore } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { cardChanged } from "./card-commands.ts";
 import { PostActionScope } from "./post-action-scope.ts";
 
 const text = {
@@ -88,7 +89,12 @@ function border(style?: string) {
 }
 
 export function usePublishedCardButtons(
-  post: Pick<LocalPost, "id" | "channelId" | "updateAt"> | undefined,
+  post:
+    | Pick<
+        LocalPost,
+        "id" | "channelId" | "updateAt" | "cards" | "cardRevision"
+      >
+    | undefined,
   locale: keyof typeof text,
 ) {
   const scope = useContext(PostActionScope);
@@ -104,15 +110,10 @@ export function usePublishedCardButtons(
     id ? commands?.state(id) : undefined,
   );
   const copy = text[locale];
+  const edited = post && state?.before && cardChanged(post, state.before);
   const message =
-    state &&
-    (state.phase !== "accepted" || state.target.updateAt === post?.updateAt)
-      ? copy[
-          state.phase === "unchanged" &&
-          state.target.updateAt !== post?.updateAt
-            ? "changed"
-            : state.phase
-        ]
+    state && (state.phase !== "accepted" || !edited)
+      ? copy[state.phase === "unchanged" && edited ? "changed" : state.phase]
       : "";
   const note = commands && id && (
     <>
@@ -140,7 +141,7 @@ export function usePublishedCardButtons(
     return (
       <div className="published-commands">
         {buttons.map((action) => {
-          const disabled = action.disabled || commands.blocked(post, action.id);
+          const disabled = action.disabled || commands.blocked(post);
           const hint = action.tooltip ? `${prefix}-${action.id}` : undefined;
           const primary = action.style === "primary";
           return (

@@ -668,7 +668,16 @@ fn published_actions_follow_card_order_and_cannot_reappear_from_an_old_read()
     let fresh = view.begin_cached_post_observation(ROOT.into())?;
     view.observe_cached_post(fresh, point(30, remaining.clone()))?;
     view.apply_channel_page(delayed, &[root(30, active)])?;
-    assert_eq!(get(&mut view, ROOT), Some(remaining));
+    assert_eq!(get(&mut view, ROOT), Some(remaining.clone()));
+    let revision = |db: &mut AccountHistory| {
+        let saved = serde_json::to_value(db.read_post(ROOT).unwrap().unwrap()).unwrap();
+        assert_eq!(saved["cardRevision"]["updateAt"], 30);
+        saved["cardRevision"]["dispatch"].as_i64().unwrap()
+    };
+    let before = revision(&mut view);
+    let next = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(next, &[root(30, remaining)])?;
+    assert!(revision(&mut view) > before);
     let clear = view.begin_channel_load(CHANNEL)?;
     view.apply_channel_page(clear, &[root(40, plain.clone())])?;
     drop(view);

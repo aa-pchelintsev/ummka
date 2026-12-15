@@ -1,5 +1,7 @@
 import type { channelPostChanges } from "./channel-post-records.ts";
 
+import type { CardRevision } from "./integration-cards.ts";
+
 type Saved = Extract<
   ReturnType<typeof channelPostChanges>[number],
   { kind: "save" }
@@ -65,6 +67,7 @@ export type LocalThreadWindow =
 type Edge = { kind: "end" | "unknown" } | { kind: "more"; postId: string };
 
 export type LocalPost = Omit<Saved, "kind"> & {
+  cardRevision?: CardRevision;
   hasSavedEventReply?: true;
   channelMentionsObservation?: string;
   threadSummaryObservation?: string;

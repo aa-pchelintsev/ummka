@@ -9,6 +9,8 @@ import {
   isChannelSystemEvent,
 } from "./channel-event-details.ts";
 import {
+  type CardRevision,
+  compareCardRevisions,
   type EmbedCoverage,
   type IntegrationCard,
   receivedIntegrationCards,
@@ -380,6 +382,7 @@ export type ChannelPostChange =
   | Extract<ReceivedPostChange, { kind: "remove" }>
   | (Extract<ReceivedPostChange, { kind: "save" }> & {
       cachedProjection?: true;
+      cardRevision?: CardRevision;
       threadSummaryObservation?: string;
       channelMentionsObservation?: string;
       reminderObservation?: string;
@@ -534,6 +537,7 @@ export function mergePostObservation<
       displayPriority?: DisplayPriority;
       aiAttribution?: AiAttribution;
       cards?: readonly IntegrationCard[];
+      cardRevision?: CardRevision;
       reactions?: readonly Reaction[];
       acknowledgements?: PostAcknowledgements;
       reminderTarget?: PostReminderTarget;
@@ -566,7 +570,20 @@ export function mergePostObservation<
     retainEarlierReminder || (!older && !newer)
       ? mergePostReminder(summary, previous, received)
       : summary;
-  if (older) return withReminder;
+  // Point reads can advance a card independently of its enclosing body.
+  const order = compareCardRevisions(
+    received.cardRevision,
+    previous.cardRevision,
+  );
+  const observed = order > 0 ? received : previous;
+  if (older)
+    return order > 0
+      ? {
+          ...withReminder,
+          cards: observed.cards,
+          cardRevision: observed.cardRevision,
+        }
+      : withReminder;
   const row = mergePostChannelMentions(
     withReminder,
     previous,
@@ -589,9 +606,12 @@ export function mergePostObservation<
     newer || allowEqualPriority
       ? (received.displayPriority ?? previous.displayPriority)
       : (previous.displayPriority ?? received.displayPriority);
-  const cards = newer
-    ? (received.cards ?? previous.cards)
-    : (previous.cards ?? received.cards);
+  const cardRevision = observed.cardRevision;
+  const cards = cardRevision
+    ? observed.cards
+    : newer
+      ? (received.cards ?? previous.cards)
+      : (previous.cards ?? received.cards);
   const reactions =
     newer || allowEqualReactions
       ? (received.reactions ?? previous.reactions)
@@ -603,6 +623,7 @@ export function mergePostObservation<
     row.aiAttribution === aiAttribution &&
     row.displayPriority === displayPriority &&
     row.cards === cards &&
+    row.cardRevision === cardRevision &&
     row.reactions === reactions &&
     row.acknowledgements === acknowledgements
     ? row
@@ -613,6 +634,7 @@ export function mergePostObservation<
         aiAttribution,
         displayPriority,
         cards,
+        ...(cardRevision && { cardRevision }),
         reactions,
         ...(acknowledgements !== undefined && { acknowledgements }),
       };

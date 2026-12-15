@@ -466,6 +466,60 @@ test.each([true, false])(
     }
     await commands.send(bot, button.id, true);
     expect(account.executeCardAction).toHaveBeenCalledOnce();
-    expect(commands.blocked({ ...bot, updateAt: 42 }, button.id)).toBe(false);
+    expect(commands.blocked({ ...bot, updateAt: 42 })).toBe(false);
+  },
+);
+
+test("a later history observation restores a removed button at the same timestamp", async () => {
+  const fixture = setup();
+  const version = (dispatch: number) => ({
+    ...bot,
+    cardRevision: { updateAt: 41, dispatch },
+  });
+  fixture.account.readPermalinkPost.mockResolvedValueOnce({
+    ...version(2),
+    cards: [],
+  });
+  const view = render(<Timeline fixture={fixture} post={version(1)} />);
+  const press = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  await act(async () => {
+    press();
+  });
+  press();
+  expect(fixture.account.executeCardAction).toHaveBeenCalledOnce();
+  view.rerender(<Timeline fixture={fixture} post={version(3)} />);
+  await act(async () => {
+    press();
+  });
+  expect(fixture.account.executeCardAction).toHaveBeenCalledTimes(2);
+});
+
+test.each(["Anna", "Nikita"])(
+  "an equal-time edit retains the action ID with the label %s",
+  async (name) => {
+    const fixture = setup();
+    const edited = {
+      ...bot,
+      cards: [
+        { fields: [], text: "Checked in", actions: [{ ...button, name }] },
+      ],
+    };
+    fixture.account.executeCardAction.mockResolvedValueOnce({
+      kind: "unconfirmed",
+    });
+    fixture.account.readPermalinkPost.mockResolvedValue(edited);
+    const view = render(<Timeline fixture={fixture} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    });
+    expect(screen.getByText(/The card changed/)).toBeTruthy();
+    await fixture.commands.send(bot, button.id, true);
+    expect(fixture.account.executeCardAction).toHaveBeenCalledOnce();
+    view.rerender(<Timeline fixture={fixture} post={edited} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name }));
+    });
+    expect(fixture.account.executeCardAction).toHaveBeenCalledTimes(2);
   },
 );

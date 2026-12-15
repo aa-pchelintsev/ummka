@@ -24,6 +24,13 @@ pub(crate) struct ThreadPreview {
     pub update_at: i64,
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CardRevision {
+    update_at: i64,
+    dispatch: i64,
+}
+
 /// The text and identifying fields stored for a channel post, independent of its timeline position.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +73,8 @@ pub struct StoredPost {
     pub(super) attachments: Option<Box<PostAttachments>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) cards: Option<Vec<IntegrationCard>>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub(super) card_revision: Option<CardRevision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) reactions: Option<Vec<PostReaction>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -549,7 +558,8 @@ macro_rules! post_projection {
                   SELECT 1 FROM history_post reply WHERE reply.root_id=p.id
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
-              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count
+              p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count,
+              p.card_update_at, p.card_observation
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -687,6 +697,13 @@ impl StoredPost {
             thread_summary: ThreadSummary::from_row(row, 12)?.map(Box::new),
             attachments: PostAttachments::from_row(row)?,
             cards: cards::from_row(row, 20)?,
+            card_revision: match row.get(34)? {
+                Some(update_at) => Some(CardRevision {
+                    update_at,
+                    dispatch: row.get(35)?,
+                }),
+                None => None,
+            },
             reactions,
             acknowledgements: post_acknowledgements::from_row(row, 23, 24)?,
             reminder_target,
