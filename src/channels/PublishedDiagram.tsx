@@ -94,7 +94,9 @@ export function PublishedDiagram(props: DiagramProps) {
       data-diagram=""
       data-match={match || undefined}
       data-quote-source={
-        "\n\n" + fencedMarkdown(text, info ?? "mermaid", "post") + "\n\n"
+        preview && "error" in preview
+          ? undefined
+          : "\n\n" + fencedMarkdown(text, info ?? "mermaid", "post") + "\n\n"
       }
     >
       {frame ? (
@@ -138,6 +140,7 @@ export function PublishedDiagram(props: DiagramProps) {
         </div>
       ) : preview && "error" in preview ? (
         <DiagramError
+          info={info}
           text={text}
           highlight={props.highlight}
           reason={labels[preview.error]}
@@ -158,12 +161,14 @@ function diagramSource(text: string, pattern?: RegExp | null) {
 }
 
 function DiagramError({
+  info,
   highlight,
   text,
   reason,
   locale,
 }: {
   text: string;
+  info?: string;
   reason: string;
   highlight?: RegExp | null;
   locale: EntryLanguage;
@@ -173,9 +178,11 @@ function DiagramError({
   return (
     <div ref={block} className="post-code-desktop diagram-error">
       <pre>
-        <code>{diagramSource(text, highlight)}</code>
+        <code data-fence-info={info ?? "mermaid"}>
+          {diagramSource(text, highlight)}
+        </code>
       </pre>
-      <small>{reason}</small>
+      <small data-diagram-reason>{reason}</small>
       {!isAndroid && (
         <CodeCopy source={text} locale={locale} permission={permission} />
       )}
@@ -207,6 +214,7 @@ function DiagramDialog({
   const [{ fit, initial }, setFit] = useState({ fit: 1, initial: 1 });
   const [zoom, setZoom] = useState<number>();
   const scale = zoom ?? initial;
+  const minimum = Math.min(0.2, fit);
   const reader = useContext(PublishedReaderWindow);
   const room = reader?.roomTitle;
   const authorName = origin?.authorName ?? "";
@@ -225,11 +233,11 @@ function DiagramDialog({
         const scale = current ?? initial;
         return Math.min(
           4,
-          Math.max(0.2, action === "zoom-in" ? scale * 1.25 : scale / 1.25),
+          Math.max(minimum, action === "zoom-in" ? scale * 1.25 : scale / 1.25),
         );
       });
     },
-    [initial],
+    [initial, minimum],
   );
   useLayoutEffect(() => {
     if (!source) return onDocumentZoom(step, content.current);
@@ -240,13 +248,10 @@ function DiagramDialog({
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect;
       const small = width <= 520;
-      const fit = Math.max(
-        0.2,
-        Math.min(
-          small ? 1.12 : 1.25,
-          (width - (small ? 48 : 112)) / frame.width,
-          (height - (small ? 96 : 112)) / frame.height,
-        ),
+      const fit = Math.min(
+        small ? 1.12 : 1.25,
+        Math.max(1, width - (small ? 48 : 112)) / frame.width,
+        Math.max(1, height - (small ? 96 : 112)) / frame.height,
       );
       setFit({ fit, initial: Math.max(small ? 0.72 : 0.75, fit) });
     });
@@ -312,7 +317,7 @@ function DiagramDialog({
                 className="media-action"
                 type="button"
                 aria-label={labels.less}
-                disabled={scale <= 0.2}
+                disabled={scale <= minimum}
                 onClick={() => step("zoom-out")}
               >
                 −
@@ -356,14 +361,13 @@ function DiagramDialog({
       <div
         className="diagram-content"
         ref={content}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard focus for scrolling and zoom commands.
-        tabIndex={0}
+        tabIndex={source ? undefined : 0}
         data-source={source || undefined}
       >
         <ImageStage
           close={close}
           language={locale}
-          zoom={{ scale, change: setZoom }}
+          zoom={{ scale, minimum, change: setZoom }}
         >
           <img
             src={frame.url}
@@ -374,7 +378,12 @@ function DiagramDialog({
           />
         </ImageStage>
         {source && (
-          <div className="post-code-reader-content">
+          <section
+            className="post-code-reader-content"
+            aria-label={labels.code}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: The source owns keyboard scrolling.
+            tabIndex={0}
+          >
             <span className="post-code-line-numbers" aria-hidden="true">
               {text
                 .split("\n")
@@ -384,7 +393,7 @@ function DiagramDialog({
             <pre>
               <code>{diagramSource(text, highlight)}</code>
             </pre>
-          </div>
+          </section>
         )}
       </div>
     </WindowDialog>

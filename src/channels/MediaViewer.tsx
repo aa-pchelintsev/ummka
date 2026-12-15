@@ -219,7 +219,7 @@ export function ImageStage({
   close,
   language,
 }: {
-  zoom?: { scale: number; change: (scale: number) => void };
+  zoom?: { scale: number; minimum: number; change: (scale: number) => void };
   children: ReactNode;
   step?: GalleryStep;
   close: () => void;
@@ -228,6 +228,7 @@ export function ImageStage({
   const stage = useRef<HTMLDivElement>(null);
   const updateScale = useRef<(value: number) => void>(null);
   const external = !!zoom;
+  const minimumScale = useEffectEvent(() => zoom?.minimum ?? 1);
   const reportScale = useEffectEvent((value: number) => zoom?.change(value));
   const dismiss = useEffectEvent(close);
   const navigate = useEffectEvent((direction: "previous" | "next") => {
@@ -281,7 +282,7 @@ export function ImageStage({
     };
     type Point = { x: number; y: number };
     const setScale = (value: number, anchor?: Point, to = anchor) => {
-      const next = Math.min(4, Math.max(external ? 0.2 : 1, value));
+      const next = Math.min(4, Math.max(minimumScale(), value));
       if (external && anchor && to) {
         const bounds = box.getBoundingClientRect();
         const cx = bounds.left + bounds.width / 2;

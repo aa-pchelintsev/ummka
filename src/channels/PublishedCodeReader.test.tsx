@@ -864,12 +864,12 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
         queueMicrotask(() =>
           this.onmessage({
             data:
-              req.text === "invalid"
+              req.text === "invalid" || req.text.endsWith("A-->B[")
                 ? { error: "invalid" }
                 : {
                     svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Request</text></svg>',
                     width: 400,
-                    height: 125,
+                    height: req.text.startsWith("sequenceDiagram") ? 3750 : 125,
                     type: "flowchart",
                   },
           }),
@@ -1137,4 +1137,49 @@ test("the diagram owns Android Back without another workspace destination", asyn
   await waitFor(() => expect(subscription.unregister).toHaveBeenCalledOnce());
   expect(viewer.isConnected).toBe(false);
   expect(document.activeElement).toBe(open);
+});
+
+test("quotes only the selected lines of readable Mermaid code with fence metadata", async () => {
+  environment.android = false;
+  observeMermaid();
+  const { container } = render(
+    <Workspace message={"~~~mermaid sample\ngraph LR\nA-->B[\n~~~"} />,
+  );
+  await screen.findByText("Invalid Mermaid syntax");
+  const post = container.querySelector<HTMLElement>(".published-post");
+  const text = post?.querySelector("code")?.firstChild;
+  if (!post || !(text instanceof Text)) throw Error("missing Mermaid code");
+  const range = document.createRange();
+  range.setStart(text, "graph LR\n".length);
+  range.setEnd(text, text.length);
+  expect(quoteSelection(range, post)).toBe(
+    "> ```mermaid sample\n> A-->B[\n> ```\n\n",
+  );
+  range.selectNodeContents(post);
+  expect(quoteSelection(range, post)).toBe(
+    "> ```mermaid sample\n> graph LR\n> A-->B[\n> ```\n\n",
+  );
+});
+
+test("Fit contains tall sequences below 20% and Source has its own keyboard scroll region", async () => {
+  environment.android = true;
+  observeMermaid({ width: 360, height: 396 });
+  render(
+    <Workspace
+      message={`~~~mermaid\nsequenceDiagram\n${"A->>B: Ping\n".repeat(100)}~~~`}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const fit = screen.getByTitle("Fit or show at original size");
+  expect(fit.textContent).toBe("72%");
+  fireEvent.click(fit);
+  expect(fit.textContent).toBe("8%");
+  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+  expect(fit.textContent).toBe("10%");
+  fireEvent.click(screen.getByRole("button", { name: "Source" }));
+  const source = screen.getByRole("region", { name: "Source" });
+  expect(source.tabIndex).toBe(0);
+  expect(source.querySelector("code")?.textContent).toContain(
+    "sequenceDiagram",
+  );
 });

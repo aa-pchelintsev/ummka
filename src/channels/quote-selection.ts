@@ -106,7 +106,7 @@ format
   });
 
 const controls =
-  ".post-code-copy,.post-code-preview,.post-table-preview,.published-card-image-retry,[data-image-status]";
+  ".post-code-copy,.post-code-preview,.post-table-preview,.published-card-image-retry,[data-image-status],[data-diagram-reason]";
 export function elementAt(node: Node | null) {
   return node instanceof Element ? node : node?.parentElement;
 }
@@ -125,7 +125,7 @@ function clippedNode(node: Node, range: Range): Node {
   // A partial selection of rendered math or a diagram needs the entire source.
   if (
     node instanceof HTMLElement &&
-    node.matches("[data-formula],[data-diagram]")
+    node.matches("[data-formula],[data-diagram][data-quote-source]")
   ) {
     const formula = node.cloneNode(false);
     // Keep delimiters in the selection clone so Turndown never moves
