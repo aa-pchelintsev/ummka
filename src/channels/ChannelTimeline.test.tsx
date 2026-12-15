@@ -1122,6 +1122,8 @@ test.each([
   ["zoom before request", 500],
   ["context drag", 75],
   ["context clamp", 500],
+  ["context fractional clamp before scroll", 500],
+  ["context fractional clamp after scroll", 500],
   ["context zoom before scroll", 500],
   ["context zoom after scroll", 500],
   ["context browser zoom", 500],
@@ -1160,7 +1162,8 @@ test.each([
       const { rerender } = render(view());
       const pane = screen.getByRole("region", { name: "Channel messages" });
       let height = 2400;
-      let scale = 1;
+      const fractional = action.startsWith("context fractional clamp");
+      let scale = fractional ? 1.25 : 1;
       Object.defineProperties(pane, {
         currentCSSZoom: { get: () => scale },
         clientWidth: { value: action.startsWith("overlay") ? 360 : 344 },
@@ -1184,7 +1187,10 @@ test.each([
             100 * scale,
           );
       }
-      setTimelineScrollTop(pane, action === "context clamp" ? 1800 : 50);
+      setTimelineScrollTop(
+        pane,
+        action === "context clamp" || fractional ? 1800 : 50,
+      );
       if (action === "zoom before request") {
         pane.scrollTop = 100;
         pendingTimelineMovement(pane);
@@ -1207,10 +1213,16 @@ test.each([
               : 50.4;
         if (action === "context zoom after scroll") fireEvent.scroll(pane);
       }
-      if (action === "context clamp") {
-        height = 1200;
-        pane.scrollTop = height - pane.clientHeight;
-        fireEvent.scroll(pane);
+      if (action === "context clamp" || fractional) {
+        height = 1249;
+        // The integer CSSOM range is 949. The browser clamps on a device pixel.
+        const end = fractional ? 948.8 : 949;
+        vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+          (_, requested) => Math.min(requested, end),
+        );
+        pane.scrollTop = end;
+        if (action !== "context fractional clamp before scroll")
+          fireEvent.scroll(pane);
       }
       if (action === "focus reveal") {
         // WebKit can reveal the focused row at its original offset.

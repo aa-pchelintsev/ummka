@@ -359,7 +359,14 @@ class TimelineScroller extends Component<ScrollProps> {
       // account for a new channel offset before the scroll event arrives.
       if (threadContext) {
         const movement = pendingTimelineMovement(pane);
-        if (movement && !this.centering.isZoomRounding(pane, movement)) return;
+        // The frame can precede onScroll. Use the same exact range check
+        // when a folded card has clamped the offset to a fractional pixel.
+        if (
+          movement &&
+          !this.centering.isZoomRounding(pane, movement) &&
+          !isTimelineRangeClamp(pane, this.readingPlace)
+        )
+          return;
         observeTimelineOffset(pane);
       }
       const frame = this.frame.current;
