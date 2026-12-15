@@ -932,20 +932,23 @@ test.each([
   "keeps image sizing %s separate from title and address",
   (size, width, height) => {
     const markdown = "https://images.test/день.png";
-    expect(doc(`![Plan](${markdown}   =${size} "Day &amp; night")`)).toEqual([
-      paragraph({
-        kind: "imageDescription",
-        text: "Plan",
-        target: { kind: "web", href: new URL(markdown).href },
-        illustration: {
-          index: 0,
-          markdown,
-          width,
-          height,
-          title: "Day & night",
-        },
-      }),
-    ]);
+    for (const gap of ["   ", "\t", " \t "])
+      expect(
+        doc(`![Plan](${markdown}${gap}=${size} "Day &amp; night")`),
+      ).toEqual([
+        paragraph({
+          kind: "imageDescription",
+          text: "Plan",
+          target: { kind: "web", href: new URL(markdown).href },
+          illustration: {
+            index: 0,
+            markdown,
+            width,
+            height,
+            title: "Day & night",
+          },
+        }),
+      ]);
   },
 );
 

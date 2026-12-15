@@ -44,7 +44,6 @@ test("the Open Graph heading and its illustration open the same page", async () 
           near: true,
           postKey: post.id,
           postId: post.id,
-          updateAt: post.updateAt,
           scope: new AbortController().signal,
           read: async () => ({
             url: "/sample.png",

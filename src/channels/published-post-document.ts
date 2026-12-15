@@ -621,7 +621,7 @@ function inline(
         }
         break;
       case "image": {
-        const size = / +=(\d+|(?=x\d))(?:x(\d+))?$/u.exec(token.href);
+        const size = /[ \t]+=(\d+|(?=x\d))(?:x(\d+))?$/u.exec(token.href);
         const address = token.href.slice(0, size?.index);
         const target = publishedLinkTarget(address);
         const illustration =
