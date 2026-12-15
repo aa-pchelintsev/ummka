@@ -1749,7 +1749,7 @@ export function openThreadReplyWindow(
       if (lifetime.signal.aborted) return;
       if (changes.length) ahead.cancel();
       const restored = [];
-      const cards = new Map<string, LocalPost>();
+      const bodies = new Map<string, LocalPost>();
       let fieldsChanged = false;
       let removed = false;
       let root = state.root;
@@ -1781,7 +1781,10 @@ export function openThreadReplyWindow(
           if (canShow(change) && rememberCards(change)) fieldsChanged = true;
           continue;
         }
-        if (rememberCards(change)) cards.set(change.id, change);
+        // The card may already be visible from an anchor projection while
+        // the complete body is still waiting for its own confirmation.
+        rememberCards(change);
+        if (cardEdits.has(change.id)) bodies.set(change.id, change);
         fieldsChanged = rememberChannelMentions(change) || fieldsChanged;
         if (change.id === rootId) continue;
         verified.add(change.id);
@@ -1796,7 +1799,7 @@ export function openThreadReplyWindow(
         }
       }
       if (
-        !cards.size &&
+        !bodies.size &&
         !restored.length &&
         !removed &&
         !fieldsChanged &&
@@ -1806,10 +1809,11 @@ export function openThreadReplyWindow(
       // A command reread commits through normal history, even without a
       // socket edit. Only project into rows this window can already display.
       const project = (row: LocalPost) => {
-        const saved = cards.get(row.id);
+        const saved = bodies.get(row.id);
         // A card revision does not advance the page order of reactions or priority.
         return saved &&
-          compareCardRevisions(saved.cardRevision, row.cardRevision) > 0
+          (saved.updateAt > row.updateAt ||
+            compareCardRevisions(saved.cardRevision, row.cardRevision) > 0)
           ? merge(row, saved, "keep", 0)
           : withCommittedEdits(row);
       };

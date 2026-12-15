@@ -3090,6 +3090,26 @@ test("committed card edits reach a mounted root and reply without socket events"
   expect(reader.getSnapshot().root?.reactionObservation).toBe("17");
   update(2, "Anna");
   expect(names()).toEqual(["Nikita", "Nikita"]);
+  const verified = {
+    ...post(
+      { ...reply, message: "Anna checked in", updateAt: 170 },
+      4,
+      "Nikita",
+    ),
+    kind: "save" as const,
+  };
+  reader.confirmBodies([{ ...verified, cachedProjection: true }]);
+  expect(reader.getSnapshot().replies[0]).toMatchObject({
+    message: reply.message,
+    updateAt: reply.updateAt,
+    cardRevision: verified.cardRevision,
+  });
+  reader.confirmBodies([verified]);
+  expect(reader.getSnapshot().replies[0]).toMatchObject({
+    message: verified.message,
+    updateAt: verified.updateAt,
+    cardRevision: verified.cardRevision,
+  });
   reader.close();
 });
 

@@ -512,29 +512,46 @@ test("repositions the hint after a keyboard resize without moving focus", async 
   expect(document.activeElement).toBe(grip);
 });
 
-test("only an opted-in touch activation opens a hint, and the next press dismisses it", () => {
-  const ordinary = button("Ordinary");
-  const disabled = button("Check-in closed");
-  disabled.setAttribute("data-tooltip-tap", "");
-  pointer(ordinary, "pointerdown", undefined, "touch");
-  ordinary.click();
-  expect(tip.hidden).toBe(true);
-  pointer(disabled, "pointerdown", undefined, "touch");
-  expect(tip.hidden).toBe(true);
-  disabled.click();
-  expect(tip.hidden).toBe(false);
-  expect(tip.textContent).toBe("Check-in closed");
-  expect(tip.dataset.tooltipTrigger).toBe("touch");
-  pointer(content, "pointerdown", undefined, "touch");
-  expect(tip.hidden).toBe(false);
-  content.click();
-  expect(tip.hidden).toBe(true);
-  pointer(disabled, "pointerdown", undefined, "touch");
-  disabled.click();
-  expect(tip.hidden).toBe(false);
-  pointer(ordinary, "pointerdown", undefined, "touch");
-  expect(tip.hidden).toBe(true);
-  pointer(disabled, "pointerdown");
-  disabled.click();
-  expect(tip.hidden).toBe(true);
-});
+test.each([true, false])(
+  "only a completed tap opens an opted-in explanation (pointer events %s)",
+  (pointers) => {
+    const ordinary = button("Ordinary");
+    const disabled = button("Check-in closed");
+    disabled.setAttribute("data-tooltip-tap", "");
+    function start(node: HTMLElement) {
+      if (pointers) pointer(node, "pointerdown", undefined, "touch");
+      node.dispatchEvent(new Event("touchstart", { bubbles: true }));
+    }
+    function finish(node: HTMLElement) {
+      node.dispatchEvent(new Event("touchend", { bubbles: true }));
+      node.click();
+    }
+    start(ordinary);
+    finish(ordinary);
+    expect(tip.hidden).toBe(true);
+    for (const reason of ["touchcancel", "scroll"]) {
+      start(disabled);
+      disabled.dispatchEvent(new Event(reason, { bubbles: true }));
+      finish(disabled);
+      expect(tip.hidden).toBe(true);
+    }
+    start(disabled);
+    expect(tip.hidden).toBe(true);
+    finish(disabled);
+    expect(tip.hidden).toBe(false);
+    expect(tip.textContent).toBe("Check-in closed");
+    expect(tip.dataset.tooltipTrigger).toBe("touch");
+    start(content);
+    expect(tip.hidden).toBe(false);
+    finish(content);
+    expect(tip.hidden).toBe(true);
+    start(disabled);
+    finish(disabled);
+    expect(tip.hidden).toBe(false);
+    start(ordinary);
+    expect(tip.hidden).toBe(true);
+    pointer(disabled, "pointerdown");
+    disabled.click();
+    expect(tip.hidden).toBe(true);
+  },
+);

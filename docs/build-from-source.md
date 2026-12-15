@@ -143,6 +143,7 @@ Android keeps `minSdk` at 24. The installed [WebView provider](https://developer
 Run the following checks on both minimum supported engines, Sonoma’s Safari 17.0 WKWebView and Android 7’s Chrome 51 WebView.
 
 - Verify initial rendering and the interaction that opens each browser-provided form control. When the engine presents a text field, show an example in the format it accepts.
+- Check the events the installed WebView sends to custom touch controls and overlays. Exercise a tap with only `touchstart`, `touchend` and the synthesized click. Verify that scrolling and cancellation suppress the action and that dismissing an overlay does not activate a control underneath.
 - Expose supplemental choice labels through `aria-label` or `aria-describedby` and verify the accessible name or description.
 - Exercise the JavaScript options used by shared utilities such as timezone formatters.
 - Verify the production CSS after minification. Use selectors supported by both WebViews for enabled, disabled and keyboard-focus states.

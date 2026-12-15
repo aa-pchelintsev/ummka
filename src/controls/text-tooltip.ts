@@ -396,7 +396,7 @@ export function observeTextTooltips(target: Window) {
     "pointerdown",
     (event) => {
       nativeScrollOrigin = null;
-      touchTarget = event.pointerType === "touch" ? anchor(event.target) : null;
+      touchTarget = null;
       coveredMousePress =
         passThrough &&
         event.pointerType === "mouse" &&
@@ -423,10 +423,19 @@ export function observeTextTooltips(target: Window) {
     },
     { signal, capture: true },
   );
-  // Some WebViews deliver a MouseEvent for a tap. Wait for the click
-  // so dragging the list over a disabled control never opens its hint.
+  // WebViews can synthesize a click from touch events without pointer
+  // events. A cancelled gesture or a scroll must not open the hint.
   document.addEventListener(
-    "pointercancel",
+    "touchstart",
+    (event) => {
+      if (!(event.target instanceof Node && tip.contains(event.target))) hide();
+      const next = anchor(event.target);
+      touchTarget = next?.hasAttribute("data-tooltip-tap") ? next : null;
+    },
+    { signal, capture: true, passive: true },
+  );
+  document.addEventListener(
+    "touchcancel",
     () => {
       touchTarget = null;
     },
@@ -446,8 +455,9 @@ export function observeTextTooltips(target: Window) {
         return;
       }
       if (
-        tapped?.hasAttribute("data-tooltip-tap") &&
-        tapped === anchor(event.target)
+        tapped &&
+        tapped === anchor(event.target) &&
+        tapped.hasAttribute("data-tooltip-tap")
       ) {
         suppressed = null;
         request(tapped, "touch");
@@ -484,6 +494,7 @@ export function observeTextTooltips(target: Window) {
   document.addEventListener(
     "scroll",
     (event) => {
+      touchTarget = null;
       const scroller = event.target;
       if (scroller instanceof Node && tip.contains(scroller)) return;
       // Tab can scroll an ancestor to reveal the focused control before paint.
