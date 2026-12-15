@@ -1,4 +1,5 @@
 import { hash } from "@stablelib/sha256";
+import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import { compareCardRevisions } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -212,6 +213,28 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     const state = states.get(post.id);
     publish(post.id, state && { ...state });
   }
+  // The workspace can receive a commit while it is still resolving quotes
+  // for the first row. Keep its revision only until that menu mounts or
+  // the user leaves the channel. Never retain the post or option labels.
+  const opening = new Map<string, Map<string, Version | null>>();
+  function openingChannel(channelId: string) {
+    const rows = new Map<string, Version | null>();
+    opening.set(channelId, rows);
+    return () => {
+      opening.delete(channelId);
+    };
+  }
+  function committed(channelId: string, change: ChannelPostChange) {
+    const rows = opening.get(channelId);
+    if (!rows || verified.has(change.id)) return;
+    if (change.kind === "remove") {
+      rows.set(change.id, null);
+    } else if (change.cardRevision || change.cards) {
+      const prior = rows.get(change.id);
+      if (prior === undefined || (prior && order(change, prior) > 0))
+        rows.set(change.id, version(change));
+    }
+  }
   // Subscriptions are owned by this connection's history and close with it.
   // Watch from the first displayed menu, before the row can lag behind a
   // committed edit. Keep watching while a selected row is off screen.
@@ -236,6 +259,8 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     });
   }
   return {
+    openingChannel,
+    committed,
     subscribe(id: string, notify: () => void) {
       const group = listeners.get(id) ?? new Set();
       group.add(notify);
@@ -256,7 +281,17 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         )
       ) {
         watch(post.channelId);
-        if (!verified.has(post.id)) verified.set(post.id, version(post));
+        if (!verified.has(post.id)) {
+          const rows = opening.get(post.channelId);
+          const prior = rows?.get(post.id);
+          rows?.delete(post.id);
+          verified.set(
+            post.id,
+            prior === null
+              ? { ...version(post), content: "" }
+              : (prior ?? version(post)),
+          );
+        }
       }
       observe(post);
     },

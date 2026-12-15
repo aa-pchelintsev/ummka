@@ -123,6 +123,7 @@ export function WindowSelect<Value extends string>({
   const list = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; y: number } | null>(null);
   const followActive = useRef(true);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
   const typed = useRef({ text: "", time: 0 });
   const [showing, setShowing] = useState(false);
   const [sheet, setSheet] = useState(false);
@@ -178,30 +179,32 @@ export function WindowSelect<Value extends string>({
     const results = list.current;
     if (!open || !modal || !control || !results) return;
     const viewport = window.visualViewport;
+    const revealActive = () => {
+      if (followActive.current)
+        reveal(results, results.querySelector("[data-active]"));
+    };
     const place = () => {
       const compact = prefersActionSheet();
       if (!compact && document.activeElement === back.current)
         input.current?.focus({ preventScroll: true });
       setSheet(compact);
       placePanel(modal, control, results, compact);
+      revealActive();
     };
     drag.current = null;
     const focus =
       input.current && !prefersActionSheet() ? input.current : results;
     focus.setAttribute("autofocus", "");
     control.focus({ preventScroll: true });
+    followActive.current = true;
     modal.showModal();
     place();
     focus.focus({ preventScroll: true });
-    const revealActive = () =>
-      reveal(results, results.querySelector("[data-active]"));
-    revealActive();
     // Switching between a screen and a popover can resize the list again after placement.
-    const sizes = input.current
-      ? new ResizeObserver(() => {
-          if (followActive.current) revealActive();
-        })
-      : undefined;
+    const sizes =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(revealActive)
+        : undefined;
     sizes?.observe(results);
     window.addEventListener("resize", place);
     viewport?.addEventListener("resize", place);
@@ -341,11 +344,15 @@ export function WindowSelect<Value extends string>({
       aria-controls={command && !open ? undefined : (dialogId ?? listId)}
       aria-disabled={blocked || undefined}
       aria-describedby={description || undefined}
-      onClick={show}
+      onClick={(event) => {
+        pointer.current = { x: event.clientX, y: event.clientY };
+        show();
+      }}
       onKeyDown={(event) => {
         guardButtonActivation(event);
         if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
         event.preventDefault();
+        pointer.current = null;
         show();
       }}
     >
@@ -494,20 +501,16 @@ export function WindowSelect<Value extends string>({
             role="listbox"
             id={listId}
             ref={list}
-            onScroll={
-              search
-                ? (event) => {
-                    const results = event.currentTarget;
-                    const row = results
-                      .querySelector("[data-active]")
-                      ?.getBoundingClientRect();
-                    if (!row) return;
-                    const bounds = results.getBoundingClientRect();
-                    followActive.current =
-                      row.bottom > bounds.top && row.top < bounds.bottom;
-                  }
-                : undefined
-            }
+            onScroll={(event) => {
+              const results = event.currentTarget;
+              const row = results
+                .querySelector("[data-active]")
+                ?.getBoundingClientRect();
+              if (!row) return;
+              const bounds = results.getBoundingClientRect();
+              followActive.current =
+                row.bottom > bounds.top && row.top < bounds.bottom;
+            }}
             tabIndex={-1}
             aria-label={label}
             aria-activedescendant={descendant}
@@ -534,8 +537,13 @@ export function WindowSelect<Value extends string>({
                     }
                     data-active={index === activeIndex ? "" : undefined}
                     onPointerMove={(event) => {
-                      if (event.pointerType === "mouse")
-                        highlight(index, false);
+                      // WebKit can synthesize a stationary move after keyboard scrolling.
+                      if (event.pointerType !== "mouse") return;
+                      const { clientX: x, clientY: y } = event;
+                      if (pointer.current?.x === x && pointer.current.y === y)
+                        return;
+                      pointer.current = { x, y };
+                      highlight(index, false);
                     }}
                     onClick={() => choose(index)}
                   >
