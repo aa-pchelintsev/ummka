@@ -318,3 +318,35 @@ test("a cancelled reader and a superseded revision settle while another decode o
     vi.unstubAllGlobals();
   }
 });
+
+test("selects Markdown by a digest, never sending a destination to the native reader", async () => {
+  const signed = await account();
+  ipc.mockResolvedValueOnce(9);
+  const view = await signed.openCardImageView(target);
+  const markdown = "https://images.example.test/Превью.png?x=A+B&y=%2F";
+  ipc.mockResolvedValueOnce(17).mockResolvedValueOnce(new ArrayBuffer(0));
+  vi.stubGlobal("crypto", {});
+  try {
+    await expect(
+      view.readFrame({ ...request, role: { markdown } }),
+    ).resolves.toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(markdown),
+  );
+  expect(ipc).toHaveBeenLastCalledWith("read_card_image_frame", {
+    rid: 2,
+    view: 9,
+    operation: 17,
+    request: {
+      card: 2,
+      role: { markdown: Array.from(new Uint8Array(digest)) },
+      maxWidth: 10,
+      maxHeight: 10,
+    },
+  });
+  expect(JSON.stringify(ipc.mock.calls)).not.toContain(markdown);
+});

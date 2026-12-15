@@ -21,7 +21,7 @@ const connection = {
   canReadPdf: true,
   async readMessageDocument(_post: string | null, file: string) {
     return file === fileId
-      ? "---\nstate: ready\n---\n# Sample document"
+      ? "---\nstate: ready\n---\n# Sample document\n\n1. Parent\n\n   - Child\n\n2. Next"
       : "Name,State\nOne,Ready";
   },
   async readPostFiles() {
@@ -262,6 +262,28 @@ export async function checkAttachmentWidth() {
       throw Error(
         "The document viewer did not recognize the opening YAML block",
       );
+    const children = dialog.querySelector(
+      ".media-paper .post-loose-list > li > ul",
+    );
+    const next = children?.parentElement?.nextElementSibling;
+    if (!children || !next)
+      throw Error("Missing loose list in Markdown attachment");
+    for (const [node, margin, em] of [
+      [children, "marginBlockStart", 0.48],
+      [children, "marginBlockEnd", 0.8],
+      [next, "marginBlockStart", 0.48],
+    ] as const) {
+      const style = getComputedStyle(node);
+      if (
+        !(
+          Math.abs(
+            Number.parseFloat(style[margin]) -
+              em * Number.parseFloat(style.fontSize),
+          ) < 0.1
+        )
+      )
+        throw Error("Markdown attachment lost its document list spacing");
+    }
     if (dialog.scrollWidth > dialog.clientWidth + 1)
       throw Error("Long file name overflowed the document viewer");
     flushSync(() =>

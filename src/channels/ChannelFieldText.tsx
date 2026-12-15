@@ -81,6 +81,7 @@ export function ChannelFieldText({
       <PublishedMentionChannel channelId={channelId}>
         <RenderPostEmoticons value={false}>
           <PublishedPostBody
+            documentSpacing
             message={source}
             locale={locale}
             authorName={channel}

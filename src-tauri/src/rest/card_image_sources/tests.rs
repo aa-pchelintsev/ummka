@@ -43,10 +43,11 @@ fn wire() -> Value {
 #[test]
 fn signed_reply_keeps_the_projection_order_and_all_four_roles() {
     let bytes = serde_json::to_vec(&wire()).unwrap();
-    let cards = post_images(&bytes, CHANNEL, POST, 400).unwrap().0;
+    let signed = post_images(&bytes, CHANNEL, POST, 400).unwrap();
+    let cards = &signed.cards;
     assert_eq!(cards.len(), 3);
     assert!(cards[0].iter().all(Option::is_none));
-    let role = |index: usize, role: CardImageRole| cards[index][role as usize].as_ref();
+    let role = |card, role| signed.at(CardImagePlace { card, role });
     for role_name in [CardImageRole::AuthorIcon, CardImageRole::Image] {
         let image = role(1usize, role_name).unwrap();
         assert_eq!(image.url, FIRST);
@@ -106,7 +107,7 @@ fn complete_plain_posts_supply_no_image_places() {
     let mut item = wire();
     item["metadata"] = json!({});
     let result = post_images(&serde_json::to_vec(&item).unwrap(), CHANNEL, POST, 400).unwrap();
-    assert!(result.0.is_empty());
+    assert!(result.cards.is_empty());
 }
 
 async fn check_deletion(cached: bool, removed: &str, expected: Result<(), CardImageError>) {
@@ -207,4 +208,44 @@ async fn cached_target_survives_neighbor_removal() {
 async fn cold_target_needs_reconfirmation_after_any_channel_removal() {
     check_deletion(false, POST, Err(CardImageError::Superseded)).await;
     check_deletion(false, NEIGHBOR, Err(CardImageError::Superseded)).await;
+}
+
+#[test]
+fn inline_images_only_resolve_exact_keys_from_the_signed_post() {
+    let mut post = wire();
+    let url = "https://images.example.test/photo.png?width=128";
+    let place = |href: &str| CardImagePlace {
+        card: 0,
+        role: CardImageRole::Markdown(Sha256::digest(href.as_bytes()).into()),
+    };
+    let encode = |post: &Value| serde_json::to_vec(post).unwrap();
+    post["message"] = json!(format!("![First]({FIRST}) ![Photo]({url})"));
+    let signed = post_images(&encode(&post), CHANNEL, POST, 400).unwrap();
+    assert_eq!(signed.at(place(FIRST)).unwrap().url, FIRST);
+    assert_eq!(signed.at(place(url)), None);
+    assert_eq!(signed.at(place(&FIRST.replace("%2F", "/"))), None);
+
+    post["metadata"]["embeds"] = json!([]);
+    post["metadata"]["images"] = json!({url: {"width": 128, "height": 96}, FIRST: null});
+    let signed = post_images(&encode(&post), CHANNEL, POST, 400).unwrap();
+    assert!(signed.cards.is_empty());
+    assert_eq!(signed.at(place(FIRST)), None);
+    assert_eq!(signed.at(place(url)).unwrap().url, url);
+    assert_eq!(
+        signed.at(place(url)).unwrap().dimensions,
+        Some(CardImageDimensions {
+            width: 128,
+            height: 96
+        })
+    );
+    assert!(matches!(
+        post_images(&encode(&post), CHANNEL, POST, 401),
+        Err(CardImageError::VersionMismatch)
+    ));
+    assert!(serde_json::from_value::<CardImageRole>(json!({"markdown":url})).is_err());
+    let digest: [u8; 32] = Sha256::digest(url.as_bytes()).into();
+    assert_eq!(
+        serde_json::from_value::<CardImageRole>(json!({"markdown":digest})).unwrap(),
+        place(url).role
+    );
 }
