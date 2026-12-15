@@ -1502,9 +1502,7 @@ export function ChannelsWorkspace({
   const channelVisit = useChannelVisit(
     connection,
     team.id,
-    // Keep the channel reader active behind a thread without acknowledging unseen posts.
     channelActive &&
-      conversationVisible &&
       !directoryDenied &&
       timeline.canRetry &&
       ![
@@ -1520,6 +1518,7 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
     settings?.collapsedThreads !== false,
+    conversationVisible,
   );
   const draftRoom = draftAddress?.channelId === chosen ? channel : null;
   const draftRoomHidden =
@@ -4425,21 +4424,20 @@ export function ChannelsWorkspace({
       return () => setPage("navigation");
     if (readingBackVisible && !activeThread) return null;
     if (readingBackVisible) return closeThread;
+    const traversalLabel =
+      traversalSource?.kind === "search"
+        ? searchCopy[language].back
+        : traversalSource?.kind === "pins"
+          ? collectionLabels.pinsBack
+          : collectionLabels.savedBack;
     if (browser.attempt && !browser.attempt.failure)
-      return browser.cancelPending;
+      return { label: traversalLabel, run: browser.cancelPending };
     if (draftAddress) return returnToDrafts;
     if (manualThread) return closeThread;
     if (savedSource)
       return { label: collectionLabels.savedBack, run: returnToSaved };
-    if (canReturnToResults) {
-      const label =
-        traversalSource?.kind === "search"
-          ? searchCopy[language].back
-          : traversalSource?.kind === "pins"
-            ? collectionLabels.pinsBack
-            : collectionLabels.savedBack;
-      return { label, run: returnToResults };
-    }
+    if (canReturnToResults)
+      return { label: traversalLabel, run: returnToResults };
     if (collectionDestination) {
       const label =
         collectionDestination.kind === "mentions"

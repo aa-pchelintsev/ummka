@@ -1543,47 +1543,64 @@ test.each([
   },
 );
 
-test("Back cancels a pending search step before it returns to the confirmed result", async () => {
-  const { account } = fixture();
-  const results = await search();
-  fireEvent.click(
-    await results.findByRole("button", { name: "Search root snippet" }),
-  );
-  const addressed = (await screen.findByText(root.message)).closest("article");
-  const bar = within(await screen.findByRole("group", { name: "«window»" }));
-  const read = account.readPostAnchor.getMockImplementation();
-  if (!read) throw Error("Missing signed post fixture");
-  let release!: () => void;
-  let interrupted: AbortSignal | undefined;
-  account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
-    interrupted = signal;
-    await new Promise<void>((done) => {
-      release = done;
+test.each(["keyboard", "header"])(
+  "%s Back cancels a pending search step before it returns to the confirmed result",
+  async (control) => {
+    const header = control === "header";
+    if (header) resizeWorkspace(947, ".workspace-window, .channels-frame");
+    const name = header ? "Search reply snippet" : "Search root snippet";
+    const { account } = fixture();
+    const results = await search();
+    fireEvent.click(await results.findByRole("button", { name }));
+    const addressed = (
+      await screen.findByText(header ? reply.message : root.message)
+    ).closest("article");
+    const bar = within(await screen.findByRole("group", { name: "«window»" }));
+    const read = account.readPostAnchor.getMockImplementation();
+    if (!read) throw Error("Missing signed post fixture");
+    let release!: () => void;
+    let interrupted: AbortSignal | undefined;
+    account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
+      interrupted = signal;
+      await new Promise<void>((done) => {
+        release = done;
+      });
+      return read(id, signal);
     });
-    return read(id, signal);
-  });
-  const next = bar.getByRole("button", { name: "Next result" });
-  fireEvent.click(next);
-  await waitFor(() => expect(account.readPostAnchor).toHaveBeenCalledTimes(2));
-  expect(next.getAttribute("aria-busy")).toBe("true");
-  const back = () => {
-    if (nativeBack) nativeBack();
-    else fireEvent.keyDown(window, { key: "Escape" });
-  };
-  act(back);
-  await waitFor(() => expect(next.getAttribute("aria-busy")).toBeNull());
-  expect(interrupted?.aborted).toBe(true);
-  expect(bar.getByRole("status").textContent).toBe("1 of 2");
-  expect(addressed?.isConnected).toBe(true);
-  await act(async () => release());
-  expect(screen.queryByText(reply.message)).toBeNull();
-  act(back);
-  const restored = await screen.findByRole("button", {
-    name: "Search root snippet",
-  });
-  expect(document.activeElement).toBe(restored);
-  expect(account.readPostSearchPage).toHaveBeenCalledOnce();
-});
+    const next = bar.getByRole("button", {
+      name: header ? "Previous result" : "Next result",
+    });
+    fireEvent.click(next);
+    await waitFor(() =>
+      expect(account.readPostAnchor).toHaveBeenCalledTimes(2),
+    );
+    expect(next.getAttribute("aria-busy")).toBe("true");
+    const back = () => {
+      if (header)
+        fireEvent.click(
+          screen.getByRole("button", { name: "Back to results" }),
+        );
+      else if (nativeBack) nativeBack();
+      else fireEvent.keyDown(window, { key: "Escape" });
+    };
+    act(back);
+    await waitFor(() => expect(next.getAttribute("aria-busy")).toBeNull());
+    expect(interrupted?.aborted).toBe(true);
+    expect(bar.getByRole("status").textContent).toBe(
+      header ? "2 of 2" : "1 of 2",
+    );
+    expect(addressed?.isConnected).toBe(true);
+    await act(async () => release());
+    expect(addressed?.isConnected).toBe(true);
+    if (!header) expect(screen.queryByText(reply.message)).toBeNull();
+    act(back);
+    const restored = await screen.findByRole("button", {
+      name,
+    });
+    expect(document.activeElement).toBe(restored);
+    expect(account.readPostSearchPage).toHaveBeenCalledOnce();
+  },
+);
 test.each(["deleted", "archived", "unattached"] as const)(
   "a %s result leaves its origin available",
   async (reason) => {

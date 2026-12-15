@@ -17,6 +17,8 @@ The Rust host opens an installation-specific SQLite file and binds access to the
 
 ## Reading a conversation
 
+When a discussion covers the channel, suspend automatic channel view receipts. Keep the same visit and any manual unread mark set here or on another device. With default navigation, mark a channel message unread, wait for confirmation, then resize from 976 to 975 CSS pixels and back with the discussion open. The unread divider must remain and no channel view should be sent. Without a manual mark, a new channel post received behind the discussion becomes eligible for acknowledgement once the channel is visible again.
+
 SQLite window reads return raw history. Choose the rows to publish before preparing saved permalink quotes. Carry the navigation or paging signal through the window, quote and author reads. A history jump checks the destination again after quote preparation. If no eligible target remains, keep the current page and reading position. A saved reply page keeps the mounted root. A mounted channel can discard a recount result and read again at its current scroll anchors. Test both cases with links on discarded and visible rows and check the native command sequence.
 
 The channel reader asks SQLite for the latest window, an unread boundary, or the area around a specific post. It can paint available rows while refreshing. A focused channel link resolves its destination and reads the saved window around the target. For a missing window it requests the relevant server page and reads the committed rows. [Channel reader](../src/channels/timeline-reader.ts) · [Focused channel navigation](../src/channels/prepare-focused-conversation.ts)
