@@ -23,6 +23,7 @@ import {
   type ProfileTriggerScope,
   useProfileTrigger,
 } from "./ParticipantProfileDialog.tsx";
+import { RenderPostEmoticons } from "./PublishedInlineEmoji.tsx";
 import {
   PersonReference,
   PublishedMentionProfiles,
@@ -319,18 +320,20 @@ export function SystemEventText({
   );
   if (data.kind === "change")
     return (
-      <ChannelChange
-        key={post.id}
-        post={post}
-        change={data}
-        locale={locale}
-        authorName={author(post.userId)?.name || data.actorName}
-        inThread={inThread}
-      >
-        <span className="system-event__byline">
-          {actor} {timestamp}
-        </span>
-      </ChannelChange>
+      <RenderPostEmoticons value={false}>
+        <ChannelChange
+          key={post.id}
+          post={post}
+          change={data}
+          locale={locale}
+          authorName={author(post.userId)?.name || data.actorName}
+          inThread={inThread}
+        >
+          <span className="system-event__byline">
+            {actor} {timestamp}
+          </span>
+        </ChannelChange>
+      </RenderPostEmoticons>
     );
   return (
     <>

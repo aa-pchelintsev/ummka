@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -312,6 +313,39 @@ test.each([
     expect(await within(dialog).findByText("@vera")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(document.activeElement).toBe(person);
+  },
+);
+
+test.each(["system_header_change", "system_purpose_change"])(
+  "%s keeps channel punctuation and counts standard emoji as rendered",
+  async (type) => {
+    const before = "Ready :) and :tada: C:\\x-d";
+    const expected = "Ready :) and 🎉 C:\\x-d";
+    const view = (after: string) => (
+      <ChannelTimeline
+        {...base}
+        locale="ru"
+        page={page({
+          ...post("edit", 1),
+          type,
+          channelEvent: { kind: "change", actorName: "ada", before, after },
+        })}
+      />
+    );
+    const prefix = "x".repeat(78);
+    const ui = render(view(prefix + " **:TADA:**"));
+    const row = screen.getByRole("article");
+    await waitFor(() =>
+      expect(row.textContent).toContain(`«${expected}» → «${prefix} 🎉»`),
+    );
+    ui.rerender(view(prefix + " :unknown_shortcode:"));
+    fireEvent.click(within(row).getByRole("button", { expanded: false }));
+    expect(screen.getByRole("region", { name: "Было" }).textContent).toBe(
+      "Было" + expected,
+    );
+    expect(screen.getByRole("region", { name: "Стало" }).textContent).toBe(
+      "Стало" + prefix + " :unknown_shortcode:",
+    );
   },
 );
 
