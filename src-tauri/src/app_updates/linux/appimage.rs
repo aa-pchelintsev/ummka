@@ -306,6 +306,8 @@ impl Image {
 async fn signed_appimage_upgrade() {
     let dir = PathBuf::from(std::env::var_os("APPDIR").unwrap());
     retain_extraction(&dir).unwrap();
+    let path = PathBuf::from(std::env::var_os("APPIMAGE").unwrap());
+    IMAGE.get_or_init(|| Ok(Mutex::new(Image::open(path.clone()).unwrap())));
     if std::env::var_os("UMMKA_TEST_SECOND").is_some() {
         let tmp = std::env::temp_dir();
         fs::write(tmp.join("second-ready"), []).unwrap();
@@ -321,16 +323,13 @@ async fn signed_appimage_upgrade() {
                 .status
                 .success()
         );
-        cleanup_extraction();
-        return;
+        super::finish(0);
     }
-    let path = PathBuf::from(std::env::var_os("APPIMAGE").unwrap());
     assert_eq!(
         path,
         PathBuf::from(std::env::var_os("UMMKA_TEST_LAUNCHER").unwrap())
     );
     let source = std::env::var("UMMKA_TEST_IMAGE").unwrap();
-    IMAGE.get_or_init(|| Ok(Mutex::new(Image::open(path.clone()).unwrap())));
     let updater = super::super::tests::serve_update(
         &path,
         "9.0.0".to_string(),

@@ -183,11 +183,11 @@ pub async fn restart_app_update<R: Runtime>(
 
 pub fn finish(code: i32) -> ! {
     use std::os::unix::process::CommandExt;
+    if appimage::active() {
+        appimage::cleanup_extraction();
+        std::process::exit(if code == RESTART { 0 } else { code });
+    }
     if code == RESTART {
-        if appimage::active() {
-            appimage::cleanup_extraction();
-            std::process::exit(0);
-        }
         let error = Command::new(EXECUTABLE).exec();
         eprintln!("Cannot restart Ummka: {error}");
         std::process::exit(1);
