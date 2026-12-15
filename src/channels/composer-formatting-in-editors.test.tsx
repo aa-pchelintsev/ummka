@@ -656,3 +656,62 @@ test.each([true, false])(
     expect(document.activeElement).toBe(inside ? a() : field);
   },
 );
+
+test.each(["shown", "hidden", "unavailable"])(
+  "a queued hide waits for an overlapping publication when the receipt read fails (saved: %s)",
+  async (saved) => {
+    const { account, publishWorkspacePreferences } = fixture({
+      readFormatting: async () => base,
+    });
+    const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message #Home…",
+    });
+    const { a, ui } = controls(field);
+    await waitFor(() => expect(a().getAttribute("aria-expanded")).toBe("true"));
+    const writes = account.updateFormattingBarPreference;
+    let confirm!: () => void;
+    writes
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            confirm = () => resolve("confirmed");
+          }),
+      )
+      .mockResolvedValueOnce("confirmed");
+    fireEvent.click(a());
+    fireEvent.click(a());
+    let release!: () => void;
+    account.readSavedComposerPreferences
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            release = () =>
+              saved === "unavailable"
+                ? reject(new Error("publication unavailable"))
+                : resolve({
+                    formattingBarHidden: {
+                      ...base.formattingBarHidden,
+                      post: saved === "hidden",
+                    },
+                  });
+          }),
+      )
+      .mockRejectedValue(new Error("cache unavailable"));
+    await act(async () => publishWorkspacePreferences());
+    fireEvent.click(a());
+    await act(async () => confirm());
+    expect(writes).toHaveBeenCalledOnce();
+    expect(a().getAttribute("aria-busy")).toBe("true");
+    await act(async () => release());
+    if (saved === "unavailable") {
+      expect(writes).toHaveBeenCalledOnce();
+      account.refreshComposerPreferences.mockResolvedValueOnce(base);
+      fireEvent.click(await ui.findByRole("button", { name: "Check" }));
+    }
+    await waitFor(() => expect(a().hasAttribute("aria-busy")).toBe(false));
+    expect(writes.mock.calls.map(([, hidden]) => hidden)).toEqual(
+      saved === "hidden" ? [true] : [true, true],
+    );
+    expect(a().getAttribute("aria-expanded")).toBe("false");
+  },
+);

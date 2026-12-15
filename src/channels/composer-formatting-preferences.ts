@@ -139,9 +139,9 @@ export function observeComposerFormatting(
       return;
     }
 
-    // Only a confirmed server value can supersede earlier directory reads.
-    // Reconnect and refusals must keep any unpublished account change in play.
-    const minimum = (receipt ? readVersion : publishedRead[key]) + 1;
+    // A directory refresh can observe a newer value while the write receipt
+    // is still in transit. Only reads started before that write are obsolete.
+    const minimum = (receipt?.before ?? publishedRead[key]) + 1;
     await reload();
     while (!signal.aborted && preferences[key].attempt?.queued !== undefined) {
       const pending = [...pendingReads]
@@ -154,12 +154,12 @@ export function observeComposerFormatting(
     const { hidden, attempt } = preferences[key];
     if (publishedRead[key] >= minimum && hidden !== null) {
       finish(hidden);
-    } else if (receipt) {
-      publishedRead[key] = minimum;
-      finish(receipt.hidden);
     } else if (attempt?.queued !== undefined) {
       // Keep the choice for an explicit Check when no read succeeded.
       publish(key, { hidden, attempt: { ...attempt, kind: "unreachable" } });
+    } else if (receipt) {
+      publishedRead[key] = receipt.before;
+      finish(receipt.hidden);
     } else if (hidden !== null) {
       finish(hidden);
     }
