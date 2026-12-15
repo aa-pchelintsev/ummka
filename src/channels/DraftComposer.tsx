@@ -550,7 +550,8 @@ function DraftField({
     submit: () => submit(),
   });
   const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
-  const blockReason = blockedByFiles && fileCopy[blockedByFiles];
+  const checkingFiles = blockedByFiles === "checking";
+  const visibleBlock = checkingFiles ? null : blockedByFiles;
   const command =
     state.message.startsWith("/") && state.recalled !== state.message;
   const tooLong = state.message.length > limit;
@@ -1224,8 +1225,8 @@ function DraftField({
               )
             }
           />
-          {blockedByFiles && !holdId && (
-            <small id={fileStateId}>{blockReason}</small>
+          {visibleBlock && !holdId && (
+            <small id={fileStateId}>{fileCopy[visibleBlock]}</small>
           )}
           {!online && <small>{copy.offline}</small>}
           <button
@@ -1233,11 +1234,12 @@ function DraftField({
             type="button"
             aria-label={labelSend}
             aria-describedby={
-              [blockedByFiles && fileStateId, quiet && quietId]
+              [visibleBlock && fileStateId, quiet && quietId]
                 .filter(Boolean)
                 .join(" ") || undefined
             }
-            aria-disabled={Boolean(holdId) || undefined}
+            aria-disabled={Boolean(holdId || checkingFiles) || undefined}
+            aria-busy={checkingFiles || undefined}
             data-tooltip={labelSend}
             disabled={
               !holdId &&
@@ -1247,7 +1249,7 @@ function DraftField({
                 state.changingFiles ||
                 Boolean(pending) ||
                 state.conflict ||
-                Boolean(blockedByFiles) ||
+                Boolean(visibleBlock) ||
                 (!state.message.trim() && !visibleFiles.length))
             }
             onClick={() => submit()}
@@ -1327,10 +1329,18 @@ function fileSendBlock(
   files?: ReturnType<ComposerDraftFiles["snapshot"]> | null,
 ) {
   if (files?.syncFailed) return files.syncFailed;
-  if (files?.busy || files?.files.some(isFileTransferring)) return "waiting";
-  return files?.files.some(
-    (file) => file.upload.kind === "failed" || file.upload.kind === "selected",
+  if (
+    (files?.busy && !files.refreshing) ||
+    files?.files.some(isFileTransferring)
   )
-    ? "failed"
-    : null;
+    return "waiting";
+  if (
+    files?.files.some(
+      (file) =>
+        file.upload.kind === "failed" || file.upload.kind === "selected",
+    )
+  )
+    return "failed";
+  // A local read still gates submission, but it doesn't start an upload.
+  return files?.refreshing ? "checking" : null;
 }

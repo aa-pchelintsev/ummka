@@ -468,6 +468,25 @@ export async function checkChannelFilePicker(
         "Cancelling didn’t focus the adjacent file",
       );
     });
+    const row = send.closest(".draft-send-row");
+    check(row, "Missing composer actions");
+    const height = row.getBoundingClientRect().height;
+    flushSync(() => window.dispatchEvent(new Event("focus")));
+    check(
+      send.getAttribute("aria-busy") === "true" &&
+        send.getAttribute("aria-disabled") === "true" &&
+        !row.querySelector("small") &&
+        row.getBoundingClientRect().height === height,
+      "Refreshing the ready file changed the send row",
+    );
+    await waitFor(() =>
+      check(
+        !send.hasAttribute("aria-disabled") &&
+          !send.disabled &&
+          document.activeElement === ready,
+        "The refreshed file lost focus or remained blocked",
+      ),
+    );
     ready.click();
     const gallery = await within(document.body).findByRole("dialog", {
       name: "composer-ready.png",

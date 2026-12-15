@@ -3006,3 +3006,114 @@ test.each([
     expect(props.sendContext.performOther).toHaveBeenCalledTimes(1);
   },
 );
+
+test.each([
+  { rootId: undefined, event: "focus", count: 4 },
+  { rootId: "reply", event: "visibilitychange", count: 1 },
+])(
+  "a $event refresh keeps uploaded files and the send row stable",
+  async ({ rootId, event, count }) => {
+    const snapshot = {
+      channelDenial: null,
+      files: Array.from({ length: count }, (_, i) => ({
+        id: "local" + i,
+        document: { name: "notes.txt", size: "12", mimeType: "text/plain" },
+        upload: {
+          kind: "ready" as const,
+          id: "server" + i,
+          name: "notes.txt",
+          size: "12",
+        },
+      })),
+    };
+    const native = {
+      read: vi.fn().mockResolvedValue(snapshot),
+      startUpload: vi.fn(),
+      submit: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    const workspace = createComposerFileWorkspace(
+      async () =>
+        native as unknown as Awaited<
+          ReturnType<Parameters<typeof createComposerFileWorkspace>[0]>
+        >,
+      vi.fn(),
+      "t".repeat(26),
+    );
+    const attachments = workspace.draft({ channelId: "A", rootId });
+    await attachments.poll();
+    const { connection, rows } = storage();
+    rows.set("A/" + (rootId ?? ""), {
+      message: "Keep this draft",
+      revision: "1",
+    });
+    const props = inputs(connection);
+    const view = render(
+      <DraftComposer
+        {...props}
+        rootId={rootId}
+        attachments={attachments}
+        online
+      />,
+    );
+    try {
+      const input = await field();
+      const send = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Отправить сообщение",
+      });
+      await waitFor(() => expect(attachments.snapshot().busy).toBe(false));
+      const refresh = () =>
+        fireEvent(event === "focus" ? window : document, new Event(event));
+      let finish!: () => void;
+      native.read.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(snapshot);
+          }),
+      );
+      send.focus();
+      await act(async () => {
+        refresh();
+      });
+      expect(screen.queryByText("Ждём загрузку файлов")).toBeNull();
+      expect(send.getAttribute("aria-disabled")).toBe("true");
+      expect(send.getAttribute("aria-busy")).toBe("true");
+      expect(document.activeElement).toBe(send);
+      expect(attachments.prepareSubmission()).toBeUndefined();
+      fireEvent.click(send);
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(props.sendContext.route).not.toHaveBeenCalled();
+      await act(async () => finish());
+      expect(send.getAttribute("aria-disabled")).toBeNull();
+      expect(send.getAttribute("aria-busy")).toBeNull();
+      expect(send.disabled).toBe(false);
+      expect(attachments.prepareSubmission()).toBeTypeOf("function");
+      expect(input.value).toBe("Keep this draft");
+
+      native.read.mockRejectedValueOnce("ipc_interrupted");
+      await act(async () => {
+        refresh();
+      });
+      expect(
+        screen.getByText("Не удалось прочитать состояние файлов"),
+      ).toBeTruthy();
+      expect(send.getAttribute("aria-disabled")).toBe("true");
+      expect(attachments.prepareSubmission()).toBeUndefined();
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: "Проверить состояние файлов, без повторной загрузки",
+          }),
+        );
+      });
+      expect(send.getAttribute("aria-disabled")).toBeNull();
+      expect(attachments.prepareSubmission()).toBeTypeOf("function");
+      expect(native.startUpload).not.toHaveBeenCalled();
+      expect(native.submit).not.toHaveBeenCalled();
+      expect(connection.submitDraft).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      workspace.close();
+    }
+  },
+);

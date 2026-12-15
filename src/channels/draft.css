@@ -209,7 +209,7 @@
   cursor: pointer;
 }
 .draft-send:disabled,
-.draft-send[aria-disabled="true"] {
+.draft-send[aria-disabled="true"]:not([aria-busy="true"]) {
   background: var(--surface);
   color: var(--muted);
   cursor: default;
