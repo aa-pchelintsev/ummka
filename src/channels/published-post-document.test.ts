@@ -1358,3 +1358,14 @@ test("does not send a prefix of a phone number with parameters from a heading", 
   const source = "Call tel:+1234;ext=456";
   expect(publishedHeadingDocument(source)).toEqual([text(source)]);
 });
+
+test("consumes ordinary spaces and emoji in the outgoing timeline", () => {
+  expect(doc("Response lost")).toEqual([paragraph(text("Response lost"))]);
+  const first = markdown.lexPostMarkdown("  **First** 🐻‍❄️\n");
+  expect(first[0]).toMatchObject({
+    type: "paragraph",
+    tokens: expect.arrayContaining([
+      { type: "text", raw: " 🐻‍❄️", text: " 🐻‍❄️", escaped: false },
+    ]),
+  });
+});
