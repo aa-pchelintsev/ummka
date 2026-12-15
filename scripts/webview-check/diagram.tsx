@@ -104,24 +104,24 @@ export async function checkDiagram(
       )
         throw Error("Uneven spacing around the diagram zoom divider");
     }
+    await checkCopyCode(dialog, source);
+    const header = dialog.querySelector("header");
+    const modes = dialog.querySelector(".media-modes");
+    const actions = dialog.querySelector(".media-actions");
+    const feedback = actions?.querySelector(".post-code-copy-feedback");
+    const copyButton = actions?.querySelector(".post-code-copy-button");
+    if (!header || !modes || !actions || !feedback || !copyButton)
+      throw Error("Missing diagram copy feedback");
+    const label = document.createRange();
+    label.selectNodeContents(feedback);
+    if (
+      Math.round(
+        copyButton.getBoundingClientRect().left -
+          label.getBoundingClientRect().right,
+      ) !== 8
+    )
+      throw Error("Missing gap between the copy feedback and its button");
     if (!matchMedia("(max-width: 45em)").matches) {
-      await checkCopyCode(dialog, source);
-      const header = dialog.querySelector("header");
-      const modes = dialog.querySelector(".media-modes");
-      const actions = dialog.querySelector(".media-actions");
-      const feedback = actions?.querySelector(".post-code-copy-feedback");
-      const button = actions?.querySelector(".post-code-copy-button");
-      if (!header || !modes || !actions || !feedback || !button)
-        throw Error("Missing diagram copy feedback");
-      const label = document.createRange();
-      label.selectNodeContents(feedback);
-      if (
-        Math.round(
-          button.getBoundingClientRect().left -
-            label.getBoundingClientRect().right,
-        ) !== 8
-      )
-        throw Error("Missing gap between the copy feedback and its button");
       // Reproduce a single-row header just too narrow for centered modes.
       header.style.width = `${modes.clientWidth + actions.clientWidth * 2}px`;
       if (

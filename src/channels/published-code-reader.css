@@ -78,8 +78,9 @@
   line-height: 1;
   white-space: nowrap;
 }
-:is(.post-code-reader, .diagram-dialog) .post-code-copy-feedback {
-  padding-inline: 0 8px;
+.post-code-reader .post-code-copy-feedback,
+.diagram-dialog .post-code-copy-feedback {
+  padding: 0 8px 0 0;
   font-size: 0.75rem;
 }
 .post-code-copy[data-state="copied"] {
