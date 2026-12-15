@@ -1264,3 +1264,44 @@ test("offscreen diagrams retain their frame and defer resize work until visible"
     vi.useRealTimers();
   }
 });
+
+test("double tapping an oversized diagram toggles its measured fit and anchored detail", async () => {
+  environment.android = true;
+  observeMermaid({ width: 360, height: 396 });
+  render(
+    <Workspace message={"~~~mermaid\nsequenceDiagram\nA->>B: Ping\n~~~"} />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const img = within(screen.getByRole("dialog")).getByRole("img");
+  const stage = img.parentElement;
+  if (!stage) throw Error("missing stage");
+  stage.setPointerCapture = vi.fn();
+  const tap = () => {
+    const pointer = { pointerId: 1, button: 0, clientX: 180, clientY: 160 };
+    fireEvent.pointerDown(stage, pointer);
+    fireEvent.pointerUp(stage, pointer);
+  };
+  Object.defineProperties(stage, {
+    clientWidth: { value: 360 },
+    clientHeight: { value: 300 },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 3750 },
+  });
+  vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 360, 300),
+  );
+  const zoom = screen.getByRole("button", { name: "Zoom in" });
+  fireEvent.click(zoom);
+  fireEvent.click(zoom);
+  const fit = screen.getByTitle("Fit or show at original size");
+  expect(fit.textContent).toBe("113%");
+  tap();
+  tap();
+  expect(fit.textContent).toBe("8%");
+  tap();
+  tap();
+  expect(fit.textContent).toBe("200%");
+  expect(img.style.transform).toBe("translate(0px, -240px) scale(2)");
+});

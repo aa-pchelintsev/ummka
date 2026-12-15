@@ -373,7 +373,7 @@ function DiagramDialog({
         <ImageStage
           close={close}
           language={locale}
-          zoom={{ scale, minimum, change: setZoom }}
+          zoom={{ scale, fit, minimum, change: setZoom }}
         >
           <img
             src={frame.url}

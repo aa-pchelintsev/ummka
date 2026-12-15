@@ -219,7 +219,12 @@ export function ImageStage({
   close,
   language,
 }: {
-  zoom?: { scale: number; minimum: number; change: (scale: number) => void };
+  zoom?: {
+    scale: number;
+    fit: number;
+    minimum: number;
+    change: (scale: number) => void;
+  };
   children: ReactNode;
   step?: GalleryStep;
   close: () => void;
@@ -229,6 +234,10 @@ export function ImageStage({
   const updateScale = useRef<(value: number) => void>(null);
   const external = !!zoom;
   const minimumScale = useEffectEvent(() => zoom?.minimum ?? 1);
+  const doubleTapScale = useEffectEvent((current: number) => {
+    const fit = zoom?.fit ?? 1;
+    return current > fit + (zoom ? 0.02 : 0) ? fit : 2;
+  });
   const reportScale = useEffectEvent((value: number) => zoom?.change(value));
   const dismiss = useEffectEvent(close);
   const navigate = useEffectEvent((direction: "previous" | "next") => {
@@ -422,7 +431,7 @@ export function ImageStage({
         }
         const now = performance.now();
         if (now - lastTap < 350) {
-          setScale(scale > (external ? 1.5 : 1) ? 1 : 2, {
+          setScale(doubleTapScale(scale), {
             x: e.clientX,
             y: e.clientY,
           });
