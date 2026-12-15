@@ -3062,6 +3062,12 @@ test.each([
         name: "Отправить сообщение",
       });
       await waitFor(() => expect(attachments.snapshot().busy).toBe(false));
+      native.submit.mockRejectedValueOnce("files_changed");
+      fireEvent.click(send);
+      const failure = "Не удалось отправить. Текст остался в поле.";
+      await screen.findByText(failure);
+      expect(native.submit).toHaveBeenCalledTimes(1);
+      expect(props.sendContext.route).toHaveBeenCalledTimes(1);
       const refresh = () =>
         fireEvent(event === "focus" ? window : document, new Event(event));
       let finish!: () => void;
@@ -3082,8 +3088,11 @@ test.each([
       expect(document.activeElement).toBe(send);
       expect(attachments.prepareSubmission()).toBeUndefined();
       fireEvent.click(send);
+      expect(screen.getByText(failure)).toBeTruthy();
+      expect(screen.getByText("Проверяем…")).toBeTruthy();
       fireEvent.keyDown(input, { key: "Enter" });
-      expect(props.sendContext.route).not.toHaveBeenCalled();
+      expect(screen.getByText(failure)).toBeTruthy();
+      expect(props.sendContext.route).toHaveBeenCalledTimes(1);
       await act(async () => finish());
       expect(send.getAttribute("aria-disabled")).toBeNull();
       expect(send.getAttribute("aria-busy")).toBeNull();
@@ -3091,6 +3100,9 @@ test.each([
       expect(send.disabled).toBe(false);
       expect(attachments.prepareSubmission()).toBeTypeOf("function");
       expect(input.value).toBe("Keep this draft");
+      expect(screen.getByText(failure)).toBeTruthy();
+      fireEvent.change(input, { target: { value: "Edited draft" } });
+      expect(screen.queryByText(failure)).toBeNull();
 
       native.read.mockRejectedValueOnce("ipc_interrupted");
       await act(async () => {
@@ -3111,7 +3123,7 @@ test.each([
       expect(send.getAttribute("aria-disabled")).toBeNull();
       expect(attachments.prepareSubmission()).toBeTypeOf("function");
       expect(native.startUpload).not.toHaveBeenCalled();
-      expect(native.submit).not.toHaveBeenCalled();
+      expect(native.submit).toHaveBeenCalledTimes(1);
       expect(connection.submitDraft).not.toHaveBeenCalled();
     } finally {
       view.unmount();

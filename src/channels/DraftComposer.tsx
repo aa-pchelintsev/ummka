@@ -457,8 +457,6 @@ function DraftField({
     if (editor.getSnapshot().changingFiles) return;
     const publishRecalled = state.recalled === state.message;
     suggestions.dismiss();
-    setPasteError("");
-    setSendError("");
     const block = tools.readingPaste
       ? "waiting"
       : fileSendBlock(attachments?.snapshot());
@@ -472,6 +470,8 @@ function DraftField({
       );
       return;
     }
+    setPasteError("");
+    setSendError("");
     const stageFiles = attachments?.prepareSubmission();
     void sending.begin(amended, textRevision, stageFiles, publishRecalled);
   }
