@@ -1,5 +1,6 @@
 import { decodeHTMLStrict } from "entities/decode";
 import {
+  Hooks,
   Lexer,
   type Links,
   type MarkedToken,
@@ -306,6 +307,40 @@ const sizedImage = new RegExp(
       String.raw`))([ \t\n]+=(?:\d+(?:[xX]\d*)?|[xX]\d+))(?:(?:[ \t]+`,
     ),
 );
+
+// Let Marked pair the outer delimiters before parsing the contents. A
+// potential formula can hide operators only when the same delimiter can
+// still close after it. Otherwise a currency amount can mask the end of
+// the emphasis and swallow the next dollar sign.
+class FormulaHooks extends Hooks {
+  override emStrongMask(source: string) {
+    const star = source.lastIndexOf("*");
+    const underscore = source.lastIndexOf("_");
+    if (star < 0 && underscore < 0) return source;
+    return source.replace(
+      /\B\$[^$\n]+\$(?!\w)/gu,
+      (span: string, offset: number) => {
+        const end = offset + span.length;
+        return span.replace(/[*_]/gu, (marker) =>
+          end <= (marker === "*" ? star : underscore) ? "+" : marker,
+        );
+      },
+    );
+  }
+}
+
+// Mattermost's inline TeX opens outside a word and ends before a non-word.
+// Stop text at a potential opener, so escapes, links and code keep precedence.
+const formulaRules = {
+  ...postInlineRules,
+  text: new RegExp(
+    postInlineRules.text.source.replace(
+      String.raw`[\s\S]*?(?:`,
+      String.raw`[\s\S]*?(?:(?=\B\$)|`,
+    ),
+    postInlineRules.text.flags,
+  ),
+};
 
 class PostTokenizer extends Tokenizer {
   private inList = false;
@@ -1305,6 +1340,54 @@ function publishedListRules(tokenizer: PostTokenizer) {
   };
 }
 
+// A mailto recipient list or a rejected scheme can span several tokens.
+// Keep the address literal until whitespace or an unmatched delimiter.
+function addressLength(source: string) {
+  const close: string[] = [];
+  for (let i = 1; i < source.length; i++) {
+    const char = source[i];
+    if (/[\s<>"«»“”]/u.test(char)) return i;
+    if (char === "(") close.push(")");
+    if (char === "[") close.push("]");
+    if (char === "{") close.push("}");
+    if ((char === ")" || char === "]" || char === "}") && close.pop() !== char)
+      return i;
+  }
+  return source.length;
+}
+
+// Keep the full source available to Marked. A code span or emphasis can
+// continue past the whitespace that ends a URL. Nested inline runs
+// inherit the part of the address that overlaps their source.
+class PostLexer extends Lexer {
+  private remaining = "";
+  private addressEnd = Infinity;
+
+  override inlineTokens(src: string, tokens?: Token[]): Token[] {
+    const { remaining, addressEnd } = this;
+    if (remaining.length > addressEnd) {
+      const start = remaining.indexOf(src);
+      this.addressEnd =
+        start < 0
+          ? Infinity
+          : Math.max(0, src.length - (remaining.length - addressEnd - start));
+    }
+    try {
+      return super.inlineTokens(src, tokens);
+    } finally {
+      this.remaining = remaining;
+      this.addressEnd = addressEnd;
+    }
+  }
+
+  inAddress(source: string) {
+    if (source.length <= this.addressEnd && schemeText.test(source))
+      this.addressEnd = source.length - addressLength(source);
+    this.remaining = source;
+    return source.length > this.addressEnd;
+  }
+}
+
 export function lexPostMarkdown(
   message: string,
   projection: PostMarkdownProjection | "mention" = "channels",
@@ -1312,6 +1395,7 @@ export function lexPostMarkdown(
     starts: (source: string) => boolean;
     ends: (tokens: readonly Token[]) => boolean;
   },
+  inlineMath = false,
 ) {
   if (projection === "mention") {
     const tokenizer = new MentionPostTokenizer("channels");
@@ -1332,17 +1416,33 @@ export function lexPostMarkdown(
     projection === "channels"
       ? new PublishedPostTokenizer(projection, channelMention?.starts)
       : new PostTokenizer(projection, channelMention?.starts);
-  const lexer = new Lexer({
+  const lexer: PostLexer = new PostLexer({
     gfm: true,
+    hooks: inlineMath ? new FormulaHooks() : undefined,
     tokenizer,
     ...(projection === "channels" &&
-      channelMention && {
+      (channelMention || inlineMath) && {
         extensions: {
           renderers: {},
           childTokens: {},
           inline: [
             (source, tokens) => {
+              const previous = tokens.at(-1);
               if (
+                inlineMath &&
+                !lexer.inAddress(source) &&
+                source[0] === "$" &&
+                !(
+                  (previous?.type === "text" || previous?.type === "link") &&
+                  /\w$/u.test(previous.raw)
+                )
+              ) {
+                const match = /^\$[^$\n]+\$(?!\w)/u.exec(source);
+                if (match)
+                  return { type: "codespan", raw: match[0], text: match[0] };
+              }
+              if (
+                !channelMention ||
                 source[0] !== "~" ||
                 source[1] === "~" ||
                 tokenizer.lexer.state.inLink ||
@@ -1365,7 +1465,8 @@ export function lexPostMarkdown(
       },
     }),
   });
-  tokenizer.rules.inline = postInlineRules;
+  tokenizer.rules.inline =
+    inlineMath && projection === "channels" ? formulaRules : postInlineRules;
   if (projection === "channels") publishedListRules(tokenizer);
   else
     tokenizer.rules = {

@@ -39,6 +39,8 @@ test("projects workspace policy from the old config and license endpoints", asyn
       ? {
           Version: "10.10.1",
           CollapsedThreads: "always_on",
+          EnableLatex: "true",
+          EnableInlineLatex: "true",
           EnableUserStatuses: "false",
           HideGuestTags: "false",
           EnableConfirmNotificationsToChannel: "false",
@@ -75,6 +77,7 @@ test("projects workspace policy from the old config and license endpoints", asyn
   );
   expect(policy).toEqual({
     collapsedThreads: "always_on",
+    latex: "inline",
     separateUnreads: true,
     nameFormat: "full_name",
     lockNameFormat: false,
@@ -688,4 +691,20 @@ test.each([
   await expect(
     typingFrom({ ...typingConfig, [String(field)]: value }),
   ).rejects.toThrow(TypeError);
+});
+
+test("inline LaTeX requires both server flags", () => {
+  expect(workspaceServerPolicy({}, {}).latex).toBeUndefined();
+  expect(
+    workspaceServerPolicy({ EnableInlineLatex: "true" }, {}).latex,
+  ).toBeUndefined();
+  expect(workspaceServerPolicy({ EnableLatex: "true" }, {}).latex).toBe(
+    "block",
+  );
+  expect(
+    workspaceServerPolicy(
+      { EnableLatex: "true", EnableInlineLatex: "true" },
+      {},
+    ).latex,
+  ).toBe("inline");
 });

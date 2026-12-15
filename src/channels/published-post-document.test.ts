@@ -221,7 +221,7 @@ test("preserves block hierarchy, list numbering, tasks and the distinct code blo
       ],
     },
     { kind: "rule" },
-    { kind: "codeBlock", language: "ts", text: "A < B && C" },
+    { kind: "codeBlock", language: "ts", info: "ts info", text: "A < B && C" },
     { kind: "codeBlock", language: null, text: "&amp; indented" },
   ]);
   expect(doc("0. a\n\n1. b")[0]).toMatchObject({
@@ -426,7 +426,12 @@ test("lexes once per projection and skips parsing outgoing text without a mentio
   lex.mockClear();
   const post = { message };
   const display = publishedPostDocument(post);
-  expect(lex).toHaveBeenCalledExactlyOnceWith(message, "channels", undefined);
+  expect(lex).toHaveBeenCalledExactlyOnceWith(
+    message,
+    "channels",
+    undefined,
+    false,
+  );
   lex.mockClear();
   publishedPostDocument(post, "notification");
   expect(lex).toHaveBeenCalledExactlyOnceWith(message, "notification");
@@ -1457,3 +1462,259 @@ test("a size does not change Markdown escapes in the source URL", () => {
     },
   ]);
 });
+
+test("server-controlled inline TeX keeps Markdown syntax literal inside math", () => {
+  const post = { message: "Area $a_b^2 + *x* + @name$ and $z$." };
+  const ordinary = publishedPostDocument(post);
+  expect(publishedPostDocument(post, "channels", true)).toEqual([
+    paragraph(
+      text("Area "),
+      { kind: "formula", text: "$a_b^2 + *x* + @name$" },
+      text(" and "),
+      { kind: "formula", text: "$z$" },
+      text("."),
+    ),
+  ]);
+  expect(publishedPostDocument(post)).toEqual(ordinary);
+  for (const message of [
+    "\\$x$",
+    "abc$x$",
+    "ada@example.com$x$",
+    "$x$abc",
+    "$a\nb$",
+    "`$x$`",
+    "https://example.test/$a$/",
+    "[site](https://example.test/$x$)",
+  ]) {
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+  }
+});
+
+test.each([
+  ["__", "strong"],
+  ["_", "emphasis"],
+  ["**", "strong"],
+])("allows TeX after a complete %s span", (marker, kind) => {
+  const post = { message: marker + "Area" + marker + "$x^2$." };
+  expect(publishedPostDocument(post, "channels", true)).toEqual([
+    paragraph(
+      { kind, children: [text("Area")] },
+      { kind: "formula", text: "$x^2$" },
+      text("."),
+    ),
+  ]);
+});
+test("keeps a bare mailto query literal before the next formula", () => {
+  const address = "mailto:ada@example.test?subject=$x$&body=$z$ now ";
+  const message = address + "$a$";
+  const parsed = publishedPostDocument({ message }, "channels", true);
+  expect(parsed).toEqual([
+    paragraph(
+      {
+        kind: "linkLabel",
+        target: { kind: "mail", href: "mailto:ada@example.test" },
+        children: [text("mailto:ada@example.test")],
+      },
+      text("?subject=$x$&body=$z$ now "),
+      { kind: "formula", text: "$a$" },
+    ),
+  ]);
+});
+
+test.each([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+])("resumes inline math after %s-delimited email URLs", (open, close) => {
+  const message = open + "mailto:ada@example.test?subject=$x$" + close + "$a$";
+  const blocks = publishedPostDocument({ message }, "channels", true);
+  expect(
+    blocks[0].kind === "paragraph" &&
+      blocks[0].children.filter((node) => node.kind === "formula"),
+  ).toEqual([{ kind: "formula", text: "$a$" }]);
+});
+
+test("nested mail query parentheses do not disable normal Markdown or expose TeX", () => {
+  for (const query of [
+    "a(b(c)d)&body=$x$",
+    "**bold**",
+    "`code`",
+    "\\*",
+    "**bold**&body=$x$",
+    "**$x$**",
+    "`$x$ now`",
+    "**$x$ now**",
+    "**$x$**&body=*$z$*",
+  ]) {
+    const message = "(mailto:a@b.co?subject=" + query + ")";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+    const [block] = publishedPostDocument(
+      { message: message + "$a$" },
+      "channels",
+      true,
+    );
+    expect(
+      block.kind === "paragraph" &&
+        block.children.filter((node) => node.kind === "formula"),
+    ).toEqual([{ kind: "formula", text: "$a$" }]);
+  }
+});
+
+test("opens TeX after whitespace following a bare email", () => {
+  const [block] = publishedPostDocument(
+    { message: "ada@example.com $x$" },
+    "channels",
+    true,
+  );
+  expect(block.kind === "paragraph" && block.children.at(-1)).toEqual({
+    kind: "formula",
+    text: "$x$",
+  });
+});
+
+test("TeX retains escaped pipes while code and prose use a literal table pipe", () => {
+  const expression = "$\\left\\|x\\right\\|$";
+  const message =
+    "| Formula | Text |\n|-|-|\n| " + expression + " | a\\|b `c\\|d` |";
+  const [block] = publishedPostDocument({ message }, "channels", true);
+  expect(block.kind === "table" && block.rows[0]).toEqual([
+    [{ kind: "formula", text: expression }],
+    [text("a|b "), { kind: "code", text: "c|d" }],
+  ]);
+});
+
+test.each([true, false])(
+  "angle links keep their table pipe beside TeX (enabled %s)",
+  (enabled) => {
+    const expression = "$\\left\\|x\\right\\|$";
+    const message =
+      "| Formula | Link |\n|-|-|\n| " +
+      expression +
+      " | <https://example.test/a\\|b> |";
+    const [block] = publishedPostDocument({ message }, "channels", enabled);
+    const href = "https://example.test/a|b";
+    expect(block.kind === "table" && block.rows[0][1]).toMatchObject([
+      {
+        kind: "linkLabel",
+        target: { kind: "web", href },
+        children: [text(href)],
+      },
+    ]);
+    if (enabled)
+      expect(block.kind === "table" && block.rows[0][0]).toEqual([
+        { kind: "formula", text: expression },
+      ]);
+  },
+);
+
+test.each([
+  "ftp://example.test/~$x$",
+  "xmpp:ada@example.test?subject=~$x$",
+  "xmpp:ada@example.com?subject=**$x$**",
+  "ftp:example.com/?subject=**$x$**",
+  "mailto:ada@example.test,bob@example.test?subject=$x$",
+])("keeps dollar pairs in %s literal", (address) => {
+  expect(publishedPostDocument({ message: address }, "channels", true)).toEqual(
+    doc(address),
+  );
+  const [block] = publishedPostDocument(
+    { message: address + " and $a$" },
+    "channels",
+    true,
+  );
+  expect(
+    block.kind === "paragraph" &&
+      block.children.filter((n) => n.kind === "formula"),
+  ).toEqual([{ kind: "formula", text: "$a$" }]);
+});
+test("formula operators cannot close a surrounding strong span", () => {
+  expect(
+    publishedPostDocument(
+      { message: "**Formula $x*_i$ now**" },
+      "channels",
+      true,
+    ),
+  ).toEqual([
+    paragraph({
+      kind: "strong",
+      children: [
+        text("Formula "),
+        { kind: "formula", text: "$x*_i$" },
+        text(" now"),
+      ],
+    }),
+  ]);
+});
+
+test.each(["*", "**", "_", "__"])(
+  "a currency symbol does not consume closing %s",
+  (marker) => {
+    const message = marker + "Price $5" + marker + " and the symbol $.";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+  },
+);
+test.each([true, false])(
+  "table references and TeX use their own escapes (enabled %s)",
+  (enabled) => {
+    const expression = "$\\left\\|x\\right\\|$";
+    const message =
+      "| Formula | Link | Picture |\n|-|-|-|\n| " +
+      expression +
+      " | [name][a\\|b] | ![sample][a\\|b] |\n\n[a|b]: https://example.test/";
+    const [block] = publishedPostDocument({ message }, "channels", enabled);
+    const target = { kind: "web", href: "https://example.test/" };
+    if (block.kind !== "table") throw Error("missing table");
+    expect(block.rows[0][1]).toMatchObject([{ kind: "linkLabel", target }]);
+    expect(block.rows[0][2]).toMatchObject([
+      { kind: "imageDescription", target },
+    ]);
+    if (enabled)
+      expect(block.rows[0][0]).toEqual([{ kind: "formula", text: expression }]);
+  },
+);
+
+test.each(["*", "**", "_", "__"])(
+  "punctuation and adjacent formulas keep closing %s",
+  (marker) => {
+    const price = marker + "Total $5" + marker;
+    const message = price + ", then symbol $.";
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual(
+      doc(message),
+    );
+    const expr = "$\\frac{a}{b}$";
+    const [block] = publishedPostDocument(
+      { message: price + expr },
+      "channels",
+      true,
+    );
+    expect(block.kind === "paragraph" && block.children).toEqual([
+      {
+        kind: marker.length === 1 ? "emphasis" : "strong",
+        children: [text("Total $5")],
+      },
+      { kind: "formula", text: expr },
+    ]);
+  },
+);
+test.each(["*", "**"])(
+  "a spaced multiplication operator stays inside %s",
+  (marker) => {
+    const message = marker + "Formula $x* y$ shows" + marker;
+    expect(publishedPostDocument({ message }, "channels", true)).toEqual([
+      paragraph({
+        kind: marker.length === 1 ? "emphasis" : "strong",
+        children: [
+          text("Formula "),
+          { kind: "formula", text: "$x* y$" },
+          text(" shows"),
+        ],
+      }),
+    ]);
+  },
+);

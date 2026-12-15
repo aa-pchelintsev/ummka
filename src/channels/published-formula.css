@@ -1,0 +1,53 @@
+.post-formula[title] {
+  color: var(--error);
+  white-space: pre-wrap;
+}
+.post-formula-inline {
+  display: inline-block;
+  max-width: 100%;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+  vertical-align: middle;
+}
+.post-formula-inline > .post-formula {
+  display: block;
+  width: max-content;
+}
+.post-formula .katex-display {
+  margin: 0;
+  padding: 0;
+  text-align: start;
+}
+.post-formula .katex {
+  white-space: normal;
+}
+.post-formula .katex-display > .katex {
+  padding-left: 0;
+  text-align: start;
+  white-space: nowrap;
+}
+.post-formula-view {
+  margin-inline-end: 40px;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+}
+.post-formula-view > .post-formula,
+.post-formula-preview > .post-formula,
+.post-code-reader-content > .post-formula {
+  display: block;
+  width: max-content;
+  padding-block: 0.25em;
+}
+.post-code-reader-content > .post-formula {
+  padding: 12px;
+  font-size: var(--published-body-size);
+}
+.post-formula-preview {
+  display: block;
+  max-height: 7em;
+  overflow: hidden;
+  mask-image: linear-gradient(to left, transparent, black 28px);
+}
+.post-code-preview[data-preview-formula] {
+  min-height: 44px;
+}
