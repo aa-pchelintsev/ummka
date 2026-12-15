@@ -47,27 +47,18 @@ function chainsToTimeline(pane: HTMLElement, target: Node, delta: number) {
 }
 
 export function createTimelineScrollInput(
-  onScroll: (
-    pane: HTMLElement,
-    target: Node,
-    delta: number,
-    vertical: boolean,
-  ) => void,
+  onScroll: (pane: HTMLElement, target: Node, delta: number) => void,
+  onMixedAxis: (pane: HTMLElement) => void,
 ) {
   let touchPoint: { x: number; y: number; scrolling: boolean } | undefined;
-  function read(
-    pane: HTMLElement,
-    target: EventTarget,
-    delta: number,
-    vertical = true,
-  ) {
+  function read(pane: HTMLElement, target: EventTarget, delta: number) {
     if (
       !(target instanceof Node) ||
       !pane.contains(target) ||
       !chainsToTimeline(pane, target, delta)
     )
       return;
-    onScroll(pane, target, delta, vertical);
+    onScroll(pane, target, delta);
   }
   return {
     resetTouch() {
@@ -84,14 +75,9 @@ export function createTimelineScrollInput(
           !event.deltaY
         )
           return;
-        // Mixed-axis wheel input can move the feed even when horizontal
-        // movement dominates. Only a vertical gesture pages a stationary edge.
-        read(
-          event.currentTarget,
-          event.target,
-          event.deltaY,
-          Math.abs(event.deltaY) > Math.abs(event.deltaX),
-        );
+        if (Math.abs(event.deltaY) <= Math.abs(event.deltaX))
+          onMixedAxis(event.currentTarget);
+        else read(event.currentTarget, event.target, event.deltaY);
       },
       onTouchStartCapture({ touches }: TouchEvent<HTMLElement>) {
         const finger = touches[0];
@@ -120,9 +106,10 @@ export function createTimelineScrollInput(
         const horizontal = Math.abs(previous.x - finger.clientX);
         if (!previous.scrolling) {
           if (Math.max(Math.abs(delta), horizontal) <= 8) return;
-          // A horizontal gesture keeps its axis even at a code block's
-          // limit, where the browser cannot emit a nested scroll event.
+          // A horizontal gesture cannot page a stationary edge, but
+          // a diagonal swipe can still move the feed vertically.
           if (horizontal >= Math.abs(delta)) {
+            onMixedAxis(currentTarget);
             touchPoint = undefined;
             return;
           }

@@ -1,5 +1,8 @@
 import {
+  isTimelineScrollPosition,
   observeTimelineOffset,
+  pendingTimelineMovement,
+  recordTimelineScroll,
   scrollRangeRounding,
   timelinePixelScale,
 } from "./timeline-viewport.ts";
@@ -22,6 +25,30 @@ export function showPostArrival(row: HTMLElement) {
 export class PostCentering {
   private frame?: number;
   private scale = 1;
+  private gesture?: () => boolean;
+
+  // A diagonal gesture may scroll only a nested code block. Check the
+  // feed itself at placement, independent of scroll event delivery.
+  watchGesture(pane: HTMLElement, onMove?: () => void) {
+    if (!this.pending || this.gesture) return;
+    // A passive wheel listener can see the new offset before onScroll.
+    const movement = pendingTimelineMovement(pane);
+    if (movement && !this.isZoomRounding(pane, movement)) {
+      this.cancel();
+      onMove?.();
+      return;
+    }
+    const start = recordTimelineScroll(pane);
+    this.gesture = () => {
+      if (
+        isTimelineScrollPosition(pane, start) ||
+        this.isZoomRounding(pane, pane.scrollTop - start.top)
+      )
+        return false;
+      onMove?.();
+      return true;
+    };
+  }
 
   // A zoom between scheduling and paint can snap the same offset to the
   // new device pixel grid. At unchanged scale even a small drag is input.
@@ -43,11 +70,14 @@ export class PostCentering {
     this.scale = timelinePixelScale(pane);
     this.frame = requestAnimationFrame(() => {
       this.frame = undefined;
-      if (pane.contains(row)) center();
+      const moved = this.gesture;
+      this.gesture = undefined;
+      if (pane.contains(row) && !moved?.()) center();
     });
   }
 
   cancel() {
+    this.gesture = undefined;
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
   }

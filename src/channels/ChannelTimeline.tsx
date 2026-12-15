@@ -217,13 +217,13 @@ class TimelineScroller extends Component<ScrollProps> {
   };
 
   private readonly scrollInput = createTimelineScrollInput(
-    (pane, target, delta, vertical) => {
+    (pane, target, delta) => {
       this.centering.cancel();
       this.props.onScrollIntent?.();
       this.finishFocusScroll();
-      if (vertical)
-        this.requestNearEdge(pane, delta < 0 ? "older" : "newer", target);
+      this.requestNearEdge(pane, delta < 0 ? "older" : "newer", target);
     },
+    (pane) => this.centering.watchGesture(pane),
   );
 
   private requestNearEdge(

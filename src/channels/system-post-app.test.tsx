@@ -954,8 +954,13 @@ for (const surface of ["channel", "thread"] as const) {
     ["touch pinch", 480],
     ["horizontal swipe", 480],
     ["horizontal wheel", 480],
-    ["diagonal before scroll", 1290],
-    ["diagonal after scroll", 1290],
+    ["diagonal wheel after native movement", 1290],
+    ["diagonal wheel before scroll", 1290],
+    ["diagonal wheel after scroll", 1290],
+    ["diagonal swipe before scroll", 1290],
+    ["diagonal swipe after scroll", 1290],
+    ["diagonal wheel inside code", 480],
+    ["diagonal swipe inside code", 480],
     ["wheel", 1400],
     ["swipe", 1400],
   ] as const)(
@@ -991,9 +996,28 @@ for (const surface of ["channel", "thread"] as const) {
                   deltaY: -120,
                 });
               if (gesture.startsWith("diagonal")) {
-                fireEvent.wheel(pane, { deltaX: 135, deltaY: -110 });
-                pane.scrollTop = 1290;
-                if (gesture === "diagonal after scroll") fireEvent.scroll(pane);
+                const code = gesture.endsWith("inside code")
+                  ? active.appendChild(document.createElement("pre"))
+                  : undefined;
+                const target = code ?? active;
+                if (gesture === "diagonal wheel after native movement")
+                  pane.scrollTop = 1290;
+                if (gesture.includes("swipe")) {
+                  fireEvent.touchStart(target, {
+                    touches: [{ clientX: 160, clientY: 100 }],
+                  });
+                  fireEvent.touchMove(target, {
+                    touches: [{ clientX: 50, clientY: 205 }],
+                  });
+                } else fireEvent.wheel(target, { deltaX: 135, deltaY: -110 });
+                if (code) {
+                  code.scrollLeft = 135;
+                  fireEvent.scroll(code);
+                  code.remove();
+                } else {
+                  pane.scrollTop = 1290;
+                  if (gesture.endsWith("after scroll")) fireEvent.scroll(pane);
+                }
               }
               if (gesture.startsWith("horizontal")) {
                 const code = active.appendChild(document.createElement("pre"));
