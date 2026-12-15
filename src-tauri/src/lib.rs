@@ -40,6 +40,8 @@ mod linux_file_dialog;
 mod linux_launch;
 #[cfg(target_os = "linux")]
 mod linux_profile;
+#[cfg(target_os = "linux")]
+mod linux_wheel;
 mod system_presentation;
 mod update_statistics;
 #[cfg(any(feature = "webview-check", test))]
@@ -397,6 +399,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
                 .ok_or("missing main WebView")?;
             #[cfg(target_os = "linux")]
             {
+                main.with_webview(|native| linux_wheel::install(&native.inner()))?;
                 device_document::picker::file_drop::linux::install(&main)?;
                 desktop_status::shortcuts(&main)?;
             }
