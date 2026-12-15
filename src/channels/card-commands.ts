@@ -32,9 +32,7 @@ function version(post: Displayed): Version {
 }
 
 export function cardChanged(post: Displayed, before: Version) {
-  return (
-    post.updateAt !== before.updateAt || fingerprint(post) !== before.content
-  );
+  return fingerprint(post) !== before.content;
 }
 
 type Outcome = "accepted" | "unconfirmed" | "unavailable";
@@ -45,6 +43,7 @@ type Phase =
   | "offline"
   | "accepted"
   | "unavailable"
+  | "unconfirmed"
   | "changed"
   | "unchanged";
 type State = {
@@ -68,7 +67,10 @@ function pending(state?: State) {
 
 function retain(state?: State) {
   return (
-    pending(state) || state?.phase === "changed" || state?.phase === "unchanged"
+    pending(state) ||
+    state?.phase === "unconfirmed" ||
+    state?.phase === "changed" ||
+    state?.phase === "unchanged"
   );
 }
 
@@ -130,14 +132,14 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       // A history write notifies each surface before its async projection has
       // necessarily caught up. Older rows must not execute a second command.
       verified.set(id, current ? version(current) : { ...before, content: "" });
+      // Visibility answers whether the card can be read, not whether the
+      // command ran. Only a visible card supports a content comparison.
       const phase =
-        !current || outcome === "unavailable"
-          ? "unavailable"
-          : outcome === "accepted"
-            ? "accepted"
-            : cardChanged(current, before)
-              ? "changed"
-              : "unchanged";
+        outcome === "unconfirmed" && current
+          ? cardChanged(current, before)
+            ? "changed"
+            : "unchanged"
+          : outcome;
       publish(id, { target, action, phase, before });
     } catch (error) {
       const issue = workspaceFailure(error, "network");

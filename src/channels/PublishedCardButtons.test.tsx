@@ -215,7 +215,11 @@ test("a lost reply receipt checks the reply itself and reports a concurrent edit
   const reply = { ...bot, id: "r".repeat(26), rootId: bot.id };
   const stop = commands.subscribe(reply.id, () => {});
   account.executeCardAction.mockRejectedValueOnce(new Error("lost reply"));
-  account.readPermalinkPost.mockResolvedValueOnce({ ...reply, updateAt: 42 });
+  account.readPermalinkPost.mockResolvedValueOnce({
+    ...reply,
+    updateAt: 42,
+    cards: [],
+  });
   await commands.send(reply, button.id, true);
   expect(account.executeCardAction.mock.calls).toEqual([[reply.id, button.id]]);
   expect(commands.state(reply.id)?.phase).toBe("changed");
@@ -560,4 +564,51 @@ test("waiting keeps the button label through verification and announces progress
   expect(first.hasAttribute("aria-busy")).toBe(false);
   expect(screen.getByText("The bot accepted the command.")).toBe(progress);
   expect(progress.classList.contains("post-action-announcement")).toBe(false);
+});
+
+test("an uncertain command survives a missing post and a later restoration", async () => {
+  const fixture = setup();
+  const { account, commands } = fixture;
+  account.executeCardAction.mockResolvedValueOnce({ kind: "unconfirmed" });
+  account.readPermalinkPost.mockResolvedValueOnce(null);
+  const view = render(<Timeline fixture={fixture} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  });
+  expect(commands.blocked(bot)).toBe(true);
+  view.unmount();
+  const restored = { ...bot, cardRevision: { updateAt: 41, dispatch: 2 } };
+  render(<Timeline fixture={fixture} post={restored} />);
+  expect(screen.getByText(/^The bot may have run the command/)).toBeTruthy();
+  expect(
+    screen.queryByText(
+      /unavailable|no longer available|The card changed|card is unchanged/,
+    ),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Anna" }).getAttribute("aria-disabled"),
+  ).toBe("false");
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+});
+
+test("a body-only edit does not count as a card edit after a lost receipt", async () => {
+  const fixture = setup();
+  const updated = {
+    ...bot,
+    message: "Rescheduled",
+    updateAt: 42,
+    cards: structuredClone(bot.cards),
+  };
+  fixture.account.executeCardAction.mockResolvedValueOnce({
+    kind: "unconfirmed",
+  });
+  fixture.account.readPermalinkPost.mockResolvedValueOnce(updated);
+  const view = render(<Timeline fixture={fixture} />);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  });
+  expect(fixture.commands.blocked(bot)).toBe(true);
+  view.rerender(<Timeline fixture={fixture} post={updated} />);
+  expect(screen.getByText(/The card is unchanged/)).toBeTruthy();
+  expect(fixture.commands.blocked(updated)).toBe(false);
 });

@@ -12,6 +12,8 @@ const text = {
     accepted: "The bot accepted the command.",
     unavailable: "This action is no longer available.",
     offline: "Offline. The command was not sent.",
+    unconfirmed:
+      "The bot may have run the command. Pressing again will send it again.",
     changed:
       "The card changed. The bot may have run the command. Pressing again will send it again.",
     unchanged:
@@ -25,6 +27,8 @@ const text = {
     accepted: "Бот принял команду.",
     unavailable: "Действие больше недоступно.",
     offline: "Нет связи. Команда не отправлена.",
+    unconfirmed:
+      "Бот мог выполнить действие. Повторное нажатие отправит команду ещё раз.",
     changed:
       "Карточка обновилась. Выполнено ли действие, неизвестно. Повторное нажатие отправит команду ещё раз.",
     unchanged:
@@ -116,7 +120,9 @@ export function usePublishedCardButtons(
   const edited =
     post && displayed?.before && cardChanged(post, displayed.before);
   const message =
-    displayed && (displayed.phase !== "accepted" || !edited)
+    displayed &&
+    (displayed.phase !== "accepted" ||
+      (!edited && post?.updateAt === displayed.before?.updateAt))
       ? copy[
           displayed.phase === "unchanged" && edited
             ? "changed"
