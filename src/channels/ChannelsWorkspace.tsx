@@ -1470,8 +1470,9 @@ export function ChannelsWorkspace({
     channel,
     settings?.collapsedThreads ?? null,
   );
+  const [conversationVisible, setConversationVisible] = useState(true);
   const onChannelPage = !directoryOpen && !inbox.visible && !draftVisible;
-  const channelVisible =
+  const channelActive =
     onChannelPage &&
     !collections.view &&
     (!compact || page === "conversation") &&
@@ -1486,7 +1487,7 @@ export function ChannelsWorkspace({
     (!readingInbox ? position?.request : undefined) ?? restoration?.request,
     chosen ? channelHistoryAccess.get(chosen) : undefined,
     previousVisit == null ? undefined : { userId, lastViewedAt: previousVisit },
-    channelVisible && !directoryDenied,
+    channelActive && !directoryDenied,
   );
   useLayoutEffect(() => {
     // The reader has taken this snapshot. Keep the route and coordinates,
@@ -1501,7 +1502,9 @@ export function ChannelsWorkspace({
   const channelVisit = useChannelVisit(
     connection,
     team.id,
-    channelVisible &&
+    // Keep the channel reader active behind a thread without acknowledging unseen posts.
+    channelActive &&
+      conversationVisible &&
       !directoryDenied &&
       timeline.canRetry &&
       ![
@@ -3260,7 +3263,6 @@ export function ChannelsWorkspace({
     : activeThread;
   const paneId = selection?.id ?? activeThread?.id;
   const threadPaneId = !draftVisible && settings ? paneId : undefined;
-  const [conversationVisible, setConversationVisible] = useState(true);
   const sidebarDrafts = useSidebarDrafts(
     workingDraftsView.state.value?.drafts,
     onChannelPage && conversationVisible ? chosen : null,
@@ -4368,6 +4370,16 @@ export function ChannelsWorkspace({
     )
       setEditUnavailable(null);
   }, [editUnavailable, chosen, directoryOpen, inbox.visible]);
+  const filesBack =
+    fileDestination && chosen
+      ? {
+          label:
+            language === "ru"
+              ? "Назад к файлам канала"
+              : "Back to channel files",
+          run: () => returnToFiles(chosen),
+        }
+      : undefined;
   function workspaceBack() {
     if (settingsOpen) return () => setSettingsOpen(null);
     if (channelMenuOpen)
@@ -4406,7 +4418,7 @@ export function ChannelsWorkspace({
           }
         : closeInfo;
     }
-    if (fileDestination && chosen) return () => returnToFiles(chosen);
+    if (filesBack) return filesBack;
     if (pinsFromInfo && !collectionDestination) return backFromPins;
     if (selection) return closeInboxThread;
     if (inbox.visible && compact && page !== "navigation")
@@ -4417,9 +4429,26 @@ export function ChannelsWorkspace({
       return browser.cancelPending;
     if (draftAddress) return returnToDrafts;
     if (manualThread) return closeThread;
-    if (savedSource) return returnToSaved;
-    if (canReturnToResults) return returnToResults;
-    if (collectionDestination) return returnToCollection;
+    if (savedSource)
+      return { label: collectionLabels.savedBack, run: returnToSaved };
+    if (canReturnToResults) {
+      const label =
+        traversalSource?.kind === "search"
+          ? searchCopy[language].back
+          : traversalSource?.kind === "pins"
+            ? collectionLabels.pinsBack
+            : collectionLabels.savedBack;
+      return { label, run: returnToResults };
+    }
+    if (collectionDestination) {
+      const label =
+        collectionDestination.kind === "mentions"
+          ? mentionLabels.back
+          : collectionDestination.kind === "pins"
+            ? collectionLabels.pinsBack
+            : collectionLabels.savedBack;
+      return { label, run: returnToCollection };
+    }
     if (collections.view && !position) return () => collections.close();
     return activeThread ? closeThread : null;
   }
@@ -4491,7 +4520,7 @@ export function ChannelsWorkspace({
   const displayedRoom = inbox.visible ? inboxRoom : channel;
   const searchableRoom = inbox.visible
     ? (inboxRoom ?? null)
-    : (channelVisible || collectionDestination) &&
+    : (channelActive || collectionDestination) &&
         !directoryDenied &&
         !historyDenied &&
         !draftRoomHidden
@@ -4620,7 +4649,7 @@ export function ChannelsWorkspace({
     sessionIssue,
     reportFeedback,
     claimVisibleSource,
-    channelVisible && channel?.deleteAt === 0 && !historyDenied
+    channelActive && channel?.deleteAt === 0 && !historyDenied
       ? {
           channelId: channel.id,
           surface: "channel",
@@ -4930,7 +4959,8 @@ export function ChannelsWorkspace({
     if (settings && !readingBlocked)
       readingReturn?.back(settings.collapsedThreads);
   }
-  const backWorkspace = workspaceBack();
+  const back = workspaceBack();
+  const backWorkspace = typeof back === "function" ? back : (back?.run ?? null);
   const backToChannelDrawer =
     isAndroid && compact && page === "conversation" && chosen && !inbox.visible
       ? () => {
@@ -6213,12 +6243,10 @@ export function ChannelsWorkspace({
                 {draftsText.back}
               </CollectionReturnButton>
             </CollectionReturnBar>
-          ) : fileDestination && chosen ? (
+          ) : filesBack ? (
             <CollectionReturnBar>
-              <CollectionReturnButton onClick={() => returnToFiles(chosen)}>
-                {language === "ru"
-                  ? "Назад к файлам канала"
-                  : "Back to channel files"}
+              <CollectionReturnButton onClick={filesBack.run}>
+                {filesBack.label}
               </CollectionReturnButton>
             </CollectionReturnBar>
           ) : readingShown && !statusInCollection ? (
@@ -6592,6 +6620,7 @@ export function ChannelsWorkspace({
                   selection?.issue === "forbidden" ||
                   selection?.issue === "limited",
                 retainOpener: Boolean(selection),
+                back: back && typeof back !== "function" ? back : undefined,
                 close:
                   draftSection?.kind === "editor"
                     ? returnToDrafts
@@ -6924,7 +6953,7 @@ export function ChannelsWorkspace({
                           },
                     )
               }
-              visible={channelVisible}
+              visible={channelActive}
               viewport={timeline.viewport}
               unread={channelUnread}
               onOpenUnread={timeline.loadUnread}

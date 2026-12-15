@@ -136,6 +136,7 @@ type FrameProps = {
     unavailable?: boolean;
     controlsRef?: (node: HTMLDivElement | null) => void;
     retainOpener?: boolean;
+    back?: { label: string; run: () => void };
     content: ReactNode;
     replyRef?: RefObject<HTMLElement | null>;
     close: () => void;
@@ -459,11 +460,14 @@ export function ChannelsFrame({
     (inboxSplit ||
       panes.expanded ||
       geometry.right.expanded > geometry.right.max);
+  const threadBack = singleThread ? thread?.back : undefined;
   const threadCloseLabel = !singleThread
     ? labels.closeThread
     : inboxSplit
       ? workspaceCopy[language].backToThreads
-      : (conversationBack?.label ?? workspaceCopy[language].backToChannel);
+      : (threadBack?.label ??
+        conversationBack?.label ??
+        workspaceCopy[language].backToChannel);
   const widthStyles =
     geometry &&
     ({
@@ -667,7 +671,7 @@ export function ChannelsFrame({
       className="channels-icon-action pane-header-action thread-close"
       type="button"
       aria-label={threadCloseLabel}
-      onClick={thread.close}
+      onClick={threadBack ? () => threadBack.run() : thread.close}
     >
       <span className="thread-back-icon">
         {singleThread ? (

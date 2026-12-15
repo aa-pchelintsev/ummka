@@ -5106,7 +5106,7 @@ test.each([
     fireEvent.click(await results.findByRole("button", action));
     const thread = await screen.findByRole("complementary", { name: "Thread" });
     await within(thread).findByText(reply.message);
-    const back = { name: /^Back to results/ };
+    const back = { name: end < 976 ? "Back to results" : /^Back to results/ };
     const pane = (width: number) =>
       within(width < 976 ? thread : screen.getByRole("main"));
     const previous = { name: "Previous result" };

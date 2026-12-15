@@ -114,6 +114,19 @@ import {
   mockedProfileRefresh,
   workspaceCommandModifier,
 } from "./workspace-dom.test-utils.ts";
+import {
+  design,
+  foreign,
+  general,
+  liveReply,
+  liveRoot,
+  page,
+  reply,
+  root,
+  secondRoot,
+  team,
+  userId,
+} from "./workspace-thread.test-utils.ts";
 
 function mockPointerHit(hit: () => Element) {
   const descriptor = Object.getOwnPropertyDescriptor(
@@ -165,42 +178,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 type Connection = TeamWorkspace["connection"];
-const userId = "u".repeat(26);
-const team = {
-  id: "t".repeat(26),
-  name: "winter",
-  displayName: "Winter",
-  roles: "",
-  preferenceRank: null,
-};
-const general = "g".repeat(26);
-const design = "d".repeat(26);
-const foreign = "z".repeat(26);
-const root = {
-  id: "r".repeat(26),
-  channelId: general,
-  userId,
-  rootId: "",
-  message: "Original question",
-  createAt: 100,
-  updateAt: 100,
-  editAt: 0,
-  deleteAt: 0,
-  type: "",
-  hashtags: "",
-  isPinned: false,
-};
-const reply = {
-  ...root,
-  id: "s".repeat(26),
-  rootId: root.id,
-  message: "Selected reply",
-  createAt: 200,
-  updateAt: 200,
-};
-const page = { kind: "page" as const, root, replies: [reply], next: null };
-const secondRoot = { ...root, id: "x".repeat(26), message: "Another question" };
-
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -12513,16 +12490,6 @@ test("an updated server reply count preserves the visible reply at the top of th
   expect(row.getBoundingClientRect().top).toBe(before);
 });
 
-const liveReply = {
-  kind: "created" as const,
-  audience: { mentioned: false, following: false },
-  notification: { image: false, otherFile: false },
-  channelId: general,
-  postId: "j".repeat(26),
-  rootId: root.id,
-};
-const liveRoot = { ...liveReply, rootId: null };
-
 test("a refused focused CRT refresh clears the channel after a signed channel refusal", async () => {
   const { account, openThread, deliver } = liveWorkspace();
   const pane = within(await openThread());
@@ -23970,6 +23937,7 @@ test("a full catalog from a lagging replica cannot clear a group conversation ma
 });
 
 test("only a fresh event queue checks the held membership in the open channel", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1180);
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true, true, { accountEvents: true });
   await screen.findByText(root.message);
@@ -24082,66 +24050,81 @@ test("only a fresh event queue checks the held membership in the open channel", 
   expect(account.checkChannelMember).toHaveBeenCalledTimes(2);
 });
 
-test("a peer mention and an ignored join on the same history page renew once", async () => {
-  vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const account = mount(true, true, { accountEvents: true });
-  await screen.findByText(root.message);
-  await waitFor(() =>
-    expect(account.recordChannelVisit).toHaveBeenCalledWith(team.id, general),
-  );
-  account.recordChannelVisit.mockClear();
-  const mention = {
-    ...root,
-    kind: "save" as const,
-    messageSource: null,
-    id: "p".repeat(26),
-    rootId: null,
-    userId: foreign,
-    type: "",
-  };
-  const joined = {
-    ...mention,
-    id: "j".repeat(26),
-    type: "system_add_to_channel",
-  };
-  await act(async () => {
-    for (const row of [mention, joined]) {
-      await account.deliverAccountNotice({
-        kind: "postActivity",
-        channelIds: [general],
-        deletedReply: false,
-        post: {
-          kind: "created",
-          channelId: general,
-          postId: row.id,
-          rootId: null,
-          visit:
-            row === joined
-              ? {
-                  own: false,
-                  type: row.type,
-                  fromWebhook: false,
-                  addedSelf: false,
-                }
-              : undefined,
-        },
-      });
-    }
-    await account.visits.afterPending(async () => {});
-    expect(account.recordChannelVisit).not.toHaveBeenCalled();
-    account.notifyChannelHistoryChanged(
-      general,
-      new AbortController().signal,
-      [mention, joined],
-      [mention.id, joined.id],
+test.each([947, 1180])(
+  "a peer mention and an ignored join renew once when the channel is visible at %i px",
+  async (width) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const account = mount(true, true, { accountEvents: true });
+    await screen.findByText(root.message);
+    await waitFor(() =>
+      expect(account.recordChannelVisit).toHaveBeenCalledWith(team.id, general),
     );
-    await account.visits.afterPending(async () => {});
-  });
-  expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
-    team.id,
-    general,
-  );
-});
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const back = await screen.findByRole("button", {
+      name: width === 947 ? "Back to channel" : "Close thread",
+    });
+    account.recordChannelVisit.mockClear();
+    const mention = {
+      ...root,
+      kind: "save" as const,
+      messageSource: null,
+      id: "p".repeat(26),
+      rootId: null,
+      userId: foreign,
+      type: "",
+    };
+    const joined = {
+      ...mention,
+      id: "j".repeat(26),
+      type: "system_add_to_channel",
+    };
+    await act(async () => {
+      for (const row of [mention, joined]) {
+        await account.deliverAccountNotice({
+          kind: "postActivity",
+          channelIds: [general],
+          deletedReply: false,
+          post: {
+            kind: "created",
+            channelId: general,
+            postId: row.id,
+            rootId: null,
+            visit:
+              row === joined
+                ? {
+                    own: false,
+                    type: row.type,
+                    fromWebhook: false,
+                    addedSelf: false,
+                  }
+                : undefined,
+          },
+        });
+      }
+      await account.visits.afterPending(async () => {});
+      expect(account.recordChannelVisit).not.toHaveBeenCalled();
+      account.notifyChannelHistoryChanged(
+        general,
+        new AbortController().signal,
+        [mention, joined],
+        [mention.id, joined.id],
+      );
+      await account.visits.afterPending(async () => {});
+    });
+    if (width === 947) {
+      expect(account.recordChannelVisit).not.toHaveBeenCalled();
+      fireEvent.click(back);
+      await account.visits.afterPending(async () => {});
+    }
+    expect(account.recordChannelVisit).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      general,
+    );
+  },
+);
 
 test("a bot mention in the open channel renews its visit without navigating away", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
