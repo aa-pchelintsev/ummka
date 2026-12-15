@@ -79,7 +79,7 @@
   white-space: nowrap;
 }
 :is(.post-code-reader, .diagram-dialog) .post-code-copy-feedback {
-  padding-inline-end: 0;
+  padding-inline: 0 8px;
   font-size: 0.75rem;
 }
 .post-code-copy[data-state="copied"] {
