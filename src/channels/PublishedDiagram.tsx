@@ -207,7 +207,7 @@ function DiagramDialog({
 }) {
   const labels = words[locale];
   const dialog = useRef<HTMLDialogElement>(null);
-  const content = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLElement>(null);
   const actions = useRef<HTMLDivElement>(null);
   const permission = useReaderDialog(dialog, content, actions, button);
   const [source, showSource] = useState(false);
@@ -358,10 +358,16 @@ function DiagramDialog({
       {source && !permission.allowed && (
         <p className="post-code-restriction">{labels.notice}</p>
       )}
-      <div
-        className="diagram-content"
+      <section
+        className={
+          source
+            ? "diagram-content post-code-reader-content"
+            : "diagram-content"
+        }
+        aria-label={source ? labels.code : labels.title}
         ref={content}
-        tabIndex={source ? undefined : 0}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: Shared focus target for zoom, source scrolling and clipboard policy changes.
+        tabIndex={0}
         data-source={source || undefined}
       >
         <ImageStage
@@ -378,12 +384,7 @@ function DiagramDialog({
           />
         </ImageStage>
         {source && (
-          <section
-            className="post-code-reader-content"
-            aria-label={labels.code}
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: The source owns keyboard scrolling.
-            tabIndex={0}
-          >
+          <>
             <span className="post-code-line-numbers" aria-hidden="true">
               {text
                 .split("\n")
@@ -393,9 +394,9 @@ function DiagramDialog({
             <pre>
               <code>{diagramSource(text, highlight)}</code>
             </pre>
-          </section>
+          </>
         )}
-      </div>
+      </section>
     </WindowDialog>
   );
 }

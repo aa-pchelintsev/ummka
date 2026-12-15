@@ -296,6 +296,10 @@ export function ImageStage({
       if (external) reportScale(scale);
     };
     updateScale.current = (value) => {
+      // Commands keep the diagram point at the center of the viewport.
+      // Pointer zoom has already adjusted the translation and scale together.
+      x *= value / scale;
+      y *= value / scale;
       scale = value;
       paint();
     };
@@ -430,8 +434,18 @@ export function ImageStage({
       points.delete(e.pointerId);
       pinched = true;
     };
-    // The gallery may promote a sharper decoded image without changing photos.
     if (external) box.addEventListener("wheel", wheel, { passive: false });
+    const resize = external
+      ? new ResizeObserver(() => {
+          if (box.clientWidth && box.clientHeight) paint();
+        })
+      : undefined;
+    if (resize) {
+      resize.observe(box);
+      const img = visibleImage();
+      if (img) resize.observe(img);
+    }
+    // The gallery may promote a sharper decoded image without changing photos.
     const frames = new MutationObserver(() => {
       if (scale > 1) paint();
     });
@@ -449,6 +463,7 @@ export function ImageStage({
       updateScale.current = null;
       dialog?.removeEventListener("keydown", pan);
       box.removeEventListener("wheel", wheel);
+      resize?.disconnect();
       frames.disconnect();
       box.removeEventListener("pointerdown", down);
       box.removeEventListener("pointermove", move);

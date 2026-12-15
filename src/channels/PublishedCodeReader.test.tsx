@@ -825,6 +825,7 @@ test("inline TeX renders on early WebViews without resize observation", () => {
 const diagramRequests = vi.fn();
 function observeMermaid(viewport = { width: 670, height: 640 }) {
   const requests = diagramRequests.mockClear();
+  let resizeStage = () => {};
   const stop = vi.fn();
   const revoke = vi.fn();
   vi.stubGlobal(
@@ -848,6 +849,8 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
         ) => void,
       ) {}
       observe(el: HTMLElement) {
+        if (el.matches(".media-stage"))
+          resizeStage = () => this.resized([{ contentRect: viewport }]);
         if (el.matches(".post-diagram,.diagram-content"))
           this.resized([{ contentRect: viewport }]);
       }
@@ -887,7 +890,7 @@ function observeMermaid(viewport = { width: 670, height: 640 }) {
       static revokeObjectURL = revoke;
     },
   );
-  return { requests, revoke, stop };
+  return { requests, revoke, stop, resizeStage: () => resizeStage() };
 }
 
 test("Mermaid respects Android clipboard changes and edit lifetime, search and quote use the fence", async () => {
@@ -933,8 +936,12 @@ test("Mermaid respects Android clipboard changes and edit lifetime, search and q
   policy(true);
   fireEvent.click(ui.getByRole("button", { name: "Copy code" }));
   await waitFor(() => expect(write).toHaveBeenCalledWith(source));
+  ui.getByRole("button", { name: "Copy code" }).focus();
   policy(false);
   expect(ui.queryByRole("button", { name: "Copy code" })).toBeNull();
+  expect(document.activeElement).toBe(
+    ui.getByRole("region", { name: "Source" }),
+  );
   fireEvent.click(ui.getByRole("button", { name: "Diagram" }));
   expect(ui.getByText("156%")).toBeTruthy();
   rerender(<Workspace message="updated" />);
@@ -1182,4 +1189,31 @@ test("Fit contains tall sequences below 20% and Source has its own keyboard scro
   expect(source.querySelector("code")?.textContent).toContain(
     "sequenceDiagram",
   );
+});
+
+test("zoom commands retain the panned center and a larger stage clamps the edges", async () => {
+  environment.android = false;
+  const { resizeStage } = observeMermaid();
+  render(<Workspace message={"~~~mermaid\ngraph LR\nA-->B\n~~~"} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open diagram" }));
+  const dialog = screen.getByRole("dialog", { name: "Diagram" });
+  const stage = dialog.querySelector(".media-stage");
+  const img = within(dialog).getByRole("img");
+  if (!stage) throw Error("missing stage");
+  let size = 300;
+  Object.defineProperties(stage, {
+    clientWidth: { get: () => size },
+    clientHeight: { get: () => size },
+  });
+  Object.defineProperties(img, {
+    offsetWidth: { value: 400 },
+    offsetHeight: { value: 400 },
+  });
+  fireEvent.keyDown(stage, { key: "ArrowRight" });
+  fireEvent.keyDown(stage, { key: "ArrowDown" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Zoom in" }));
+  expect(img.style.transform).toBe("translate(-50px, -50px) scale(1.5625)");
+  size = 605;
+  resizeStage();
+  expect(img.style.transform).toBe("translate(-10px, -10px) scale(1.5625)");
 });

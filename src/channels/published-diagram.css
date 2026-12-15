@@ -150,7 +150,8 @@
 .diagram-content[data-source] .media-stage {
   display: none;
 }
-.diagram-content .post-code-reader-content {
+.diagram-content.post-code-reader-content {
+  align-items: stretch;
   margin: 0;
   flex: 1;
   border: 0;
