@@ -220,20 +220,55 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   // A bot can change a card and restore its previous contents at the
   // same timestamp. Advance the observation on identical reads too, so
   // a lagging second view cannot retire a still-current selection.
-  function observe(post: Displayed) {
+  function observe(post: Displayed & { cachedProjection?: true }) {
     const latest = verified.get(post.id);
-    if (!latest || order(post, latest) <= 0) return;
-    const choices = selections(post);
-    record(post.id, { ...version(post), selections: choices });
+    if (!latest) return;
+    const next = publication(post, latest);
+    const updateAt = next.updateAt ?? latest.updateAt;
+    if (order({ updateAt, cardRevision: next.cardRevision }, latest) <= 0)
+      return;
+    record(post.id, {
+      ...next,
+      updateAt,
+      selections:
+        updateAt === latest.updateAt && next.content === latest.content
+          ? latest.selections
+          : undefined,
+    });
     const state = states.get(post.id);
     publish(post.id, state && { ...state });
+  }
+  // A point read can commit just the card. Its REST body timestamp
+  // says nothing about the body stored in SQLite. Until a full row is
+  // available, keep the card revision without inferring a body version.
+  type Opening = Omit<Version, "updateAt"> & { updateAt?: number };
+  function publication(
+    change: Displayed & { cachedProjection?: true },
+    prior?: Opening,
+  ): Opening {
+    const updateAt = change.cachedProjection
+      ? prior?.updateAt
+      : Math.max(change.updateAt, prior?.updateAt ?? change.updateAt);
+    if (prior) {
+      const cards = compareCardRevisions(
+        change.cardRevision,
+        prior.cardRevision,
+      );
+      if (cards < 0 || (cards === 0 && updateAt === prior.updateAt))
+        return {
+          content: prior.content,
+          cardRevision: prior.cardRevision,
+          updateAt,
+        };
+    }
+    return { ...version(change), updateAt };
   }
   // The workspace can receive a commit while it is still resolving quotes
   // for the first row. Keep its revision only until that menu mounts or
   // the user leaves the channel. Never retain the post or option labels.
-  const opening = new Map<string, Map<string, Version | null>>();
+  const opening = new Map<string, Map<string, Opening | null>>();
   function openingChannel(channelId: string) {
-    const rows = new Map<string, Version | null>();
+    const rows = new Map<string, Opening | null>();
     opening.set(channelId, rows);
     return () => {
       opening.delete(channelId);
@@ -246,8 +281,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       rows.set(change.id, null);
     } else if (change.cardRevision || change.cards) {
       const prior = rows.get(change.id);
-      if (prior === undefined || (prior && order(change, prior) > 0))
-        rows.set(change.id, version(change));
+      if (prior !== null) rows.set(change.id, publication(change, prior));
     }
   }
   // Subscriptions are owned by this connection's history and close with it.
@@ -283,7 +317,9 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         post.id,
         prior === null
           ? { ...version(post), content: "" }
-          : (prior ?? version(post)),
+          : prior
+            ? { ...prior, updateAt: prior.updateAt ?? post.updateAt }
+            : version(post),
       );
     }
   }

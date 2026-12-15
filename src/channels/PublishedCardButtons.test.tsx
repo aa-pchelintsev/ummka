@@ -1227,3 +1227,49 @@ test("a late empty confirmation preserves the latest committed options", async (
   fireEvent.click(trigger);
   expect(screen.getAllByRole("option")).toHaveLength(2);
 });
+
+test.each(["before", "after"])(
+  "a card-only point update %s mount keeps the stored body timestamp",
+  async (when) => {
+    const fixture = setup();
+    const { commands, changes, account } = fixture;
+    const leave = commands.openingChannel(bot.channelId);
+    const old = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
+    const current = {
+      ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
+      cardRevision: { updateAt: 42, dispatch: 2 },
+    };
+    const update = () => {
+      const row = {
+        ...current,
+        kind: "save" as const,
+        updateAt: 42,
+        cachedProjection: true as const,
+      };
+      commands.committed(bot.channelId, row);
+      changes.notify(bot.channelId, undefined, [row]);
+    };
+    if (when === "before") update();
+    const view = render(<Timeline fixture={fixture} post={old} />);
+    const trigger = screen.getByRole("button", { name: "Stage" });
+    if (when === "after") {
+      fireEvent.click(trigger);
+      expect(screen.getAllByRole("option")).toHaveLength(3);
+      act(update);
+    }
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger.getAttribute("aria-disabled")).toBe("true");
+    account.readPermalinkPost.mockResolvedValue(current);
+    view.rerender(<Timeline fixture={fixture} post={current} />);
+    expect(trigger.getAttribute("aria-disabled")).not.toBe("true");
+    fireEvent.click(trigger);
+    await act(async () => fireEvent.click(screen.getAllByRole("option")[1]));
+    expect(account.executeCardAction).toHaveBeenCalledWith(
+      bot.id,
+      stage.id,
+      "qa",
+    );
+    expect(trigger.textContent).toBe("Stage: Test");
+    leave();
+  },
+);
