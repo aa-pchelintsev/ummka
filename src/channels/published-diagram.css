@@ -102,6 +102,7 @@
   min-width: 0;
 }
 .diagram-dialog .media-header {
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   border-bottom: 1px solid var(--divider);
 }
 .diagram-heading small {
@@ -117,7 +118,13 @@
 }
 .diagram-zoom {
   color: var(--muted);
-  border-inline-end: 1px solid var(--divider);
+}
+.diagram-divider {
+  flex: none;
+  inline-size: 1px;
+  block-size: 18px;
+  margin-inline: 4px;
+  background: var(--divider);
 }
 .diagram-zoom button {
   font-size: 18px;
@@ -187,6 +194,9 @@
   }
 }
 @media (max-width: 32.5em) {
+  .diagram-divider {
+    display: none;
+  }
   .diagram-zoom {
     position: fixed;
     bottom: calc(14px + env(safe-area-inset-bottom));
