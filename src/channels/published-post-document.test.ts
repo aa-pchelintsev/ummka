@@ -667,7 +667,6 @@ test("a linked image, even inside emphasis, has only the outer destination", () 
               illustration: {
                 index: 0,
                 markdown: "https://img.test/map",
-                linked: true,
               },
             },
           ],

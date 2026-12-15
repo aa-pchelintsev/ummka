@@ -1538,3 +1538,37 @@ test.each(["opener", "toggle", "retry", "elsewhere"])(
     );
   },
 );
+
+test.each(["#summary", "javascript:void(0)"])(
+  "a discarded %s destination keeps a standalone verified opener",
+  async (destination) => {
+    const readImage = vi.fn().mockResolvedValue(sample(1));
+    const connection = {
+      openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+    };
+    const open = vi.fn();
+    render(
+      <CardImageConnection value={{ connection, modal() {} }}>
+        <PublishedLinkNavigation
+          value={{ serverUrl: "https://chat.test", open }}
+        >
+          <PublishedPostBody
+            message={`[![Plan](https://img.test/plan.png)](${destination})`}
+            imagePost={post}
+            locale="en"
+            authorName="Bot"
+          />
+        </PublishedLinkNavigation>
+      </CardImageConnection>,
+    );
+    show(true);
+    const opener = await screen.findByRole("button", {
+      name: "Open image: Plan",
+    });
+    expect(readImage).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("link")).toBeNull();
+    fireEvent.click(opener);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(open).not.toHaveBeenCalled();
+  },
+);
