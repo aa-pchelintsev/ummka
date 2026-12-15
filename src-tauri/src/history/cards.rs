@@ -35,6 +35,8 @@ pub(super) struct IntegrationCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
     fields: Vec<CardField>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    actions: Vec<CardAction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     image: Option<CardImage>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -43,6 +45,51 @@ pub(super) struct IntegrationCard {
     footer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     footer_icon: Option<CardImage>,
+}
+
+// Keep the public view of the controls only. Never persist the callback or cookie.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum CardAction {
+    Button {
+        id: String,
+        name: String,
+        disabled: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        style: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tooltip: Option<String>,
+    },
+    Options {
+        id: String,
+        name: String,
+        disabled: bool,
+        options: Vec<CardOption>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        default_option: Option<String>,
+    },
+    Users {
+        id: String,
+        name: String,
+        disabled: bool,
+    },
+    Channels {
+        id: String,
+        name: String,
+        disabled: bool,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CardOption {
+    text: String,
+    value: String,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]

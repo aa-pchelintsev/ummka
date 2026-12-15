@@ -623,3 +623,68 @@ fn signed_closed_channel_invalidations_win_over_in_flight_quotes_and_survive_reo
     }
     Ok(())
 }
+
+#[test]
+fn published_actions_follow_card_order_and_cannot_reappear_from_an_old_read()
+-> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let identity = account(BASE, ALICE);
+    let prior = &MIGRATIONS[..97];
+    let mut old = HistoryDatabase::open_with(path, BASE, prior)?;
+    let owner = old.restore(&identity)?;
+    let plain = card("Daily");
+    old.write(&owner, |tx| {
+        tx.execute(
+            "INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned,cards,card_update_at,card_observation)
+             VALUES (?1,?2,?3,10,10,0,'slack_attachment','','',0,?4,10,1)",
+            params![ROOT, CHANNEL, ALICE, plain.to_string()],
+        )?;
+        Ok(())
+    })?;
+    let mut active = plain.clone();
+    active[0]["actions"] = json!([
+        {"kind":"button","id":"1234","name":"Ann","disabled":false},
+        {"kind":"button","id":"4321","name":"Alex","disabled":true,"style":"good","tooltip":"Done"},
+        {"kind":"options","id":"stage","name":"Stage","disabled":false,"options":[{"text":"Test","value":"qa"}],"defaultOption":"qa"},
+        {"kind":"users","id":"who","name":"Owner","disabled":false},
+        {"kind":"channels","id":"where","name":"Team","disabled":false}
+    ]);
+    {
+        let mut view = AccountHistory::open(path, &identity)?;
+        assert_eq!(get(&mut view, ROOT), Some(plain.clone()));
+        let update = view.begin_channel_load(CHANNEL)?;
+        view.apply_channel_page(update, &[root(20, active.clone())])?;
+    }
+    assert!(matches!(
+        HistoryDatabase::open_with(path, BASE, prior),
+        Err(HistoryError::UnsupportedSchema)
+    ));
+    let mut view = AccountHistory::open(path, &identity)?;
+    assert_eq!(get(&mut view, ROOT), Some(active.clone()));
+    let delayed = view.begin_channel_load(CHANNEL)?;
+    let mut remaining = active.clone();
+    remaining[0]["actions"].as_array_mut().unwrap().remove(0);
+    let fresh = view.begin_cached_post_observation(ROOT.into())?;
+    view.observe_cached_post(fresh, point(30, remaining.clone()))?;
+    view.apply_channel_page(delayed, &[root(30, active)])?;
+    assert_eq!(get(&mut view, ROOT), Some(remaining));
+    let clear = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(clear, &[root(40, plain.clone())])?;
+    drop(view);
+    assert_eq!(
+        get(&mut AccountHistory::open(path, &identity)?, ROOT),
+        Some(plain)
+    );
+    Ok(())
+}
+
+#[test]
+fn private_integration_fields_are_rejected_at_the_history_boundary() {
+    for key in ["cookie", "integration", "context", "url"] {
+        let mut button = json!({"kind":"button","id":"1234","name":"Ann","disabled":false});
+        button[key] = json!("private");
+        let row = post(ROOT, None, 10, json!([{"fields":[],"actions":[button]}]));
+        assert!(serde_json::from_value::<PostChange>(row).is_err());
+    }
+}
