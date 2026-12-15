@@ -488,14 +488,14 @@ export function PublishedCardImage({
   const restoreFocus = useRef(false);
   useLayoutEffect(() => {
     if (
-      (state.kind === "ready" || state.kind === "failure") &&
+      state.kind !== "loading" &&
       restoreFocus.current &&
       document.activeElement === document.body
     ) {
       const control =
         toggle.current ??
         box.current?.querySelector<HTMLButtonElement>(
-          ".published-card-image-open, .published-card-image-retry",
+          ".published-card-image-open, .published-card-image-retry, a[href]",
         );
       control?.focus({ preventScroll: true });
     }
@@ -525,7 +525,7 @@ export function PublishedCardImage({
     const commit = (status: ImageState) => {
       const image = box.current;
       restoreFocus.current =
-        (deliberate && !!image?.contains(document.activeElement)) ||
+        !!image?.contains(document.activeElement) ||
         (!!toggle.current && toggle.current === document.activeElement);
       if (!owner && large && image) {
         const pane = image.closest<HTMLElement>(".timeline-scroll");
@@ -607,7 +607,8 @@ export function PublishedCardImage({
     setState({ kind: "loading", reservedFailure: true });
     setRetry((value) => value + 1);
   }
-  if (state.kind === "absent") return description ?? null;
+  if (state.kind === "absent")
+    return description ? <span ref={box}>{description}</span> : null;
   if (inline?.linked && state.kind === "failure")
     return (
       <>

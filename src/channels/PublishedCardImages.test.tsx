@@ -1483,3 +1483,58 @@ test("an illustrated link exposes every title at its single keyboard stop", asyn
   );
   expect(link.querySelector("button")).toBeNull();
 });
+
+test.each(["opener", "toggle", "retry", "elsewhere"])(
+  "focus after a signed image disappears from %s",
+  async (control) => {
+    const readImage = vi.fn();
+    if (control === "retry") readImage.mockRejectedValueOnce(Error("offline"));
+    else
+      readImage.mockResolvedValueOnce({
+        ...sample(1),
+        sourceWidth: 600,
+        sourceHeight: 300,
+      });
+    readImage.mockResolvedValueOnce(null);
+    const connection = {
+      openCardImageView: vi.fn().mockResolvedValue({ readImage }),
+    };
+    const page = (updateAt: number) => (
+      <CardImageConnection value={{ connection, modal() {} }}>
+        <button type="button">Elsewhere</button>
+        <PublishedLinkNavigation
+          value={{ serverUrl: "https://chat.test", open: vi.fn() }}
+        >
+          <MediaPreferences
+            value={{ scope: "absent", collapsed: false, linkPreviews: true }}
+          >
+            <PublishedPostBody
+              message="![Roadmap](https://img.test/report)"
+              imagePost={{ ...post, updateAt }}
+              locale="en"
+              authorName="Bot"
+            />
+          </MediaPreferences>
+        </PublishedLinkNavigation>
+      </CardImageConnection>
+    );
+    const view = render(page(400));
+    show(true);
+    const opener = await screen.findByRole("button", {
+      name: control === "retry" ? "Retry" : "Open image: Roadmap",
+    });
+    const button =
+      control === "toggle" && !isMobile
+        ? screen.getByRole("button", { name: "Collapse Roadmap" })
+        : control === "elsewhere"
+          ? screen.getByRole("button", { name: "Elsewhere" })
+          : opener;
+    button.focus();
+    if (control === "retry") fireEvent.click(button);
+    else view.rerender(page(401));
+    const link = await screen.findByRole("link", { name: "Roadmap" });
+    expect(document.activeElement).toBe(
+      control === "elsewhere" ? button : link,
+    );
+  },
+);
