@@ -152,14 +152,16 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   display: block;
   padding-top: var(--image-height-percent);
 }
-.published-card-image[data-image-frame][data-state="loading"] {
+.published-card-image[data-image-frame][data-state="loading"]:not(
+  [data-separate-caption]
+) {
   max-height: none;
   aspect-ratio: auto;
 }
 .published-card-image[data-image-frame][data-state="loading"]::before {
   float: left;
 }
-.published-card-image[data-image-frame] + [role="status"] {
+.markdown-image-caption {
   margin-left: 4px;
   overflow-wrap: anywhere;
 }

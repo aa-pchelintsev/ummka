@@ -921,6 +921,10 @@ test("links only whole authored hashtags at visible text boundaries", () => {
 
 test.each([
   ["50x76", 50, 76],
+  ["50X76", 50, 76],
+  ["50x", 50, undefined],
+  ["50X", 50, undefined],
+  ["X76", undefined, 76],
   ["50", 50, undefined],
   ["x76", undefined, 76],
 ])(
