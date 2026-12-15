@@ -672,6 +672,7 @@ export function PublishedCardImage({
   const caption = (
     <span
       role="status"
+      className={separate ? "markdown-image-caption" : undefined}
       aria-label={inline ? undefined : text.loading}
       aria-description={inline ? text.loading : undefined}
     >
@@ -684,6 +685,7 @@ export function PublishedCardImage({
       className="published-card-image"
       data-markdown-image={inline ? label : undefined}
       data-image-frame={inline && (ready || reserve) ? "" : undefined}
+      data-separate-caption={separate || undefined}
       data-card-role="image"
       data-published-card-part="image"
       data-state={ready ? "ready" : failed ? "failed" : "loading"}
@@ -760,26 +762,28 @@ export function PublishedCardImage({
       )}
     </span>
   );
-  const graphic = (
+  // Keep the caption outside the two-column disclosure grid.
+  const graphic =
+    !inline || inline.linked ? (
+      frame
+    ) : (
+      <PostImageDisclosure
+        inline
+        language={locale}
+        label={label}
+        postId={images.postId}
+        toggleRef={toggle}
+        eligible={(ready || reserve) && !!size && size.height >= 100}
+        pending={reserve}
+        place={`markdown:${inline.index}:${ready ? state.originalDigest : ""}`}
+      >
+        {frame}
+      </PostImageDisclosure>
+    );
+  return (
     <>
-      {frame}
+      {graphic}
       {separate && caption}
     </>
-  );
-  if (!inline || inline.linked) return graphic;
-  // Keep the same button mounted when Retry becomes Open inside a disclosure.
-  return (
-    <PostImageDisclosure
-      inline
-      language={locale}
-      label={label}
-      postId={images.postId}
-      toggleRef={toggle}
-      eligible={(ready || reserve) && !!size && size.height >= 100}
-      pending={reserve}
-      place={`markdown:${inline.index}:${ready ? state.originalDigest : ""}`}
-    >
-      {graphic}
-    </PostImageDisclosure>
   );
 }

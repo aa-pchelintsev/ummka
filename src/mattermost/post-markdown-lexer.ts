@@ -303,7 +303,7 @@ const sizedImage = new RegExp(
     .replace("^!?", "^(!")
     .replace(
       String.raw`)(?:(?:[ \t]+`,
-      String.raw`))([ \t]+=(?:\d+(?:x\d+)?|x\d+))(?:(?:[ \t]+`,
+      String.raw`))([ \t]+=(?:\d+(?:[xX]\d*)?|[xX]\d+))(?:(?:[ \t]+`,
     ),
 );
 
