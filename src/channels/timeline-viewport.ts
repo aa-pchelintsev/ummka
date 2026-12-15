@@ -53,13 +53,17 @@ function timelineExtent(pane: HTMLElement) {
   return last - first - pane.getBoundingClientRect().height;
 }
 
+export function timelinePixelScale(pane: HTMLElement) {
+  return (
+    (pane.ownerDocument.defaultView?.devicePixelRatio ?? 1) *
+    (pane.currentCSSZoom ?? 1)
+  );
+}
+
 // The two integer CSSOM heights may differ from their exact difference by
 // one CSS pixel. Clamping can additionally quantize to a device pixel.
-function scrollRangeRounding(pane: HTMLElement) {
-  const scale =
-    (pane.ownerDocument.defaultView?.devicePixelRatio ?? 1) *
-    (pane.currentCSSZoom ?? 1);
-  return 1 + 1 / scale;
+export function scrollRangeRounding(pane: HTMLElement) {
+  return 1 + 1 / timelinePixelScale(pane);
 }
 
 // SQLite projection and the rendered list use the same pre-layout reading position.
@@ -131,6 +135,24 @@ export function observeTimelineContent(
     if (!next.has(element)) resize.unobserve(element);
   for (const element of next) if (!prior.has(element)) resize.observe(element);
   return next;
+}
+
+// A mixed-axis wheel may scroll the feed, a nested block, or both.
+// Match the vertical displacement the available range actually permits.
+export function matchesTimelineWheel(
+  pane: HTMLElement,
+  start: number,
+  delta: number,
+) {
+  const end = Math.max(0, pane.scrollHeight - pane.clientHeight);
+  // Wheel pixels use viewport coordinates. scrollTop uses the pane's
+  // local coordinates, including when CSS zoom scales the workspace.
+  const localDelta = delta / (pane.currentCSSZoom ?? 1);
+  const target = Math.min(end, Math.max(0, start + localDelta));
+  return (
+    (pane.scrollTop - start) * delta > 0 &&
+    Math.abs(pane.scrollTop - target) <= scrollRangeRounding(pane)
+  );
 }
 
 // Layout may see a reader offset before the browser delivers scroll.

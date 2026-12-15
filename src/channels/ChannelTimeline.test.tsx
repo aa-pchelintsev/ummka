@@ -26,6 +26,7 @@ import * as markdownDocument from "./published-post-document.ts";
 
 import * as scrollRange from "./timeline-scroll-range.ts";
 import {
+  pendingTimelineMovement,
   setTimelineScrollTop,
   trackTimelineReader,
 } from "./timeline-viewport.ts";
@@ -1108,6 +1109,159 @@ test("applies confirmed clock changes to the same open conversation across langu
   expect(message?.querySelector("time")).toBe(clock);
   expect(clock?.dateTime).toBe("2026-11-25T15:05:00.000Z");
 });
+
+test.each([
+  ["settled", 500],
+  ["focus reveal", 500],
+  ["wheel", 50],
+  ["touch", 50],
+  ["key", 50],
+  ["scrollbar", 35],
+  ["overlay before scroll event", 35],
+  ["overlay after scroll event", 35],
+  ["zoom before request", 500],
+  ["context drag", 75],
+  ["context clamp", 500],
+  ["context fractional clamp before scroll", 500],
+  ["context fractional clamp after scroll", 500],
+  ["context zoom before scroll", 500],
+  ["context zoom after scroll", 500],
+  ["context browser zoom", 500],
+  ["context zoom rounded up", 500],
+  ["context zoom and drag", 75],
+  ["superseded", 660],
+  ["left", 50],
+] as const)(
+  "a link uses the folded card layout and respects later input (%s)",
+  (action, expected) => {
+    vi.useFakeTimers();
+    try {
+      const earlier = {
+        ...post("report", 1),
+        type: "slack_attachment",
+        cards: [{ title: "Report", text: "Details\n".repeat(60), fields: [] }],
+      };
+      const history = page(post("next", 3), post("target", 2), earlier);
+      const view = (requestId?: number) => (
+        <ChannelTimeline
+          {...base}
+          page={history}
+          address={
+            requestId
+              ? {
+                  requestId,
+                  anchorId: requestId === 1 ? "target" : "next",
+                  threadContext:
+                    action === "zoom before request" ||
+                    action.startsWith("context"),
+                }
+              : undefined
+          }
+        />
+      );
+      const { rerender } = render(view());
+      const pane = screen.getByRole("region", { name: "Channel messages" });
+      let height = 2400;
+      const fractional = action.startsWith("context fractional clamp");
+      let scale = fractional ? 1.25 : 1;
+      Object.defineProperties(pane, {
+        currentCSSZoom: { get: () => scale },
+        clientWidth: { value: action.startsWith("overlay") ? 360 : 344 },
+        clientHeight: { value: 300 },
+        scrollHeight: { get: () => height },
+      });
+      pane.getBoundingClientRect = () =>
+        new DOMRect(0, 0, 360 * scale, 300 * scale);
+      let top = 1500;
+      for (const [id, delta] of [
+        ["target", 0],
+        ["next", 160],
+      ] as const) {
+        const row = screen.getByText(id).closest("article");
+        if (!row) throw Error("missing post");
+        row.getBoundingClientRect = () =>
+          new DOMRect(
+            0,
+            (top + delta - pane.scrollTop) * scale,
+            360 * scale,
+            100 * scale,
+          );
+      }
+      setTimelineScrollTop(
+        pane,
+        action === "context clamp" || fractional ? 1800 : 50,
+      );
+      if (action === "zoom before request") {
+        pane.scrollTop = 100;
+        pendingTimelineMovement(pane);
+      }
+      rerender(view(1));
+      if (action === "zoom before request") fireEvent.scroll(pane);
+      if (action === "context drag") pane.scrollTop = 75;
+      if (
+        action.startsWith("context zoom") ||
+        action === "context browser zoom"
+      ) {
+        if (action === "context browser zoom")
+          vi.spyOn(window, "devicePixelRatio", "get").mockReturnValue(1.1);
+        else scale = 1.25;
+        pane.scrollTop =
+          action === "context zoom and drag"
+            ? 75
+            : action === "context zoom rounded up"
+              ? 51
+              : 50.4;
+        if (action === "context zoom after scroll") fireEvent.scroll(pane);
+      }
+      if (action === "context clamp" || fractional) {
+        height = 1249;
+        // The integer CSSOM range is 949. The browser clamps on a device pixel.
+        const end = fractional ? 948.8 : 949;
+        vi.spyOn(scrollRange, "clampedTimelineOffset").mockImplementation(
+          (_, requested) => Math.min(requested, end),
+        );
+        pane.scrollTop = end;
+        if (action !== "context fractional clamp before scroll")
+          fireEvent.scroll(pane);
+      }
+      if (action === "focus reveal") {
+        // WebKit can reveal the focused row at its original offset.
+        pane.scrollTop = top;
+        fireEvent.scroll(pane);
+      }
+      // The card commits its measured height before the browser paints.
+      top = 600;
+      if (action === "wheel") fireEvent.wheel(pane, { deltaY: -120 });
+      if (action === "key") fireEvent.keyDown(pane, { key: "PageUp" });
+      if (action === "touch") {
+        fireEvent.touchStart(pane, {
+          touches: [{ clientX: 10, clientY: 100 }],
+        });
+        fireEvent.touchMove(pane, { touches: [{ clientX: 10, clientY: 150 }] });
+      }
+      if (action === "scrollbar" || action.startsWith("overlay")) {
+        fireEvent.pointerDown(pane, {
+          pointerType: "mouse",
+          clientX: 351,
+          button: 0,
+        });
+        pane.scrollTop = 35;
+        if (action !== "overlay before scroll event") fireEvent.scroll(pane);
+      }
+      if (action === "superseded") rerender(view(2));
+      if (action === "left") rerender(view());
+      act(() => vi.advanceTimersToNextFrame());
+      expect(pane.scrollTop).toBe(expected);
+      if (action !== "left") rerender(view(action === "superseded" ? 2 : 1));
+      top = 700;
+      act(() => vi.advanceTimersToNextFrame());
+      expect(pane.scrollTop).toBe(expected);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
 
 test.each([
   [false, 1900],

@@ -50,7 +50,7 @@ import {
 } from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
-import { showPostArrival } from "./post-arrival.ts";
+import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import {
   affectsThreadAccess,
   readSavedThread,
@@ -100,6 +100,10 @@ import {
 import { timelinePageReach } from "./timeline-paging.ts";
 import { createTimelinePostTouch } from "./timeline-post-touch.ts";
 import type { ChannelHistoryAccess } from "./timeline-reader.ts";
+import {
+  createTimelineScrollInput,
+  startsTimelineDrag,
+} from "./timeline-scroll-input.ts";
 import {
   appendedMessagePosition,
   isReadingVisible,
@@ -2009,6 +2013,11 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   };
   private readonly frame = createRef<HTMLDivElement>();
   private readonly postTouch = createTimelinePostTouch();
+  private readonly scrollInput = createTimelineScrollInput(
+    () => this.markUserScroll(),
+    (pane, input) =>
+      this.centering.watchGesture(pane, input, this.markUserScroll),
+  );
   private resize?: ResizeObserver;
   private observedBlocks = new Set<Element>();
   private readingPlace?: FeedPlace;
@@ -2080,6 +2089,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   getScrollPane() {
     return this.pane.current;
   }
+  private readonly centering = new PostCentering();
   private clearArrival?: () => void;
   private lastArrival?: number;
   private lastCorrection?: TimelineScrollCorrection;
@@ -2089,6 +2099,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   private acceptedReply?: { postId: string; pendingId?: string };
   private userNavigated = false;
   private markUserScroll = () => {
+    this.centering.cancel();
     this.userNavigated = true;
     this.jumping?.abort();
     this.positionOpeningReply = false;
@@ -2176,6 +2187,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   };
 
   showAcceptedReply(postId: string, pendingId?: string) {
+    this.centering.cancel();
     this.acceptedReply = { postId, pendingId };
     this.placeAcceptedReply();
   }
@@ -2247,6 +2259,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       this.onVisibilityChange,
     );
     this.resize?.disconnect();
+    this.centering.cancel();
     this.clearArrival?.();
   }
 
@@ -2261,7 +2274,14 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         this.clearArrival?.();
         row.focus({ preventScroll: true });
       }
-      positionTimelineTarget(pane, row, "center", threadReplyEntranceY(row));
+      this.centering.schedule(pane, row, () => {
+        if (!focus && document.activeElement !== row) return;
+        observeTimelineOffset(pane);
+        this.lastCorrection = undefined;
+        positionTimelineTarget(pane, row, "center", threadReplyEntranceY(row));
+        this.rememberPlace();
+        this.observeUnread();
+      });
       if (focus) {
         this.lastArrival = this.props.arrivalRequest;
         this.clearArrival = showPostArrival(row);
@@ -2315,7 +2335,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const samePosition =
       this.lastViewport && isTimelineScrollPosition(pane, this.lastViewport);
     // The browser may have applied the reader's scroll before dispatching its event.
-    if (movement && !samePosition) this.markUserScroll();
+    // Focus can reveal the row before the scheduled center. Explicit input
+    // cancels centering first, so that movement still belongs to the reader.
+    if (movement && !samePosition && !this.centering.pending)
+      this.markUserScroll();
     if (!saved || !samePosition) return this.capturePlace(preserveFirstReply);
     if (
       preserveFirstReply &&
@@ -2483,6 +2506,11 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     _state: unknown,
     snapshot: FeedSnapshot | null,
   ) {
+    if (
+      previous.focusedId !== this.props.focusedId ||
+      previous.arrivalRequest !== this.props.arrivalRequest
+    )
+      this.centering.cancel();
     const pane = this.pane.current;
     if (!pane || !snapshot) return;
     const { place, edge, postFocus } = snapshot;
@@ -2602,39 +2630,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         <section
           ref={this.pane}
           onPointerDown={(event) => {
-            const pane = event.currentTarget;
-            if (
-              event.target === pane &&
-              event.clientX >=
-                pane.getBoundingClientRect().left + pane.clientWidth
-            )
+            if (startsTimelineDrag(event, this.centering.pending))
               this.markUserScroll();
           }}
-          onTouchMove={this.markUserScroll}
-          onWheel={this.markUserScroll}
-          onKeyDown={(event) => {
-            if (
-              !event.defaultPrevented &&
-              event.target instanceof Element &&
-              !event.target.closest(
-                "input, textarea, select, [contenteditable]:not([contenteditable=false])",
-              ) &&
-              !(
-                event.key === " " &&
-                event.target.closest("button, summary, [role=button]")
-              ) &&
-              [
-                "ArrowUp",
-                "ArrowDown",
-                "PageUp",
-                "PageDown",
-                "Home",
-                "End",
-                " ",
-              ].includes(event.key)
-            )
-              this.markUserScroll();
-          }}
+          {...this.scrollInput.handlers}
           onScroll={() => {
             const pane = this.pane.current;
             if (!pane) return;
@@ -2646,7 +2645,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
               );
               return;
             }
-            if (movement) {
+            if (movement && !this.centering.pending) {
               this.markUserScroll();
               if (this.props.openingPreview === undefined)
                 approachThreadEdge(

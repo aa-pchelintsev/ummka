@@ -947,51 +947,228 @@ test("archive requires the open team's joined channel and is revoked by a denied
   );
 });
 
-test.each([
-  ["channel", root],
-  ["thread", reply],
-] as const)(
-  "a system permalink centers the %s post at 125% zoom",
-  async (surface, post) => {
-    const zoom = 1.25;
-    const selector = surface === "thread" ? ".thread-feed" : ".timeline-scroll";
-    const geometry = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
-    const original = geometry.getMockImplementation();
-    if (!original) throw Error("Missing viewport fixture");
-    geometry.mockImplementation(function (this: HTMLElement) {
-      if (this.matches(selector)) {
-        Object.defineProperty(this, "currentCSSZoom", {
-          value: zoom,
-          configurable: true,
-        });
-        return new DOMRect(0, 50, 400 * zoom, 300 * zoom);
-      }
-      const pane = this.closest<HTMLElement>(selector);
-      if (pane && this.getAttribute("data-post-id") === post.id)
-        return new DOMRect(
-          0,
-          50 + (600 - pane.scrollTop) * zoom,
-          400 * zoom,
-          60 * zoom,
+for (const surface of ["channel", "thread"] as const) {
+  test.each([
+    ["focus", 480],
+    ["focus inline link", 1400],
+    ["horizontal swipe before reveal", 480],
+    ["diagonal swipe before reveal inside code", 480],
+    ["diagonal wheel before reveal inside code", 480],
+    ["diagonal wheel then reveal inside code", 480],
+    ["diagonal wheel down then reveal inside code", 480],
+    ["diagonal swipe then reveal inside code", 480],
+    ["diagonal swipe then reveal", 480],
+    ["diagonal wheel after native movement to top", 0],
+    ["diagonal wheel after native movement down to bottom", 1700],
+    ["diagonal wheel to top", 0],
+    ["diagonal wheel down to bottom", 1700],
+    ["diagonal wheel after small reveal inside code", 480],
+    ["diagonal wheel after equal reveal inside code", 480],
+    ["Ctrl+Home", 0],
+    ["Ctrl+End", 1700],
+    ["diagonal wheel down before reveal inside code", 480],
+    ["diagonal wheel after native movement inside code", 1290],
+    ["trackpad pinch", 480],
+    ["touch pinch", 480],
+    ["horizontal swipe", 480],
+    ["horizontal wheel", 480],
+    ["diagonal wheel after native movement", 1290],
+    ["diagonal wheel before scroll", 1290],
+    ["diagonal wheel after scroll", 1290],
+    ["diagonal swipe before scroll", 1290],
+    ["diagonal swipe after scroll", 1290],
+    ["diagonal wheel inside code", 480],
+    ["diagonal swipe inside code", 480],
+    ["wheel", 1400],
+    ["swipe", 1400],
+  ] as const)(
+    `a system permalink centers after cards fold at 125% zoom in ${surface} with %s`,
+    async (gesture, expected) => {
+      const post = surface === "thread" ? reply : root;
+      // Sibling cards apply their measured height between focus and paint.
+      let top = 1400;
+      const requestFrame = window.requestAnimationFrame.bind(window);
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(
+        (callback) => {
+          // Input must run before the browser starts the placement callback.
+          // A running frame can no longer be cancelled.
+          requestFrame(() => {
+            const active = document.activeElement;
+            if (
+              top === 1400 &&
+              active instanceof HTMLElement &&
+              active.dataset.postId === post.id
+            ) {
+              const pane = active.closest<HTMLElement>(selector);
+              if (!pane) throw Error("Missing permalink viewport");
+              Object.defineProperties(pane, {
+                clientHeight: { value: 300 },
+                scrollHeight: { value: 2000 },
+              });
+              const edge = gesture.endsWith("to top")
+                ? 0
+                : gesture.endsWith("to bottom")
+                  ? 1700
+                  : undefined;
+              pane.scrollTop =
+                edge === 0
+                  ? 60
+                  : edge === 1700
+                    ? 1640
+                    : gesture.includes("then reveal")
+                      ? 0
+                      : top;
+              if (!gesture.includes("before reveal")) fireEvent.scroll(pane);
+              top = 600;
+              if (gesture.startsWith("Ctrl+")) {
+                fireEvent.keyDown(active, {
+                  ctrlKey: true,
+                  key: gesture.slice(5),
+                });
+                pane.scrollTop = gesture === "Ctrl+Home" ? 0 : 1700;
+                fireEvent.scroll(pane);
+              }
+              if (gesture === "focus inline link") {
+                const link = active.appendChild(document.createElement("a"));
+                link.href = "#inline";
+                link.focus({ preventScroll: true });
+              }
+              if (gesture === "trackpad pinch" || gesture === "wheel")
+                fireEvent.wheel(pane, {
+                  ctrlKey: gesture === "trackpad pinch",
+                  deltaY: -120,
+                });
+              if (gesture.startsWith("diagonal")) {
+                const code = gesture.endsWith("inside code")
+                  ? active.appendChild(document.createElement("pre"))
+                  : undefined;
+                if (code) {
+                  Object.defineProperties(code, {
+                    clientWidth: { value: 150 },
+                    scrollWidth: { value: 500 },
+                  });
+                  code.style.overflowX = "auto";
+                }
+                const target = code ?? active;
+                if (gesture.includes("after native movement"))
+                  pane.scrollTop = edge ?? 1290;
+                if (gesture.includes("small reveal")) pane.scrollTop = 1340;
+                if (gesture.includes("equal reveal")) pane.scrollTop = 1290;
+                if (gesture.includes("swipe")) {
+                  fireEvent.touchStart(target, {
+                    touches: [{ clientX: 160, clientY: 100 }],
+                  });
+                  fireEvent.touchMove(target, {
+                    touches: [{ clientX: 50, clientY: 205 }],
+                  });
+                } else
+                  fireEvent.wheel(target, {
+                    cancelable: !gesture.includes("after native movement"),
+                    // A 110 px local scroll at 125% takes 137.5 wheel pixels.
+                    deltaX: 135 * zoom,
+                    deltaY: (gesture.includes("down") ? 110 : -110) * zoom,
+                  });
+                if (code) {
+                  code.scrollLeft = 135;
+                  fireEvent.scroll(code);
+                  code.remove();
+                } else {
+                  pane.scrollTop = edge ?? 1290;
+                  if (gesture.endsWith("after scroll")) fireEvent.scroll(pane);
+                }
+              }
+              if (gesture.startsWith("horizontal")) {
+                const code = active.appendChild(document.createElement("pre"));
+                if (gesture === "horizontal wheel")
+                  fireEvent.wheel(code, { deltaX: 130 });
+                else {
+                  fireEvent.touchStart(code, {
+                    touches: [{ clientX: 160, clientY: 100 }],
+                  });
+                  fireEvent.touchMove(code, {
+                    touches: [{ clientX: 30, clientY: 100 }],
+                  });
+                  fireEvent.touchMove(code, {
+                    touches: [{ clientX: 25, clientY: 165 }],
+                  });
+                }
+                code.scrollLeft = 130;
+                fireEvent.scroll(code);
+                code.remove();
+              }
+              if (gesture.includes("then reveal"))
+                pane.scrollTop =
+                  gesture.includes("down") || gesture.includes("swipe")
+                    ? 110
+                    : 1400;
+              if (gesture.includes("reveal")) fireEvent.scroll(pane);
+              if (gesture === "touch pinch" || gesture === "swipe") {
+                fireEvent.pointerDown(pane, {
+                  pointerType: "touch",
+                  clientX: 50,
+                });
+                const touches = [{ clientX: 50, clientY: 100 }];
+                if (gesture === "touch pinch")
+                  touches.push({ clientX: 100, clientY: 150 });
+                fireEvent.touchStart(pane, { touches });
+                fireEvent.touchMove(pane, {
+                  touches: touches.map((point, index) => ({
+                    ...point,
+                    clientY: index ? 200 : 50,
+                  })),
+                });
+              }
+            }
+          });
+          return requestFrame(callback);
+        },
+      );
+      const zoom = 1.25;
+      const selector =
+        surface === "thread" ? ".thread-feed" : ".timeline-scroll";
+      const geometry = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+      const original = geometry.getMockImplementation();
+      if (!original) throw Error("Missing viewport fixture");
+      geometry.mockImplementation(function (this: HTMLElement) {
+        if (this.matches(selector)) {
+          Object.defineProperty(this, "currentCSSZoom", {
+            value: zoom,
+            configurable: true,
+          });
+          return new DOMRect(0, 50, 400 * zoom, 300 * zoom);
+        }
+        const pane = this.closest<HTMLElement>(selector);
+        if (pane && this.getAttribute("data-post-id") === post.id)
+          return new DOMRect(
+            0,
+            50 + (top - pane.scrollTop) * zoom,
+            400 * zoom,
+            60 * zoom,
+          );
+        return original.call(this);
+      });
+      queue.push({ id: "zoomed", href: href(post.id) });
+      boot();
+      await waitFor(() => expect(top).toBe(600));
+      const row = document.querySelector<HTMLElement>(
+        `${selector} [data-post-id="${post.id}"]`,
+      );
+      const pane = row?.closest<HTMLElement>(selector);
+      if (!row || !pane) throw Error("Missing permalink viewport");
+      if (gesture === "focus inline link")
+        expect(document.activeElement).toBe(
+          row.querySelector('a[href="#inline"]'),
         );
-      return original.call(this);
-    });
-    queue.push({ id: "zoomed", href: href(post.id) });
-    boot();
-    await waitFor(() =>
-      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-        post.id,
-      ),
-    );
-    const row = document.activeElement as HTMLElement;
-    const pane = row.closest<HTMLElement>(selector);
-    if (!pane) throw Error("Missing permalink viewport");
-    expect(pane.scrollTop).toBe(480);
-    const frame = pane.getBoundingClientRect(),
-      box = row.getBoundingClientRect();
-    expect(box.top + box.height / 2).toBe(frame.top + frame.height / 2);
-  },
-);
+      else expect(document.activeElement).toBe(row);
+      await new Promise(requestAnimationFrame);
+      expect(pane.scrollTop).toBe(expected);
+      if (expected !== 480) return;
+      const frame = pane.getBoundingClientRect(),
+        box = row.getBoundingClientRect();
+      expect(box.top + box.height / 2).toBe(frame.top + frame.height / 2);
+    },
+  );
+}
 test("a cold named post opens in its team and a warm named reply is delivered inside its thread", async () => {
   visible = false;
   queue.push({ id: "root", href: namedHref(root.id, "summer") });
@@ -1742,6 +1919,8 @@ test("losing the position before acknowledging a system post offers an explicit 
     ".timeline-scroll",
   );
   if (!pane) throw Error("Expected a channel timeline");
+  // Lose the established offscreen position before the system acknowledges it.
+  await waitFor(() => expect(pane.scrollTop).toBeGreaterThan(0));
   Object.defineProperties(pane, {
     clientHeight: { value: 500 },
     scrollHeight: { value: 1200 },
