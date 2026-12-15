@@ -1365,7 +1365,11 @@ export function lexPostMarkdown(
                 previous?.type === "link" &&
                 /^mailto:/iu.test(previous.raw)
               ) {
-                const raw = source.split(/\s/u, 1)[0];
+                const raw =
+                  /^\?(?:[^\s<>()\[\]{}"«»“”]|\([^\s()]*\)|\[[^\s\[\]]*\]|\{[^\s{}]*\})*/u.exec(
+                    source,
+                  )?.[0];
+                if (!raw) return;
                 return { type: "text", raw, text: raw };
               }
               if (

@@ -1500,3 +1500,16 @@ test("keeps a bare mailto query literal before the next formula", () => {
     ),
   ]);
 });
+
+test.each([
+  ["(", ")"],
+  ["[", "]"],
+  ["{", "}"],
+])("resumes inline math after %s-delimited email URLs", (open, close) => {
+  const message = open + "mailto:ada@example.test?subject=$x$" + close + "$a$";
+  const blocks = publishedPostDocument({ message }, "channels", true);
+  expect(
+    blocks[0].kind === "paragraph" &&
+      blocks[0].children.filter((node) => node.kind === "formula"),
+  ).toEqual([{ kind: "formula", text: "$a$" }]);
+});
