@@ -1137,7 +1137,7 @@ export async function checkChannelFormatting(
   mobile?: NonNullable<Parameters<typeof checkMobileTable>[4]> & CodeInput,
   widths: readonly number[] = [320, 820],
 ) {
-  await checkDiagram();
+  await checkDiagram(checkCopyCode);
   const author = () => ({ name: "Ada" });
   const posts: LocalChannelWindow["posts"] = Array.from(
     { length: 60 },

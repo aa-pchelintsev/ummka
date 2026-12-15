@@ -30,7 +30,9 @@ function checkColors(image: HTMLImageElement) {
     throw Error(`Missing diagram colors: ${labels}/${nodes}/${lines}`);
 }
 
-export async function checkDiagram() {
+export async function checkDiagram(
+  checkCopyCode: (scope: HTMLElement, source: string) => Promise<void>,
+) {
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;inset:0;overflow:auto";
   document.body.append(host);
@@ -95,11 +97,32 @@ export async function checkDiagram() {
       if (
         !divider ||
         !copy ||
-        !divider.width ||
-        divider.left - plus.right < 4 ||
-        Math.abs(divider.left - plus.right - (copy.left - divider.right)) > 1
+        Math.round(divider.width) !== 1 ||
+        Math.round(divider.height) !== 18 ||
+        Math.round(divider.left - plus.right) !== 8 ||
+        Math.round(copy.left - divider.right) !== 8
       )
         throw Error("Uneven spacing around the diagram zoom divider");
+    }
+    if (!matchMedia("(max-width: 45em)").matches) {
+      await checkCopyCode(dialog, source);
+      const header = dialog.querySelector("header");
+      const modes = dialog.querySelector(".media-modes");
+      const actions = dialog.querySelector(".media-actions");
+      if (
+        !header ||
+        !modes ||
+        !actions?.querySelector(".post-code-copy-feedback")
+      )
+        throw Error("Missing diagram copy feedback");
+      // Reproduce a single-row header just too narrow for centered modes.
+      header.style.width = `${modes.clientWidth + actions.clientWidth * 2}px`;
+      if (
+        modes.getBoundingClientRect().right >
+        actions.getBoundingClientRect().left
+      )
+        throw Error("Diagram copy feedback pushed zoom over Source");
+      header.style.removeProperty("width");
     }
     for (const name of [
       "Zoom in",
