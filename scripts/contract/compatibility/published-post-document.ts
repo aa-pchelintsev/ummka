@@ -81,6 +81,14 @@ export async function checkPublishedPostDocument(
         {
           kind: "imageDescription",
           text: "price &copy;",
+          illustration: {
+            index: 0,
+            markdown: proxy.href,
+            width: undefined,
+            height: undefined,
+            title: undefined,
+            linked: undefined,
+          },
           target: { kind: "web", href: proxy.href },
         },
       ],
