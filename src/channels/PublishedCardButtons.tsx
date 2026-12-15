@@ -1,4 +1,4 @@
-import { useCallback, useContext, useSyncExternalStore } from "react";
+import { useCallback, useContext, useId, useSyncExternalStore } from "react";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -95,6 +95,7 @@ export function usePublishedCardButtons(
   const scope = useContext(PostActionScope);
   const commands = scope?.cardCommands;
   const id = post?.id;
+  const prefix = useId();
   const subscribe = useCallback(
     (notify: () => void) =>
       commands && id ? commands.subscribe(id, notify) : () => {},
@@ -104,26 +105,29 @@ export function usePublishedCardButtons(
     id ? commands?.state(id) : undefined,
   );
   const copy = text[locale];
-  const note = state &&
-    commands &&
-    id &&
-    (state.phase !== "accepted" ||
-      state.target.updateAt === post?.updateAt) && (
+  const message =
+    state &&
+    (state.phase !== "accepted" || state.target.updateAt === post?.updateAt)
+      ? copy[state.phase]
+      : "";
+  const note = commands && id && (
+    <>
       <div className="published-command-note" role="status">
-        {copy[state.phase]}
-        {state.phase === "failed" && (
-          <button
-            type="button"
-            ref={keepFocus}
-            className="published-command"
-            onClick={() => void commands.retryRead(id)}
-            onKeyDown={(event) => guardButtonActivation(event)}
-          >
-            {copy.check}
-          </button>
-        )}
+        {message}
       </div>
-    );
+      {state?.phase === "failed" && (
+        <button
+          type="button"
+          ref={keepFocus}
+          className="published-command"
+          onClick={() => void commands.retryRead(id)}
+          onKeyDown={(event) => guardButtonActivation(event)}
+        >
+          {copy.check}
+        </button>
+      )}
+    </>
+  );
   function controls(card: IntegrationCard) {
     if (!scope || !commands || !post || !card.actions) return;
     const buttons = card.actions.filter((action) => action.kind === "button");
@@ -131,7 +135,8 @@ export function usePublishedCardButtons(
     return (
       <div className="published-commands">
         {buttons.map((action) => {
-          const disabled = action.disabled || blocked(state);
+          const disabled = action.disabled || blocked(state, post.updateAt);
+          const hint = action.tooltip ? `${prefix}-${action.id}` : undefined;
           const primary = action.style === "primary";
           return (
             <button
@@ -141,7 +146,7 @@ export function usePublishedCardButtons(
               className="published-command"
               data-primary={primary || undefined}
               data-danger={action.style === "danger" || undefined}
-              aria-description={action.tooltip}
+              aria-describedby={hint}
               data-tooltip={action.tooltip}
               aria-disabled={disabled}
               aria-busy={
@@ -161,6 +166,11 @@ export function usePublishedCardButtons(
               }}
             >
               {action.name}
+              {hint && (
+                <span hidden id={hint}>
+                  {action.tooltip}
+                </span>
+              )}
             </button>
           );
         })}

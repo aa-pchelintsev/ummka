@@ -110,26 +110,9 @@
   text-overflow: ellipsis;
 }
 
-.published-commands {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.published-commands:not(:first-child),
-.published-command-note {
-  margin-block-start: 8px;
-}
-.published-command-note {
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-.published-command-note button {
-  display: block;
-  margin-block-start: 4px;
-}
 .published-command {
-  max-inline-size: 100%;
-  min-block-size: 32px;
+  max-width: 100%;
+  min-height: 32px;
   padding: 4px 9px;
   border: 1px solid var(--strong-divider);
   border-radius: 6px;
@@ -139,8 +122,32 @@
   font-weight: 600;
   line-height: 1.35;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   cursor: pointer;
+}
+.published-commands {
+  display: flex;
+  flex-wrap: wrap;
+  --half-gap: 3px;
+  margin: calc(-1 * var(--half-gap));
+}
+.published-commands .published-command {
+  margin: var(--half-gap);
+  max-width: calc(100% - 2 * var(--half-gap));
+}
+.published-commands:not(:first-child) {
+  margin-top: calc(8px - var(--half-gap));
+}
+.published-command-note:not(:empty) {
+  margin-top: 8px;
+}
+.published-command-note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.published-command-note + .published-command {
+  display: block;
+  margin-top: 4px;
 }
 .published-command[aria-disabled="true"] {
   color: var(--muted);
@@ -152,7 +159,7 @@
   background: var(--accent);
   border-color: var(--accent);
 }
-.published-command:not([aria-disabled="true"], [data-primary]):hover {
+.published-command:not([aria-disabled="true"]):not([data-primary]):hover {
   background: var(--row-hover);
 }
 .published-command[data-primary]:hover {
@@ -161,20 +168,20 @@
 .published-command[data-danger][aria-disabled="false"] {
   color: var(--error);
 }
-.published-command:focus-visible {
+.published-command:focus {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 @container (max-width: 256px) {
   .published-commands .published-command {
-    inline-size: 100%;
+    width: 100%;
   }
 }
 @media (any-pointer: coarse) {
   .published-commands {
-    gap: 8px;
+    --half-gap: 4px;
   }
   .published-command {
-    min-block-size: 44px;
+    min-height: 44px;
   }
 }

@@ -18,10 +18,14 @@ type State = {
   action: string;
   target: Target;
   outcome?: Outcome;
+  verifiedAt?: number;
 };
 
-export function blocked(state?: State) {
+export function blocked(state?: State, displayedAt?: number) {
   return (
+    (displayedAt !== undefined &&
+      state?.verifiedAt !== undefined &&
+      displayedAt < state.verifiedAt) ||
     state?.phase === "sending" ||
     state?.phase === "checking" ||
     state?.phase === "failed"
@@ -30,13 +34,23 @@ export function blocked(state?: State) {
 
 // One owner per account connection. The thread and channel can show the same
 // message at once. Claim it synchronously, before React commits either view.
-export function createCardCommands(
-  account: Pick<
-    WorkspaceConnection,
-    "executeCardAction" | "readPermalinkPost" | "lifetime"
-  >,
-  sessionIssue: (issue: "session" | "unauthorized") => void,
-) {
+type Account = Pick<
+  WorkspaceConnection,
+  "executeCardAction" | "readPermalinkPost" | "lifetime"
+>;
+type SessionIssue = (issue: "session" | "unauthorized") => void;
+const byAccount = new WeakMap<Account, ReturnType<typeof createCardCommands>>();
+
+export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
+  let owner = byAccount.get(account);
+  if (!owner) {
+    owner = createCardCommands(account, sessionIssue);
+    byAccount.set(account, owner);
+  }
+  return owner;
+}
+
+function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   const states = new Map<string, State>();
   const listeners = new Map<string, Set<() => void>>();
   function publish(id: string, state?: State) {
@@ -54,23 +68,17 @@ export function createCardCommands(
         true,
         account.lifetime,
       );
-      if (!current || outcome === "unavailable") {
-        publish(id, { target, action, phase: "unavailable" });
-        return;
-      }
-      const changed = current.updateAt !== target.updateAt;
-      if (outcome === "accepted" && changed) publish(id);
-      else
-        publish(id, {
-          target,
-          action,
-          phase:
-            outcome === "accepted"
-              ? "accepted"
-              : changed
-                ? "changed"
-                : "unchanged",
-        });
+      // A history write notifies each surface before its async projection has
+      // necessarily caught up. Older rows must not execute a second command.
+      const phase =
+        !current || outcome === "unavailable"
+          ? "unavailable"
+          : outcome === "accepted"
+            ? "accepted"
+            : current.updateAt === target.updateAt
+              ? "unchanged"
+              : "changed";
+      publish(id, { target, action, phase, verifiedAt: current?.updateAt });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
       if (account.lifetime.aborted) {
@@ -104,7 +112,7 @@ export function createCardCommands(
       online: boolean,
     ) {
       const target = { id, channelId, updateAt };
-      if (blocked(states.get(id))) return;
+      if (account.lifetime.aborted || blocked(states.get(id), updateAt)) return;
       if (!online) {
         publish(id, { target, action, phase: "offline" });
         return;

@@ -9,7 +9,7 @@ import {
 import { afterEach, expect, test, vi } from "vitest";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
-import { createCardCommands } from "./card-commands.ts";
+import { cardCommandsFor } from "./card-commands.ts";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import "./workspace-dom.test-utils.ts";
 
@@ -63,7 +63,7 @@ function setup() {
     setPostSaved: vi.fn(),
   };
   const issue = vi.fn();
-  const commands = createCardCommands(account, issue);
+  const commands = cardCommandsFor(account, issue);
   return { account, commands, issue, owner };
 }
 function Timeline({
@@ -123,7 +123,9 @@ test("a button-only attachment locks both views and only a new post removes a bu
   const [first, other] = screen.getAllByRole("button", { name: "Anna" });
   const later = screen.getAllByRole("button", { name: "Later" })[0];
   expect(later.dataset.tooltip).toBe("Expired");
-  expect(later.getAttribute("aria-description")).toBe("Expired");
+  expect(
+    screen.getAllByRole("button", { name: "Later", description: "Expired" }),
+  ).toHaveLength(2);
   fireEvent.click(later);
   expect(account.executeCardAction).not.toHaveBeenCalled();
   expect(fireEvent.keyDown(first, { key: "Enter", repeat: true })).toBe(false);
@@ -279,6 +281,84 @@ test("returning to a card after a failed verification still requires only a read
   fireEvent.click(screen.getByRole("button", { name: "Anna" }));
   fireEvent.click(screen.getByRole("button", { name: "Check card" }));
   await screen.findByText(/The card is unchanged/);
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  expect(account.readPermalinkPost).toHaveBeenCalledTimes(2);
+});
+
+test("an existing live region survives the removal of the final card", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  let release!: () => void;
+  const edited = { ...bot, updateAt: 42, cards: [] };
+  account.executeCardAction.mockReturnValue(
+    new Promise((resolve) => {
+      release = () => resolve({ kind: "unconfirmed" });
+    }),
+  );
+  account.readPermalinkPost.mockResolvedValue(edited);
+  const view = render(<Timeline fixture={fixture} />);
+  const status = view.container.querySelector(".published-command-note");
+  expect(status?.textContent).toBe("");
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  view.rerender(<Timeline fixture={fixture} post={edited} />);
+  await act(async () => release());
+  expect(screen.getByText(/The card changed/)).toBe(status);
+  expect(screen.queryByRole("button", { name: "Anna" })).toBeNull();
+});
+
+test("stale views stay locked after the verified row advances", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  const edited = {
+    ...bot,
+    updateAt: 42,
+    cards: [
+      { fields: [], actions: [{ ...button, id: "other", name: "Nikita" }] },
+    ],
+  };
+  account.readPermalinkPost.mockResolvedValue(edited);
+  const view = render(
+    <>
+      <Timeline fixture={fixture} />
+      <Timeline fixture={fixture} />
+    </>,
+  );
+  const [first, other] = screen.getAllByRole("button", { name: "Anna" });
+  await act(async () => {
+    fireEvent.click(first);
+  });
+  expect(other.getAttribute("aria-disabled")).toBe("true");
+  view.rerender(
+    <>
+      <Timeline fixture={fixture} post={edited} />
+      <Timeline fixture={fixture} />
+    </>,
+  );
+  fireEvent.click(other);
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  expect(
+    screen
+      .getByRole("button", { name: "Nikita" })
+      .getAttribute("aria-disabled"),
+  ).toBe("false");
+});
+
+test("a team round trip keeps the pending command and its read retry", async () => {
+  const { account, commands, issue } = setup();
+  let release!: () => void;
+  account.executeCardAction.mockReturnValue(
+    new Promise((resolve) => {
+      release = () => resolve({ kind: "unconfirmed" });
+    }),
+  );
+  account.readPermalinkPost.mockRejectedValueOnce(new Error("network"));
+  const pending = commands.send(bot, button.id, true);
+  const next = cardCommandsFor(account, issue);
+  await next.send(bot, button.id, true);
+  release();
+  await pending;
+  expect(next.state(bot.id)?.phase).toBe("failed");
+  await next.retryRead(bot.id);
   expect(account.executeCardAction).toHaveBeenCalledOnce();
   expect(account.readPermalinkPost).toHaveBeenCalledTimes(2);
 });
