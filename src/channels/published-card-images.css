@@ -152,14 +152,27 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   display: block;
   padding-top: var(--image-height-percent);
 }
-.published-card-image[data-image-frame][data-state="loading"]:not(
-  [data-separate-caption]
-) {
-  max-height: none;
-  aspect-ratio: auto;
+.published-card-image[data-image-frame] > [role="status"] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
-.published-card-image[data-image-frame][data-state="loading"]::before {
-  float: left;
+.markdown-image-sized {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: var(--card-image-natural);
+  max-width: 100%;
+}
+.markdown-image-sized::before {
+  content: "";
+  display: block;
+  padding-top: var(--image-height-percent);
 }
 .markdown-image-caption {
   margin-left: 4px;
@@ -199,4 +212,7 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
 [data-android] .published-card-image-retry {
   min-width: 44px;
   min-height: 44px;
+}
+.published-card-image[data-markdown-image] .markdown-image-sized img {
+  object-fit: fill;
 }

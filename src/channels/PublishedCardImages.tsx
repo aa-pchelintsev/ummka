@@ -485,16 +485,21 @@ export function PublishedCardImage({
   const [retry, setRetry] = useState(0);
   const retried = useRef(0);
   const toggle = useRef<HTMLButtonElement>(null);
-  const retryFocus = useRef(false);
+  const restoreFocus = useRef(false);
   useLayoutEffect(() => {
     if (
       state.kind === "ready" &&
-      retryFocus.current &&
-      toggle.current?.getAttribute("aria-expanded") === "false" &&
+      restoreFocus.current &&
       document.activeElement === document.body
-    )
-      toggle.current.focus({ preventScroll: true });
-    retryFocus.current = false;
+    ) {
+      const control =
+        toggle.current ??
+        box.current?.querySelector<HTMLButtonElement>(
+          ".published-card-image-open",
+        );
+      control?.focus({ preventScroll: true });
+    }
+    restoreFocus.current = false;
   }, [state]);
   const [opening, open] = useState<{
     button: HTMLButtonElement;
@@ -519,8 +524,9 @@ export function PublishedCardImage({
     retried.current = retry;
     const commit = (status: ImageState) => {
       const image = box.current;
-      retryFocus.current =
-        deliberate && !!image?.contains(document.activeElement);
+      restoreFocus.current =
+        (deliberate && !!image?.contains(document.activeElement)) ||
+        (!!toggle.current && toggle.current === document.activeElement);
       if (!owner && large && image) {
         const pane = image.closest<HTMLElement>(".timeline-scroll");
         if (pane) {
@@ -679,13 +685,27 @@ export function PublishedCardImage({
       {inline ? label : <DraftFileIcon name="image" />}
     </span>
   );
+  const raster = ready && (
+    <img
+      src={state.url}
+      alt={inline ? label : ""}
+      data-tooltip={inline?.linked ? inline.title : undefined}
+      onError={() => invalidate("failure")}
+    />
+  );
+  // Size the pixels independently of the minimum touch target.
+  const illustration =
+    raster && inline?.width && inline.height ? (
+      <span className="markdown-image-sized">{raster}</span>
+    ) : (
+      raster
+    );
   const frame = (
     <span
       ref={box}
       className="published-card-image"
       data-markdown-image={inline ? label : undefined}
       data-image-frame={inline && (ready || reserve) ? "" : undefined}
-      data-separate-caption={separate || undefined}
       data-card-role="image"
       data-published-card-part="image"
       data-state={ready ? "ready" : failed ? "failed" : "loading"}
@@ -704,14 +724,7 @@ export function PublishedCardImage({
         !ready && !separate && caption
       )}
       {inline?.linked ? (
-        ready && (
-          <img
-            src={state.url}
-            alt={label}
-            data-tooltip={inline.title}
-            onError={() => invalidate("failure")}
-          />
-        )
+        illustration
       ) : site && ready ? (
         <PublishedPostLink target={publishedLinkTarget(site)} label={label}>
           <img
@@ -738,13 +751,7 @@ export function PublishedCardImage({
           }}
         >
           {failed && text.retry}
-          {ready && (
-            <img
-              src={state.url}
-              alt={inline ? label : ""}
-              onError={() => invalidate("failure")}
-            />
-          )}
+          {illustration}
         </button>
       )}
       {ready && viewer && read && (
