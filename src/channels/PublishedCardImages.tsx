@@ -662,6 +662,7 @@ export function PublishedCardImage({
   const style = size
     ? ({
         "--image-height-limit": `${Math.min(size.height, maxHeight)}px`,
+        "--image-height-percent": `${(100 * size.height) / size.width}%`,
         "--card-image-ratio": `${size.width} / ${size.height}`,
         "--card-image-natural": `${Math.min(size.width, (maxHeight * size.width) / size.height)}px`,
       } as CSSProperties)

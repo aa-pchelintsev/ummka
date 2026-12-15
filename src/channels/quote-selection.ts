@@ -134,7 +134,7 @@ function clippedNode(node: Node, range: Range): Node {
   if (
     node instanceof HTMLElement &&
     node.dataset.markdownImage !== undefined &&
-    node.dataset.state !== "failed"
+    node.dataset.state === "ready"
   )
     return document.createTextNode(node.dataset.markdownImage);
   const copy = node.cloneNode(false);

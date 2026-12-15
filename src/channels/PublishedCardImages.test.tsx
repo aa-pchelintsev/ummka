@@ -1203,6 +1203,14 @@ test("keeps the description beside a failed illustration", async () => {
       />
     </CardImageConnection>,
   );
+  const pending = screen.getByText("Weekly Roadmap").lastChild;
+  const postBody =
+    pending?.parentElement?.closest<HTMLElement>(".published-post");
+  if (!pending || !postBody) throw Error("missing loading text");
+  const part = document.createRange();
+  part.setStart(pending, 7);
+  part.setEnd(pending, 14);
+  expect(quoteSelection(part, postBody)).toBe("> Roadmap\n\n");
   show(true);
   const alert = await screen.findByRole("alert");
   const label = alert.firstChild;
