@@ -612,7 +612,10 @@ export async function checkOpenWorkingDrafts(
           "The exact draft reader did not carry confirmed D/G membership",
         );
       }
-      click(ui.getByRole("button", { name: "Close thread" }));
+      const returnToDrafts = navigator.userAgent.includes("Android")
+        ? "Back to drafts"
+        : "Close thread";
+      click(await ui.findByRole("button", { name: returnToDrafts }, options));
       draftList = within(
         await ui.findByRole("region", { name: "Drafts" }, options),
       );
