@@ -552,15 +552,16 @@ export function PrivateSystemMessage({
       const actions = replyControls(node);
       const target =
         typeof focus.target === "string"
-          ? (actions.find(
+          ? actions.find(
               (control) => control.dataset.commandFocus === focus.target,
-            ) ??
-            actions.find((control) =>
-              control.hasAttribute("data-command-focus"),
-            ) ??
-            actions[0])
+            )
           : actions[focus.target];
-      (target ?? replyFocusTarget(node))?.focus({
+      const next =
+        target ??
+        actions.find((control) => control.hasAttribute("data-command-focus")) ??
+        actions[0] ??
+        replyFocusTarget(node);
+      next?.focus({
         preventScroll: true,
       });
     }

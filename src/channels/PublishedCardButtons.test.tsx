@@ -2477,6 +2477,26 @@ test("personal button focus follows the action across a reorder and falls back w
   );
 });
 
+test("personal button focus stays in the reply when an edit removes the result link", async () => {
+  const { account, deliver } = personalFixture();
+  const href = "https://ci.example.org/log";
+  account.executeCardAction.mockResolvedValueOnce({
+    kind: "accepted",
+    triggerId: "t".repeat(26),
+    gotoLocation: href,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
+  const result = await screen.findByRole("link", { name: href });
+  result.focus();
+  expect(document.activeElement).toBe(result);
+  deliver("edited", "fresh");
+  expect(result.isConnected).toBe(false);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Deploy" }),
+  );
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+});
+
 test("a personal button cannot restore a previous result after access loss", async () => {
   const { account, store, original } = personalFixture();
   let finish!: () => void;
