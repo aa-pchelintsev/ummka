@@ -449,10 +449,14 @@ export function receivedIntegrationCards(post: Post, coverage: EmbedCoverage) {
     return card ? [card] : coverage === "complete" ? emptyCards : undefined;
   }
 
-  const attachments = attachmentRecords(post);
-  if (!attachments?.length) return emptyCards;
+  return receivedAttachmentCards(attachmentRecords(post), post.metadata.images);
+}
 
-  const images = post.metadata.images;
+export function receivedAttachmentCards(
+  attachments: Record<string, unknown>[] | undefined,
+  images?: PostMetadata["images"],
+): readonly IntegrationCard[] {
+  if (!attachments?.length) return emptyCards;
   const cards: IntegrationCard[] = [];
   const groups = postActionGroups(attachments);
   for (const [index, card] of attachments.entries()) {

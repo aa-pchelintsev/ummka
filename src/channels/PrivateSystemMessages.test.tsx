@@ -195,3 +195,79 @@ test("dismissing a receipt beside a read-only draft returns focus to the convers
     result.getByRole("heading", { name: "Channel" }),
   );
 });
+
+test("personal integration events edit in place and cannot revive a dismissed or removed row", async () => {
+  const store = privateMessages();
+  const place = { channelId: "room" };
+  const created = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    postId: "one",
+    ...place,
+    rootId: null,
+    username: "Builder",
+    userId: null,
+    message: "First",
+    at: Date.now(),
+    attachments: [{ title: "Build" }],
+  };
+  const view = render(
+    <PrivateMessages value={store}>
+      <div className="channels-conversation">
+        <Days place={place} />
+        <div className="draft-box">
+          <textarea />
+        </div>
+      </div>
+    </PrivateMessages>,
+  );
+  const page = within(view.container);
+  act(() => {
+    store.receive(created);
+    store.receive(created);
+  });
+  expect(page.getAllByText("First")).toHaveLength(1);
+  expect(page.getByText("Builder")).toBeTruthy();
+  expect(page.getByText("Build")).toBeTruthy();
+  const id = store.read(place)[0].id;
+  act(() => {
+    store.receive({
+      ...created,
+      change: "edited",
+      message: "New",
+      at: created.at + 5,
+    });
+    store.receive({ ...created, change: "edited", message: "Stale" });
+  });
+  expect(page.getByText("New")).toBeTruthy();
+  expect(store.read(place)[0].id).toBe(id);
+  act(() => {
+    store.read(place)[0].dismiss?.();
+    store.receive(created);
+    store.receive({ ...created, change: "edited" });
+  });
+  expect(store.read(place)).toHaveLength(0);
+  act(() => {
+    store.receive({ ...created, postId: "two", username: null });
+    store.add(place, "Local error", true);
+  });
+  const reply = page.getByText("First").closest("article");
+  if (!reply) throw new Error("Missing personal reply");
+  expect(reply.textContent).toContain("System");
+  within(reply)
+    .getByRole("button", { name: "Dismiss private response" })
+    .focus();
+  act(() => {
+    store.receive({ kind: "personalPost", change: "deleted", postId: "two" });
+    store.receive({ ...created, postId: "two" });
+  });
+  await Promise.resolve();
+  expect(document.activeElement).toBe(page.getByRole("textbox"));
+  expect(page.queryByText("First")).toBeNull();
+  act(() => {
+    store.receive({ ...created, postId: "three" });
+    store.discardPersonal("room");
+  });
+  expect(page.queryByText("First")).toBeNull();
+  expect(page.getByText("Local error")).toBeTruthy();
+});

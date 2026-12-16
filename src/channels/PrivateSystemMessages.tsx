@@ -9,8 +9,16 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
+import {
+  type IntegrationCard,
+  receivedAttachmentCards,
+} from "../mattermost/integration-cards.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
-import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { initials } from "./profile-initials.ts";
 import { useTimelinePostFormat } from "./TimelinePost.tsx";
 
 import { isTimelineAtEnd } from "./timeline-viewport.ts";
@@ -23,6 +31,12 @@ export type PrivateNotice = {
   controls?: ReactNode;
   focus: { index?: number };
   group?: string | symbol;
+  personal?: {
+    postId: string;
+    updatedAt: number;
+    username: string | null;
+    cards: readonly IntegrationCard[];
+  };
 };
 const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
@@ -34,7 +48,69 @@ export function privateMessages() {
   const seen = new Map<string, number>();
   const acknowledged = new Map<string, string>();
   let id = 0;
+  // A repeated creation must not undo a dismissal. Keep only the ID after removal.
+  const places = new Map<string, string | null>();
+  function publish(room: string, next: PrivateNotice[]) {
+    if (next.length) conversations.set(room, next);
+    else conversations.delete(room);
+    for (const notify of listeners) notify();
+  }
+  function dismiss(postId: string) {
+    const room = places.get(postId);
+    places.set(postId, null);
+    if (room)
+      publish(
+        room,
+        (conversations.get(room) ?? []).filter(
+          (row) => row.personal?.postId !== postId,
+        ),
+      );
+  }
   return {
+    receive(event: Extract<ChannelEventNotice, { kind: "personalPost" }>) {
+      const { postId } = event;
+      if (event.change === "deleted") return dismiss(postId);
+      const room = key({
+        channelId: event.channelId,
+        rootId: event.rootId ?? undefined,
+      });
+      const rows = conversations.get(room) ?? [];
+      if (event.change === "created") {
+        if (places.has(postId)) return;
+      } else if (places.get(postId) !== room) return;
+      const previous = rows.find((row) => row.personal?.postId === postId);
+      if (previous?.personal && event.at < previous.personal.updatedAt) return;
+      const cards = receivedAttachmentCards(event.attachments);
+      if (!event.message.trim() && !cards.length) return dismiss(postId);
+      const row: PrivateNotice = {
+        id: previous?.id ?? ++id,
+        at: previous?.at ?? event.at,
+        focus: previous?.focus ?? {},
+        text: event.message,
+        dismiss: () => dismiss(postId),
+        personal: {
+          postId,
+          updatedAt: event.at,
+          username: event.username,
+          cards,
+        },
+      };
+      places.set(postId, room);
+      publish(
+        room,
+        previous ? rows.map((r) => (r === previous ? row : r)) : [...rows, row],
+      );
+    },
+    discardPersonal(channelId?: string) {
+      for (const [room, rows] of conversations) {
+        if (channelId && JSON.parse(room)[0] !== channelId) continue;
+        const kept = rows.filter((row) => !row.personal);
+        if (kept.length === rows.length) continue;
+        for (const row of rows)
+          if (row.personal) places.set(row.personal.postId, null);
+        publish(room, kept);
+      }
+    },
     add(
       place: DraftLocation,
       text: string,
@@ -43,17 +119,15 @@ export function privateMessages() {
     ) {
       const room = key(place);
       const noticeId = ++id;
-      const publish = (next: PrivateNotice[]) => {
-        if (next.length) conversations.set(room, next);
-        else conversations.delete(room);
-        for (const notify of listeners) notify();
-      };
       const remove = () => {
         const rows = conversations.get(room);
         if (rows?.some((notice) => notice.id === noticeId))
-          publish(rows.filter((notice) => notice.id !== noticeId));
+          publish(
+            room,
+            rows.filter((notice) => notice.id !== noticeId),
+          );
       };
-      publish([
+      publish(room, [
         ...(conversations.get(room) ?? []),
         {
           id: noticeId,
@@ -70,6 +144,7 @@ export function privateMessages() {
           const rows = conversations.get(room);
           if (rows?.some((notice) => notice.id === noticeId))
             publish(
+              room,
               rows.map((notice) =>
                 notice.id === noticeId ? { ...notice, text, controls } : notice,
               ),
@@ -158,6 +233,9 @@ export function usePrivateMessageWindow(
       ? empty
       : messages.filter(
           (notice) =>
+            (notice.personal &&
+              seen.current.room === room &&
+              notice.id > seen.current.id) ||
             notice === fresh ||
             notice === active ||
             (notice.group !== undefined &&
@@ -226,6 +304,18 @@ export function HistoricalPrivateMessage({
   ) : null;
 }
 
+function replyFocusTarget(element: HTMLElement) {
+  const pane = element.closest(".channels-thread, .channels-conversation");
+  return (
+    pane?.querySelector<HTMLElement>(
+      ".draft-box > textarea:not([hidden]):not(:disabled):not([readonly])",
+    ) ??
+    pane?.querySelector<HTMLElement>(
+      ".channels-pane-head h1[tabindex], .channels-pane-head h2[tabindex], .channels-pane-head button:not(:disabled)",
+    )
+  );
+}
+
 export function PrivateSystemMessage({
   notice,
   locale,
@@ -259,14 +349,24 @@ export function PrivateSystemMessage({
       const index = controls().indexOf(current);
       if (index >= 0) {
         focus.index = index;
+        const fallback = replyFocusTarget(node);
+        const pane = node.closest(".timeline-scroll");
         // Transfer focus during this commit only, including the channel scroller's fallback.
         queueMicrotask(() => {
+          if (
+            focus.index !== undefined &&
+            (document.activeElement === document.body ||
+              document.activeElement === pane) &&
+            fallback?.isConnected
+          )
+            fallback.focus({ preventScroll: true });
           delete focus.index;
         });
       }
     };
   }, [focus]);
-  const system = locale === "ru" ? "Система" : "System";
+  const bot = notice.personal?.username;
+  const system = bot || (locale === "ru" ? "Система" : "System");
   const visibility =
     locale === "ru" ? "Видно только вам" : "Only visible to you";
   const time = useTimelinePostFormat(locale, timeZone).clock.format(notice.at);
@@ -277,21 +377,32 @@ export function PrivateSystemMessage({
       data-dismissible={notice.dismiss ? true : undefined}
       aria-label={`${system}, ${time}, ${visibility}`}
     >
-      <svg
-        aria-hidden="true"
-        width="17"
-        height="17"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.65"
-      >
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 11v6m0-10v1" />
-      </svg>
+      {bot ? (
+        <MessageAuthorAvatar className="timeline-avatar" language={locale}>
+          <ProfileAvatar>{initials(bot)}</ProfileAvatar>
+        </MessageAuthorAvatar>
+      ) : (
+        <svg
+          aria-hidden="true"
+          width="17"
+          height="17"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v6m0-10v1" />
+        </svg>
+      )}
       <div className="timeline-post-body">
         <header>
           <strong>{system}</strong>
+          {bot && (
+            <span className="timeline-bot">
+              {locale === "ru" ? "Бот" : "Bot"}
+            </span>
+          )}
           <time dateTime={new Date(notice.at).toISOString()}>{time}</time>
           <small>{visibility}</small>
           {notice.dismiss && (
@@ -304,16 +415,7 @@ export function PrivateSystemMessage({
                   : "Dismiss private response"
               }
               onClick={(event) => {
-                const pane = event.currentTarget.closest(
-                  ".channels-thread, .channels-conversation",
-                );
-                const target =
-                  pane?.querySelector<HTMLElement>(
-                    ".draft-box > textarea:not([hidden]):not(:disabled):not([readonly])",
-                  ) ??
-                  pane?.querySelector<HTMLElement>(
-                    ".channels-pane-head h1[tabindex], .channels-pane-head h2[tabindex], .channels-pane-head button:not(:disabled)",
-                  );
+                const target = replyFocusTarget(event.currentTarget);
                 notice.dismiss?.();
                 target?.focus({ preventScroll: true });
               }}
@@ -330,6 +432,13 @@ export function PrivateSystemMessage({
             inlineBlocks
           />
         )}
+        {notice.personal?.cards.length ? (
+          <PublishedPostCards
+            cards={notice.personal.cards}
+            locale={locale}
+            authorName={system}
+          />
+        ) : null}
         {notice.controls}
       </div>
     </article>
