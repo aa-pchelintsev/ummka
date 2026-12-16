@@ -110,7 +110,8 @@
 .published-card-footer:not([data-expanded]) code {
   white-space: nowrap;
 }
-.published-card-footer a:any-link {
+.published-card-footer a[href] {
+  color: var(--inline-link);
   text-decoration: underline;
 }
 .published-card-footer[data-expanded],
