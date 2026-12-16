@@ -406,6 +406,26 @@ test("slow channel event checks leave a fresh bounded phase for the remaining si
   );
 });
 
+test("channel event checks get their own phase after the signed window checks", async (t) => {
+  assert.equal(
+    await runBrowserTimeline(
+      t,
+      [
+        [45_000, trace("completed channel-timeline")],
+        [89_000, trace("completed collection-pins")],
+        [125_000, trace("completed own-presence-indicator")],
+        [173_000, trace("started open-channel-events-typing")],
+        [186_000, trace("completed open-channel-events-typing")],
+        [225_000, signedCheckpoint],
+        [250_000, trace("completed seed-offline-registry")],
+        [251_000, viewerReady],
+      ],
+      "viewer-started",
+    ),
+    "125",
+  );
+});
+
 for (const { limit, timeline, lastStage } of [
   {
     limit: 65_000,
