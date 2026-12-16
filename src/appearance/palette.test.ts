@@ -108,8 +108,8 @@ test("uses the unrounded sRGB contrast ratio on either side of the threshold", (
 });
 
 test.each([
-  ["light", auroraColors.light, "#9da8b8", "#7a899f"],
-  ["dark", auroraColors.dark, "#86909c", "#667282"],
+  ["light", auroraColors.light, "#7a899f"],
+  ["dark", auroraColors.dark, "#667282"],
   [
     "dark",
     {
@@ -118,17 +118,14 @@ test.each([
       presence: "#22706a",
       notification: "#172941",
     },
-    "#6c778a",
     "#8c95a4",
   ],
 ] as const)(
-  "keeps muted rows legible on $1.navigation",
-  (mode, colors, text, icon) => {
+  "keeps idle muted rows at 3:1 on $1.navigation",
+  (mode, colors, ink) => {
     const palette = resolvePalette(mode, colors);
-    expect(palette["navigation-quiet"]).toBe(text);
-    expect(palette["navigation-quiet-icon"]).toBe(icon);
-    expect(contrast(text, palette.navigation)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(icon, palette.navigation)).toBeGreaterThanOrEqual(3);
+    expect(palette["navigation-quiet"]).toBe(ink);
+    expect(contrast(ink, palette.navigation)).toBeGreaterThanOrEqual(3);
   },
 );
 

@@ -28,22 +28,19 @@
   > .sidebar-conversation-row[data-muted]:not([aria-current="page"]):not(
     [data-unread]
   ):not([data-picked]) {
-  --sidebar-label: var(--navigation-quiet);
-  --sidebar-icon: var(--navigation-quiet-icon);
+  --sidebar-ink: var(--navigation-quiet);
 }
 /* Older Android WebViews lack :has() and :focus-within. */
 [data-sidebar-focus],
 [data-sidebar-menu-open] {
   --navigation-quiet: var(--navigation-muted);
-  --navigation-quiet-icon: var(--navigation-muted);
 }
 [data-sidebar-drop-area] li:has(:focus-visible) {
   --navigation-quiet: var(--navigation-muted);
-  --navigation-quiet-icon: var(--navigation-muted);
 }
 .sidebar-conversation-row__icon {
   flex: none;
-  color: var(--sidebar-icon, var(--navigation-muted));
+  color: var(--sidebar-ink, var(--navigation-muted));
 }
 .sidebar-conversation-row[aria-current="page"] .sidebar-conversation-row__icon {
   color: inherit;
@@ -95,7 +92,7 @@
     [data-picked]
   )
   .sidebar-conversation-row__label {
-  color: var(--sidebar-label, var(--navigation-muted));
+  color: var(--sidebar-ink, var(--navigation-muted));
 }
 .sidebar-conversation-row__count {
   flex: none;
