@@ -24,18 +24,17 @@
   --sidebar-conversation-weight: 730;
 }
 [data-sidebar-drop-area]:not([data-sidebar-drop="category"])
-  li:not(
-    :hover,
-    [data-sidebar-drag-source],
-    :has(:focus-visible, [aria-expanded="true"])
-  )
-  > .sidebar-conversation-row[data-muted]:not(
-    [aria-current="page"],
-    [data-unread],
-    [data-picked]
-  ) {
+  li:not(:hover):not([data-sidebar-drag-source])
+  > .sidebar-conversation-row[data-muted]:not([aria-current="page"]):not(
+    [data-unread]
+  ):not([data-picked]) {
   --sidebar-label: var(--navigation-quiet);
   --sidebar-icon: var(--navigation-quiet-icon);
+}
+/* Keep :has() separate so older Android WebViews still dim muted rows. */
+[data-sidebar-drop-area] li:has(:focus-visible, [aria-expanded="true"]) {
+  --navigation-quiet: var(--navigation-muted);
+  --navigation-quiet-icon: var(--navigation-muted);
 }
 .sidebar-conversation-row__icon {
   flex: none;
@@ -87,9 +86,7 @@
   font-size: 0.83rem;
   font-weight: var(--sidebar-conversation-weight, 400);
 }
-.sidebar-conversation-row:not(
-    [aria-current="page"],
-    [data-unread],
+.sidebar-conversation-row:not([aria-current="page"]):not([data-unread]):not(
     [data-picked]
   )
   .sidebar-conversation-row__label {
