@@ -6,10 +6,10 @@ package=$(realpath "${1:?Debian package}")
 photo="$PWD/scripts/native-http/fixtures/attachment-images/card-oriented.heic"
 for release in 24.04 26.04; do
     docker run --rm -i -v "$package:/tmp/ummka.deb:ro" -v "$photo:/tmp/photo.heic:ro" \
+        -v "$PWD/scripts/update-ubuntu-apt.sh:/tmp/update-ubuntu-apt.sh:ro" \
         "ubuntu:$release" sh -efs <<'CHECK'
 export DEBIAN_FRONTEND=noninteractive
-sed -i 's|http://security\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|' /etc/apt/sources.list.d/ubuntu.sources
-apt-get --error-on=any update -qq || { sleep 5; apt-get --error-on=any update -qq; }
+sh /tmp/update-ubuntu-apt.sh -qq
 codec=$(apt-cache depends gstreamer1.0-libav | awk '/Depends: libavcodec[0-9]/ { print $2; exit }')
 apt-get install -y --no-install-recommends gdebi-core
 plan=$(gdebi --apt-line /tmp/ummka.deb)
