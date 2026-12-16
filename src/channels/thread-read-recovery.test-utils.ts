@@ -207,7 +207,7 @@ export function testThreadReadRecovery(
       name: "Check read status",
     });
     account.setOnline(false);
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
       account.setOnline(true);
       await act(async () => vi.advanceTimersByTimeAsync(1));
