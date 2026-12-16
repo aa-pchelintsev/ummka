@@ -5,7 +5,7 @@ import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
 // The server sorts usernames independently from IDs. Match through a profile.
-export type OutsideMentions = {
+type OutsideMentions = {
   userIds: string[];
   usernames: string[];
   restrictedUsernames: string[];
