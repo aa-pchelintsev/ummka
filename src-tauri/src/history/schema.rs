@@ -1440,6 +1440,7 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[
             "ALTER TABLE history_post ADD COLUMN last_peer_reaction_at INTEGER",
             RECEIVED_INDEX,
+            RECEIVED_TIME,
             RECEIVED_TRIGGER,
         ],
         objects: RECEIVED_OBJECTS,
@@ -1627,11 +1628,12 @@ const PROFILE_TIME_ZONE_OBJECTS: &[&str] = history_sync_objects!(@profiles CHANN
 const POSTS_V99: &str = include_str!("migrations/0099_posts_schema.sql");
 const RECEIVED_TRIGGER: &str = include_str!("migrations/0099_received_reactions.sql");
 const RECEIVED_INDEX: &str = "CREATE INDEX history_received_order ON history_post(channel_id,last_peer_reaction_at DESC,id DESC) WHERE last_peer_reaction_at IS NOT NULL";
-const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX);
+const RECEIVED_TIME: &str = "CREATE INDEX history_received_time ON history_post(channel_id,create_at) WHERE last_peer_reaction_at IS NOT NULL";
+const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME);
 
 const REACTION_VIEW: &str = include_str!("migrations/0101_reaction_view.sql");
 const RESET_REACTION_VIEW: &str = "CREATE TRIGGER reset_reaction_view AFTER UPDATE OF generation ON history_owner WHEN NEW.generation<>OLD.generation BEGIN DELETE FROM history_reaction_view WHERE owner=OLD.slot; END";
-const REACTION_VIEW_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, REACTION_VIEW, RESET_REACTION_VIEW);
+const REACTION_VIEW_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, REACTION_VIEW, RESET_REACTION_VIEW);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =

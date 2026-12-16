@@ -1,7 +1,7 @@
 use super::{ALICE, BASE, BOB, CHANNEL, REPLY, ROOT, account, post, reaction};
 use crate::history::{
     AccountHistory, HistoryDatabase, HistoryError, ReactionRead,
-    received::{CANDIDATES, CHANNELS},
+    received::{AFTER_CUTOFF, CANDIDATES, CHANNELS},
     schema::{MIGRATIONS, Migration},
 };
 use rusqlite::params;
@@ -202,21 +202,44 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     cut.channel_id = OTHER.into();
     cut.first_inaccessible_post_time = Some(1);
     view.apply_channel_window(load, &cut)?;
-    view.read(|tx|{
-        let count:i64=tx.query_row("SELECT count(*) FROM history_post WHERE channel_id=?1 AND last_peer_reaction_at IS NOT NULL",[OTHER],|row|row.get(0))?;
-        assert_eq!(count,4935);
-        let mut query=tx.prepare(CHANNELS)?;
-        assert!(!query.exists([OTHER])?);
-        let steps=query.get_status(rusqlite::StatementStatus::VmStep);
-        assert!(steps<500,"{steps} instructions to reject a hidden channel");
+    let bounded = |view: &mut AccountHistory| -> Result<(), HistoryError> {
+        view.read(|tx|{
+            let count:i64=tx.query_row("SELECT count(*) FROM history_post WHERE channel_id=?1 AND last_peer_reaction_at IS NOT NULL",[OTHER],|row|row.get(0))?;
+            assert_eq!(count,4935);
+            let cutoff:i64=tx.prepare(CHANNELS)?.query_row([OTHER],|row|row.get(2))?;
+            assert_eq!(cutoff,1);
+            for watermark in [0,1] {
+                let mut query=tx.prepare(AFTER_CUTOFF)?;
+                assert!(!query.exists(params![OTHER,201,"",watermark,cutoff])?);
+                let steps=query.get_status(rusqlite::StatementStatus::VmStep);
+                assert!(steps<100,"{steps} instructions to reject a hidden range");
+            }
+            Ok(())
+        })?;
+        assert!(!view.reaction_activity(OTHER, Operation::Read)?.has_new);
+        assert!(
+            view.read_received_reactions(OTHER, None, 30)?
+                .items
+                .is_empty()
+        );
         Ok(())
-    })?;
-    assert!(!view.reaction_activity(OTHER, Operation::Read)?.has_new);
-    assert!(
-        view.read_received_reactions(OTHER, None, 30)?
-            .items
-            .is_empty()
-    );
+    };
+    bounded(&mut view)?;
+    view.write(|tx| tx.execute_batch("DELETE FROM sqlite_stat1; ANALYZE sqlite_schema"))?;
+    bounded(&mut view)?;
+    let load = view.begin_channel_load(OTHER)?;
+    let mut plain = post(ROOT, 200, None);
+    plain["channelId"] = json!(OTHER);
+    plain["createAt"] = json!(2);
+    view.apply_channel_events(
+        load,
+        vec![serde_json::from_value(plain).unwrap()],
+        vec![],
+        &[],
+    )?;
+    bounded(&mut view)?;
+    view.write(|tx| tx.execute_batch("ANALYZE"))?;
+    bounded(&mut view)?;
     let load = view.begin_channel_load(OTHER)?;
     let mut visible = post(ROOT, 201, Some(json!([reaction(ROOT, BOB, "wave", OTHER)])));
     visible["channelId"] = json!(OTHER);
@@ -232,6 +255,31 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
         1
     );
     assert!(view.reaction_activity(OTHER, Operation::Read)?.has_new);
+    // Creation order at the cutoff must not determine page order or the dot.
+    for (created, at) in [(3, 300), (4, 200), (5, 400)] {
+        let id = format!("x{created:025}");
+        let mut r = reaction(&id, BOB, "wave", OTHER);
+        r["createAt"] = json!(created);
+        r["updateAt"] = json!(at);
+        let mut row = post(&id, at, Some(json!([r])));
+        row["channelId"] = json!(OTHER);
+        row["createAt"] = json!(created);
+        let load = view.begin_channel_load(OTHER)?;
+        view.apply_channel_events(
+            load,
+            vec![serde_json::from_value(row).unwrap()],
+            vec![],
+            &[],
+        )?;
+    }
+    let first = view.read_received_reactions(OTHER, None, 2)?;
+    assert_eq!(first.items[1].at, 400);
+    let next = view.read_received_reactions(OTHER, first.next, 2)?;
+    assert_eq!(
+        next.items.iter().map(|item| item.at).collect::<Vec<_>>(),
+        [300, 200]
+    );
+    assert!(next.next.is_none());
     view.set_permalink_membership(OTHER, false)?;
     assert!(!view.read(|tx| tx.prepare(CHANNELS)?.exists([OTHER]))?);
     assert!(!view.reaction_activity(OTHER, Operation::Read)?.has_new);
@@ -243,7 +291,7 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     view.read(|tx| {
         let plan = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {CANDIDATES}"))?
-            .query_map(params![CHANNEL, 81, "", 0, 0], |r| r.get::<_, String>(3))?
+            .query_map(params![CHANNEL, 81, "", 0], |r| r.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
         assert!(
