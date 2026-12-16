@@ -572,17 +572,16 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 (root.active && root.active.action !== "auto")
               )
                 return Promise.resolve(notSent("busy"));
-              const supersedesRecovery =
-                afterUnknown &&
-                root.checked === afterUnknown &&
-                root.active &&
-                !root.active.sent;
+              const checked = root.checked === afterUnknown;
               if (command.kind === "unread") manual = true;
               if (root.unknown) {
                 // Consuming the permission to proceed does not settle the old write.
                 setUncertainty({ action: root.unknown.action });
               }
               if (!root.active) return write(command);
+              // This command can pass only the receipt it already checked.
+              // A lost retry replaces it and requires another observation.
+              const admitted = checked ? root.unknown : undefined;
               const pendingAuto = root.active;
               return new Promise((resolve) => {
                 function cancel(outcome: NotSent) {
@@ -598,23 +597,14 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 root.waiting = {
                   cancel,
                   settle(outcome) {
-                    // Only the old, already checked receipt may be bypassed.
-                    // A retry lost after dispatch needs a fresh observation.
                     if (
-                      root.unknown &&
-                      !(
-                        supersedesRecovery &&
-                        outcome.kind === "not-sent" &&
-                        outcome.reason === "cancelled"
-                      )
-                    )
-                      cancel(blocked());
-                    else if (
                       accessRefused(outcome) ||
                       (outcome.kind === "not-sent" &&
                         outcome.reason === "access")
                     )
                       cancel(notSent("access"));
+                    else if (root.unknown && root.unknown !== admitted)
+                      cancel(blocked());
                     else if (!canFinish()) ownerClosed();
                     else {
                       root.waiting = undefined;

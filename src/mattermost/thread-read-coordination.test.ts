@@ -222,7 +222,7 @@ test("a malformed receipt is uncertain rather than an invitation to retry the wr
   expect(proof.writes).toHaveLength(1);
 });
 
-test.each(["before dispatch", "after dispatch"] as const)(
+test.each(["before dispatch", "lost reply", 400, 403] as const)(
   "a checked manual unread during an automatic recovery %s",
   async (timing) => {
     const proof = fixture();
@@ -260,6 +260,23 @@ test.each(["before dispatch", "after dispatch"] as const)(
       });
       expect((await manual).kind).toBe("confirmed");
       expect(proof.writes.map((w) => w.method)).toEqual(["PUT", "POST"]);
+    } else if (typeof timing === "number") {
+      receipt.resolve(new Response(null, { status: timing }));
+      expect((await recovery).kind).toBe("refused");
+      if (timing === 400) {
+        expect((await manual).kind).toBe("confirmed");
+        expect(proof.writes.map((w) => w.method)).toEqual([
+          "PUT",
+          "PUT",
+          "POST",
+        ]);
+      } else {
+        expect(await manual).toMatchObject({
+          kind: "not-sent",
+          reason: "access",
+        });
+        expect(proof.writes).toHaveLength(2);
+      }
     } else {
       receipt.reject(Error("lost again"));
       expect((await recovery).kind).toBe("unknown");
