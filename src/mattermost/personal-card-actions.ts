@@ -42,11 +42,20 @@ export function takePersonalActions(
       card.actions = card.actions.filter((action) => tokens.has(action.id));
   }
   if (!tokens.size || !sender) return;
+  let view: AbortSignal | undefined;
+  function retire() {
+    if (!tokens.size) return;
+    view?.removeEventListener("abort", retire);
+    tokens.clear();
+    release?.();
+  }
   return {
-    retire() {
-      if (!tokens.size) return;
-      tokens.clear();
-      release?.();
+    retire,
+    attach(signal: AbortSignal) {
+      if (signal.aborted) return retire();
+      if (view || !tokens.size) return;
+      view = signal;
+      signal.addEventListener("abort", retire, { once: true });
     },
     async send(connection: Connection, actionId: string, selection?: string) {
       const cookie = tokens.get(actionId);

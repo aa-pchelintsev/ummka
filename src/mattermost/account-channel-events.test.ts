@@ -1244,6 +1244,16 @@ function fixture() {
   });
   return {
     acknowledgements,
+    replaceQueue() {
+      subscriptions.get("1")?.event({
+        kind: "audience",
+        socket: null,
+        revision: 0,
+        generation: 0,
+        policyGeneration: 1,
+        change: { kind: "policyChanged", freshQueue: true },
+      });
+    },
     async send(
       observer: string,
       receipt: string,
@@ -2128,3 +2138,48 @@ test.each(["edited", "deleted", "left", "closed"] as const)(
     }
   },
 );
+
+test("an edit replay keeps a pending personal action until a replacement queue retires it", async () => {
+  const native = fixture(),
+    stop = new AbortController();
+  let finish!: () => void;
+  const owner = {
+    executeCardAction: vi.fn().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ kind: "accepted" });
+        }),
+    ),
+  };
+  const apply = vi.fn().mockResolvedValue(undefined);
+  const observing = accountChannelEvents(
+    1,
+    owner.executeCardAction,
+  ).observeChannelEvents(apply, stop.signal);
+  const edit = () => ({
+    ...personal,
+    change: "edited" as const,
+    attachments: [{ actions: [{ id: "go", cookie: "private" }] }],
+  });
+  try {
+    await native.send("1", "initial", personal);
+    await native.send("1", "edit", edit());
+    await vi.waitFor(() => expect(native.acknowledgements).toContain("edit"));
+    const handle = apply.mock.calls.at(-1)?.[0].commands;
+    const first = handle.send(owner, "go");
+    await native.send("1", "replay", edit());
+    await vi.waitFor(() => expect(native.acknowledgements).toContain("replay"));
+    finish();
+    expect((await first).kind).toBe("accepted");
+    expect(apply).toHaveBeenCalledTimes(2);
+    const second = handle.send(owner, "go");
+    native.replaceQueue();
+    finish();
+    expect((await second).kind).toBe("unavailable");
+    expect((await handle.send(owner, "go")).kind).toBe("unavailable");
+    expect(owner.executeCardAction).toHaveBeenCalledTimes(2);
+  } finally {
+    stop.abort();
+    await observing;
+  }
+});

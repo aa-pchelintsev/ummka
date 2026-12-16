@@ -1,3 +1,4 @@
+import { hash } from "@stablelib/sha256";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isMobile } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
@@ -263,7 +264,13 @@ async function observe(
   let closed: Promise<void> | undefined;
   const handles = new Map<
     string,
-    { channelId: string; rootId: string | null; at: number; retire: () => void }
+    {
+      channelId: string;
+      rootId: string | null;
+      at: number;
+      revision: string;
+      retire: () => void;
+    }
   >();
   function revoke(channelId?: string) {
     for (const entry of handles.values())
@@ -362,6 +369,7 @@ async function observe(
         if (packet.change.kind === "teamDeparture" && packet.change.own)
           revoke();
         if (packet.change.kind === "policyChanged") {
+          if (packet.change.freshQueue) revoke();
           if (packet.policyGeneration === undefined)
             throw new Error("Missing workspace policy generation");
           onAudience?.(
@@ -380,6 +388,7 @@ async function observe(
     const attempt = new AbortController();
     current = { receipt: packet.receipt, attempt };
     const wire = packet.notice;
+    let replay = false;
     if (wire.kind === "ownChannelMembership" && wire.change === "left")
       revoke(wire.channelId);
     if (wire.kind === "personalPost") {
@@ -388,12 +397,19 @@ async function observe(
       if (wire.change === "deleted") previous?.retire();
       else {
         const { channelId, rootId, at } = wire;
+        // A resumed queue may replay an edit. Equal timestamps alone
+        // cannot distinguish a duplicate from a replacement credential.
+        const revision = hash(
+          new TextEncoder().encode(JSON.stringify(wire)),
+        ).join(".");
+        replay = previous?.revision === revision;
         const replace =
-          !previous ||
-          (wire.change === "edited" &&
-            previous.channelId === channelId &&
-            previous.rootId === rootId &&
-            at >= previous.at);
+          !replay &&
+          (!previous ||
+            (wire.change === "edited" &&
+              previous.channelId === channelId &&
+              previous.rootId === rootId &&
+              at >= previous.at));
         if (replace) previous?.retire();
         const commands = takePersonalActions(
           postId,
@@ -403,10 +419,15 @@ async function observe(
         );
         if (commands) {
           wire.commands = commands;
+          // Before delivery starts, cancellation must allow a clean replay.
+          attempt.signal.addEventListener("abort", commands.retire, {
+            once: true,
+          });
           handles.set(postId, {
             channelId,
             rootId,
             at,
+            revision,
             retire: commands.retire,
           });
         }
@@ -461,8 +482,18 @@ async function observe(
               liveActivity === "workspace" &&
               notice.kind === "followedThreadsChanged"
             ) &&
+            !replay &&
             (receiptId === undefined || !reminderReceipts.has(receiptId))
           ) {
+            if (
+              notice.kind === "personalPost" &&
+              notice.change !== "deleted" &&
+              notice.commands
+            )
+              attempt.signal.removeEventListener(
+                "abort",
+                notice.commands.retire,
+              );
             await apply(
               notice.kind === "typing"
                 ? {
