@@ -12,6 +12,7 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
+import { addChannelMembers } from "./add-channel-members.ts";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
@@ -20,7 +21,6 @@ import { SearchMark } from "./SearchMark.tsx";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import { workspaceFailure } from "./workspace-data.ts";
 
 type Account = Pick<
   WorkspaceConnection,
@@ -121,56 +121,21 @@ export function ChannelMemberPicker({
     const { signal } = controller;
     operation.current = controller;
     setBusy(true);
-    const targets = held ? [...unknown] : [...selected.keys()];
-    const confirmed = new Set<string>();
-    const unresolved = new Set(unknown);
-    let stopped = "";
-    try {
-      for (const userId of targets) {
-        if (
-          signal.aborted ||
-          !access.current.online ||
-          (!held && !access.current.allowed)
-        )
-          break;
-        const address = { channelId, userId };
-        if (held) {
-          const state = await account.readChannelMemberState(address, signal);
-          if (state.kind === "member") confirmed.add(userId);
-          else stopped = t.notApplied;
-          unresolved.delete(userId);
-          continue;
-        }
-        const result = await account.changeChannelMember(
-          address,
-          { kind: "add" },
-          signal,
-        );
-        if (result.kind === "applied") confirmed.add(userId);
-        else if (result.kind === "unconfirmed") {
-          unresolved.add(userId);
-          stopped = t.unconfirmed;
-          break;
-        } else if (result.kind === "unauthorized") {
-          sessionIssue("unauthorized");
-          stopped = t.permission;
-          break;
-        } else if (result.kind === "refused" && result.refusal.status === 403) {
-          stopped = t.permission;
-          break;
-        } else stopped = t.failed;
-      }
-    } catch (error) {
-      if (signal.aborted) return;
-      const failure = workspaceFailure(error, "network");
-      if (failure === "unauthorized" || failure === "session")
-        sessionIssue(failure);
-      stopped = held ? t.unconfirmed : t.failed;
-    } finally {
-      if (operation.current === controller) operation.current = null;
-      if (!signal.aborted) setBusy(false);
-    }
-    if (signal.aborted) return;
+    const outcome = await addChannelMembers({
+      account,
+      channelId,
+      targets: [...selected.keys()],
+      checking: unknown,
+      language,
+      sessionIssue,
+      signal,
+      available: () =>
+        access.current.online && (held || access.current.allowed),
+    });
+    if (operation.current === controller) operation.current = null;
+    if (!outcome || signal.aborted) return;
+    setBusy(false);
+    const { confirmed, unresolved, stopped } = outcome;
     const result = t.added(confirmed.size, selected.size);
     if (confirmed.size)
       changed(confirmed.size === selected.size ? result : undefined);
@@ -227,37 +192,21 @@ export function ChannelMemberPicker({
         aria-busy={controls.loading || undefined}
       >
         {controls.top}
-        {visible.map((profile) => {
-          const name = teammateName(profile, nameFormat);
-          return (
-            <label
-              key={profile.id}
-              className="recipient-picker__row"
-              data-channel-list-row={profile.id}
-            >
-              <input
-                type="checkbox"
-                checked={selected.has(profile.id)}
-                disabled={busy || held || !allowed}
-                onChange={(event) => {
-                  const next = new Map(selected);
-                  if (event.target.checked) next.set(profile.id, profile);
-                  else next.delete(profile.id);
-                  setSelected(next);
-                }}
-              />
-              <span className="recipient-picker__avatar" aria-hidden="true">
-                <ProfileAvatar profile={profile}>
-                  {initials(name)}
-                </ProfileAvatar>
-              </span>
-              <span className="recipient-picker__person">
-                {name}
-                <small>@{profile.username}</small>
-              </span>
-            </label>
-          );
-        })}
+        {visible.map((profile) => (
+          <ChannelMemberOption
+            key={profile.id}
+            profile={profile}
+            nameFormat={nameFormat}
+            checked={selected.has(profile.id)}
+            disabled={busy || held || !allowed}
+            onChange={(checked) => {
+              const next = new Map(selected);
+              if (checked) next.set(profile.id, profile);
+              else next.delete(profile.id);
+              setSelected(next);
+            }}
+          />
+        ))}
         {controls.bottom}
       </div>
       <footer className="recipient-picker__footer">
@@ -285,5 +234,38 @@ export function ChannelMemberPicker({
       </footer>
     </WindowDialog>,
     document.body,
+  );
+}
+
+export function ChannelMemberOption({
+  profile,
+  nameFormat,
+  checked,
+  disabled,
+  onChange,
+}: {
+  profile: ChannelProfile;
+  nameFormat: NameFormat;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const name = teammateName(profile, nameFormat);
+  return (
+    <label className="recipient-picker__row" data-channel-list-row={profile.id}>
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span className="recipient-picker__avatar" aria-hidden="true">
+        <ProfileAvatar profile={profile}>{initials(name)}</ProfileAvatar>
+      </span>
+      <span className="recipient-picker__person">
+        {name}
+        <small>@{profile.username}</small>
+      </span>
+    </label>
   );
 }

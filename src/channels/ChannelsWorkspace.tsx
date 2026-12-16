@@ -4771,6 +4771,25 @@ export function ChannelsWorkspace({
     route: presentationScope,
     userId,
     online,
+    invitationChannel: (id) => {
+      const room = ownPostRoom(id);
+      if (
+        !room ||
+        (room.kind !== "O" && room.kind !== "P") ||
+        room.deleteAt ||
+        (confirmedChannelIds && !confirmedChannelIds.has(id))
+      )
+        return;
+      return {
+        name: room.displayName || room.name,
+        private: room.kind === "P",
+        permission: channelManagementAccess(permission, room).members,
+        changed: () => {
+          infoReadings.members.delete(id);
+          liveChannelAudience(connection).membership(id);
+        },
+      };
+    },
     register: mentions.register,
     unmatched,
     groupChannel: chosen ?? undefined,

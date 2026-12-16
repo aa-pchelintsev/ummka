@@ -1,0 +1,371 @@
+import {
+  Fragment,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { guardButtonActivation } from "../controls/button-activation.ts";
+import {
+  DialogCloseButton,
+  PromptDialog,
+  useModalDialog,
+} from "../controls/WindowDialog.tsx";
+import type { EntryLanguage } from "../entry/language.ts";
+import type { OutsideMentions } from "../mattermost/account-channel-events.ts";
+import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
+import type { DraftLocation } from "../mattermost/native-rest.ts";
+import { addChannelMembers } from "./add-channel-members.ts";
+import { ChannelMemberOption } from "./ChannelMemberPicker.tsx";
+import { channelMemberManagementCopy } from "./channel-member-management-copy.ts";
+import {
+  type InvitationChannel,
+  type MentionProfiles,
+  PublishedMention,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+
+export type Invitation = OutsideMentions &
+  DraftLocation & {
+    added: string[];
+    checking: ReadonlySet<string>;
+    busy: boolean;
+    status: string;
+  };
+
+function names(handles: string[], locale: EntryLanguage) {
+  return handles.map((handle, index) => (
+    <Fragment key={handle}>
+      {index ? ", " : ""}
+      <PublishedMention
+        locale={locale}
+        node={{ kind: "mention", handle, text: `@${handle}` }}
+      />
+    </Fragment>
+  ));
+}
+
+export function OutsideMention({
+  invitation,
+  locale,
+  original,
+  update,
+}: {
+  invitation: Invitation;
+  locale: EntryLanguage;
+  original: string;
+  update: (before: Invitation, after: Invitation) => boolean;
+}) {
+  const scope = useContext(PublishedMentionProfiles);
+  const {
+    channelId,
+    rootId,
+    added,
+    usernames,
+    userIds,
+    restrictedUsernames,
+    checking,
+    busy,
+    status,
+  } = invitation;
+  const room = scope?.invitationChannel?.(channelId);
+  const [dialog, setDialog] = useState<string>();
+  const t = channelMemberManagementCopy[locale];
+  const ru = locale === "ru";
+  const remaining = usernames.filter((name) => !added.includes(name));
+  const candidates = remaining.flatMap((name) => {
+    const person = scope?.person(name);
+    return person &&
+      person.username === name &&
+      !person.deleteAt &&
+      !person.isBot &&
+      person.id !== scope?.userId &&
+      userIds.includes(person.id)
+      ? [person]
+      : [];
+  });
+  const actionButton = useRef<HTMLButtonElement>(null);
+  const held = checking.size > 0;
+  const allowed = room?.permission === "allowed";
+  const selection = JSON.stringify([
+    room?.name,
+    room?.private,
+    candidates.map((p) => [p.id, p.username]),
+  ]);
+  const available = useRef<
+    (id: string, version: string[], privacy: boolean) => boolean
+  >(() => false);
+  useLayoutEffect(() => {
+    available.current = (id, version, privacy) =>
+      Boolean(
+        scope?.online &&
+          version === userIds &&
+          room?.private === privacy &&
+          (held || allowed) &&
+          candidates.some((p) => p.id === id),
+      );
+    if (dialog && (dialog !== selection || !allowed || !scope?.online || busy))
+      setDialog(undefined);
+    return () => {
+      available.current = () => false;
+    };
+  });
+  if (!scope || !room)
+    return (
+      <PublishedPostBody
+        message={original}
+        locale={locale}
+        authorName={ru ? "Система" : "System"}
+        inlineBlocks
+      />
+    );
+
+  const canAct = held
+    ? candidates.some((p) => checking.has(p.id))
+    : allowed && candidates.length > 0;
+  const disabled = busy || !scope.online;
+  const complete = !remaining.length && !restrictedUsernames.length;
+  const confirm = candidates.length > 1 || room.private;
+  const action = busy
+    ? t.working
+    : held
+      ? t.check
+      : candidates.length > 1
+        ? ru
+          ? "Выбрать участников"
+          : "Choose people"
+        : status
+          ? t.retry
+          : ru
+            ? "Добавить в канал"
+            : "Add to channel";
+
+  async function submit(selected: ChannelProfile[]) {
+    setDialog(undefined);
+    if (!scope || !room || !canAct || disabled || (!held && !selected.length))
+      return;
+    const pending = { ...invitation, busy: true, status: "" };
+    if (!update(invitation, pending)) return;
+    const result = await addChannelMembers({
+      account: scope.account,
+      channelId,
+      postRootId: rootId,
+      language: locale,
+      targets: selected.map((p) => p.id),
+      checking,
+      signal: scope.account.lifetime,
+      available: (id) => available.current(id, userIds, room.private),
+      sessionIssue: scope.destination.sessionIssue,
+    });
+    if (!result) return;
+    const { confirmed, unresolved, stopped } = result;
+    if (confirmed.size) room.changed();
+    const success = candidates
+      .filter((p) => confirmed.has(p.id))
+      .map((p) => p.username);
+    const count =
+      stopped && confirmed.size ? t.added(confirmed.size, selected.length) : "";
+    const button = actionButton.current;
+    if (
+      button &&
+      button === document.activeElement &&
+      success.length === candidates.length
+    )
+      button
+        .closest("article")
+        ?.querySelector<HTMLElement>(".private-notice-dismiss")
+        ?.focus({ preventScroll: true });
+    update(pending, {
+      ...invitation,
+      added: [...added, ...success],
+      checking: unresolved,
+      status: [count, stopped].filter(Boolean).join(" "),
+    });
+  }
+
+  return (
+    <div className="outside-mention published-post">
+      <span role="status">
+        {complete ? (
+          <>
+            {names(usernames, locale)}
+            {ru ? " теперь в канале. " : " now in the channel. "}
+            {rootId
+              ? ru
+                ? "В треде упоминание отмечено как непрочитанное."
+                : "The mention is marked unread in the thread."
+              : ru
+                ? "Сообщение доступно в «Упоминаниях» без отдельного уведомления."
+                : "The message is in Mentions without a separate notification."}
+          </>
+        ) : (
+          <>
+            {names([...remaining, ...restrictedUsernames], locale)}
+            {ru
+              ? " вне канала. Уведомление не отправлено."
+              : " outside the channel. No notification was sent."}
+            {restrictedUsernames.length > 0 &&
+              (ru
+                ? " Состав канала ограничен группой."
+                : " Channel membership is restricted by group.")}
+            {room.permission === "denied" &&
+              remaining.length > 0 &&
+              (ru
+                ? " У вас нет прав добавлять участников."
+                : " You don’t have permission to add people.")}
+            {allowed &&
+              candidates.length > 0 &&
+              candidates.length <
+                remaining.length + restrictedUsernames.length && (
+                <>
+                  {ru ? " Можно добавить только " : " You can only add "}
+                  {names(
+                    candidates.map((p) => p.username),
+                    locale,
+                  )}
+                  .
+                </>
+              )}
+            {!scope.online &&
+              canAct &&
+              (ru ? " Для добавления нужна связь." : " Connect to add people.")}
+            {status && ` ${status}`}
+          </>
+        )}
+      </span>
+      {canAct && (
+        <button
+          type="button"
+          ref={actionButton}
+          className="outside-mention-action"
+          aria-disabled={disabled || undefined}
+          aria-busy={busy || undefined}
+          onKeyDown={(event) => guardButtonActivation(event, disabled)}
+          onClick={() => {
+            if (disabled) return;
+            if (!held && confirm) setDialog(selection);
+            else void submit(candidates);
+          }}
+        >
+          {action}
+        </button>
+      )}
+      {dialog === selection && allowed && scope.online && !busy && (
+        <ConfirmInvitation
+          people={candidates}
+          room={room}
+          locale={locale}
+          scope={scope}
+          cancel={() => setDialog(undefined)}
+          submit={submit}
+        />
+      )}
+    </div>
+  );
+}
+
+function ConfirmInvitation({
+  people,
+  room,
+  locale,
+  scope,
+  cancel,
+  submit,
+}: {
+  people: ChannelProfile[];
+  room: InvitationChannel;
+  locale: EntryLanguage;
+  scope: MentionProfiles;
+  cancel: () => void;
+  submit: (people: ChannelProfile[]) => void;
+}) {
+  const t = channelMemberManagementCopy[locale];
+  const ru = locale === "ru";
+  const title = useId();
+  const note = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  useModalDialog(dialog, back);
+  const [selected, setSelected] = useState(
+    () => new Set(people.map((p) => p.id)),
+  );
+  const who = people.length === 1 ? `@${people[0].username} ` : "";
+  const heading = ru
+    ? `Добавить ${who}в ${room.private ? "закрытый " : ""}канал «${room.name}»?`
+    : `Add ${who}to ${room.private ? "private " : ""}channel ${room.name}?`;
+  return createPortal(
+    <PromptDialog
+      ref={dialog}
+      presentation="alert"
+      className="directory-join-dialog outside-mention-dialog"
+      close={
+        <DialogCloseButton
+          className="directory-join-close"
+          label={ru ? "Закрыть" : "Close"}
+          onClick={cancel}
+        />
+      }
+      aria-labelledby={title}
+      aria-describedby={note}
+      onBackdropDismiss={cancel}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      }}
+      heading={<h2 id={title}>{heading}</h2>}
+      cancel={
+        <button
+          type="button"
+          className="form-action"
+          ref={back}
+          onClick={cancel}
+        >
+          {t.cancel}
+        </button>
+      }
+      action={
+        <button
+          type="button"
+          className="form-action"
+          data-tone="primary"
+          disabled={!selected.size}
+          onClick={() => submit(people.filter((p) => selected.has(p.id)))}
+        >
+          {t.addSelected}
+        </button>
+      }
+    >
+      <div className="directory-join-body modal-scroll">
+        <p id={note}>
+          {room.private
+            ? ru
+              ? "Новым участникам будет доступна история канала."
+              : "New members will be able to read the channel history."
+            : ru
+              ? "Выберите, кого добавить."
+              : "Choose who to add."}
+        </p>
+        {people.length > 1 &&
+          people.map((person) => (
+            <ChannelMemberOption
+              key={person.id}
+              profile={person}
+              nameFormat={scope.destination.format}
+              checked={selected.has(person.id)}
+              onChange={(checked) => {
+                const next = new Set(selected);
+                if (checked) next.add(person.id);
+                else next.delete(person.id);
+                setSelected(next);
+              }}
+            />
+          ))}
+      </div>
+    </PromptDialog>,
+    document.body,
+  );
+}

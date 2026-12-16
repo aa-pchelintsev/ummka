@@ -8,6 +8,7 @@ import {
   useRef,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { ChannelPermission } from "../mattermost/channel-permissions.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { DisclosureMention } from "./disclosure-mentions.tsx";
 import {
@@ -20,7 +21,15 @@ import {
   publishedMentionTarget,
 } from "./published-mentions.ts";
 
+export type InvitationChannel = {
+  name: string;
+  private: boolean;
+  permission: ChannelPermission;
+  changed: () => void;
+};
+
 export type MentionProfiles = ProfileTriggerScope & {
+  invitationChannel?: (id: string) => InvitationChannel | undefined;
   register: (
     handle: string,
     channel: string | undefined,

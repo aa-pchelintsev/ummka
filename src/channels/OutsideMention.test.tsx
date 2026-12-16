@@ -1,0 +1,285 @@
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
+import {
+  PrivateMessages,
+  PrivateSystemMessage,
+  privateMessages,
+  usePrivateMessages,
+} from "./PrivateSystemMessages.tsx";
+import {
+  type MentionProfiles,
+  PublishedMentionProfiles,
+} from "./PublishedMention.tsx";
+import "./workspace-dom.test-utils.ts";
+
+afterEach(cleanup);
+
+const maria = channelProfile({
+  id: "m".repeat(26),
+  username: "maria",
+  firstName: "Maria",
+});
+const ilya = channelProfile({
+  id: "i".repeat(26),
+  username: "ilya",
+  firstName: "Ilya",
+});
+const group = channelProfile({ id: "g".repeat(26), username: "group-only" });
+const channelId = "c".repeat(26);
+const rootId = "r".repeat(26);
+const postId = "p".repeat(26);
+const add = () => screen.getByRole("button", { name: "Add to channel" });
+function Feed({ thread }: { thread: boolean }) {
+  const rows = usePrivateMessages({
+    channelId,
+    rootId: thread ? rootId : undefined,
+  });
+  return rows.map((notice) => (
+    <PrivateSystemMessage key={notice.id} notice={notice} locale="en" />
+  ));
+}
+function setup({
+  thread = false,
+  closed = false,
+  multiple = false,
+  restricted = false,
+} = {}) {
+  const store = privateMessages();
+  const account = {
+    lifetime: new AbortController().signal,
+    changeChannelMember: vi
+      .fn<MentionProfiles["account"]["changeChannelMember"]>()
+      .mockResolvedValue({ kind: "applied" }),
+    readChannelMemberState:
+      vi.fn<MentionProfiles["account"]["readChannelMemberState"]>(),
+  };
+  const room = {
+    name: "Releases",
+    private: closed,
+    permission: "allowed" as "allowed" | "denied" | "unknown",
+    changed: vi.fn(),
+  };
+  const scope: MentionProfiles = {
+    account: account as unknown as MentionProfiles["account"],
+    userId: "a".repeat(26),
+    online: true,
+    route: "releases",
+    invitationChannel: (id) => (id === channelId ? room : undefined),
+    person: (name) => [maria, ilya, group].find((p) => p.username === name),
+    register: vi.fn(),
+    unmatched: () => false,
+    groupChannel: channelId,
+    group: () => undefined,
+    destination: {
+      format: "full_name",
+      directory: { status: "loading", value: null },
+      refresh: vi.fn(),
+      choose: vi.fn(),
+      sessionIssue: vi.fn(),
+    },
+    dialog: vi.fn(),
+  };
+  const event = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    postId,
+    channelId,
+    rootId: thread ? rootId : null,
+    at: 1234,
+    userId: null,
+    username: null,
+    attachments: [],
+    message: "Original warning",
+    outsideMentions: {
+      usernames: multiple ? ["ilya", "maria"] : ["maria"],
+      userIds: multiple ? [maria.id, ilya.id] : [maria.id],
+      restrictedUsernames: restricted ? ["group-only"] : [],
+    },
+  };
+  const feed = () => (
+    <PrivateMessages value={store}>
+      <PublishedMentionProfiles value={{ ...scope }}>
+        <Feed thread={thread} />
+      </PublishedMentionProfiles>
+    </PrivateMessages>
+  );
+  const view = render(feed());
+  expect(screen.queryByRole("article")).toBeNull();
+  act(() => store.receive(event));
+  return {
+    account,
+    store,
+    event,
+    room,
+    scope,
+    refresh: () => view.rerender(feed()),
+    hide: () => view.rerender(<div />),
+  };
+}
+
+test("a private warning in the channel updates in place and survives a revisit", async () => {
+  const { account, room, store, event, hide, refresh } = setup();
+  const row = screen.getByRole("article");
+  expect(within(row).getByText("Only visible to you")).toBeTruthy();
+  expect(
+    within(row)
+      .getByRole("button", { name: "@Maria" })
+      .classList.contains("published-mention"),
+  ).toBe(true);
+  add().focus();
+  fireEvent.click(add());
+  await screen.findByText(/without a separate notification/);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Dismiss private response" }),
+  );
+  expect(screen.getByRole("article")).toBe(row);
+  expect(account.changeChannelMember).toHaveBeenCalledWith(
+    { channelId, userId: maria.id },
+    { kind: "add" },
+    account.lifetime,
+  );
+  expect(room.changed).toHaveBeenCalledTimes(1);
+  hide();
+  refresh();
+  act(() => store.receive(event));
+  expect(screen.queryByText("Add to channel")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Dismiss private response" }),
+  );
+  expect(screen.queryByRole("article")).toBeNull();
+});
+
+test("profile identities win over array order and restricted members stay out of the selection", async () => {
+  const { account } = setup({ thread: true, multiple: true, restricted: true });
+  fireEvent.click(screen.getByText("Choose people"));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getAllByRole("checkbox")).toHaveLength(2);
+  fireEvent.click(dialog.getByRole("checkbox", { name: /Ilya/ }));
+  fireEvent.click(dialog.getByText("Add"));
+  await screen.findByText(/only add/);
+  expect(account.changeChannelMember).toHaveBeenCalledExactlyOnceWith(
+    { channelId, userId: maria.id },
+    { kind: "add", postRootId: rootId },
+    account.lifetime,
+  );
+  expect(screen.queryByText("@Maria")).toBeNull();
+  fireEvent.click(add());
+  await screen.findByText(/restricted by group/);
+  expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
+    [maria.id, ilya.id],
+  );
+  expect(screen.queryByText("Add to channel")).toBeNull();
+});
+
+test("a private channel requires an explicit confirmation with Cancel focused", async () => {
+  const { account } = setup({ closed: true });
+  fireEvent.click(add());
+  const dialog = screen.getByRole("dialog", {
+    name: /@maria.*private channel Releases/,
+  });
+  expect(dialog.textContent).toContain("read the channel history");
+  expect(document.activeElement).toBe(within(dialog).getByText("Cancel"));
+  fireEvent.click(within(dialog).getByText("Cancel"));
+  expect(account.changeChannelMember).not.toHaveBeenCalled();
+  fireEvent.click(add());
+  fireEvent.click(within(screen.getByRole("dialog")).getByText("Add"));
+  await screen.findByText(/without a separate notification/);
+  expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
+});
+
+test("missing rights, stale profiles, lost membership and offline mode cannot grant access", () => {
+  const { scope, room, account, refresh } = setup({ closed: true });
+  fireEvent.click(add());
+  room.permission = "denied";
+  refresh();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByText(/permission to add/)).toBeTruthy();
+  expect(screen.queryByText("Add to channel")).toBeNull();
+  room.permission = "unknown";
+  refresh();
+  expect(screen.queryByText("Add to channel")).toBeNull();
+  room.permission = "allowed";
+  scope.online = false;
+  refresh();
+  fireEvent.click(add());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  scope.online = true;
+  scope.person = () => ({ ...maria, id: ilya.id });
+  refresh();
+  expect(screen.queryByText("Add to channel")).toBeNull();
+  scope.invitationChannel = () => undefined;
+  refresh();
+  expect(screen.getByText("Original warning")).toBeTruthy();
+  expect(account.changeChannelMember).not.toHaveBeenCalled();
+});
+
+test("a partial refusal only retries the outstanding person", async () => {
+  const { account } = setup({ thread: true, multiple: true });
+  account.changeChannelMember
+    .mockResolvedValueOnce({ kind: "applied" })
+    .mockResolvedValueOnce({ kind: "ineligible" });
+  fireEvent.click(screen.getByText("Choose people"));
+  fireEvent.click(screen.getByText("Add"));
+  fireEvent.click(await screen.findByText("Try again"));
+  await screen.findByText(/marked unread/);
+  expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
+    [ilya.id, maria.id, maria.id],
+  );
+});
+
+test("a lost response triggers a membership read before another write", async () => {
+  const { account, refresh, hide, scope, store, event } = setup();
+  account.changeChannelMember.mockResolvedValueOnce({ kind: "unconfirmed" });
+  account.readChannelMemberState.mockResolvedValueOnce({
+    kind: "member",
+    admin: false,
+  });
+  fireEvent.click(add());
+  await screen.findByText("Check");
+  hide();
+  act(() =>
+    store.receive({
+      ...event,
+      change: "edited",
+      at: event.at + 1,
+      outsideMentions: structuredClone(event.outsideMentions),
+    }),
+  );
+  const person = scope.person;
+  scope.person = () => undefined;
+  refresh();
+  expect(screen.queryByText("Check")).toBeNull();
+  expect(screen.queryByText("Add to channel")).toBeNull();
+  scope.person = person;
+  refresh();
+  fireEvent.click(screen.getByText("Check"));
+  await screen.findByText(/without a separate notification/);
+  expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
+  expect(account.readChannelMemberState).toHaveBeenCalledTimes(1);
+});
+
+test("dismissal during a batch prevents subsequent requests and late resurrection", async () => {
+  const { account, store } = setup({ multiple: true });
+  let finish!: () => void;
+  account.changeChannelMember.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ kind: "applied" });
+      }),
+  );
+  fireEvent.click(screen.getByText("Choose people"));
+  fireEvent.click(screen.getByText("Add"));
+  fireEvent.click(screen.getByText("Applying…"));
+  act(() => store.discardPersonal(channelId));
+  await act(async () => finish());
+  expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("article")).toBeNull();
+});
