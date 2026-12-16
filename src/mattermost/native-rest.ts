@@ -2751,7 +2751,11 @@ export async function openAccountRestConnection(
                     ? { kind: "roster", teams: new Set(notice.joinedTeams) }
                     : { kind: "reconcile" },
                 );
+              } else if (notice.kind === "channelStateChanged") {
+                historyChanges.invalidateChannelEligibility(notice.channelId);
               } else if (notice.kind === "ownChannelMembership") {
+                if (!notice.replayedMembership)
+                  historyChanges.invalidateChannelEligibility(notice.channelId);
                 historyChanges.sourceChanged(
                   notice.channelId,
                   {

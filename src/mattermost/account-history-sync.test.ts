@@ -2662,3 +2662,46 @@ test("a late shared reaction rate limit still gates recovery after live preempti
     vi.useRealTimers();
   }
 });
+
+test.each([502, 403])(
+  "a %s on one channel head still recovers and initializes another team",
+  async (status) => {
+    const { sync, owner, store, channelId, rootId, lifetime, teamId } =
+      fixture(200);
+    const channel = "d".repeat(26),
+      team = "s".repeat(26);
+    const catalog = await owner.catalog();
+    catalog.channels.set(channel, team);
+    owner.catalog.mockResolvedValue(catalog);
+    const fetch = owner.page.getMockImplementation();
+    if (!fetch) throw Error();
+    owner.page.mockImplementation(async (q, signal) => {
+      if (q.channelId === channelId)
+        throw new ResponseError(new Response(null, { status }));
+      return fetch(q, signal);
+    });
+    const healthy: ReactionWork = {
+      channelId: channel,
+      postId: rootId,
+      action: "dirty",
+      revision: "9",
+    };
+    store.pendingReactions.mockResolvedValueOnce([healthy]);
+    try {
+      sync.online(true);
+      await vi.waitFor(() =>
+        expect(owner.initializeActivity).toHaveBeenCalledWith(
+          team,
+          expect.anything(),
+        ),
+      );
+      expect(store.finishReaction).toHaveBeenCalledExactlyOnceWith(healthy);
+      expect(owner.initializeActivity).not.toHaveBeenCalledWith(
+        teamId,
+        expect.anything(),
+      );
+    } finally {
+      lifetime.abort();
+    }
+  },
+);

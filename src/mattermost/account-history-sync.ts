@@ -590,6 +590,7 @@ export function accountHistorySync(
       recover = false;
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
+      const incompleteHeads = new Set<string>();
       const awaitingCatalog = new Set<string>();
       if (!catalog || checking) {
         const revision = catalogRevision;
@@ -956,6 +957,7 @@ export function accountHistorySync(
         } catch (error) {
           signal.throwIfAborted();
           if (controller.signal.aborted) continue;
+          incompleteHeads.add(channelId);
           if (error instanceof ResponseError && error.response.status === 429)
             throw error;
           if (
@@ -987,44 +989,49 @@ export function accountHistorySync(
           activeChannel = undefined;
         }
       }
+      await finishReactions();
       if (failure) throw failure.cause;
-      // Post receipts, heads and unread continuations take precedence. A
-      // reaction failure must never defer another channel or cancel receipts.
-      if (
-        requested ||
-        recover ||
-        retry ||
-        reactionRetry ||
-        sharedReaction ||
-        !reactionsPending
-      )
-        continue;
-      reactionsPending = false;
-      const turn = new AbortController();
-      reactionTurn = turn;
-      const active = AbortSignal.any([signal, turn.signal]);
-      let unfinished: Set<string>;
-      try {
-        unfinished = await drainReactions(active);
-        active.throwIfAborted();
-      } catch (error) {
-        signal.throwIfAborted();
-        if (rateLimitedResponse(error)) throw error;
-        if (turn.signal.aborted) reactionsPending = true;
-        else retryReactions();
-        continue;
-      } finally {
-        reactionTurn = undefined;
-      }
-      if (recover) continue;
-      if (unfinished.size) retryReactions();
-      else reactionBackoff = 1000;
-      for (const [teamId, snapshot] of baseline) {
-        if (unfinished.has(teamId)) continue;
-        signal.throwIfAborted();
-        const current = await owner.initializeActivity(teamId, snapshot);
-        baseline.delete(teamId);
-        if (!current) throw new PostObservationSuperseded();
+      async function finishReactions() {
+        // Post receipts, heads and unread continuations take precedence. A
+        // reaction failure must never defer another channel or cancel receipts.
+        if (
+          requested ||
+          rateLimited ||
+          reactionRetry ||
+          sharedReaction ||
+          !reactionsPending
+        )
+          return;
+        reactionsPending = false;
+        const turn = new AbortController();
+        reactionTurn = turn;
+        const active = AbortSignal.any([signal, turn.signal]);
+        let unfinished: Set<string>;
+        try {
+          unfinished = await drainReactions(active);
+          active.throwIfAborted();
+        } catch (error) {
+          signal.throwIfAborted();
+          if (rateLimitedResponse(error)) throw error;
+          if (turn.signal.aborted) reactionsPending = true;
+          else retryReactions();
+          return;
+        } finally {
+          reactionTurn = undefined;
+        }
+        if (requested && recover) return;
+        if (unfinished.size) retryReactions();
+        else reactionBackoff = 1000;
+        // An unrelated page failure must not hold back a healthy team.
+        for (const id of [...incompleteHeads, ...deferredChannels])
+          for (const team of activityTeams(state, id)) unfinished.add(team);
+        for (const [teamId, snapshot] of baseline) {
+          if (unfinished.has(teamId)) continue;
+          signal.throwIfAborted();
+          const current = await owner.initializeActivity(teamId, snapshot);
+          baseline.delete(teamId);
+          if (!current) throw new PostObservationSuperseded();
+        }
       }
     }
   }

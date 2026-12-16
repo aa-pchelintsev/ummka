@@ -221,6 +221,13 @@ export function createChannelHistoryChanges(account?: string) {
         if (!ids.has(teamId)) audience.sidebars.delete(teamId);
       if (previous && [...previous].some((team) => !ids.has(team))) departed();
     },
+    // An archive and restore can both occur before the next signed sidebar.
+    // Retire discovery without changing the last confirmed membership.
+    invalidateChannelEligibility(channelId: string) {
+      for (const sidebar of audience.sidebars.values())
+        if (sidebar.all.has(channelId))
+          sidebar.active = new Set(sidebar.active);
+    },
     sidebarChannels(teamId: string): ReadonlySet<string> | undefined {
       return audience.sidebars.get(teamId)?.active;
     },
