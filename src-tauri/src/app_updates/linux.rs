@@ -1,12 +1,11 @@
 pub mod appimage;
 use super::PendingUpdate;
-use gtk::gio::{self, prelude::*};
 use semver::Version;
 use std::{
     collections::HashMap,
     io::{Read, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
 use tauri::{AppHandle, Manager, Runtime, State};
 use tempfile::NamedTempFile;
@@ -53,8 +52,7 @@ pub fn clear_installer<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-// GIO acknowledges launch before the installer consumes the path. A fresh
-// check may replace the offer while the first confirmation is still open.
+// Keep the verified download available for retries after a cancelled prompt.
 #[derive(Default)]
 pub(super) struct Installers(HashMap<String, NamedTempFile>);
 
@@ -81,7 +79,6 @@ impl Installers {
 }
 
 fn stage(dir: &Path, version: &str, bytes: &[u8]) -> Result<NamedTempFile, String> {
-    // Ubuntu's confined App Center needs a visible file in the user's home.
     let mut file = tempfile::Builder::new()
         .prefix("Ummka-")
         .suffix(".deb")
@@ -126,7 +123,6 @@ pub async fn install_app_update<R: Runtime>(
         if appimage::active() {
             return appimage::install(version, &bytes);
         }
-        // XDG_DOWNLOAD_DIR may be unset, removed or outside the snap's accessible home.
         let home = dirs::home_dir().ok_or("no home directory")?;
         let path = app
             .state::<PendingUpdate>()
@@ -134,7 +130,7 @@ pub async fn install_app_update<R: Runtime>(
             .lock()
             .map_err(|_| "installer unavailable")?
             .prepare(&home, &version, &bytes)?;
-        launch_installer(&path)
+        run_installer(deb_installer(&path))
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -144,22 +140,35 @@ pub async fn install_app_update<R: Runtime>(
     result
 }
 
-fn launch_installer(path: &Path) -> Result<(), String> {
-    let file = gio::File::for_path(path);
-    let context = None::<&gio::AppLaunchContext>;
-    // On Kubuntu the default deb handler can be Ark, even on a fresh profile.
-    if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|names| {
-        names
-            .split(':')
-            .any(|name| name.eq_ignore_ascii_case("KDE"))
-    }) {
-        gio::DesktopAppInfo::new("org.kde.discover.desktop")
-            .ok_or("KDE Discover is not available")?
-            .launch(&[file], context)
-    } else {
-        gio::AppInfo::launch_default_for_uri(&file.uri(), context)
+fn deb_installer(path: &Path) -> Command {
+    let mut command = Command::new("/usr/bin/pkexec");
+    // Only the session's polkit agent may prompt. Limit the wait for dpkg's
+    // lock without interrupting an installation already in progress.
+    command
+        .args([
+            "--disable-internal-agent",
+            "/usr/bin/apt-get",
+            "-y",
+            "--no-remove",
+            "--no-allow-downgrades",
+            "-o",
+            "DPkg::Lock::Timeout=10",
+            "install",
+            "--",
+        ])
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+fn run_installer(mut command: Command) -> Result<(), String> {
+    let status = command.status().map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("Debian package installation failed: {status}"));
     }
-    .map_err(|e| e.to_string())
+    Ok(())
 }
 
 #[tauri::command]

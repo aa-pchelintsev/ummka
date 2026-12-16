@@ -35,9 +35,9 @@ Open **Ummka** from the applications menu as your normal user. Keep your desktop
 
 If you use 0.1.42 or earlier, quit Ummka and install the new deb once using the command above. This does not add an APT repository.
 
-Ummka checks GitHub at startup and once a day while visible. You can also choose **Settings → Application → Check now**. Select **Download** to fetch the deb and verify its signature and version. Select **Install** and confirm in your desktop’s deb installer. Keep Ummka open until installation finishes. If you cancel, you can select **Install** again without downloading the package again.
+Ummka checks GitHub at startup and once a day while visible. You can also choose **Settings → Application → Check now**. Select **Download** to fetch the deb and verify its signature and version. Select **Install** and confirm the system’s authorization prompt if it appears. Keep Ummka open until installation finishes. If you cancel, you can retry without downloading the package again.
 
-On KDE Plasma, **Install** opens KDE Discover even if Ark normally opens deb files. If Discover is unavailable, you can install the package manually with the command above.
+Ummka runs `apt-get` through `pkexec`. Your desktop session needs a polkit authentication agent to show the password prompt. If another package manager is busy, wait for it to finish and select **Retry**.
 
 Once Linux confirms the new version, select **Restart**. Finish editing any message and send or remove draft attachments if prompted.
 
