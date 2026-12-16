@@ -76,8 +76,15 @@ export async function addChannelMembers({
 
   async function invite(userId: string) {
     const key = `${channelId}/${userId}`;
-    const previous = pending.get(key);
-    if (previous && previous !== "check") return previous;
+    let previous = pending.get(key);
+    while (previous && previous !== "check") {
+      const outcome = await previous;
+      // Withdrawal is local to the row that left before dispatch. Another
+      // visible row can still verify consent and send with its own root.
+      if (outcome.kind !== "withdrawn" || signal.aborted || !available(userId))
+        return outcome;
+      previous = pending.get(key);
+    }
     const readOnly = held || previous === "check";
     const request = apply(userId, readOnly);
     pending.set(key, request);

@@ -145,13 +145,22 @@ export function PublishedMentionText({ node }: { node: Mention }) {
 export function PublishedMention({
   node,
   locale,
+  verified,
 }: {
   node: Mention;
   locale: EntryLanguage;
+  verified?: { id: string; label: string };
 }) {
   const profiles = useContext(PublishedMentionProfiles);
   const interactive = useContext(PublishedMentionActions);
-  const mention = resolveMention(node, profiles);
+  const resolved = resolveMention(node, profiles);
+  const mention =
+    !verified ||
+    (resolved?.target.kind === "person" &&
+      resolved.target.profile.id === verified.id &&
+      resolved.target.handle === node.handle)
+      ? resolved
+      : undefined;
   const person =
     mention?.target.kind === "person" ? mention.target.profile : undefined;
   const source = useRef<HTMLElement>(null);
@@ -165,12 +174,19 @@ export function PublishedMention({
     locale,
     { key: node.text, element: source, fallback: marker, requiresOnline: true },
   );
-  let content = retainSource ? (
-    <span ref={rememberSource} tabIndex={-1}>
-      {node.text}
+  const fallback = verified ? (
+    <span className="published-mention" data-kind="person">
+      <MentionLabel display={verified.label} literal={node.text} />
     </span>
   ) : (
     node.text
+  );
+  let content = retainSource ? (
+    <span ref={rememberSource} tabIndex={-1}>
+      {fallback}
+    </span>
+  ) : (
+    fallback
   );
   if (mention && !sourceDenied) {
     const { target, literal, scope } = mention;

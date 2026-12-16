@@ -28,27 +28,34 @@ import {
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { mentionDisplayName } from "./published-mentions.ts";
 import { useInfoRead } from "./use-info-read.ts";
+
+type Recipient = { id: string; username: string; label: string };
 
 export type Invitation = OutsideMentions &
   DraftLocation & {
-    added: string[];
+    added: Recipient[];
     checking: ReadonlySet<string>;
-    retry?: ReadonlyMap<string, string>;
+    retry?: ReadonlyMap<string, Recipient>;
     busy: boolean;
     status: string;
   };
 
-function names(handles: string[], locale: EntryLanguage) {
-  return handles.map((handle, index) => (
-    <Fragment key={handle}>
-      {index ? ", " : ""}
-      <PublishedMention
-        locale={locale}
-        node={{ kind: "mention", handle, text: `@${handle}` }}
-      />
-    </Fragment>
-  ));
+function names(handles: (string | Recipient)[], locale: EntryLanguage) {
+  return handles.map((item, index) => {
+    const handle = typeof item === "string" ? item : item.username;
+    return (
+      <Fragment key={handle}>
+        {index ? ", " : ""}
+        <PublishedMention
+          locale={locale}
+          verified={typeof item === "string" ? undefined : item}
+          node={{ kind: "mention", handle, text: `@${handle}` }}
+        />
+      </Fragment>
+    );
+  });
 }
 
 export function OutsideMention({
@@ -79,7 +86,9 @@ export function OutsideMention({
   const [dialog, setDialog] = useState<string>();
   const t = channelMemberManagementCopy[locale];
   const ru = locale === "ru";
-  const remaining = usernames.filter((name) => !added.includes(name));
+  const remaining = usernames.filter(
+    (name) => !added.some((p) => p.username === name),
+  );
   const candidates = remaining.flatMap((name) => {
     const person = scope?.person(name);
     return person &&
@@ -87,6 +96,7 @@ export function OutsideMention({
       !person.deleteAt &&
       !person.isBot &&
       person.id !== scope?.userId &&
+      !added.some((p) => p.id === person.id) &&
       userIds.includes(person.id)
       ? [person]
       : [];
@@ -173,7 +183,7 @@ export function OutsideMention({
   const choose =
     candidates.length > 1 ||
     (retry !== undefined &&
-      !candidates.some((p) => retry.get(p.id) === p.username));
+      !candidates.some((p) => retry.get(p.id)?.username === p.username));
   const action = busy
     ? t.working
     : held
@@ -217,11 +227,20 @@ export function OutsideMention({
     // Keep the verified names for readback even if a profile is evicted.
     const chosen = held
       ? new Map(retry)
-      : new Map(selected.map((p) => [p.id, p.username]));
-    const success: string[] = [];
+      : new Map(
+          selected.map((p) => [
+            p.id,
+            {
+              id: p.id,
+              username: p.username,
+              label: mentionDisplayName(p, scope.destination.format),
+            },
+          ]),
+        );
+    const success: Recipient[] = [];
     for (const id of confirmed) {
-      const name = chosen.get(id);
-      if (name) success.push(name);
+      const person = chosen.get(id);
+      if (person) success.push(person);
       chosen.delete(id);
     }
     update(pending, {
@@ -359,7 +378,7 @@ function ConfirmInvitation({
     () =>
       new Set(
         people
-          .filter((p) => !retry || retry.get(p.id) === p.username)
+          .filter((p) => !retry || retry.get(p.id)?.username === p.username)
           .map((p) => p.id),
       ),
   );
