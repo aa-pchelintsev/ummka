@@ -55,6 +55,20 @@ function wholeLines(content: HTMLElement, top: number, limit: number) {
   return height;
 }
 
+function truncatedFooter(label: HTMLElement) {
+  if (label.scrollWidth > label.clientWidth) return true;
+  // CSSOM rounds both widths to integers. Even a fraction of a pixel
+  // can trigger text-overflow and hide part of a link under an ellipsis.
+  const range = document.createRange();
+  range.selectNodeContents(label);
+  const inline = range.getBoundingClientRect();
+  const bounds = label.getBoundingClientRect();
+  return (
+    inline.width > 0 &&
+    (inline.right > bounds.right || inline.left < bounds.left)
+  );
+}
+
 function markClipped(node: Element) {
   if (node.hasAttribute("inert")) return;
   node.setAttribute(clipped, node.getAttribute("aria-hidden") ?? "");
@@ -223,7 +237,7 @@ export function IntegrationCardDisclosure({
         ? expanded
           ? footerNode.scrollHeight >
             parseFloat(getComputedStyle(footerNode).lineHeight) + 1
-          : footerNode.scrollWidth > footerNode.clientWidth
+          : truncatedFooter(footerNode)
         : undefined;
       if (footerNode) {
         const active = document.activeElement;

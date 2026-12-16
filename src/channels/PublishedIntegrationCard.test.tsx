@@ -1190,7 +1190,14 @@ test("an icon footer on a WebView without inert remeasures a deferred emoji with
     const link = screen.getByRole("link");
     foot.style.fontSize = "13px";
     vi.spyOn(foot, "clientWidth", "get").mockReturnValue(120);
-    vi.spyOn(foot, "scrollWidth", "get").mockReturnValue(121);
+    vi.spyOn(foot, "scrollWidth", "get").mockReturnValue(120);
+    const makeRange = document.createRange.bind(document);
+    let inlineWidth = 120.1875;
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const range = makeRange();
+      range.getBoundingClientRect = () => new DOMRect(0, 0, inlineWidth, 18);
+      return range;
+    });
     vi.spyOn(foot, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 0, 120, 18),
     );
@@ -1202,7 +1209,7 @@ test("an icon footer on a WebView without inert remeasures a deferred emoji with
     });
     expect(link.tabIndex).toBe(-1);
     expect(screen.getByRole("button", { name: /Show full card/ })).toBeTruthy();
-    vi.spyOn(foot, "scrollWidth", "get").mockReturnValue(120);
+    inlineWidth = 120;
     screen.getByText(":white_check_mark:").replaceChildren("✅");
     await waitFor(() => expect(link.tabIndex).toBe(0));
     expect(link.hasAttribute("inert")).toBe(false);
