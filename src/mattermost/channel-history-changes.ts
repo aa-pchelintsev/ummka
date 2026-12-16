@@ -42,8 +42,9 @@ export type QuoteSourceRead = {
   finish(): void;
 };
 type Departure = (channelId?: string) => void;
+type Sidebar = { ids: Set<string>; confirmed: boolean };
 type Audience = {
-  sidebars: Map<string, Set<string>>;
+  sidebars: Map<string, Sidebar>;
   departures: Set<Departure>;
   teams?: Set<string>;
   channels: Map<string, Map<Listener, Subscription>>;
@@ -59,7 +60,7 @@ export function createChannelHistoryChanges(account?: string) {
   const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
-    sidebars: new Map<string, Set<string>>(),
+    sidebars: new Map<string, Sidebar>(),
     departures: new Set<Departure>(),
     quoteSources: new Map<string, QuoteSource>(),
   };
@@ -188,11 +189,20 @@ export function createChannelHistoryChanges(account?: string) {
       const previous = audience.sidebars.get(teamId);
       if (closed || (seed && previous)) return;
       const ids = new Set(channels.map((row) => row.id));
-      audience.sidebars.set(teamId, ids);
-      if (previous)
-        for (const id of previous)
-          if (!ids.has(id))
-            for (const listener of audience.departures) listener(id);
+      audience.sidebars.set(teamId, { ids, confirmed: !seed });
+      if (!previous) return;
+      // A moved channel keeps its ID. Only a signed destination roster
+      // can establish continued membership across the two reads.
+      for (const id of previous.ids) {
+        if (ids.has(id)) continue;
+        if (
+          [...audience.sidebars.values()].some(
+            (other) => other.confirmed && other.ids.has(id),
+          )
+        )
+          continue;
+        for (const listener of audience.departures) listener(id);
+      }
     },
     teamLeft(teamId?: string) {
       if (closed) return;

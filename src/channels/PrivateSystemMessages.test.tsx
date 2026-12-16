@@ -443,3 +443,66 @@ test("personal integration replies keep their order through hidden edits", () =>
   act(() => store.receive({ ...first, change: "edited", at: 700 }));
   expect(rows()).toEqual(original);
 });
+
+test("personal integration replies with an invalid date leave the timeline readable", () => {
+  const store = privateMessages();
+  const place = { channelId: "room" };
+  store.receive({
+    kind: "personalPost",
+    change: "created",
+    ...place,
+    rootId: null,
+    postId: "bad-clock",
+    username: null,
+    userId: null,
+    message: "Readable",
+    at: 8640000000000001,
+    attachments: [],
+  });
+  const view = render(
+    <PrivateMessages value={store}>
+      <Days place={place} />
+    </PrivateMessages>,
+  );
+  expect(within(view.container).getByText("Readable")).toBeTruthy();
+  expect(view.container.querySelector("time[datetime]")).toBeNull();
+});
+test.each(["message", "text", "pretext", "field"])(
+  "personal integration replies omit an undescribed Markdown image in %s",
+  (kind) => {
+    const store = privateMessages(),
+      place = { channelId: "room" },
+      image = "![](https://example.test/only.png)";
+    const hidden = {
+      kind: "personalPost" as const,
+      change: "created" as const,
+      ...place,
+      rootId: null,
+      postId: "md",
+      username: null,
+      userId: null,
+      message: kind === "message" ? image : "",
+      at: 500,
+      attachments:
+        kind === "message"
+          ? []
+          : [
+              kind === "field"
+                ? { fields: [{ value: image }] }
+                : { [kind]: image },
+            ],
+    };
+    store.receive(hidden);
+    expect(store.read(place)).toHaveLength(0);
+    store.receive({
+      ...hidden,
+      change: "edited",
+      message: "Description",
+      at: 600,
+    });
+    expect(store.read(place)[0]).toMatchObject({
+      at: 500,
+      text: "Description",
+    });
+  },
+);

@@ -20,6 +20,10 @@ import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { initials } from "./profile-initials.ts";
 import {
+  type PublishedBlock,
+  publishedInlineText,
+} from "./published-post-document.ts";
+import {
   integrationCardBody,
   integrationCardFields,
   integrationCardHeading,
@@ -48,6 +52,25 @@ export type PrivateNotice = {
 const empty: readonly PrivateNotice[] = [];
 const key = (place: DraftLocation) =>
   JSON.stringify([place.channelId, place.rootId ?? null]);
+
+// An image without alt text only contributes a generated fallback link.
+// Temporary replies have no persisted source for an image preview.
+function hasPersonalContent(blocks: readonly PublishedBlock[]): boolean {
+  return blocks.some((block) => {
+    if ("children" in block)
+      return Boolean(publishedInlineText(block.children).trim());
+    if (block.kind === "quote") return hasPersonalContent(block.blocks);
+    if (block.kind === "list")
+      return block.items.some(
+        (item) => item.taskMarker || hasPersonalContent(item.blocks),
+      );
+    if (block.kind === "table")
+      return [block.header, ...block.rows].some((row) =>
+        row.some((cell) => publishedInlineText(cell).trim()),
+      );
+    return true;
+  });
+}
 
 export function privateMessages() {
   const conversations = new Map<string, PrivateNotice[]>();
@@ -97,10 +120,12 @@ export function privateMessages() {
         (card) =>
           card.authorName?.trim() ||
           integrationCardHeading(card).text ||
-          integrationCardBody(card).visible ||
-          visibleMessageBlocks(card.pretext).length ||
+          hasPersonalContent(integrationCardBody(card).blocks) ||
+          hasPersonalContent(visibleMessageBlocks(card.pretext)) ||
           card.footer?.trim() ||
-          integrationCardFields(card).length ||
+          integrationCardFields(card).some(
+            (field) => field.title.trim() || hasPersonalContent(field.blocks),
+          ) ||
           card.actions?.length,
       );
 
@@ -109,7 +134,10 @@ export function privateMessages() {
       const presentation = previous?.id ?? ++id;
       const order = location?.order ?? presentation;
       places.set(postId, { room, at, order, updatedAt: event.at });
-      if (!cards.length && !visibleMessageBlocks(event.message).length) {
+      if (
+        !cards.length &&
+        !hasPersonalContent(visibleMessageBlocks(event.message))
+      ) {
         if (previous)
           publish(
             room,
@@ -406,7 +434,14 @@ export function PrivateSystemMessage({
   const system = bot || (locale === "ru" ? "Система" : "System");
   const visibility =
     locale === "ru" ? "Видно только вам" : "Only visible to you";
-  const time = useTimelinePostFormat(locale, timeZone).clock.format(notice.at);
+  const { clock } = useTimelinePostFormat(locale, timeZone);
+  const date = new Date(notice.at);
+  const valid = Number.isFinite(date.getTime());
+  const time = valid
+    ? clock.format(date)
+    : locale === "ru"
+      ? "Дата неизвестна"
+      : "Unknown date";
   return (
     <article
       ref={article}
@@ -440,7 +475,7 @@ export function PrivateSystemMessage({
               {locale === "ru" ? "Бот" : "Bot"}
             </span>
           )}
-          <time dateTime={new Date(notice.at).toISOString()}>{time}</time>
+          <time dateTime={valid ? date.toISOString() : undefined}>{time}</time>
           <small>{visibility}</small>
           {notice.dismiss && (
             <button
