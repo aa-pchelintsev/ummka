@@ -61,10 +61,13 @@ export function takePersonalActions(
       const cookie = tokens.get(actionId);
       if (!cookie || sender !== connection.executeCardAction)
         return { kind: "unavailable" } as const;
-      const receipt = await sender(postId, actionId, selection, cookie);
-      return tokens.has(actionId)
-        ? receipt
-        : ({ kind: "unavailable" } as const);
+      try {
+        const receipt = await sender(postId, actionId, selection, cookie);
+        if (tokens.has(actionId)) return receipt;
+      } catch (error) {
+        if (tokens.has(actionId)) throw error;
+      }
+      return { kind: "unavailable" } as const;
     },
   };
 }

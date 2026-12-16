@@ -3904,7 +3904,10 @@ export async function openAccountRestConnection(
       userId,
       withAccountLifetime,
       membershipChanges,
-      historyChanges.sourceChanged,
+      (channelId, change) => {
+        if (change.kind === "left") channelEvents.revokePersonal(channelId);
+        historyChanges.sourceChanged(channelId, change);
+      },
     ),
     readLinkTeamDestination(teamName: string, signal?: AbortSignal) {
       return readWhileOpen(
