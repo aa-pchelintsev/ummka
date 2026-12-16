@@ -56,7 +56,6 @@ import * as accountRest from "../mattermost/native-rest.ts";
 import * as navigationData from "../mattermost/navigation-data.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
-import { takePersonalActions } from "../mattermost/personal-card-actions.ts";
 import { pictureFormats } from "../mattermost/picture-formats.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/published-post-mutation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
@@ -120,6 +119,7 @@ import {
   checkOutsideMention,
   mentionedPerson,
   secondPerson,
+  startPrivateCommand,
 } from "./workspace-private-reply.test-utils.ts";
 import {
   design,
@@ -9709,10 +9709,10 @@ test.each([{ rid: 2 }, { teamId: "n".repeat(26) }])(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
-test.each(["thread", "channel"])(
-  "a denied live %s history read retires the in-flight personal command even after reopening",
+test.each(["thread", "channel", "parked", "background"])(
+  "access loss in the %s case retires the in-flight personal command even after reopening",
   async (scope) => {
-    const thread = scope === "thread";
+    const thread = scope !== "channel";
     const rootId = thread ? root.id : null;
     const personal = privateSystem.privateMessages();
     const account = mount(true, true, {
@@ -9729,86 +9729,77 @@ test.each(["thread", "channel"])(
     }
     const pending =
       deferred<Awaited<ReturnType<Connection["executeCardAction"]>>>();
-    const send = vi.fn(() => pending.promise);
-    account.accountConnection.executeCardAction = send;
-    const postId = "k".repeat(26);
-    const attachments = [
-      {
-        actions: [
-          { type: "button", id: "ship", name: "Ship", cookie: "opaque" },
-        ],
-      },
-    ];
-    const commands = takePersonalActions(postId, attachments, send);
-    act(() =>
-      personal.receive({
-        kind: "personalPost",
-        postId,
-        channelId: general,
-        rootId,
-        at: Date.now(),
-        userId: null,
-        username: "Bot",
-        message: "Release",
-        change: "created",
-        commands,
-        attachments,
-      }),
+    const { commands, send } = await startPrivateCommand(
+      account.accountConnection,
+      personal,
+      rootId,
+      pending.promise,
     );
-    act(() =>
-      personal.receive({
-        kind: "personalPost",
-        change: "created",
-        userId: null,
-        username: "Bot",
-        at: Date.now(),
-        postId: "l".repeat(26),
-        channelId: thread ? general : design,
-        rootId: null,
-        attachments: [],
-        message: "Other receipt",
-      }),
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Ship" }));
-    expect(send).toHaveBeenCalledOnce();
-    if (thread) {
-      account.readThreadPage.mockRejectedValueOnce(
-        new ResponseError(new Response(null, { status: 404 })),
+    if (scope === "background") {
+      fireEvent.click(screen.getByRole("button", { name: "Design" }));
+      await screen.findByRole("heading", { name: "Design" });
+      await act(async () =>
+        account.deliverAccountNotice({
+          kind: "posts",
+          changes: [removedOpenRoot],
+        }),
       );
-      account.refreshChannelHistory
-        .mockRejectedValueOnce(
-          new ResponseError(new Response(null, { status: 404 })),
-        )
-        .mockResolvedValue({ kind: "applied" });
-    } else
-      account.refreshChannelHistory.mockRejectedValueOnce(
-        new ResponseError(new Response(null, { status: 403 })),
+      expect(
+        personal.read({ channelId: general, rootId: root.id }),
+      ).toHaveLength(0);
+    } else if (scope === "parked") {
+      fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
+      act(() =>
+        account.notifySourceChanged(general, {
+          kind: "deleted",
+          postId: root.id,
+          rootId: null,
+        }),
       );
-    await act(async () =>
-      account.deliverAccountNotice({
-        kind: "posts",
-        changes: [
-          {
-            kind: "created",
-            audience: { mentioned: false, following: false },
-            notification: { image: false, otherFile: false },
-            channelId: general,
-            postId: "j".repeat(26),
-            rootId,
-          },
-        ],
-      }),
-    );
-    if (thread) {
-      await screen.findByText("This thread is no longer available.");
       expect(screen.getByText("Other receipt")).toBeTruthy();
       expect(
-        screen.getByRole("textbox", { name: "Message #General…" }),
-      ).toBeTruthy();
-    } else
-      await screen.findByRole("heading", {
-        name: "This content is no longer available to your account.",
-      });
+        personal.read({ channelId: general, rootId: root.id }),
+      ).toHaveLength(0);
+    } else {
+      if (thread) {
+        account.readThreadPage.mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 404 })),
+        );
+        account.refreshChannelHistory
+          .mockRejectedValueOnce(
+            new ResponseError(new Response(null, { status: 404 })),
+          )
+          .mockResolvedValue({ kind: "applied" });
+      } else
+        account.refreshChannelHistory.mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 403 })),
+        );
+      await act(async () =>
+        account.deliverAccountNotice({
+          kind: "posts",
+          changes: [
+            {
+              kind: "created",
+              audience: { mentioned: false, following: false },
+              notification: { image: false, otherFile: false },
+              channelId: general,
+              postId: "j".repeat(26),
+              rootId,
+            },
+          ],
+        }),
+      );
+      if (thread) {
+        await screen.findByText("This thread is no longer available.");
+        expect(screen.getByText("Other receipt")).toBeTruthy();
+        expect(
+          screen.getByRole("textbox", { name: "Message #General…" }),
+        ).toBeTruthy();
+      } else
+        await screen.findByRole("heading", {
+          name: "This content is no longer available to your account.",
+        });
+    }
     await act(async () =>
       pending.resolve({
         kind: "accepted",

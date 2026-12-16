@@ -3693,13 +3693,10 @@ export function ChannelsWorkspace({
   );
   const receiveSourceDeletion = useEffectEvent(
     (channelId: string, postId: string) => {
+      if (connection.lifetime.aborted) return;
+      privateReplies?.discardPersonal(channelId, postId);
+      if (channelId !== panePost?.channelId || postId !== eventRoot) return;
       const reader = eventThread.current?.reader;
-      if (
-        connection.lifetime.aborted ||
-        channelId !== panePost?.channelId ||
-        postId !== eventRoot
-      )
-        return;
       if (
         !reader ||
         reader.channelId !== channelId ||

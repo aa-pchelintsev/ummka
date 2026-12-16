@@ -10,8 +10,9 @@ import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandR
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { takePersonalActions } from "../mattermost/personal-card-actions.ts";
 import type { privateMessages } from "./PrivateSystemMessages.tsx";
-import { general, root } from "./workspace-thread.test-utils.ts";
+import { design, general, root } from "./workspace-thread.test-utils.ts";
 
 type Connection = TeamWorkspace["connection"];
 type Answer = Awaited<ReturnType<Connection["submitDraftCommand"]>>;
@@ -264,4 +265,54 @@ export async function checkOutsideMention(
   expect(
     readChannelMemberDirectory.mock.calls.map(([, query]) => query),
   ).toEqual([0, 0, 1].map((page) => ({ kind: "page", page })));
+}
+
+export async function startPrivateCommand(
+  account: Connection,
+  personal: ReturnType<typeof privateMessages>,
+  rootId: string | null,
+  result: ReturnType<Connection["executeCardAction"]>,
+) {
+  const send = vi.fn(() => result);
+  account.executeCardAction = send;
+  const postId = "k".repeat(26);
+  const attachments = [
+    {
+      actions: [{ type: "button", id: "ship", name: "Ship", cookie: "opaque" }],
+    },
+  ];
+  const commands = takePersonalActions(postId, attachments, send);
+  act(() =>
+    personal.receive({
+      kind: "personalPost",
+      postId,
+      channelId: general,
+      rootId,
+      at: Date.now(),
+      userId: null,
+      username: "Bot",
+      message: "Release",
+      change: "created",
+      commands,
+      attachments,
+    }),
+  );
+  act(() =>
+    personal.receive({
+      kind: "personalPost",
+      change: "created",
+      userId: null,
+      username: "Bot",
+      at: Date.now(),
+      postId: "l".repeat(26),
+      channelId: rootId ? general : design,
+      rootId: null,
+      attachments: [],
+      message: "Other receipt",
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Ship" }));
+  expect(send).toHaveBeenCalledOnce();
+
+  return { commands, send };
 }

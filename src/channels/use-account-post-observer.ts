@@ -198,6 +198,11 @@ export function useAccountPostObserver(
       delivery.throwIfAborted();
       if (notice.kind === "personalPost") return personal?.receive(notice);
       if (notice.kind === "posts" || notice.kind === "postActivity") {
+        // A signed root deletion also applies outside the selected channel.
+        if (personal && notice.kind === "posts")
+          for (const change of notice.changes)
+            if (change.kind === "deleted" && change.rootId === null)
+              personal.discardPersonal(change.channelId, change.postId);
         if (notice.kind === "postActivity" || !notice.activityDelivered) {
           const activity =
             notice.kind === "posts" ? postActivity(notice.changes) : notice;
