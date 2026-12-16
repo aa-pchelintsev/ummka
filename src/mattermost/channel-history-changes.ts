@@ -245,7 +245,15 @@ export function createChannelHistoryChanges(account?: string) {
       const active = channels.some((row) => row.deleteAt)
         ? new Set(channels.filter((row) => !row.deleteAt).map((row) => row.id))
         : ids;
-      audience.sidebars.set(teamId, { all: ids, active });
+      // Preserve identity only across *consecutive* equal snapshots. An
+      // archive and restore between two searches must invalidate the first.
+      const unchanged =
+        previous?.active.size === active.size &&
+        [...active].every((id) => previous.active.has(id));
+      audience.sidebars.set(teamId, {
+        all: ids,
+        active: unchanged ? previous.active : active,
+      });
       if (seed) return;
       // Older rosters may still include a moved channel. Retry inconclusive reads
       // at the next signed refresh and ignore results superseded in between.

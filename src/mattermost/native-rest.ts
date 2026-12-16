@@ -5109,6 +5109,7 @@ export async function openAccountRestConnection(
           settings.server,
         );
         const channels = new Map<string, string>();
+        const sharedTeams = new Map<string, string[]>();
         const visits = new Map<string, { at: number; unread: boolean }>();
         const threads = new Map<
           string,
@@ -5123,7 +5124,14 @@ export async function openAccountRestConnection(
           const sidebar = await readTeamSidebar(team.id);
           if (!sidebar) throw Error("Missing signed sidebar");
           for (const c of sidebar.data.channels) {
-            if (c.deleteAt || channels.has(c.id)) continue;
+            if (c.deleteAt) continue;
+            const first = channels.get(c.id);
+            if (first) {
+              const teams = sharedTeams.get(c.id) ?? [first];
+              teams.push(team.id);
+              sharedTeams.set(c.id, teams);
+              continue;
+            }
             channels.set(c.id, team.id);
             if (c.lastViewedAt !== null)
               visits.set(c.id, {
@@ -5151,7 +5159,7 @@ export async function openAccountRestConnection(
             before = page.nextBefore ?? undefined;
           } while (before);
         }
-        return { collapsed, channels, threads, visits };
+        return { collapsed, channels, sharedTeams, threads, visits };
       },
       isMember: async (teamId, channelId, signal) =>
         (await api.readOwnChannelMembership(teamId, channelId, signal)) ===

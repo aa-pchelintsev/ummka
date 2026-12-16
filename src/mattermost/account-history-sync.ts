@@ -31,9 +31,14 @@ type UnreadContinuation = {
 type Catalog = {
   collapsed: boolean;
   channels: Map<string, string>;
+  sharedTeams?: Map<string, string[]>;
   visits: Map<string, { at: number; unread: boolean }>;
   threads: Map<string, ThreadHistoryAddress>;
 };
+function activityTeams(state: Catalog, id: string) {
+  const first = state.channels.get(id);
+  return first ? (state.sharedTeams?.get(id) ?? [first]) : [];
+}
 type MembershipProbe = { signal: AbortSignal; accepted?: string };
 function rateLimitedResponse(error: unknown) {
   return error instanceof ResponseError && error.response.status === 429;
@@ -150,6 +155,7 @@ export function accountHistorySync(
   let unknownThrough = 0n;
   let catalogThrough = 0n;
   let reactionTurn: AbortController | undefined;
+  let sharedReaction: Promise<void> | undefined;
   let reactionRetry: ReturnType<typeof setTimeout> | undefined;
   let reactionBackoff = 1000;
   let notifyCatalogWait: (() => void) | undefined;
@@ -308,10 +314,12 @@ export function accountHistorySync(
       signal.throwIfAborted();
       // The persisted recovery cursor can be deliberately lower for a
       // disjoint cache or a cut page. Keep the signed page time separately.
-      const team = state.channels.get(channelId);
-      const initial = team && baseline.get(team);
-      if (initial)
-        initial.recovered = Math.max(initial.recovered, receipt.updated);
+      if (baseline.size)
+        for (const team of activityTeams(state, channelId)) {
+          const initial = baseline.get(team);
+          if (initial)
+            initial.recovered = Math.max(initial.recovered, receipt.updated);
+        }
       return receipt;
     };
     let boundary = await store.checkpoint(channelId, collapsedThreads);
@@ -639,7 +647,9 @@ export function accountHistorySync(
       }
       const state = catalog;
       if (checking) {
-        const teams = new Set(state.channels.values());
+        const teams = new Set(
+          [...state.channels.keys()].flatMap((id) => activityTeams(state, id)),
+        );
         for (const teamId of baseline.keys())
           if (!teams.has(teamId)) baseline.delete(teamId);
         for (const teamId of teams) {
@@ -662,7 +672,22 @@ export function accountHistorySync(
         try {
           // A mounted conversation may share the same exact read. Yield our
           // wait without cancelling that conversation's confirmation.
-          await waitForActiveRead(active, owner.reaction(row, signal));
+          const read = owner.reaction(row, signal);
+          sharedReaction = read;
+          const settle = (error?: unknown) => {
+            if (sharedReaction !== read) return;
+            sharedReaction = undefined;
+            if (active.aborted && !signal.aborted) {
+              if (rateLimitedResponse(error)) later(error);
+              else {
+                if (error instanceof ResponseError)
+                  void releaseErrorBody(error);
+                wake();
+              }
+            }
+          };
+          void read.then(() => settle(), settle);
+          await waitForActiveRead(active, read);
         } catch (error) {
           if (
             !(error instanceof ResponseError) ||
@@ -683,7 +708,9 @@ export function accountHistorySync(
           active.throwIfAborted();
           const rows = await store.pendingReactions([...skipped]);
           if (!rows.length)
-            return new Set([...skipped].map((id) => state.channels.get(id)));
+            return new Set(
+              [...skipped].flatMap((id) => activityTeams(state, id)),
+            );
           for (const row of rows) {
             active.throwIfAborted();
             const { channelId, action } = row;
@@ -963,12 +990,20 @@ export function accountHistorySync(
       if (failure) throw failure.cause;
       // Post receipts, heads and unread continuations take precedence. A
       // reaction failure must never defer another channel or cancel receipts.
-      if (requested || recover || reactionRetry || !reactionsPending) continue;
+      if (
+        requested ||
+        recover ||
+        retry ||
+        reactionRetry ||
+        sharedReaction ||
+        !reactionsPending
+      )
+        continue;
       reactionsPending = false;
       const turn = new AbortController();
       reactionTurn = turn;
       const active = AbortSignal.any([signal, turn.signal]);
-      let unfinished: Set<string | undefined>;
+      let unfinished: Set<string>;
       try {
         unfinished = await drainReactions(active);
         active.throwIfAborted();
@@ -1054,6 +1089,7 @@ export function accountHistorySync(
       });
   }
   function stopDrain() {
+    sharedReaction = undefined;
     clearTimeout(reactionRetry);
     reactionRetry = undefined;
     if (!rateLimited || lifetime.aborted) {

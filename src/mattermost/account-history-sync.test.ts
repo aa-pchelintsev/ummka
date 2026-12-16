@@ -2581,3 +2581,84 @@ test.each([502, 429])(
     }
   },
 );
+
+test("one shared conversation initializes both teams from one recovery sweep and defers both on failure", async () => {
+  const { sync, owner, store, channelId, rootId, teamId, lifetime } = fixture();
+  const second = "s".repeat(26);
+  const catalog = await owner.catalog();
+  const shared = {
+    ...catalog,
+    sharedTeams: new Map([[channelId, [teamId, second]]]),
+  };
+  owner.catalog.mockResolvedValue(shared);
+  store.pendingReactions.mockResolvedValueOnce([
+    { channelId, postId: rootId, action: "dirty", revision: "2" },
+  ]);
+  owner.reaction.mockRejectedValueOnce(new TypeError("network"));
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.reaction).toHaveBeenCalledOnce());
+    expect(owner.initializeActivity).not.toHaveBeenCalled();
+    await vi.waitFor(
+      () => expect(owner.initializeActivity).toHaveBeenCalledTimes(2),
+      { timeout: 2500 },
+    );
+    for (const id of [teamId, second])
+      expect(owner.initializeActivity).toHaveBeenCalledWith(
+        id,
+        expect.objectContaining({ recovered: 100 }),
+      );
+    expect(owner.page.mock.calls.map(([q]) => q.kind)).toEqual([
+      "latest",
+      "since",
+    ]);
+  } finally {
+    lifetime.abort();
+  }
+});
+
+test("a late shared reaction rate limit still gates recovery after live preemption", async () => {
+  const { sync, owner, store, channelId, rootId, created, lifetime } =
+    fixture(200);
+  const row: ReactionWork = {
+    channelId,
+    postId: rootId,
+    action: "dirty",
+    revision: "9",
+  };
+  let reject!: (e: unknown) => void;
+  owner.reaction.mockImplementationOnce(
+    () =>
+      new Promise<void>((_, fail) => {
+        reject = fail;
+      }),
+  );
+  store.pendingReactions
+    .mockResolvedValueOnce([row])
+    .mockResolvedValueOnce([row]);
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.reaction).toHaveBeenCalledOnce());
+    await sync.notice({ kind: "posts", changes: [created("2")] });
+    await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+    expect(owner.reaction).toHaveBeenCalledOnce();
+    vi.useFakeTimers();
+    reject(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      ),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await sync.notice({
+      kind: "reactions",
+      addresses: [{ channelId, postId: rootId }],
+    });
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(owner.reaction).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(owner.reaction).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});

@@ -101,13 +101,7 @@ export function receivedReactionSearch(source: Source, lifetime: AbortSignal) {
     // Reuse it only while the same set of channels is eligible.
     const channels = source.sidebarChannels(teamId);
     const previous = reads.get(teamId);
-    const same =
-      previous?.channels === channels ||
-      (previous?.channels &&
-        channels &&
-        previous.channels.size === channels.size &&
-        [...channels].every((id) => previous.channels?.has(id)));
-    let work = same ? previous?.work : undefined;
+    let work = previous?.channels === channels ? previous?.work : undefined;
     if (!work) {
       work = refresh(teamId).catch((error: unknown) => {
         if (reads.get(teamId)?.work === work) reads.delete(teamId);
