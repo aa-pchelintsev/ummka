@@ -9,11 +9,6 @@ import { useVisibleAvatarPresence } from "./use-visible-avatar-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import "./sidebar-conversation-row.css";
 
-const icons = {
-  ...channelKindIconPaths,
-  muted:
-    "M9.346 5.353c.21-.129.428-.246.654-.353a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3m-1 3H4a4 4 0 0 0 2-3v-3a6.996 6.996 0 0 1 1.273-3.707 M9 17v1a3 3 0 0 0 6 0v-1 M3 3l18 18",
-};
 export function directInitial(name: string, language: EntryLanguage) {
   return firstGrapheme(
     firstGrapheme(name.trimStart()).toLocaleUpperCase(language),
@@ -24,7 +19,7 @@ function RowIcon({
   name,
   title,
 }: {
-  name: keyof typeof icons;
+  name: keyof typeof channelKindIconPaths;
   title?: string;
 }) {
   return (
@@ -41,7 +36,7 @@ function RowIcon({
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d={icons[name]} />
+      <path d={channelKindIconPaths[name]} />
     </svg>
   );
 }
@@ -95,6 +90,7 @@ export function SidebarConversationRow({
       aria-current={row.current ? "page" : undefined}
       data-surface={row.current ? "selected-navigation" : undefined}
       data-unread={row.unread || undefined}
+      data-muted={row.muted || undefined}
       aria-pressed={picked || undefined}
       data-picked={picked || undefined}
       data-sidebar-room-id={moveHandle ? row.id : undefined}
@@ -127,7 +123,6 @@ export function SidebarConversationRow({
       ) : (
         <span className="sidebar-conversation-row__label">{row.title}</span>
       )}
-      {row.muted && <RowIcon name="muted" title={text.muted} />}
       {hasMentions ? (
         <span className="sidebar-conversation-row__count" aria-hidden="true">
           {row.mentions}

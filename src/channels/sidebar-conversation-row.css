@@ -23,9 +23,24 @@
 .sidebar-conversation-row[data-unread] {
   --sidebar-conversation-weight: 730;
 }
+[data-sidebar-drop-area]:not([data-sidebar-drop="category"])
+  li:not(:hover):not([data-sidebar-drag-source])
+  > .sidebar-conversation-row[data-muted]:not([aria-current="page"]):not(
+    [data-unread]
+  ):not([data-picked]) {
+  --sidebar-ink: var(--navigation-quiet);
+}
+/* Older Android WebViews lack :has() and :focus-within. */
+[data-sidebar-focus],
+[data-sidebar-menu-open] {
+  --navigation-quiet: var(--navigation-muted);
+}
+[data-sidebar-drop-area] li:has(:focus-visible) {
+  --navigation-quiet: var(--navigation-muted);
+}
 .sidebar-conversation-row__icon {
   flex: none;
-  color: var(--navigation-muted);
+  color: var(--sidebar-ink, var(--navigation-muted));
 }
 .sidebar-conversation-row[aria-current="page"] .sidebar-conversation-row__icon {
   color: inherit;
@@ -73,13 +88,11 @@
   font-size: 0.83rem;
   font-weight: var(--sidebar-conversation-weight, 400);
 }
-.sidebar-conversation-row:not(
-    [aria-current="page"],
-    [data-unread],
+.sidebar-conversation-row:not([aria-current="page"]):not([data-unread]):not(
     [data-picked]
   )
   .sidebar-conversation-row__label {
-  color: var(--navigation-muted);
+  color: var(--sidebar-ink, var(--navigation-muted));
 }
 .sidebar-conversation-row__count {
   flex: none;

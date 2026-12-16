@@ -2081,10 +2081,10 @@ test("the heading keeps mute and leave unavailable offline", async () => {
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
 
-function startMute(width = 1180, applied = true) {
-  const { account } = start({ width });
+function startMute(width = 1180, applied = true, initiallyMuted = false) {
+  const { account, resize } = start({ width });
   const held = deferred();
-  let muted = false;
+  let muted = initiallyMuted;
   const baseRead = account.readTeamSidebar.getMockImplementation();
   if (!baseRead) throw Error("No sidebar fixture");
   account.readTeamSidebar.mockImplementation(async (id) => {
@@ -2107,10 +2107,71 @@ function startMute(width = 1180, applied = true) {
       if (applied) muted = changes.markUnread === "mention";
     },
   );
-  return { account, held };
+  return { account, held, resize };
 }
 
+function emulateLegacyFocus(focusVisible = true) {
+  const supports = vi
+    .spyOn(CSS, "supports")
+    .mockImplementation(
+      (query) => focusVisible && query === "selector(:focus-visible)",
+    );
+  onTestFinished(() => supports.mockRestore());
+}
+
+test("keyboard input reveals a muted row action that kept focus after a pointer dismissal", async () => {
+  emulateLegacyFocus(false);
+  startMute(1180, true, true);
+  await draft();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  const trigger = screen.getByRole("button", { name: "Actions for Home" });
+  const user = userEvent.setup();
+  await user.click(trigger);
+  await user.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }),
+  );
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.closest("li")?.dataset.sidebarFocus).toBeUndefined();
+  await user.keyboard("{ArrowDown}");
+  expect(trigger.closest("li")?.dataset.sidebarFocus).toBe("menu");
+});
+
+test("Escape restores visible focus to a muted row's pointer-opened menu button", async () => {
+  emulateLegacyFocus(false);
+  startMute(1180, true, true);
+  await draft();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  const trigger = screen.getByRole("button", { name: "Actions for Home" });
+  const user = userEvent.setup();
+  await user.click(trigger);
+  await user.unhover(trigger);
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.closest("li")?.dataset.sidebarFocus).toBe("menu");
+  await user.tab();
+  expect(trigger.closest("li")?.dataset.sidebarFocus).toBeUndefined();
+});
+
+test("removing a focused menu button restores the muted row on resize", async () => {
+  emulateLegacyFocus();
+  const { resize } = startMute(1180, true, true);
+  await draft();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  const row = await screen.findByRole("button", { name: "Home Muted" });
+  row.focus();
+  await userEvent.setup().tab();
+  const opener = screen.getByRole("button", { name: "Actions for Home" });
+  expect(document.activeElement).toBe(opener);
+  expect(row.closest("li")?.dataset.sidebarFocus).toBe("menu");
+  resize(700);
+  expect(opener.isConnected).toBe(false);
+  resize(1180);
+  const restored = await screen.findByRole("button", { name: "Home Muted" });
+  expect(restored.closest("li")?.dataset.sidebarFocus).toBeUndefined();
+});
+
 test("the header and sidebar share a pending mute and the confirmed setting", async () => {
+  emulateLegacyFocus();
   const { account, held } = startMute();
   await draft();
   const opener = screen.getByRole("button", { name: "Channel menu, Home" });
@@ -2132,6 +2193,26 @@ test("the header and sidebar share a pending mute and the confirmed setting", as
   await act(async () => held.release());
   expect(blocked.disabled).toBe(false);
   fireEvent.click(rowMenu.getByRole("button", { name: "Close" }));
+  const muted = screen.getByRole("button", { name: "Home Muted" });
+  expect(muted.hasAttribute("data-muted")).toBe(true);
+  expect(
+    muted.querySelectorAll(".sidebar-conversation-row__icon"),
+  ).toHaveLength(1);
+  const item = muted.closest("li");
+  const actions = screen.getByRole("button", { name: "Actions for Home" });
+  const keyboard = userEvent.setup();
+  muted.focus();
+  expect(item?.dataset.sidebarFocus).toBe("row");
+  await keyboard.tab();
+  expect(document.activeElement).toBe(actions);
+  expect(item?.dataset.sidebarFocus).toBe("menu");
+  await keyboard.keyboard("{Enter}");
+  expect(item?.hasAttribute("data-sidebar-focus")).toBe(false);
+  expect(item?.hasAttribute("data-sidebar-menu-open")).toBe(true);
+  await keyboard.keyboard("{Escape}");
+  expect(item?.hasAttribute("data-sidebar-menu-open")).toBe(false);
+  await keyboard.tab();
+  expect(item?.hasAttribute("data-sidebar-focus")).toBe(false);
   fireEvent.click(opener);
   fireEvent.click(screen.getByRole("menuitem", { name: "Unmute" }));
   expect(
@@ -2146,6 +2227,7 @@ test("the header and sidebar share a pending mute and the confirmed setting", as
   expect(
     (await menu("Home")).getByRole("button", { name: "Mute" }),
   ).toBeTruthy();
+  expect(muted.hasAttribute("data-muted")).toBe(false);
 });
 
 test.runIf(isMobile).each([true, false])(
