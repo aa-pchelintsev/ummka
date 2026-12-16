@@ -137,6 +137,72 @@ export function testThreadReadRecovery(
     },
   );
 
+  test("same-time replies require a verified tail before recovery can write", async () => {
+    const { account, initial } = setup();
+    account.markFollowedThreadRead
+      .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        throw new TypeError("Lost receipt");
+      })
+      .mockResolvedValue({ ...initial, lastViewedAt: 203, unreadReplies: 0 });
+    account.readFollowedThreadState.mockResolvedValue({
+      ...initial,
+      unreadReplies: 2,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const check = await screen.findByRole("button", {
+      name: "Check read status",
+    });
+    account.setOnline(false);
+    const page = await account.readThreadPage.mock.results.find(
+      (_, i) => account.readThreadPage.mock.calls[i][0].direction === "down",
+    )?.value;
+    if (page?.kind !== "page" || page.replies.length !== 1)
+      throw Error("Missing first reply");
+    const extra = {
+      ...page.replies[0],
+      id: "z".repeat(26),
+      message: "Second reply at the same time",
+    };
+    const feed = screen.getByRole("region", { name: "Replies" });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pages = account.readThreadPage.mock.calls.length;
+    account.readThreadPage.mockImplementationOnce(async () => {
+      await pending;
+      return { ...page, replies: [...page.replies, extra] };
+    });
+    account.setOnline(true);
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+    );
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    await waitFor(() =>
+      expect(account.readThreadPage.mock.calls.length).toBeGreaterThan(pages),
+    );
+    await act(async () => release());
+    await screen.findByText(extra.message);
+    Object.defineProperties(feed, {
+      clientHeight: { value: 300 },
+      scrollHeight: { value: 800 },
+    });
+    feed.scrollTop = 100;
+    fireEvent.scroll(feed);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    feed.scrollTop = 500;
+    fireEvent.scroll(feed);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    expect(account.markFollowedThreadRead.mock.calls[1][2]).toBe(203);
+    expect(check.isConnected).toBe(false);
+  });
+
   test("a matching read row still refreshes stale Threads totals on recovery", async () => {
     const { account, initial } = setup();
     account.markFollowedThreadRead.mockImplementationOnce(
@@ -194,6 +260,7 @@ export function testThreadReadRecovery(
     "scroll",
     "new boundary",
     "deleted last unread reply",
+    "same-time reply",
   ] as const)("a %s before native dispatch stops recovery", async (reason) => {
     const opened = vi.spyOn(threadInbox, "openThreadInbox");
     const { account, initial } = setup();
@@ -253,7 +320,15 @@ export function testThreadReadRecovery(
       }
       return;
     }
-    if (reason === "blur") {
+    if (reason === "same-time reply") {
+      const updated = { ...initial, unreadReplies: 2 };
+      account.readFollowedThreadState.mockResolvedValue(updated);
+      const inbox = opened.mock.results.at(-1)?.value;
+      if (!inbox) throw Error("Missing mounted thread inbox");
+      await act(async () => {
+        inbox.beginMembershipRead()(updated);
+      });
+    } else if (reason === "blur") {
       vi.spyOn(document, "hasFocus").mockReturnValue(false);
       fireEvent.blur(window);
     } else {

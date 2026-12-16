@@ -1003,6 +1003,7 @@ function ThreadContent({
           focusHeading();
       },
       recoveryWindow,
+      reader.verifyEnd,
     );
     const request = { visit: readVisit, controller, result };
     checkRequest.current = request;

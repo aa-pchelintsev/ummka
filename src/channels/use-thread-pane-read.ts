@@ -31,6 +31,21 @@ type Following = ReturnType<typeof openThreadFollowControl>;
 type Attempt = NonNullable<ReturnType<ThreadReadVisit["getUncertainty"]>>;
 type VisibleWindow = ThreadReadWindow & { atEnd: boolean };
 
+function sameReadPosition(a: Mark, b: Mark) {
+  return (
+    a.lastViewedAt === b.lastViewedAt && a.unreadReplies === b.unreadReplies
+  );
+}
+
+// Timestamps alone cannot distinguish replies posted in the same millisecond.
+function coversUnread(mark: Mark, window: ThreadReadWindow) {
+  return (
+    (mark.lastReplyAt ?? 0) <= window.through &&
+    window.rows.filter((row) => row.createAt > mark.lastViewedAt).length >=
+      mark.unreadReplies
+  );
+}
+
 function canRepeatView(
   attempt: Attempt,
   mark: Mark | undefined,
@@ -43,7 +58,7 @@ function canRepeatView(
       window.atEnd &&
       window.through >= attempt.recovery?.through &&
       window.through > mark.lastViewedAt &&
-      (mark.lastReplyAt ?? 0) <= window.through,
+      coversUnread(mark, window),
   );
 }
 
@@ -272,7 +287,7 @@ export function useThreadPaneRead(
           throw new DOMException("Thread visit ended", "AbortError");
         accept(observed);
         membership = inbox.currentMembership(rootId);
-        if (recovery && membership?.lastViewedAt !== observed.lastViewedAt)
+        if (recovery && membership && !sameReadPosition(membership, observed))
           membership = undefined;
       }
       if (recovery && !sameUnreadBoundary(recovery, membership))
@@ -389,6 +404,7 @@ export function useThreadPaneRead(
     signal: AbortSignal,
     onRevoked: () => void,
     visibleWindow: () => VisibleWindow,
+    verifyEnd: () => Promise<void> | undefined,
   ) {
     if (
       !visit ||
@@ -423,12 +439,22 @@ export function useThreadPaneRead(
           return;
         // A later list request won the inbox race. Resolve contradictory
         // snapshots with another point read before considering a write.
-        if (mark.lastViewedAt !== answer.lastViewedAt) return true;
+        if (!sameReadPosition(mark, answer)) return true;
         if (visit.resolveAuto(attempt, mark)) {
           setObservation(mark);
           return;
         }
-        if (canRepeatView(attempt, mark, visibleWindow())) {
+        const window = visibleWindow();
+        if (
+          attempt.recovery?.through &&
+          window.atEnd &&
+          !coversUnread(mark, window)
+        ) {
+          await verifyEnd();
+          // Let the refreshed replies render before checking the viewport again.
+          return !signal.aborted && coversUnread(mark, visibleWindow());
+        }
+        if (canRepeatView(attempt, mark, window)) {
           preparingRetry = true;
           await confirmView(signal, visibleWindow, undefined, attempt);
         }
@@ -444,7 +470,9 @@ export function useThreadPaneRead(
           attempt?.recovery?.through &&
           visit.isCurrent() &&
           visit.getUncertainty() === attempt &&
-          (!latest || !sameUnreadBoundary(attempt, latest));
+          (!latest ||
+            !sameUnreadBoundary(attempt, latest) ||
+            !coversUnread(latest, visibleWindow()));
         if (superseded || temporaryHistoryFailure(error)) {
           if (attempt?.recovery)
             attempt.recovery.checkAfter = Date.now() + retryDelay(error, 0);
