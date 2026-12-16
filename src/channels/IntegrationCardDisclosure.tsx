@@ -96,16 +96,25 @@ function footerControlBounds(control: Element) {
   // Measure the last glyph, excluding a trailing separator or the right
   // border and padding of inline code at the edge of the ellipsis.
   if (/\s$/u.test(control.textContent ?? "") || control.querySelector("code")) {
-    const text = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
-    let tail: Text | undefined;
-    while (text.nextNode()) {
-      if (/\S/u.test(text.currentNode.textContent ?? ""))
-        tail = text.currentNode as Text;
+    const nodes = document.createTreeWalker(
+      control,
+      NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    );
+    let tail: Text | HTMLImageElement | undefined;
+    while (nodes.nextNode()) {
+      const node = nodes.currentNode;
+      if (
+        node instanceof HTMLImageElement ||
+        (node instanceof Text && /\S/u.test(node.data))
+      )
+        tail = node;
     }
     if (tail) {
       const content = document.createRange();
       content.selectNodeContents(control);
-      content.setEnd(tail, tail.data.replace(/[ \t\r\n]+$/u, "").length);
+      if (tail instanceof Text)
+        content.setEnd(tail, tail.data.replace(/[ \t\r\n]+$/u, "").length);
+      else content.setEndAfter(tail);
       return content.getBoundingClientRect();
     }
   }

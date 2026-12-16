@@ -166,6 +166,7 @@ async function checkFooterLinks(
     "mono",
     "code",
     "code-space",
+    "code-emoji",
   ]) {
     let opened = false;
     flushSync(() =>
@@ -191,6 +192,21 @@ async function checkFooterLinks(
                       Report
                     </code>
                     {label === "code-space" ? " " : null}
+                    {label === "code-emoji" ? (
+                      <>
+                        {" "}
+                        <img
+                          style={{
+                            display: "inline-block",
+                            verticalAlign: "middle",
+                          }}
+                          width={16}
+                          height={16}
+                          alt=":build:"
+                          src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="
+                        />
+                      </>
+                    ) : null}
                   </>
                 ) : label === "space" ? (
                   "Report "
@@ -215,7 +231,8 @@ async function checkFooterLinks(
     text.setStart(value, 0);
     text.setEnd(value, "Report".length);
     const end =
-      text.getBoundingClientRect().right - footer.getBoundingClientRect().left;
+      (report.querySelector("img") ?? text).getBoundingClientRect().right -
+      footer.getBoundingClientRect().left;
     const ellipsis = document.createElement("span");
     ellipsis.style.position = "absolute";
     ellipsis.textContent = "…";
