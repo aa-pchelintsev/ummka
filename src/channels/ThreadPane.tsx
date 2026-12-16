@@ -46,6 +46,7 @@ import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { PanelRetry, PanelState, ReadingPaneLoading } from "./PanelState.tsx";
 import {
   HistoricalPrivateMessage,
+  PrivateMessages,
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
@@ -1217,6 +1218,15 @@ function ThreadContent({
       : undefined) ??
     (hidePublished ? "deleted" : state.unavailable);
   const deletedRoot = inaccessible === "deleted";
+  const privateReplies = useContext(PrivateMessages);
+  useLayoutEffect(() => {
+    if (
+      inaccessible === "forbidden" ||
+      inaccessible === "limited" ||
+      inaccessible === "deleted"
+    )
+      privateReplies?.discardPersonal(post.channelId, reader.rootId);
+  }, [privateReplies, inaccessible, post.channelId, reader.rootId]);
   const personal = usePrivateMessageWindow(
     inaccessible
       ? undefined

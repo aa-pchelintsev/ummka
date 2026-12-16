@@ -234,12 +234,17 @@ export function privateMessages() {
         if (place && JSON.parse(place.room)[0] === channelId) return true;
       return false;
     },
-    discardPersonal(channelId?: string) {
+    discardPersonal(channelId?: string, rootId?: string) {
+      const thread =
+        channelId && rootId ? key({ channelId, rootId }) : undefined;
+      const matches = (room: string) =>
+        thread
+          ? room === thread
+          : !channelId || JSON.parse(room)[0] === channelId;
       for (const [postId, place] of places)
-        if (place && (!channelId || JSON.parse(place.room)[0] === channelId))
-          places.set(postId, null);
+        if (place && matches(place.room)) places.set(postId, null);
       for (const [room, rows] of conversations) {
-        if (channelId && JSON.parse(room)[0] !== channelId) continue;
+        if (!matches(room)) continue;
         const kept = rows.filter((row) => !row.personal);
         if (kept.length === rows.length) continue;
         for (const row of rows) row.personal?.commands?.retire();

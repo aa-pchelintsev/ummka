@@ -9709,94 +9709,124 @@ test.each([{ rid: 2 }, { teamId: "n".repeat(26) }])(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
-test("a denied live history read retires the in-flight personal command even after reopening", async () => {
-  const personal = privateSystem.privateMessages();
-  const account = mount(true, true, {
-    second: true,
-    accountEvents: true,
-    privateReplies: personal,
-  });
-  await screen.findByRole("textbox", { name: "Message #General…" });
-  const pending =
-    deferred<Awaited<ReturnType<Connection["executeCardAction"]>>>();
-  const send = vi.fn(() => pending.promise);
-  account.accountConnection.executeCardAction = send;
-  const postId = "k".repeat(26);
-  const attachments = [
-    {
-      actions: [{ type: "button", id: "ship", name: "Ship", cookie: "opaque" }],
-    },
-  ];
-  const commands = takePersonalActions(postId, attachments, send);
-  act(() =>
-    personal.receive({
-      kind: "personalPost",
-      postId,
-      channelId: general,
-      rootId: null,
-      at: Date.now(),
-      userId: null,
-      username: "Bot",
-      message: "Release",
-      change: "created",
-      commands,
-      attachments,
-    }),
-  );
-  act(() =>
-    personal.receive({
-      kind: "personalPost",
-      change: "created",
-      userId: null,
-      username: "Bot",
-      at: Date.now(),
-      postId: "l".repeat(26),
-      channelId: design,
-      rootId: null,
-      attachments: [],
-      message: "Design receipt",
-    }),
-  );
-  fireEvent.click(await screen.findByRole("button", { name: "Ship" }));
-  expect(send).toHaveBeenCalledOnce();
-  account.refreshChannelHistory.mockRejectedValueOnce(
-    new ResponseError(new Response(null, { status: 403 })),
-  );
-  await act(async () =>
-    account.deliverAccountNotice({
-      kind: "posts",
-      changes: [
-        {
-          kind: "created",
-          audience: { mentioned: false, following: false },
-          notification: { image: false, otherFile: false },
-          channelId: general,
-          postId: "j".repeat(26),
-          rootId: null,
-        },
-      ],
-    }),
-  );
-  await screen.findByRole("heading", {
-    name: "This content is no longer available to your account.",
-  });
-  await act(async () =>
-    pending.resolve({
-      kind: "accepted",
-      triggerId: "t".repeat(26),
-      gotoLocation: "https://example.test/obsolete",
-    }),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Design" }));
-  await screen.findByRole("heading", { name: "Design" });
-  await screen.findByText("Design receipt");
-  fireEvent.click(screen.getByRole("button", { name: "General" }));
-  await screen.findByRole("textbox", { name: "Message #General…" });
-  expect(screen.queryByRole("button", { name: "Ship" })).toBeNull();
-  expect(screen.queryByText(/obsolete/)).toBeNull();
-  await commands?.send(account.accountConnection, "ship");
-  expect(send).toHaveBeenCalledOnce();
-});
+test.each(["thread", "channel"])(
+  "a denied live %s history read retires the in-flight personal command even after reopening",
+  async (scope) => {
+    const thread = scope === "thread";
+    const rootId = thread ? root.id : null;
+    const personal = privateSystem.privateMessages();
+    const account = mount(true, true, {
+      second: true,
+      accountEvents: true,
+      privateReplies: personal,
+    });
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    if (thread) {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+      await screen.findByRole("textbox", { name: "Reply in thread…" });
+    }
+    const pending =
+      deferred<Awaited<ReturnType<Connection["executeCardAction"]>>>();
+    const send = vi.fn(() => pending.promise);
+    account.accountConnection.executeCardAction = send;
+    const postId = "k".repeat(26);
+    const attachments = [
+      {
+        actions: [
+          { type: "button", id: "ship", name: "Ship", cookie: "opaque" },
+        ],
+      },
+    ];
+    const commands = takePersonalActions(postId, attachments, send);
+    act(() =>
+      personal.receive({
+        kind: "personalPost",
+        postId,
+        channelId: general,
+        rootId,
+        at: Date.now(),
+        userId: null,
+        username: "Bot",
+        message: "Release",
+        change: "created",
+        commands,
+        attachments,
+      }),
+    );
+    act(() =>
+      personal.receive({
+        kind: "personalPost",
+        change: "created",
+        userId: null,
+        username: "Bot",
+        at: Date.now(),
+        postId: "l".repeat(26),
+        channelId: thread ? general : design,
+        rootId: null,
+        attachments: [],
+        message: "Other receipt",
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Ship" }));
+    expect(send).toHaveBeenCalledOnce();
+    if (thread) {
+      account.readThreadPage.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 404 })),
+      );
+      account.refreshChannelHistory
+        .mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 404 })),
+        )
+        .mockResolvedValue({ kind: "applied" });
+    } else
+      account.refreshChannelHistory.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    await act(async () =>
+      account.deliverAccountNotice({
+        kind: "posts",
+        changes: [
+          {
+            kind: "created",
+            audience: { mentioned: false, following: false },
+            notification: { image: false, otherFile: false },
+            channelId: general,
+            postId: "j".repeat(26),
+            rootId,
+          },
+        ],
+      }),
+    );
+    if (thread) {
+      await screen.findByText("This thread is no longer available.");
+      expect(screen.getByText("Other receipt")).toBeTruthy();
+      expect(
+        screen.getByRole("textbox", { name: "Message #General…" }),
+      ).toBeTruthy();
+    } else
+      await screen.findByRole("heading", {
+        name: "This content is no longer available to your account.",
+      });
+    await act(async () =>
+      pending.resolve({
+        kind: "accepted",
+        triggerId: "t".repeat(26),
+        gotoLocation: "https://example.test/obsolete",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("heading", { name: "Design" });
+    if (!thread) await screen.findByText("Other receipt");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    expect(screen.queryByRole("button", { name: "Ship" })).toBeNull();
+    expect(screen.queryByText(/obsolete/)).toBeNull();
+    await commands?.send(account.accountConnection, "ship");
+    expect(send).toHaveBeenCalledOnce();
+  },
+);
 
 test("a denied live channel read removes the open messages and the thread composer from the current workspace", async () => {
   const slot: { current: OpenEventTarget | null } = { current: null };

@@ -3620,7 +3620,10 @@ export function ChannelsWorkspace({
       }
       const previous = channelHistoryAccess.get(channelId);
       const unavailablePosts = new Map(previous?.unavailablePosts);
-      if (access.kind !== "cutoff") hidePost(unavailablePosts, access);
+      if (access.kind !== "cutoff") {
+        privateReplies?.discardPersonal(channelId, access.postId);
+        hidePost(unavailablePosts, access);
+      }
       channelHistoryAccess.set(channelId, {
         revoked: previous?.revoked ?? false,
         cutoff:
@@ -3660,6 +3663,7 @@ export function ChannelsWorkspace({
   );
   const showDeletedRoot = useEffectEvent(
     (eventChannel: string, rootId: string, removedRoot?: RemovedThreadRoot) => {
+      privateReplies?.discardPersonal(eventChannel, rootId);
       const focus = timeline.focus;
       if (selection && panePost?.id === rootId)
         inbox.removeOpenedRoot({
