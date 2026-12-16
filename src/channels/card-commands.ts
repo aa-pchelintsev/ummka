@@ -56,17 +56,25 @@ type Phase =
   | "unconfirmed"
   | "changed"
   | "unchanged";
+type Result = {
+  outcome: Outcome;
+  integrationError?: boolean;
+  gotoLocation?: string;
+};
 type State = {
   phase: Phase;
   action: string;
   target: Target;
-  outcome?: Outcome;
+  result?: Result;
   before?: Version;
   selection?: Selection;
   offlinePress?: boolean;
   unresolved?: ReadonlySet<string>;
   // Preserve the last visible notice while the next request is pending.
-  previous?: Pick<State, "phase" | "before" | "action" | "unresolved">;
+  previous?: Pick<
+    State,
+    "phase" | "before" | "action" | "unresolved" | "result"
+  >;
 };
 
 function pending(state?: State) {
@@ -162,14 +170,15 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   async function check(
     target: Target,
     action: string,
-    outcome: Outcome,
+    result: Result,
     before: Version,
     selection?: Selection,
   ) {
+    const { outcome } = result;
     const { id, channelId } = target;
     const prior = states.get(id);
     const previous = prior?.phase === "failed" ? prior : prior?.previous;
-    publish(id, { target, action, phase: "checking", outcome, previous });
+    publish(id, { target, action, phase: "checking", result, previous });
     try {
       const current = await account.readPermalinkPost(
         channelId,
@@ -177,6 +186,10 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         true,
         account.lifetime,
       );
+      if (account.lifetime.aborted) {
+        publish(id);
+        return;
+      }
       // A history write notifies each surface before its async projection has
       // necessarily caught up. Older rows must not execute a second command.
       // Indexes are meaningful only for this exact public card snapshot.
@@ -206,7 +219,16 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       const unresolved = new Set(prior?.unresolved);
       if (outcome === "unconfirmed") unresolved.add(action);
       else if (outcome === "accepted") unresolved.delete(action);
-      publish(id, { target, action, phase, before, unresolved });
+      publish(id, {
+        target,
+        action,
+        phase,
+        before,
+        unresolved,
+        result: current
+          ? result
+          : { outcome, integrationError: result.integrationError },
+      });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
       if (account.lifetime.aborted) {
@@ -221,7 +243,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           target,
           action,
           phase: "failed",
-          outcome,
+          result,
           before,
           selection,
         });
@@ -458,15 +480,20 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         sessionIssue(result.kind);
         return;
       }
-      await check(target, action, result.kind, before, selection);
+      const receipt: Result = { outcome: result.kind };
+      if ("integrationError" in result && result.integrationError)
+        receipt.integrationError = true;
+      if (result.kind === "accepted" && result.gotoLocation)
+        receipt.gotoLocation = result.gotoLocation;
+      await check(target, action, receipt, before, selection);
     },
     retryRead(id: string) {
       const state = states.get(id);
-      if (state?.phase === "failed" && state.outcome && state.before)
+      if (state?.phase === "failed" && state.result && state.before)
         return check(
           state.target,
           state.action,
-          state.outcome,
+          state.result,
           state.before,
           state.selection,
         );

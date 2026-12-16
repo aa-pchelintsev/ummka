@@ -5,10 +5,19 @@ import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { CardDirectorySelect } from "./CardDirectorySelect.tsx";
 import { cardChanged } from "./card-commands.ts";
+import {
+  PublishedInlineLink,
+  PublishedLinkNavigation,
+} from "./PublishedPostLink.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
+import {
+  publishedLinkHref,
+  publishedLinkTarget,
+} from "./published-link-target.ts";
 
 const text = {
   en: {
+    integrationError: "Integration error.",
     sending: "Sending…",
     checking: "Checking the card…",
     accepted: "The bot accepted the command.",
@@ -26,6 +35,7 @@ const text = {
       `No confirmation for ${names.map((name) => `“${name}”`).join(", ")}. Pressing again will send it again.`,
   },
   ru: {
+    integrationError: "Ошибка интеграции.",
     sending: "Отправляем…",
     checking: "Проверяем карточку…",
     accepted: "Бот принял команду.",
@@ -141,6 +151,8 @@ export function usePublishedCardButtons(
             : displayed.phase
         ]
       : "";
+  const integrationError = displayed?.result?.integrationError && !checking;
+  if (integrationError) message = copy.unconfirmed;
   const unresolved = displayed?.unresolved;
   if (unresolved?.size && post?.cards) {
     const visible = post.cards.flatMap(
@@ -156,6 +168,21 @@ export function usePublishedCardButtons(
           : [message, warning].filter(Boolean).join(" ");
     }
   }
+  if (integrationError) message = copy.integrationError + " " + message;
+  const navigation = useContext(PublishedLinkNavigation);
+  const location =
+    displayed?.phase === "accepted"
+      ? displayed.result?.gotoLocation
+      : undefined;
+  // This is a raw URL from JSON, not Markdown. Preserve literal entity text.
+  const href =
+    location && /^(?:https?:\/\/|\/)/iu.test(location)
+      ? publishedLinkHref(
+          publishedLinkTarget(location.replaceAll("&", "&amp;")),
+          navigation?.serverUrl,
+        )
+      : null;
+  if (href && !message) message = copy.accepted;
   const note = commands && id && (
     <>
       <div
@@ -164,6 +191,7 @@ export function usePublishedCardButtons(
             ? "published-command-note post-action-announcement"
             : "published-command-note"
         }
+        data-integration-error={integrationError || undefined}
         role="status"
       >
         {state?.offlinePress && !scope?.online && `${copy.offline} `}
@@ -172,6 +200,17 @@ export function usePublishedCardButtons(
           <span className="post-action-announcement">{copy[state.phase]}</span>
         ) : (
           message
+        )}
+        {href && navigation && (
+          <>
+            {" "}
+            <PublishedInlineLink
+              href={href}
+              onOpen={(anchor) => navigation.open(href, anchor)}
+            >
+              {href}
+            </PublishedInlineLink>
+          </>
         )}
       </div>
       {checking && (

@@ -15,6 +15,7 @@ import {
 } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import "./workspace-dom.test-utils.ts";
 
@@ -1806,3 +1807,101 @@ test("a server ignoring the page offset cannot start an unbounded directory read
   expect(account.readCardDirectory).toHaveBeenCalledTimes(3);
   expect(account.executeCardAction).not.toHaveBeenCalled();
 });
+
+test.each(["https://ci.example.org/log?a=1&amp;b=2", "/team/pl/log"])(
+  "only opens a returned address on explicit activation after a read retry (%s)",
+  async (gotoLocation) => {
+    const fixture = setup();
+    const { account } = fixture;
+    const open = vi.fn();
+    const serverUrl = "https://chat.example.test";
+    const address = new URL(gotoLocation, serverUrl).href;
+    account.executeCardAction.mockResolvedValue({
+      kind: "accepted",
+      gotoLocation,
+    });
+    account.readPermalinkPost.mockRejectedValueOnce(new Error("network"));
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    const retry = await screen.findByRole("button", { name: "Check card" });
+    expect(document.querySelector(".published-command-note a")).toBeNull();
+    fireEvent.click(retry);
+    const link = await screen.findByRole("link", { name: address });
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(link);
+    expect(open).toHaveBeenCalledWith(address, link);
+    expect(account.executeCardAction).toHaveBeenCalledTimes(1);
+  },
+);
+test.each([
+  "//elsewhere.test",
+  "mailto:test@example.org",
+  "https://name@example.org",
+  "https:/bad.test",
+  "javascript:void(0)",
+  "example.org",
+  "https://ok.test/\\foo",
+])("keeps an invalid command address inert (%s)", async (gotoLocation) => {
+  const fixture = setup();
+  fixture.account.executeCardAction.mockResolvedValue({
+    kind: "accepted",
+    gotoLocation,
+  });
+  render(
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+    >
+      <Timeline fixture={fixture} />
+    </PublishedLinkNavigation>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  await screen.findByText("The bot accepted the command.");
+  expect(document.querySelector(".published-command-note a")).toBeNull();
+});
+test("an integration failure remains uncertain even after a successful read retry", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.executeCardAction.mockResolvedValue({
+    kind: "unconfirmed",
+    integrationError: true,
+  });
+  account.readPermalinkPost.mockRejectedValueOnce(new Error("network"));
+  render(<Timeline fixture={fixture} />);
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Check card" }));
+  await screen.findByText(/Integration error.*Pressing again/);
+  expect(account.executeCardAction).toHaveBeenCalledTimes(1);
+  expect(account.readPermalinkPost).toHaveBeenCalledTimes(2);
+});
+
+test.each(["missing", "aborted"])(
+  "drops the result link when the source is %s",
+  async (reason) => {
+    const fixture = setup();
+    const { account, owner, commands } = fixture;
+    const open = vi.fn();
+    account.executeCardAction.mockResolvedValue({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    account.readPermalinkPost.mockImplementation(async () => {
+      if (reason === "aborted") owner.abort();
+      return reason === "missing" ? null : bot;
+    });
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+    await act(async () => commands.send(bot, button.id, true));
+    expect(account.readPermalinkPost).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".published-command-note a")).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+  },
+);
