@@ -2110,38 +2110,34 @@ function startMute(width = 1180, applied = true, initiallyMuted = false) {
   return { account, held, resize };
 }
 
-function emulateLegacyFocus() {
+function emulateLegacyFocus(focusVisible = true) {
   const supports = vi
     .spyOn(CSS, "supports")
-    .mockImplementation((query) => query === "selector(:focus-visible)");
+    .mockImplementation(
+      (query) => focusVisible && query === "selector(:focus-visible)",
+    );
   onTestFinished(() => supports.mockRestore());
 }
 
 test("keyboard input reveals a muted row action that kept focus after a pointer dismissal", async () => {
-  emulateLegacyFocus();
+  emulateLegacyFocus(false);
   startMute(1180, true, true);
   await draft();
   fireEvent.click(await screen.findByRole("button", { name: "Design" }));
   const trigger = screen.getByRole("button", { name: "Actions for Home" });
   const user = userEvent.setup();
   await user.click(trigger);
-  const matches = trigger.matches.bind(trigger);
-  let visible = false;
-  vi.spyOn(trigger, "matches").mockImplementation((query) =>
-    query === ":focus-visible" ? visible : matches(query),
-  );
   await user.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }),
   );
   expect(document.activeElement).toBe(trigger);
   expect(trigger.closest("li")?.dataset.sidebarFocus).toBeUndefined();
-  visible = true;
   await user.keyboard("{ArrowDown}");
   expect(trigger.closest("li")?.dataset.sidebarFocus).toBe("menu");
 });
 
 test("Escape restores visible focus to a muted row's pointer-opened menu button", async () => {
-  emulateLegacyFocus();
+  emulateLegacyFocus(false);
   startMute(1180, true, true);
   await draft();
   fireEvent.click(await screen.findByRole("button", { name: "Design" }));

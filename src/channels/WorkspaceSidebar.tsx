@@ -47,23 +47,6 @@ type Menu = {
 } & ({ kind: "category" | "row" } | { kind: "move"; rooms: readonly string[] });
 type MoveMenu = Extract<Menu, { kind: "move" }>;
 
-// On older WebViews, emulate :has(:focus-visible) for both buttons.
-function syncSidebarFocus({
-  currentTarget,
-  target,
-}: FocusEvent<HTMLLIElement> | KeyboardEvent<HTMLLIElement>) {
-  if (!(target instanceof Element)) return;
-  const visible = CSS.supports?.("selector(:focus-visible)")
-    ? target.matches(":focus-visible")
-    : document.documentElement.hasAttribute("data-keyboard-navigation");
-  if (!visible) return;
-  currentTarget.dataset.sidebarFocus = target.hasAttribute(
-    "data-sidebar-favorite",
-  )
-    ? "menu"
-    : "row";
-}
-
 // Removing a focused trigger on resize does not dispatch React's blur event.
 function clearMenuFocus(row: HTMLLIElement | null) {
   if (row?.dataset.sidebarFocus === "menu")
@@ -114,6 +97,30 @@ export function WorkspaceSidebar({
   const [menu, setMenu] = useState<Menu | null>(null);
   const menuOpen = menu !== null;
   const nativeFocus = CSS.supports?.("selector(:has(:focus-visible))");
+  const keyboardInput = useRef(false);
+
+  function rememberInput(event: { type: string }) {
+    keyboardInput.current = event.type === "keydown";
+  }
+
+  // On older WebViews, emulate :has(:focus-visible) for both buttons.
+  function syncSidebarFocus({
+    currentTarget,
+    target,
+  }: FocusEvent<HTMLLIElement> | KeyboardEvent<HTMLLIElement>) {
+    if (!(target instanceof Element)) return;
+    const visible = CSS.supports?.("selector(:focus-visible)")
+      ? target.matches(":focus-visible")
+      : keyboardInput.current ||
+        document.documentElement.hasAttribute("data-keyboard-navigation");
+    if (!visible || target !== document.activeElement) return;
+    currentTarget.dataset.sidebarFocus = target.hasAttribute(
+      "data-sidebar-favorite",
+    )
+      ? "menu"
+      : "row";
+  }
+
   useLayoutEffect(() => {
     if (!menuOpen) return;
     onMenuOpenChange(true);
@@ -488,6 +495,9 @@ export function WorkspaceSidebar({
   return (
     <section
       ref={root}
+      onKeyDownCapture={nativeFocus ? undefined : rememberInput}
+      onMouseDownCapture={nativeFocus ? undefined : rememberInput}
+      onTouchStartCapture={nativeFocus ? undefined : rememberInput}
       className="workspace-categories"
       data-sidebar-dragging={drag?.kind === "pointer" || undefined}
       aria-label={workspaceCopy[language].sidebar}
