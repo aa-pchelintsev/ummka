@@ -27,6 +27,7 @@ import {
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { useInfoRead } from "./use-info-read.ts";
 
 export type Invitation = OutsideMentions &
   DraftLocation & {
@@ -89,7 +90,22 @@ export function OutsideMention({
   });
   const actionButton = useRef<HTMLButtonElement>(null);
   const held = checking.size > 0;
-  const allowed = room?.permission === "allowed";
+  const manageable = room?.permission === "allowed" && remaining.length > 0;
+  const policy = useInfoRead(
+    manageable ? channelId : null,
+    Boolean(scope?.online),
+    async (signal, id) => {
+      if (!scope) return;
+      const identity = await scope.account.readChannelIdentity(id, signal);
+      if (identity.deleteAt || identity.kind !== (room?.private ? "P" : "O"))
+        return;
+      return "membershipGoverned" in identity ? "governed" : "allowed";
+    },
+    (issue) => scope?.destination.sessionIssue(issue),
+  );
+  const decision =
+    policy.value.status === "ready" ? policy.value.value : undefined;
+  const allowed = manageable && decision === "allowed";
   const selection = JSON.stringify([
     room?.name,
     room?.private,
@@ -125,7 +141,7 @@ export function OutsideMention({
 
   const canAct = held
     ? candidates.some((p) => checking.has(p.id))
-    : allowed && candidates.length > 0;
+    : (allowed || (manageable && !scope.online)) && candidates.length > 0;
   const disabled = busy || !scope.online;
   const complete = !remaining.length && !restrictedUsernames.length;
   const confirm = candidates.length > 1 || room.private;
@@ -153,6 +169,7 @@ export function OutsideMention({
       account: scope.account,
       channelId,
       postRootId: rootId,
+      checkExisting: true,
       language: locale,
       targets: selected.map((p) => p.id),
       checking,
@@ -195,8 +212,8 @@ export function OutsideMention({
             {ru ? " теперь в канале. " : " now in the channel. "}
             {rootId
               ? ru
-                ? "В треде упоминание отмечено как непрочитанное."
-                : "The mention is marked unread in the thread."
+                ? "Исходный ответ доступен в треде."
+                : "The original reply is available in the thread."
               : ru
                 ? "Сообщение доступно в «Упоминаниях» без отдельного уведомления."
                 : "The message is in Mentions without a separate notification."}
@@ -211,6 +228,11 @@ export function OutsideMention({
               (ru
                 ? " Состав канала ограничен группой."
                 : " Channel membership is restricted by group.")}
+            {manageable &&
+              decision === "governed" &&
+              (ru
+                ? " Состав канала определяет политика сервера."
+                : " Channel membership is managed by server policy.")}
             {room.permission === "denied" &&
               remaining.length > 0 &&
               (ru
@@ -236,6 +258,15 @@ export function OutsideMention({
           </>
         )}
       </span>
+      {manageable && !held && policy.value.status === "failed" && (
+        <button
+          type="button"
+          className="outside-mention-action"
+          onClick={policy.retry}
+        >
+          {t.retry}
+        </button>
+      )}
       {canAct && (
         <button
           type="button"

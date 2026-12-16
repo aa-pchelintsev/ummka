@@ -8,6 +8,7 @@ export async function addChannelMembers({
   account,
   channelId,
   postRootId,
+  checkExisting = false,
   targets,
   checking,
   language,
@@ -21,6 +22,7 @@ export async function addChannelMembers({
   >;
   channelId: string;
   postRootId?: string;
+  checkExisting?: boolean;
   targets: string[];
   checking: ReadonlySet<string>;
   language: EntryLanguage;
@@ -37,12 +39,19 @@ export async function addChannelMembers({
     for (const userId of held ? checking : targets) {
       if (signal.aborted || !available(userId)) break;
       const address = { channelId, userId };
-      if (held) {
+      if (held || checkExisting) {
         const state = await account.readChannelMemberState(address, signal);
-        if (state.kind === "member") confirmed.add(userId);
-        else stopped = t.notApplied;
-        unresolved.delete(userId);
-        continue;
+        if (state.kind === "member") {
+          confirmed.add(userId);
+          unresolved.delete(userId);
+          continue;
+        }
+        if (held) {
+          stopped = t.notApplied;
+          unresolved.delete(userId);
+          continue;
+        }
+        if (signal.aborted || !available(userId)) break;
       }
       const result = await account.changeChannelMember(
         address,

@@ -570,6 +570,7 @@ export function ChannelsWorkspace({
   const draftAddress = openedDraft?.address ?? null;
   const draftPlace = useRef<CollectionReadingPlace | undefined>(undefined);
   const draftViewport = useRef<HTMLDivElement>(null);
+  const refreshMembers = useRef<((id: string) => void) | null>(null);
   const manageMembersBack = useRef<(() => void) | null>(null);
   const cancelDraftChoice = useRef<((mode?: "pending") => boolean) | null>(
     null,
@@ -4786,6 +4787,7 @@ export function ChannelsWorkspace({
         permission: channelManagementAccess(permission, room).members,
         changed: () => {
           infoReadings.members.delete(id);
+          refreshMembers.current?.(id);
           liveChannelAudience(connection).membership(id);
         },
       };
@@ -6119,6 +6121,7 @@ export function ChannelsWorkspace({
               online={online}
               nameFormat={settings?.nameFormat ?? "username"}
               back={membersFromHeader ? undefined : () => backToInfo("members")}
+              refreshMembers={refreshMembers}
               manageBack={manageMembersBack}
               direct={Boolean(infoChannel.direct)}
               close={closeInfo}

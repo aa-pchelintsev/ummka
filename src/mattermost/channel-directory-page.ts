@@ -4,7 +4,7 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import { releaseErrorBody } from "./account-directory-error.ts";
-import { channelIdentity } from "./channel-identity.ts";
+import { channelIdentity, membershipGoverned } from "./channel-identity.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 export interface DirectoryPageQuery {
@@ -152,20 +152,6 @@ export async function readGuestInvitePublicChannelEligibility(
     signal.throwIfAborted();
     return false;
   }
-}
-
-function membershipGoverned({ policyActions, policyEnforced }: Channel) {
-  if (policyEnforced !== undefined && typeof policyEnforced !== "boolean")
-    throw new TypeError("Invalid Mattermost channel policy flag.");
-  if (policyActions === undefined) return policyEnforced === true;
-  if (
-    !policyActions ||
-    typeof policyActions !== "object" ||
-    Array.isArray(policyActions) ||
-    !Object.values(policyActions).every((value) => typeof value === "boolean")
-  )
-    throw new TypeError("Invalid Mattermost channel policy actions.");
-  return policyActions.membership === true;
 }
 
 function directoryItems(

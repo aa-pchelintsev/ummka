@@ -113,7 +113,11 @@ import {
   mockedProfileRefresh,
   workspaceCommandModifier,
 } from "./workspace-dom.test-utils.ts";
-import { checkClosedThreadReply } from "./workspace-private-reply.test-utils.ts";
+import {
+  checkClosedThreadReply,
+  checkOutsideMention,
+  mentionedPerson,
+} from "./workspace-private-reply.test-utils.ts";
 import {
   design,
   foreign,
@@ -729,9 +733,6 @@ function mount(
       teams: [team],
       selectedTeam: team.id,
     })),
-    changeChannelMember: vi
-      .fn<Connection["changeChannelMember"]>()
-      .mockResolvedValue({ kind: "applied" }),
     submitDraft: vi.fn(),
     readPendingPosts: vi.fn<Connection["readPendingPosts"]>(async (where) =>
       options.pending &&
@@ -4107,52 +4108,28 @@ test.each([100, 500])(
   },
 );
 
-test("an outside mention delivered to the open thread uses its own membership address", async () => {
-  const person = channelProfile({ id: "x".repeat(26), username: "maria" });
-  const account = mount(true, true, {
+function outsideMentionWorkspace() {
+  return mount(true, true, {
     privateReplies: privateSystem.privateMessages(),
     accountEvents: true,
-    directoryPermissions: ["manage_public_channel_members"],
-    additionalProfiles: [person],
+    directoryPermissions: [
+      "read_channel_content",
+      "manage_public_channel_members",
+    ],
+    additionalProfiles: [mentionedPerson],
   });
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
-  );
-  const thread = within(
-    await screen.findByRole("complementary", { name: "Thread" }),
-  );
-  await thread.findByRole("textbox", { name: "Reply in thread…" });
-  expect(thread.queryByText("Add to channel")).toBeNull();
-  await act(async () => {
-    await account.deliverAccountNotice({
-      kind: "personalPost",
-      change: "created",
-      channelId: general,
-      rootId: root.id,
-      postId: "z".repeat(26),
-      userId: null,
-      username: null,
-      at: Date.now(),
-      message: "Warning",
-      attachments: [],
-      outsideMentions: {
-        userIds: [person.id],
-        usernames: [person.username],
-        restrictedUsernames: [],
-      },
-    });
-  });
-  fireEvent.click(
-    await thread.findByRole("button", { name: "Add to channel" }),
-  );
-  await thread.findByText(/marked unread in the thread/);
-  expect(account.changeChannelMember).toHaveBeenCalledExactlyOnceWith(
-    { channelId: general, userId: person.id },
-    { kind: "add", postRootId: root.id },
-    account.lifetime,
-  );
-  expect(account.submitDraft).not.toHaveBeenCalled();
-});
+}
+
+test("an outside mention delivered to the open thread uses its own membership address", () =>
+  checkOutsideMention(outsideMentionWorkspace(), true));
+
+test.skipIf(isMobile)(
+  "an outside mention refreshes the open roster before its next page",
+  () => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1280);
+    return checkOutsideMention(outsideMentionWorkspace(), false);
+  },
+);
 
 test("the composer preview batches names that occur only in a local draft", async () => {
   const people = ["draft-first", "draft-second"].map((username, index) =>
