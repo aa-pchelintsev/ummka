@@ -105,12 +105,13 @@ function reveal(list: HTMLDivElement, option: Element | null | undefined) {
     if (height > body.clientHeight && panel?.hasAttribute("data-sheet"))
       panel.setAttribute("data-short", "");
     if (height > list.clientHeight) {
-      // WebKit otherwise scrolls the focused field back over the handle.
-      if (body.querySelector("input") === document.activeElement)
-        list.focus({ preventScroll: true });
+      const target =
+        height > body.clientHeight
+          ? (detail.querySelector("[data-handle]") ?? detail)
+          : detail;
       list.style.setProperty(
         "--directory-detail-height",
-        `${Math.min(height, body.clientHeight)}px`,
+        `${Math.ceil(target.getBoundingClientRect().height)}px`,
       );
     }
   }

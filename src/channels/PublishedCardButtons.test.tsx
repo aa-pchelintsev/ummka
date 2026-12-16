@@ -1740,6 +1740,40 @@ test.each([false, true])(
   },
 );
 
+test("typing after revealing a wrapped channel address filters instead of submitting the old ID", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  const items = ["a", "b"].map((prefix) => ({
+    ...room,
+    id: prefix.repeat(26),
+    name: prefix + "w".repeat(63),
+  }));
+  account.readCardDirectory
+    .mockResolvedValueOnce({ items, nextPage: null })
+    .mockResolvedValue({ items: [], nextPage: null });
+  render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Notify" }));
+  const detail = (await screen.findByText(/~bw+/)).closest("small");
+  if (!detail) throw Error("No channel details");
+  vi.spyOn(detail, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(72, 60, 232, 224),
+  );
+  const input = screen.getByRole("combobox");
+  input.focus();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(input.getAttribute("aria-activedescendant")).toBe(
+    screen.getAllByRole("option")[1].id,
+  );
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: "infra" } });
+  expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByText("No channels found.");
+  expect(account.readCardDirectory.mock.calls[1][0].term).toBe("infra");
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+});
+
 test("scrolling through a fully overlapping page loads the next distinct account", async () => {
   const fixture = setup();
   const { account } = fixture;

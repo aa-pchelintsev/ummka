@@ -417,7 +417,10 @@
 }
 
 .window-select--search[data-directory][data-short] .window-select__search {
-  margin: 0 0 4px 48px;
+  margin: 0 0 2px 48px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding-block: 0;
 }
 /* Leave space for a wrapped address at the current text scale. When
    the keyboard clips the list, a swipe must also move the search body. */
@@ -434,5 +437,5 @@
   line-height: 1.43;
 }
 .window-select--search[data-directory] .window-select__option small {
-  line-height: 1.333333;
+  line-height: 1.25;
 }
