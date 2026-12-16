@@ -5487,7 +5487,7 @@ test.each(["abort", "fail"])(
     }
   },
 );
-test.each(["source", "destination", "unrelated"])(
+test.each(["source", "destination", "unrelated", "outage", "offlineThenLeft"])(
   "a signed move keeps the same channel when %s refreshes first",
   async (first) => {
     const userId = "j".repeat(26),
@@ -5541,11 +5541,28 @@ test.each(["source", "destination", "unrelated"])(
       await refresh(source);
       await refresh(destination);
       owner = destination;
+      if (first === "outage")
+        membership.mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 503 })),
+        );
+      if (first === "offlineThenLeft") {
+        membership.mockRejectedValueOnce(new TypeError("offline"));
+        await refresh(source);
+        expect(removed).not.toHaveBeenCalled();
+        membership.mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 403 })),
+        );
+        await refresh(source);
+        expect(removed).toHaveBeenCalledExactlyOnceWith(id);
+        return;
+      }
       if (first === "destination") await refresh(destination);
       await refresh(source);
       if (first !== "destination") await refresh(destination);
       expect(removed).not.toHaveBeenCalled();
-      expect(membership).toHaveBeenCalledTimes(first === "source" ? 1 : 0);
+      expect(membership).toHaveBeenCalledTimes(
+        first === "source" || first === "outage" ? 1 : 0,
+      );
       if (first !== "unrelated") {
         owner = "";
         membership.mockRejectedValue(

@@ -44,6 +44,7 @@ export type QuoteSourceRead = {
 type Departure = (channelId?: string) => void;
 type Sidebar = { ids: Set<string>; confirmed: boolean };
 type Audience = {
+  missing: Map<string, symbol>;
   sidebars: Map<string, Sidebar>;
   departures: Map<Departure, (channelId: string) => boolean>;
   teams?: Set<string>;
@@ -60,6 +61,7 @@ export function createChannelHistoryChanges(account?: string) {
   const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
+    missing: new Map<string, symbol>(),
     sidebars: new Map<string, Sidebar>(),
     departures: new Map<Departure, (channelId: string) => boolean>(),
     quoteSources: new Map<string, QuoteSource>(),
@@ -163,6 +165,8 @@ export function createChannelHistoryChanges(account?: string) {
       return unsubscribe;
     },
     sourceChanged(channelId: string, change: SourceChange) {
+      if (change.kind === "left" || change.kind === "joined")
+        audience.missing.delete(channelId);
       if (change.kind === "left")
         for (const listener of audience.departures.keys()) listener(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
@@ -192,33 +196,43 @@ export function createChannelHistoryChanges(account?: string) {
       teamId: string,
       channels: readonly { id: string }[],
       seed = false,
-      stillMember?: (channelId: string) => Promise<boolean>,
+      stillMember?: (channelId: string) => Promise<boolean | undefined>,
     ) {
       const previous = audience.sidebars.get(teamId);
       if (closed || (seed && previous)) return;
       const ids = new Set(channels.map((row) => row.id));
       audience.sidebars.set(teamId, { ids, confirmed: !seed });
-      if (!previous) return;
-      // A channel can move without losing members. When its destination
-      // has not refreshed yet, check just the channels with temporary replies.
-      const retained = (id: string) =>
-        [...audience.sidebars.values()].some(
-          (other) => other.confirmed && other.ids.has(id),
-        );
-      for (const id of previous.ids) {
+      if (seed) return;
+      // A channel can move without losing members. Retry inconclusive reads
+      // at the next signed refresh and ignore results superseded in between.
+      const { missing } = audience;
+      if (previous)
+        for (const id of previous.ids)
+          if (!ids.has(id)) missing.set(id, Symbol());
+      for (const id of [...missing.keys()]) {
+        if (!missing.has(id)) continue;
         if (
-          ids.has(id) ||
-          retained(id) ||
+          [...audience.sidebars.values()].some(
+            (other) => other.confirmed && other.ids.has(id),
+          ) ||
           ![...audience.departures.values()].some((has) => has(id))
-        )
+        ) {
+          missing.delete(id);
           continue;
-        if (stillMember && (await stillMember(id))) continue;
-        if (closed || retained(id)) continue;
-        for (const listener of audience.departures.keys()) listener(id);
+        }
+        const ticket = Symbol();
+        missing.set(id, ticket);
+        const member = stillMember ? await stillMember(id) : false;
+        if (closed || member === undefined || missing.get(id) !== ticket)
+          continue;
+        missing.delete(id);
+        if (!member)
+          for (const listener of audience.departures.keys()) listener(id);
       }
     },
     teamLeft(teamId?: string) {
       if (closed) return;
+      audience.missing.clear();
       if (teamId) {
         audience.teams?.delete(teamId);
         audience.sidebars.delete(teamId);

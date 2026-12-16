@@ -1062,15 +1062,20 @@ export async function openAccountRestConnection(
                     { channelId, userId },
                     { signal: accountLifetime.signal },
                   );
-                  return (
-                    member.channelId === channelId && member.userId === userId
-                  );
+                  return member.channelId === channelId &&
+                    member.userId === userId
+                    ? true
+                    : undefined;
                 } catch (error) {
-                  if (error instanceof ResponseError)
+                  if (error instanceof ResponseError) {
                     await releaseErrorBody(error);
-                  // An accepted removal remains in effect without positive
-                  // confirmation of membership in the moved channel.
-                  return false;
+                    if (
+                      error.response.status === 403 ||
+                      error.response.status === 404
+                    )
+                      return false;
+                  }
+                  return undefined;
                 }
               },
             );
