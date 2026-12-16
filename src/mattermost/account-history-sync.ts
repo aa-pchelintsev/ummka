@@ -17,6 +17,7 @@ import type {
 } from "./channel-post-event-history.ts";
 import { temporaryHistoryFailure } from "./history-read-failure.ts";
 import { PostObservationSuperseded } from "./message-anchors.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
 import {
   historyRetryAfter,
   type ThreadHistoryAddress,
@@ -30,9 +31,14 @@ type UnreadContinuation = {
 type Catalog = {
   collapsed: boolean;
   channels: Map<string, string>;
+  sharedTeams?: Map<string, string[]>;
   visits: Map<string, { at: number; unread: boolean }>;
   threads: Map<string, ThreadHistoryAddress>;
 };
+function activityTeams(state: Catalog, id: string) {
+  const first = state.channels.get(id);
+  return first ? (state.sharedTeams?.get(id) ?? [first]) : [];
+}
 type MembershipProbe = { signal: AbortSignal; accepted?: string };
 function rateLimitedResponse(error: unknown) {
   return error instanceof ResponseError && error.response.status === 429;
@@ -48,7 +54,20 @@ export type QueuedHistory = {
   revision: string;
   deletions: Record<string, PostEventWrite>;
 };
+export type ReactionWork = Pick<Work, "channelId" | "postId" | "revision"> & {
+  action: "done" | "dirty" | "exact" | "body";
+};
+type ReactionBaseline = {
+  captured: number;
+  recovered: number;
+  membership: string;
+};
 type Store = {
+  pendingReactions(
+    except: string[],
+    exceptPosts: string[],
+  ): Promise<ReactionWork[]>;
+  finishReaction(row: ReactionWork): Promise<unknown>;
   queue(changes: HistoryPostAddress[]): Promise<QueuedHistory>;
   pending(except: string[]): Promise<Work[]>;
   finish(row: Work): Promise<unknown>;
@@ -75,6 +94,13 @@ type Store = {
   ): Promise<string[]>;
 };
 type Owner = {
+  probeReaction(row: ReactionWork, signal: AbortSignal): Promise<boolean>;
+  reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
+  captureActivity(teamId: string): Promise<ReactionBaseline | undefined>;
+  initializeActivity(
+    teamId: string,
+    snapshot: ReactionBaseline,
+  ): Promise<boolean>;
   catalog(signal: AbortSignal): Promise<Catalog>;
   isMember(
     teamId: string,
@@ -127,6 +153,17 @@ export function accountHistorySync(
   let catalogRevision = 0;
   let viewsDuringCatalog: Map<string, number> | undefined;
   let journalQueued = false;
+  let reactionsPending = false;
+  // Only a signed catalog requested after the event can confirm exclusion.
+  let unknownThrough = 0n;
+  let catalogThrough = 0n;
+  let reactionTurn: AbortController | undefined;
+  let sharedReaction: Promise<void> | undefined;
+  let reactionRetry: ReturnType<typeof setTimeout> | undefined;
+  const deferredReactions = new Map<
+    string,
+    { channelId: string; at: number; delay: number }
+  >();
   let notifyCatalogWait: (() => void) | undefined;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
@@ -139,6 +176,8 @@ export function accountHistorySync(
   let queueGeneration: number | undefined;
   let requested = false;
   let recover = false;
+  // Keep the first snapshot across interruptions of this account sweep.
+  const baseline = new Map<string, ReactionBaseline>();
   const interruptedVisits = new Map<string, ThreadHistoryAddress>();
   const refreshRoots = new Set<string>();
   const verifyRoots = new Set<string>();
@@ -233,6 +272,25 @@ export function accountHistorySync(
     );
     while (!(await next())) signal.throwIfAborted();
   }
+  async function readRecoveryPage(
+    state: Catalog,
+    query: ChannelRefreshRequest,
+    signal: AbortSignal,
+  ) {
+    const { channelId } = query;
+    const receipt = await owner.page(query, signal);
+    signal.throwIfAborted();
+    // The persisted recovery cursor can be deliberately lower for a
+    // disjoint cache or a cut page. Keep the signed page time separately.
+    if (baseline.size)
+      for (const team of activityTeams(state, channelId)) {
+        const initial = baseline.get(team);
+        if (initial)
+          initial.recovered = Math.max(initial.recovered, receipt.updated);
+      }
+    return receipt;
+  }
+
   // The oldest rows of the single window containing the signed channel head
   // are a durable continuation, even if a separate unread window exists.
   async function extendUnreadWindow(
@@ -252,7 +310,8 @@ export function accountHistorySync(
         (edge.postId === null) === (previous.postId === null))
     )
       return;
-    await owner.page(
+    await readRecoveryPage(
+      state,
       {
         channelId,
         collapsedThreads: state.collapsed,
@@ -277,7 +336,7 @@ export function accountHistorySync(
     const readPage = async (query: ChannelRefreshRequest) => {
       await yieldToJournal();
       signal.throwIfAborted();
-      return owner.page(query, signal);
+      return readRecoveryPage(state, query, signal);
     };
     let boundary = await store.checkpoint(channelId, collapsedThreads);
     const checkpoint = async (
@@ -543,9 +602,11 @@ export function accountHistorySync(
       signal.throwIfAborted();
       requested = false;
       const checking = recover;
+      reactionsPending ||= checking;
       recover = false;
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
+      const incompleteHeads = new Set<string>();
       const awaitingCatalog = new Set<string>();
       if (!catalog || checking) {
         const revision = catalogRevision;
@@ -590,6 +651,7 @@ export function accountHistorySync(
           if (visit) visit.at = Math.max(visit.at, at);
         }
         viewsDuringCatalog = undefined;
+        catalogThrough = unknownThrough;
         catalog = state;
         for (const [rootId, address] of interruptedVisits) {
           interruptedVisits.delete(rootId);
@@ -601,11 +663,158 @@ export function accountHistorySync(
         }
       }
       const state = catalog;
+      if (checking) {
+        const teams = new Set(
+          [...state.channels.keys()].flatMap((id) => activityTeams(state, id)),
+        );
+        for (const teamId of baseline.keys())
+          if (!teams.has(teamId)) baseline.delete(teamId);
+        for (const teamId of teams) {
+          if (baseline.has(teamId)) continue;
+          signal.throwIfAborted();
+          const snapshot = await owner.captureActivity(teamId);
+          if (snapshot) baseline.set(teamId, snapshot);
+        }
+      }
       for (const id of [...refreshRoots]) {
         refreshRoots.delete(id);
         const address = state.threads.get(id);
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
+      }
+      async function recoverReaction(row: ReactionWork, active: AbortSignal) {
+        if (row.action === "body" && (await owner.probeReaction(row, active)))
+          return;
+        active.throwIfAborted();
+        try {
+          // A mounted conversation may share the same exact read. Yield our
+          // wait without cancelling that conversation's confirmation.
+          const read = owner.reaction(row, signal);
+          sharedReaction = read;
+          const settle = (error?: unknown) => {
+            if (sharedReaction !== read) return;
+            sharedReaction = undefined;
+            if (active.aborted && !signal.aborted) {
+              if (rateLimitedResponse(error)) later(error);
+              else {
+                if (error instanceof ResponseError)
+                  void releaseErrorBody(error);
+                wake();
+              }
+            }
+          };
+          void read.then(() => settle(), settle);
+          await waitForActiveRead(active, read);
+        } catch (error) {
+          if (
+            !(error instanceof ResponseError) ||
+            ![403, 404].includes(error.response.status)
+          )
+            throw error;
+          await releaseErrorBody(error);
+          // Access could have changed again between the two reads. A visible
+          // post without a complete snapshot still needs its journal entry.
+          if (!(await owner.probeReaction(row, active)))
+            throw new PostObservationSuperseded();
+        }
+      }
+      async function drainReactions(active: AbortSignal) {
+        const skipped = new Set<string>();
+        const failedPosts = new Set<string>();
+        const unfinished = new Set<string>();
+        const checked = new Set<string>();
+        const now = Date.now();
+        for (const [postId, failed] of deferredReactions) {
+          if (failed.at <= now) continue;
+          failedPosts.add(postId);
+          for (const team of activityTeams(state, failed.channelId))
+            unfinished.add(team);
+        }
+        for (;;) {
+          active.throwIfAborted();
+          const rows = await store.pendingReactions(
+            [...skipped],
+            [...failedPosts],
+          );
+          active.throwIfAborted();
+          if (!rows.length) {
+            // A regular page may already have covered a deferred post.
+            for (const id of deferredReactions.keys())
+              if (!failedPosts.has(id)) deferredReactions.delete(id);
+            return unfinished;
+          }
+          for (const row of rows) {
+            active.throwIfAborted();
+            const { channelId, action } = row;
+            if (skipped.has(channelId)) continue;
+            if (
+              action !== "done" &&
+              !state.channels.has(channelId) &&
+              BigInt(row.revision) > catalogThrough
+            ) {
+              if (BigInt(row.revision) > unknownThrough)
+                unknownThrough = BigInt(row.revision);
+              recover = requested = true;
+              skipped.add(channelId);
+              continue;
+            }
+            try {
+              if (state.channels.has(channelId) && action !== "done") {
+                if (action === "body" && !checked.has(channelId)) {
+                  checked.add(channelId);
+                  const last = await store.checkpoint(
+                    channelId,
+                    state.collapsed,
+                  );
+                  if (last?.updated) {
+                    // This probe does not establish a new channel boundary. Read
+                    // the journal again to see which addresses the delta covered.
+                    try {
+                      await readRecoveryPage(
+                        state,
+                        {
+                          kind: "since",
+                          channelId,
+                          collapsedThreads: false,
+                          skipFetchThreads: true,
+                          since: Math.max(1, last.updated - 1),
+                        },
+                        active,
+                      );
+                      break;
+                    } catch (error) {
+                      if (rateLimitedResponse(error)) throw error;
+                      active.throwIfAborted();
+                      if (error instanceof ResponseError)
+                        void releaseErrorBody(error);
+                      // The delta is an optimization. Verify this address directly.
+                    }
+                  }
+                }
+                await recoverReaction(row, active);
+              }
+              active.throwIfAborted();
+              await store.finishReaction(row);
+              deferredReactions.delete(row.postId);
+            } catch (error) {
+              if (rateLimitedResponse(error)) throw error;
+              active.throwIfAborted();
+              failedPosts.add(row.postId);
+              const delay = Math.min(
+                60000,
+                (deferredReactions.get(row.postId)?.delay ?? 500) * 2,
+              );
+              deferredReactions.set(row.postId, {
+                channelId,
+                delay,
+                at: Date.now() + delay,
+              });
+              for (const team of activityTeams(state, channelId))
+                unfinished.add(team);
+              if (error instanceof ResponseError) void releaseErrorBody(error);
+            }
+          }
+        }
       }
       async function drainJournal(
         state: Catalog,
@@ -792,6 +1001,7 @@ export function accountHistorySync(
         } catch (error) {
           signal.throwIfAborted();
           if (controller.signal.aborted) continue;
+          incompleteHeads.add(channelId);
           if (error instanceof ResponseError && error.response.status === 429)
             throw error;
           if (
@@ -823,8 +1033,60 @@ export function accountHistorySync(
           activeChannel = undefined;
         }
       }
+      await finishReactions();
       if (failure) throw failure.cause;
+      async function finishReactions() {
+        // Post receipts, heads and unread continuations take precedence. A
+        // reaction failure must never defer another channel or cancel receipts.
+        if (requested || rateLimited || sharedReaction || !reactionsPending)
+          return;
+        reactionsPending = false;
+        const turn = new AbortController();
+        reactionTurn = turn;
+        const active = AbortSignal.any([signal, turn.signal]);
+        let unfinished: Set<string>;
+        try {
+          unfinished = await drainReactions(active);
+          active.throwIfAborted();
+        } catch (error) {
+          signal.throwIfAborted();
+          if (rateLimitedResponse(error)) throw error;
+          if (turn.signal.aborted) reactionsPending = true;
+          else retryReactions(Date.now() + 1000);
+          return;
+        } finally {
+          reactionTurn = undefined;
+        }
+        retryReactions();
+        if (requested && recover) return;
+        // An unrelated page failure must not hold back a healthy team.
+        for (const id of [...incompleteHeads, ...deferredChannels])
+          for (const team of activityTeams(state, id)) unfinished.add(team);
+        for (const [teamId, snapshot] of baseline) {
+          if (unfinished.has(teamId)) continue;
+          signal.throwIfAborted();
+          const current = await owner.initializeActivity(teamId, snapshot);
+          baseline.delete(teamId);
+          if (!current) throw new PostObservationSuperseded();
+        }
+      }
     }
+  }
+  function retryReactions(deadline = Infinity) {
+    clearTimeout(reactionRetry);
+    if (deadline === Infinity) {
+      for (const { at } of deferredReactions.values())
+        deadline = Math.min(deadline, at);
+    }
+    if (deadline === Infinity) return;
+    reactionRetry = setTimeout(
+      () => {
+        reactionRetry = undefined;
+        reactionsPending = true;
+        wake();
+      },
+      Math.max(0, deadline - Date.now()),
+    );
   }
   function later(error?: unknown) {
     if (error instanceof ResponseError) void releaseErrorBody(error);
@@ -844,6 +1106,7 @@ export function accountHistorySync(
     }, wait);
   }
   function wake() {
+    if (journalQueued || recover) reactionTurn?.abort();
     requested = true;
     if (running || !connection || retry) return;
     const signal = connection.signal;
@@ -878,6 +1141,10 @@ export function accountHistorySync(
       });
   }
   function stopDrain() {
+    sharedReaction = undefined;
+    clearTimeout(reactionRetry);
+    deferredReactions.clear();
+    reactionRetry = undefined;
     if (!rateLimited || lifetime.aborted) {
       clearTimeout(retry);
       retry = undefined;
@@ -946,7 +1213,10 @@ export function accountHistorySync(
       wake();
     },
     async notice(notice: ChannelEventNotice) {
-      if (notice.kind === "posts") {
+      if (notice.kind === "reactions") {
+        // The native observer has already journaled this frame.
+        reactionsPending = true;
+      } else if (notice.kind === "posts") {
         const changes = notice.changes.map(
           ({ kind, rootId, postId, channelId }) => ({
             kind,

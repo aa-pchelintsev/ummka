@@ -36,6 +36,7 @@ import { readTimelineEdge } from "../channels/workspace-data.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as eventBridge from "./account-channel-events.ts";
 import * as emoji from "./account-custom-emoji.ts";
+import * as history from "./account-history-sync.ts";
 import * as pictures from "./account-profile-image.ts";
 import { accountProfilesFor } from "./account-profile-observations.ts";
 import * as roles from "./channel-permissions.ts";
@@ -3445,6 +3446,7 @@ test("opens a native account by installation and user ID", async () => {
     "refreshJoinedTeams",
     "refreshLivePostReactions",
     "refreshReadSidebars",
+    "refreshReceivedReactions",
     "refreshSavedProfiles",
     "refreshStoredScheduledPosts",
     "refreshStoredSyncedDrafts",
@@ -3497,6 +3499,7 @@ test("opens a native account by installation and user ID", async () => {
     "subscribeToDepartures",
     "subscribeToDraftChanges",
     "subscribeToPostActivity",
+    "subscribeToReactionActivity",
     "subscribeToSavedPostState",
     "subscribeToSavedPostWrites",
     "subscribeToWorkspacePreferences",
@@ -8912,6 +8915,279 @@ test.each([403, 404])(
     } finally {
       get.mockRestore();
       ipc.mockResolvedValue(undefined);
+      await account.close();
+    }
+  },
+);
+
+test.each(["partial", "complete", "confirmed"])(
+  "the first reaction search publishes a confirmed snapshot or retries an uncovered one (%s)",
+  async (scenario) => {
+    const complete = scenario !== "partial";
+    const userId = "a".repeat(26),
+      channelId = "c".repeat(26),
+      id = "p".repeat(26),
+      team = "t".repeat(26);
+    ipc.mockResolvedValueOnce(41);
+    const account = await openAccountRestConnection(
+      "https://fixture.test",
+      userId,
+    );
+    const profile = vi
+      .spyOn(UsersApi.prototype, "getUser")
+      .mockResolvedValue({ id: userId, username: "alice" } as User);
+    const search = vi
+      .spyOn(PostsApi.prototype, "searchPosts")
+      .mockResolvedValue({
+        order: [id],
+        matches: {},
+        firstInaccessiblePostTime: 0,
+        posts: {
+          [id]: {
+            id,
+            channelId,
+            userId,
+            rootId: "",
+            createAt: 1,
+            updateAt: 2,
+            editAt: 0,
+            deleteAt: 0,
+            type: "",
+            message: "works",
+            hashtags: "",
+            props: {},
+            hasReactions: true,
+            ...(complete && {
+              metadata: {
+                reactions: [
+                  {
+                    userId: "b".repeat(26),
+                    postId: id,
+                    channelId,
+                    emojiName: "wave",
+                    createAt: 2,
+                    updateAt: 2,
+                    deleteAt: 0,
+                    remoteId: "",
+                  },
+                ],
+              },
+            }),
+            isPinned: false,
+          },
+        },
+      } as Awaited<ReturnType<PostsApi["searchPosts"]>>);
+    const get = vi
+      .spyOn(ReactionsApi.prototype, "getReactions")
+      .mockRejectedValueOnce(new Error("lost GET"))
+      .mockResolvedValue([]);
+    const published = vi.fn();
+    account.subscribeToChannelHistory(
+      channelId,
+      (_source, _changes, _order, _time, snapshot) => {
+        if (snapshot) published(snapshot);
+      },
+    );
+    const saved = {
+      [channelId]: {
+        kind: "applied",
+        confirmed: complete ? [] : [id],
+        changes: [
+          { kind: "save", id, channelId, userId, updateAt: complete ? 3 : 2 },
+        ],
+      },
+    };
+    try {
+      if (scenario === "confirmed") {
+        const reactions = [
+          { userId: "b".repeat(26), emojiName: "wave", postId: id, channelId },
+        ];
+        ipc
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce(1)
+          .mockResolvedValueOnce({
+            [channelId]: {
+              kind: "applied",
+              confirmed: [id],
+              confirmedReactions: [id],
+              changes: [
+                {
+                  kind: "save",
+                  id,
+                  channelId,
+                  userId,
+                  rootId: "r".repeat(26),
+                  updateAt: 2,
+                  reactions,
+                  reactionObservation: "12",
+                },
+              ],
+            },
+          });
+        expect(await account.refreshReceivedReactions(team)).toBe("updated");
+        expect(published).toHaveBeenCalledExactlyOnceWith({
+          channelId,
+          postId: id,
+          reactions,
+          observation: "12",
+        });
+        expect(get).not.toHaveBeenCalled();
+        return;
+      }
+      ipc
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(null);
+      await expect(account.refreshReceivedReactions(team)).rejects.toThrow();
+      ipc
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce({ [channelId]: { kind: "superseded" } });
+      await expect(account.refreshReceivedReactions(team)).rejects.toThrow();
+      ipc
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(2)
+        .mockResolvedValueOnce(saved)
+        .mockResolvedValueOnce({ kind: "needed", load: 3 })
+        .mockResolvedValueOnce(undefined);
+      await expect(account.refreshReceivedReactions(team)).rejects.toThrow(
+        "lost GET",
+      );
+      ipc
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(4)
+        .mockResolvedValueOnce(saved)
+        .mockResolvedValueOnce({ kind: "needed", load: 5 })
+        .mockResolvedValueOnce({ reactions: [], observation: "6" });
+      const { accountBackgroundPages } = await import(
+        "./thread-history-sync.ts"
+      );
+      const peer = accountBackgroundPages("https://fixture.test", userId);
+      vi.useFakeTimers();
+      try {
+        const refresh = account.refreshReceivedReactions(team);
+        await vi.advanceTimersByTimeAsync(20);
+        expect(search).toHaveBeenCalledTimes(4);
+        // The server throttles another connection during the merge window.
+        await expect(
+          peer(new AbortController().signal, async () => {
+            throw new ResponseError(
+              new Response(null, {
+                status: 429,
+                headers: { "retry-after": "120" },
+              }),
+            );
+          }),
+        ).rejects.toBeInstanceOf(ResponseError);
+        await vi.advanceTimersByTimeAsync(119999);
+        const beforeDeadline = get.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(refresh).resolves.toBe("updated");
+        expect(beforeDeadline).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+      await account.refreshReceivedReactions(team);
+      expect(search).toHaveBeenCalledTimes(4);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(published).toHaveBeenCalledExactlyOnceWith({
+        channelId,
+        postId: id,
+        reactions: [],
+        observation: "6",
+      });
+      expect(ipc).toHaveBeenCalledWith("store_live_reactions", {
+        rid: 41,
+        load: 5,
+        rows: [],
+      });
+    } finally {
+      profile.mockRestore();
+      search.mockRestore();
+      get.mockRestore();
+      await account.close();
+    }
+  },
+);
+
+test.each([true, false])(
+  "a post recovery probe publishes the committed snapshot (empty: %s)",
+  async (empty) => {
+    const userId = "a".repeat(26),
+      channelId = "c".repeat(26),
+      postId = "p".repeat(26);
+    const factory = vi.spyOn(history, "accountHistorySync");
+    ipc.mockResolvedValueOnce(41);
+    const account = await openAccountRestConnection(
+      "https://fixture.test",
+      userId,
+    );
+    const owner = factory.mock.calls[0][1];
+    factory.mockRestore();
+    const published = vi.fn();
+    account.subscribeToChannelHistory(
+      channelId,
+      (_source, _changes, _order, _time, snapshot) => {
+        if (snapshot) published(snapshot);
+      },
+    );
+    const reactions = empty
+      ? []
+      : [
+          {
+            userId: "b".repeat(26),
+            emojiName: "wave",
+            postId,
+            channelId,
+            createAt: 2,
+            updateAt: 2,
+            deleteAt: 0,
+            remoteId: "",
+          },
+        ];
+    const body = {
+      id: postId,
+      userId,
+      channelId,
+      rootId: "r".repeat(26),
+      createAt: 1,
+      updateAt: 2,
+      editAt: 0,
+      deleteAt: 0,
+      type: "",
+      message: "reply",
+      hashtags: "",
+      props: {},
+      hasReactions: !empty,
+      isPinned: false,
+      metadata: { reactions },
+    };
+    const get = vi
+      .spyOn(PostsApi.prototype, "getPost")
+      .mockResolvedValue(body as Awaited<ReturnType<PostsApi["getPost"]>>);
+    ipc.mockResolvedValueOnce(7).mockResolvedValueOnce({
+      kind: "applied",
+      confirmed: [postId],
+      confirmedReactions: [postId],
+      changes: [
+        { ...body, kind: "save", reactions, reactionObservation: "12" },
+      ],
+    });
+    try {
+      expect(
+        await owner.probeReaction(
+          { channelId, postId, action: "dirty", revision: "10" },
+          account.lifetime,
+        ),
+      ).toBe(true);
+      expect(published).toHaveBeenCalledExactlyOnceWith({
+        channelId,
+        postId,
+        reactions,
+        observation: "12",
+      });
+    } finally {
+      get.mockRestore();
       await account.close();
     }
   },

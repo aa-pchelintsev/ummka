@@ -53,30 +53,53 @@ export function historyRetryAfter(error: unknown) {
 }
 
 const backgroundPages = new Map<string, Promise<void>>();
+const rateLimits = new Map<string, Promise<void>>();
 
 // The workspace and account observer can own different REST connections to
 // one login. Interactive positioning still goes directly through shareThreadPage.
 export function accountBackgroundPages(server: string, user: string) {
   const account = JSON.stringify([server, user]);
-  return <T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> => {
+  // Shared reaction GETs may overlap a page, but the server deadline
+  // applies to both paths on all connections belonging to this login.
+  async function concurrent<T>(signal: AbortSignal, read: () => Promise<T>) {
+    for (
+      let wait = rateLimits.get(account);
+      wait;
+      wait = rateLimits.get(account)
+    )
+      await waitForActiveRead(signal, wait);
+    signal.throwIfAborted();
+    try {
+      return await read();
+    } catch (error) {
+      const delay = historyRetryAfter(error);
+      if (delay) {
+        const wait = Promise.all([
+          rateLimits.get(account),
+          new Promise<void>((resolve) => setTimeout(resolve, delay)),
+        ]).then(() => {
+          if (rateLimits.get(account) === wait) rateLimits.delete(account);
+        });
+        rateLimits.set(account, wait);
+      }
+      throw error;
+    }
+  }
+  function pageRead<T>(
+    signal: AbortSignal,
+    read: () => Promise<T>,
+  ): Promise<T> {
     const previous = backgroundPages.get(account) ?? Promise.resolve();
-    const page = previous.then(() => {
-      signal.throwIfAborted();
-      return read();
-    });
+    const page = previous.then(() => concurrent(signal, read));
     const release = () => {
       if (backgroundPages.get(account) === tail)
         backgroundPages.delete(account);
     };
-    const tail: Promise<void> = page.then(release, async (error) => {
-      const delay = historyRetryAfter(error);
-      if (delay)
-        await new Promise<void>((resolve) => setTimeout(resolve, delay));
-      release();
-    });
+    const tail: Promise<void> = page.then(release, release);
     backgroundPages.set(account, tail);
     return waitForActiveRead(signal, page);
-  };
+  }
+  return Object.assign(pageRead, { concurrent });
 }
 
 // Each turn commits at most one REST page. Jobs rotate between turns; navigation

@@ -1466,6 +1466,21 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[REACTION_VIEW, RESET_REACTION_VIEW],
         objects: REACTION_VIEW_OBJECTS,
     },
+    Migration {
+        statements: &[REACTION_WORK],
+        objects: REACTION_WORK_OBJECTS,
+    },
+    // An event received before the journal existed can still be awaiting a signed read.
+    Migration {
+        statements: &[
+            "INSERT INTO history_reaction_work(channel_id,post_id,revision)
+            SELECT channel_id,id,reaction_event_observation FROM history_post
+            WHERE user_id=(SELECT user_id FROM history_owner WHERE slot=1)
+              AND reaction_event_observation>coalesce(reaction_observation,0)
+            ON CONFLICT(channel_id,post_id) DO UPDATE SET revision=max(revision,excluded.revision)",
+        ],
+        objects: REACTION_WORK_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1685,6 +1700,9 @@ const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNE
 const REACTION_VIEW: &str = include_str!("migrations/0101_reaction_view.sql");
 const RESET_REACTION_VIEW: &str = "CREATE TRIGGER reset_reaction_view AFTER UPDATE OF generation ON history_owner WHEN NEW.generation<>OLD.generation BEGIN DELETE FROM history_reaction_view WHERE owner=OLD.slot; END";
 const REACTION_VIEW_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_ROOT_INSERT, RECEIVED_ROOT_CHANGE, RECEIVED_ROOT_DELETE, RECEIVED_VISIBILITY, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS, REACTION_VIEW, RESET_REACTION_VIEW);
+
+const REACTION_WORK: &str = include_str!("migrations/0102_reaction_work.sql");
+const REACTION_WORK_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_ROOT_INSERT, RECEIVED_ROOT_CHANGE, RECEIVED_ROOT_DELETE, RECEIVED_VISIBILITY, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS, REACTION_VIEW, RESET_REACTION_VIEW, REACTION_WORK);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =

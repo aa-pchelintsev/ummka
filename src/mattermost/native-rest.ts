@@ -173,6 +173,7 @@ import {
 } from "./channel-permissions.ts";
 import {
   applyPostEventHistory,
+  coversReactions,
   isArchivedPostResponse,
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
@@ -315,6 +316,7 @@ import {
   preparePublishedPostEdit,
 } from "./published-post-mutation.ts";
 import { reconcileReadScopes } from "./read-reconciliation.ts";
+import { receivedReactionSearch } from "./received-reaction-search.ts";
 import { recentCustomStatuses } from "./recent-custom-statuses.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
@@ -1413,6 +1415,7 @@ export async function openAccountRestConnection(
     address: PostReactionAddress,
     signal: AbortSignal,
     exact: boolean,
+    account = false,
   ) {
     signal.throwIfAborted();
     const read = await historyChanges.publishAfterCommit(async () => {
@@ -1429,17 +1432,25 @@ export async function openAccountRestConnection(
         });
       return observed;
     });
-    if (read.kind === "unavailable") return;
+    if (read.kind === "unavailable") return "unavailable" as const;
     if (read.kind === "confirmed") return read.snapshot;
     const { load } = read;
     let rows:
       | Awaited<ReturnType<typeof postReactions.readPostReactions>>
       | undefined;
-    const signedReadStartedAt = performance.now();
+    let signedReadStartedAt = 0;
     try {
       signal.throwIfAborted();
-      if (navigator.onLine)
-        rows = await postReactions.readPostReactions(address.postId, signal);
+      if (navigator.onLine) {
+        const get = () => {
+          signedReadStartedAt = performance.now();
+          return postReactions.readPostReactions(address.postId, signal);
+        };
+        // Another connection can receive Retry-After while this job is queued.
+        rows = account
+          ? await backgroundPage.concurrent(signal, get)
+          : await get();
+      }
       signal.throwIfAborted();
     } catch (error) {
       await historyWriter.cancel(load);
@@ -1470,7 +1481,19 @@ export async function openAccountRestConnection(
   const queueReactionReads = queueLiveReactionReads(
     readAndPublishPostReactions,
     accountLifetime.signal,
+    !isAndroid,
   );
+  async function confirmAccountReaction(
+    address: PostReactionAddress,
+    signal: AbortSignal,
+    exact: boolean,
+  ) {
+    const covered = await new Promise<boolean>((done, failed) => {
+      queueReactionReads([address], signal, exact, undefined, { done, failed });
+    });
+    signal.throwIfAborted();
+    if (!covered) throw new PostObservationSuperseded();
+  }
   function publishPageReactions(
     reactions: readonly ReactionPublication[],
     signedReadStartedAt: number,
@@ -1687,20 +1710,62 @@ export async function openAccountRestConnection(
     });
   }
 
+  function publishStoredChanges(
+    channelId: string,
+    source: AbortSignal,
+    committed: Extract<PostEventWrite, { kind: "applied" }>,
+  ) {
+    historyChanges.notify(
+      channelId,
+      source,
+      committed.changes,
+      undefined,
+      undefined,
+      withheldBodies(committed.archived),
+    );
+    // A mounted thread can already have this body at the same version.
+    for (const post of committed.changes) {
+      if (
+        post.kind === "save" &&
+        post.reactions &&
+        post.reactionObservation &&
+        committed.confirmedReactions?.includes(post.id)
+      ) {
+        historyChanges.notifyReaction(source, {
+          channelId,
+          postId: post.id,
+          reactions: post.reactions,
+          observation: post.reactionObservation,
+        });
+      }
+    }
+  }
+
   async function refreshStoredPost(
     channelId: string,
     postId: string,
     active: AbortSignal,
     requestedFile?: string,
+    reactionProbe = false,
   ) {
     const load = await historyWriter.begin(channelId);
     const changes: ReturnType<typeof channelPostChange>[] = [];
     let denied = false;
     try {
       const post = await posts.getPost({ postId }, { signal: active });
+      if (
+        reactionProbe &&
+        post.userId !== userId &&
+        post.id === postId &&
+        post.channelId === channelId
+      ) {
+        await historyWriter.cancel(load);
+        return true;
+      }
       changes.push(
         channelPostChange(channelId, postId, post, {
           embeds: "complete",
+          reactionCoverage: reactionProbe ? "complete" : "partial",
           acknowledgementCoverage: "complete",
           reminderCoverage: "complete",
         }),
@@ -1750,15 +1815,12 @@ export async function openAccountRestConnection(
         "store_channel_history_changes",
         { rid, load, changes, archived: denied ? [postId] : [] },
       );
-      if (committed.kind === "applied") {
-        historyChanges.notify(
-          channelId,
-          active,
-          committed.changes,
-          undefined,
-          undefined,
-          withheldBodies(committed.archived),
-        );
+      if (committed.kind === "applied")
+        publishStoredChanges(channelId, active, committed);
+      if (reactionProbe) {
+        if (committed.kind === "superseded")
+          throw new PostObservationSuperseded();
+        return coversReactions(committed, postId);
       }
       // An older denial can lose to a newer signed observation. Only a
       // membership-checked permalink read may use the winning stored body.
@@ -2261,6 +2323,7 @@ export async function openAccountRestConnection(
       );
       if (accepted) {
         historyChanges.roster(sourceTeams);
+        discovery.retain(new Set(sourceTeams.map((team) => team.id)));
         historyChanges.reconcileSources({
           kind: "roster",
           teams: new Set(sourceTeams.map((team) => team.name)),
@@ -2577,6 +2640,52 @@ export async function openAccountRestConnection(
       }>("reaction_activity", { rid, teamId, operation }),
     );
   }
+  const discovery = receivedReactionSearch(
+    {
+      userId,
+      sidebarChannels: historyChanges.sidebarChannels,
+      profile: (signal) => readSearchProfile(config, userId, signal),
+      archived: async () =>
+        (await readWorkspaceSettings()).server?.search?.archivedChannels ??
+        false,
+      search: search.readPostSearchPage,
+      begin: (teamId) =>
+        invoke<number>("begin_reaction_search", { rid, teamId }),
+      cancel: historyWriter.cancel,
+      async store(load, changes) {
+        const scope = accountLifetime.signal;
+        const missing: PostReactionAddress[] = [];
+        let superseded = false;
+        await historyChanges.publishAfterCommit(async () => {
+          if (scope.aborted) {
+            await historyWriter.cancel(load);
+            scope.throwIfAborted();
+          }
+          const results = await invoke<Record<string, PostEventWrite> | null>(
+            "store_reaction_search",
+            { rid, load, changes },
+          );
+          if (results === null) throw new PostObservationSuperseded();
+          for (const [channelId, result] of Object.entries(results)) {
+            if (result.kind !== "applied") {
+              superseded = true;
+              continue;
+            }
+            publishStoredChanges(channelId, scope, result);
+            // A newer body can win independently of its reaction snapshot.
+            for (const post of result.changes)
+              if (post.kind === "save" && !coversReactions(result, post.id))
+                missing.push({ channelId, postId: post.id });
+          }
+        });
+        // These reads publish through the same serial queue as the search.
+        for (const address of missing)
+          await confirmAccountReaction(address, scope, true);
+        if (superseded) throw new PostObservationSuperseded();
+      },
+    },
+    accountLifetime.signal,
+  );
   const api = {
     ...connection,
     imageSources,
@@ -2667,7 +2776,11 @@ export async function openAccountRestConnection(
                     ? { kind: "roster", teams: new Set(notice.joinedTeams) }
                     : { kind: "reconcile" },
                 );
+              } else if (notice.kind === "channelStateChanged") {
+                historyChanges.invalidateChannelEligibility(notice.channelId);
               } else if (notice.kind === "ownChannelMembership") {
+                if (!notice.replayedMembership)
+                  historyChanges.invalidateChannelEligibility(notice.channelId);
                 historyChanges.sourceChanged(
                   notice.channelId,
                   {
@@ -2724,8 +2837,10 @@ export async function openAccountRestConnection(
                 change.kind === "teamDeparture" &&
                 change.own &&
                 !change.replayedMembership
-              )
+              ) {
                 historyChanges.teamLeft(change.teamId);
+                discovery.depart(change.teamId);
+              }
               onAudience?.(change);
             },
             (active) => {
@@ -3082,7 +3197,7 @@ export async function openAccountRestConnection(
           true,
         );
         active.throwIfAborted();
-        if (!snapshot)
+        if (!snapshot || snapshot === "unavailable")
           throw new Error(
             "The selected post reactions could not be confirmed.",
           );
@@ -3090,6 +3205,7 @@ export async function openAccountRestConnection(
       }, signal);
     },
     ...search,
+    refreshReceivedReactions: discovery.refreshReceivedReactions,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {
       return readWhileOpen(
         () =>
@@ -4015,6 +4131,7 @@ export async function openAccountRestConnection(
           historyChanges.sourceChanged(channel.id, { kind: "left" });
           if (team && !team.joined) {
             historyChanges.teamLeft(team.id);
+            discovery.depart(team.id);
             const roster = await readJoinedTeams();
             if (roster)
               historyChanges.reconcileSources({
@@ -4775,6 +4892,7 @@ export async function openAccountRestConnection(
       );
       historyChanges.notify(channelId);
     },
+    subscribeToReactionActivity: historyChanges.subscribeActivity,
     subscribeToChannelHistory: historyChanges.subscribe,
     subscribeToDepartures: historyChanges.subscribeToDepartures,
     notifyChannelHistoryChanged(channelId: string) {
@@ -4974,6 +5092,10 @@ export async function openAccountRestConnection(
               );
           return queued;
         }),
+      pendingReactions: (except, exceptPosts) =>
+        syncState({ kind: "pendingReactions", except, exceptPosts }),
+      finishReaction: ({ channelId, postId, revision }) =>
+        syncState({ kind: "finish", channelId, postId, revision }),
       pending: (except) => syncState({ kind: "pending", except }),
       finish: ({ channelId, postId, revision }) =>
         syncState({ kind: "finish", channelId, postId, revision }),
@@ -5016,6 +5138,7 @@ export async function openAccountRestConnection(
           settings.server,
         );
         const channels = new Map<string, string>();
+        const sharedTeams = new Map<string, string[]>();
         const visits = new Map<string, { at: number; unread: boolean }>();
         const threads = new Map<
           string,
@@ -5030,7 +5153,14 @@ export async function openAccountRestConnection(
           const sidebar = await readTeamSidebar(team.id);
           if (!sidebar) throw Error("Missing signed sidebar");
           for (const c of sidebar.data.channels) {
-            if (c.deleteAt || channels.has(c.id)) continue;
+            if (c.deleteAt) continue;
+            const first = channels.get(c.id);
+            if (first) {
+              const teams = sharedTeams.get(c.id) ?? [first];
+              teams.push(team.id);
+              sharedTeams.set(c.id, teams);
+              continue;
+            }
             channels.set(c.id, team.id);
             if (c.lastViewedAt !== null)
               visits.set(c.id, {
@@ -5058,7 +5188,7 @@ export async function openAccountRestConnection(
             before = page.nextBefore ?? undefined;
           } while (before);
         }
-        return { collapsed, channels, threads, visits };
+        return { collapsed, channels, sharedTeams, threads, visits };
       },
       isMember: async (teamId, channelId, signal) =>
         (await api.readOwnChannelMembership(teamId, channelId, signal)) ===
@@ -5129,6 +5259,32 @@ export async function openAccountRestConnection(
           limit: 1,
         });
         return page?.posts[0]?.id;
+      },
+      async captureActivity(teamId) {
+        const { baseline, membership } = await api.readReactionActivity(
+          teamId,
+          true,
+        );
+        return baseline === undefined
+          ? undefined
+          : { captured: baseline, recovered: 0, membership };
+      },
+      async initializeActivity(teamId, snapshot) {
+        const saved = await api.initializeReactionActivity(teamId, snapshot);
+        historyChanges.activityChanged();
+        return saved.membership === snapshot.membership;
+      },
+      probeReaction({ channelId, postId }, signal) {
+        return backgroundPage(signal, () =>
+          refreshStoredPost(channelId, postId, signal, undefined, true),
+        );
+      },
+      reaction({ channelId, postId, action }, signal) {
+        return confirmAccountReaction(
+          { channelId, postId },
+          signal,
+          action !== "dirty",
+        );
       },
       async verifyPost(channelId, postId, signal) {
         await backgroundPage(signal, () =>

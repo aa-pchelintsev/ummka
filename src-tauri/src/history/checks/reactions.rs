@@ -372,9 +372,9 @@ fn live_invalidation_keeps_high_version_old_pages_out_of_both_known_and_unknown_
             root.clone(),
             root.clone(),
             reply.clone(),
-            absent,
+            absent.clone(),
         ])?,
-        vec![root.clone(), reply.clone()]
+        vec![root.clone(), reply.clone(), absent]
     );
     let stale = window(
         latest.clone(),

@@ -41,13 +41,16 @@ export type QuoteSourceRead = {
   guard(post: Pick<LocalPost, "id" | "rootId">): () => boolean;
   finish(): void;
 };
+type ActivityListener = (channelId?: string) => void;
 type Departure = (channelId?: string) => void;
+type SidebarChannels = { all: Set<string>; active: Set<string> };
 type Audience = {
   left: Set<string>;
   missing: Map<string, symbol>;
-  sidebars: Map<string, Set<string>>;
+  sidebars: Map<string, SidebarChannels>;
   departures: Map<Departure, (channelId: string) => boolean>;
   teams?: Set<string>;
+  activity: Set<ActivityListener>;
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
   quoteSources: Map<string, QuoteSource>;
@@ -60,10 +63,11 @@ export function createChannelHistoryChanges(account?: string) {
   const key: AccountKey = account ?? Symbol();
   const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
+    activity: new Set<ActivityListener>(),
     handles: 0,
     left: new Set<string>(),
     missing: new Map<string, symbol>(),
-    sidebars: new Map<string, Set<string>>(),
+    sidebars: new Map(),
     departures: new Map<Departure, (channelId: string) => boolean>(),
     quoteSources: new Map<string, QuoteSource>(),
   };
@@ -77,7 +81,11 @@ export function createChannelHistoryChanges(account?: string) {
     if (channelId) audience.left.add(channelId);
     for (const listener of audience.departures.keys()) listener(channelId);
   }
+  function activityChanged(channelId?: string) {
+    for (const listener of audience.activity) listener(channelId);
+  }
   function emit(channelId: string, args: Parameters<Listener>) {
+    activityChanged(channelId);
     for (const listener of channels.get(channelId)?.keys() ?? [])
       listener(...args);
   }
@@ -135,6 +143,18 @@ export function createChannelHistoryChanges(account?: string) {
         if (publications.get(key) === finished) publications.delete(key);
       }
     },
+    activityChanged,
+    subscribeActivity(listener: ActivityListener) {
+      if (closed) return () => {};
+      const receive: ActivityListener = (id) => listener(id);
+      audience.activity.add(receive);
+      function unsubscribe() {
+        audience.activity.delete(receive);
+        subscriptions.delete(unsubscribe);
+      }
+      subscriptions.add(unsubscribe);
+      return unsubscribe;
+    },
     subscribe(
       channelId: string,
       listener: Listener,
@@ -185,6 +205,7 @@ export function createChannelHistoryChanges(account?: string) {
       if (change.kind === "left" && !replayedMembership) departed(channelId);
       if (change.kind === "joined" && !replayedMembership)
         audience.left.delete(channelId);
+      activityChanged(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
@@ -200,6 +221,16 @@ export function createChannelHistoryChanges(account?: string) {
         if (!ids.has(teamId)) audience.sidebars.delete(teamId);
       if (previous && [...previous].some((team) => !ids.has(team))) departed();
     },
+    // An archive and restore can both occur before the next signed sidebar.
+    // Retire discovery without changing the last confirmed membership.
+    invalidateChannelEligibility(channelId: string) {
+      for (const sidebar of audience.sidebars.values())
+        if (sidebar.all.has(channelId))
+          sidebar.active = new Set(sidebar.active);
+    },
+    sidebarChannels(teamId: string): ReadonlySet<string> | undefined {
+      return audience.sidebars.get(teamId)?.active;
+    },
     needsSidebarSeed(teamId: string) {
       return (
         !closed &&
@@ -209,15 +240,29 @@ export function createChannelHistoryChanges(account?: string) {
     },
     async sidebar(
       teamId: string,
-      channels: readonly { id: string }[],
+      channels: readonly { id: string; deleteAt?: number }[],
       seed = false,
       stillMember?: (channelId: string) => Promise<boolean | undefined>,
     ) {
       const previous = audience.sidebars.get(teamId);
       if (closed || (seed && previous)) return;
       const ids = new Set(channels.map((row) => row.id));
-      audience.sidebars.set(teamId, ids);
+      // Retain archived channels for notices about membership, but exclude
+      // them from the signed author search just as the SQLite writer does.
+      const active = channels.some((row) => row.deleteAt)
+        ? new Set(channels.filter((row) => !row.deleteAt).map((row) => row.id))
+        : ids;
+      // Preserve identity only across *consecutive* equal snapshots. An
+      // archive and restore between two searches must invalidate the first.
+      const unchanged =
+        previous?.active.size === active.size &&
+        [...active].every((id) => previous.active.has(id));
+      audience.sidebars.set(teamId, {
+        all: ids,
+        active: unchanged ? previous.active : active,
+      });
       if (seed) return;
+      if (!unchanged) activityChanged();
       // Older rosters may still include a moved channel. Retry inconclusive reads
       // at the next signed refresh and ignore results superseded in between.
       const { missing } = audience;
@@ -227,7 +272,8 @@ export function createChannelHistoryChanges(account?: string) {
         audience.left.delete(id);
       }
       if (previous)
-        for (const id of previous) if (!ids.has(id)) missing.set(id, Symbol());
+        for (const id of previous.all)
+          if (!ids.has(id)) missing.set(id, Symbol());
       for (const id of [...missing.keys()]) {
         if (!missing.has(id)) continue;
         if (![...audience.departures.values()].some((has) => has(id))) {
@@ -254,6 +300,7 @@ export function createChannelHistoryChanges(account?: string) {
       departed();
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
+      activityChanged();
       audience.quoteSources.clear();
       for (const listeners of channels.values())
         for (const listener of listeners.values())

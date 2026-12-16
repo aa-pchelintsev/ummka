@@ -272,6 +272,8 @@ fn main() {
         "read_cached_pdf_page_size",
         "render_cached_pdf_region",
         "close_cached_pdf",
+        "begin_reaction_search",
+        "store_reaction_search",
         "reaction_activity",
         "read_received_reactions",
         "check_thread_previews",

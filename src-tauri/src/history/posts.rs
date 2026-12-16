@@ -2,6 +2,7 @@ use super::attachments::{self, PostAttachments};
 use super::cards::{self, CardSnapshot, IntegrationCard};
 use super::post_acknowledgements::{self, PostAcknowledgements};
 use super::post_reminders::{self, PostReminderTarget, StoredPostReminder};
+pub(crate) mod reaction_search;
 use super::reactions::{self, PostReaction, ReactionSnapshot};
 use super::thread_summary::ThreadSummary;
 use super::{
@@ -355,6 +356,8 @@ pub(crate) enum PostEventWrite {
     Applied {
         changes: Vec<PostChange>,
         confirmed: Vec<String>,
+        #[serde(rename = "confirmedReactions", skip_serializing_if = "Vec::is_empty")]
+        confirmed_reactions: Vec<String>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         archived: Vec<String>,
     },
@@ -549,7 +552,8 @@ pub(super) const THREAD_PREVIEW_LIMIT: &str =
      OR EXISTS(SELECT 1 FROM history_signed_cutoff WHERE channel_id=?2 AND thread_id IN ('',?1) AND cutoff>=?3)";
 
 macro_rules! post_projection {
-    ($predicate:literal) => { concat!("SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
+    ($predicate:literal) => { post_projection!($predicate, "") };
+    ($predicate:literal, $extra:literal) => { concat!("SELECT p.id, p.channel_id, p.user_id, p.root_id, p.create_at, p.update_at, p.edit_at,
               p.type, p.message, p.message_source, p.hashtags, p.is_pinned,
               s.reply_count, s.last_reply_at, s.participant_ids, a.payload, p.from_webhook,
               p.display_priority, p.ai_source, p.ai_has_username, p.cards, p.reactions,
@@ -562,7 +566,7 @@ macro_rules! post_projection {
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
               p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count,
-              p.card_update_at, p.card_observation
+              p.card_update_at, p.card_observation", $extra, "
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -1010,7 +1014,13 @@ impl ChannelPostLoad {
         }
         write_changes(tx, self, &accepted, false, None)?;
         super::read_access::confirm_bodies(tx, &accepted, self.observation_order)?;
-        let mut read = tx.prepare_cached(READ)?;
+        // The projection clock orders UI publications, including unchanged snapshots.
+        // Only a persisted reaction read at or after dispatch confirms coverage.
+        let mut read = tx.prepare_cached(post_projection!(
+            "p.id=?1",
+            ", coalesce(p.reaction_observation,0)>=?2 AS reactions_covered"
+        ))?;
+        let mut confirmed_reactions = Vec::new();
         let mut confirmed = Vec::new();
         confirm_visible_changes(tx, &accepted, &mut confirmed, None)?;
         let mut committed = Vec::with_capacity(accepted.len());
@@ -1019,9 +1029,18 @@ impl ChannelPostLoad {
                 PostChange::Save(post) => {
                     if !super::read_access::visible(tx, &post.id)? {
                         denied.push(post.id);
-                    } else if let Some(current) =
-                        read.query_row([post.id], StoredPost::from_row).optional()?
+                    } else if let Some((current, covered)) = read
+                        .query_row(params![post.id, self.observation_order], |row| {
+                            Ok((
+                                StoredPost::from_row(row)?,
+                                row.get::<_, bool>("reactions_covered")?,
+                            ))
+                        })
+                        .optional()?
                     {
+                        if covered {
+                            confirmed_reactions.push(post.id);
+                        }
                         committed.push(PostChange::Save(Box::new(current)));
                     }
                 }
@@ -1035,13 +1054,15 @@ impl ChannelPostLoad {
                 return Err(HistoryError::InvalidPost);
             }
             if ThreadSummary::invalidate_event(tx, &self.channel_id, root)? {
-                let current = read.query_row([root], StoredPost::from_row)?;
+                let current =
+                    read.query_row(params![root, self.observation_order], StoredPost::from_row)?;
                 committed.push(PostChange::Save(Box::new(current)));
             }
         }
         Ok(PostEventWrite::Applied {
             changes: committed,
             confirmed,
+            confirmed_reactions,
             archived: denied,
         })
     }

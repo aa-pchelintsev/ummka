@@ -623,6 +623,11 @@ fn only_the_local_main_webview_can_manage_its_own_connections() {
                 json!({"rid":0,"channelId":"x","postId":"y"}),
             ),
             ("read_saved_quotes", json!({"rid":0,"references":[]})),
+            ("begin_reaction_search", json!({"rid":0,"teamId":"a"})),
+            (
+                "store_reaction_search",
+                json!({"rid":0,"load":0,"changes":[]}),
+            ),
             (
                 "reaction_activity",
                 json!({"rid":0,"teamId":"a","operation":{"kind":"read"}}),

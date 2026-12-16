@@ -23,9 +23,25 @@ export type PostEventWrite =
       kind: "applied";
       changes: StoredChange[];
       confirmed: string[];
+      confirmedReactions?: string[];
       archived?: string[];
     }
   | { kind: "superseded" };
+// A newer reservation can reject a complete payload without rejecting the
+// body write. Only the persisted snapshot can retire this journal revision.
+export function coversReactions(
+  committed: Extract<PostEventWrite, { kind: "applied" }>,
+  postId: string,
+) {
+  return Boolean(
+    committed.archived?.includes(postId) ||
+      committed.confirmedReactions?.includes(postId) ||
+      committed.changes.some(
+        (row) => row.kind === "remove" && row.id === postId,
+      ),
+  );
+}
+
 type Writer = {
   begin(channelId: string): Promise<number>;
   store(

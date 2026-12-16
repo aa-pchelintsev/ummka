@@ -57,7 +57,12 @@ type Job = {
     address: PostReactionAddress;
     scope: AbortSignal;
     exact: boolean;
-    settled: ((published: boolean) => void)[];
+    account: boolean;
+    settled: ((
+      published: boolean,
+      error?: unknown,
+      unavailable?: boolean,
+    ) => void)[];
   };
 };
 
@@ -69,8 +74,10 @@ export function queueLiveReactionReads(
     address: PostReactionAddress,
     signal: AbortSignal,
     exact: boolean,
+    account: boolean,
   ) => Promise<unknown>,
   lifetime: AbortSignal,
+  allowHiddenAccountReads = true,
 ) {
   const jobs = new Map<string, Job>();
 
@@ -78,26 +85,36 @@ export function queueLiveReactionReads(
     window.setTimeout(() => {
       const next = job.next;
       job.next = undefined;
+      let failure: unknown;
       void (async () => {
         if (
           !next ||
           lifetime.aborted ||
           next.scope.aborted ||
           (!next.exact &&
-            (document.visibilityState === "hidden" || !navigator.onLine))
+            ((document.visibilityState === "hidden" &&
+              (!next.account || !allowHiddenAccountReads)) ||
+              !navigator.onLine))
         )
           return;
-        return withAbortSignals([lifetime, next.scope], async (signal) =>
-          Boolean(await read(next.address, signal, next.exact)),
+        return withAbortSignals([lifetime, next.scope], (signal) =>
+          read(next.address, signal, next.exact, next.account),
         );
       })()
-        .catch(() => {
+        .catch((error: unknown) => {
+          failure = error;
           // A failed confirmation leaves the durable marker for the next
           // event or ordinary signed history read.
         })
         .then((published) => {
           for (const resolve of next?.settled ?? [])
-            resolve(published === true);
+            failure === undefined
+              ? resolve(
+                  Boolean(published) && published !== "unavailable",
+                  undefined,
+                  published === "unavailable",
+                )
+              : resolve(false, failure);
           if (job.next && !lifetime.aborted) start(key, job);
           else {
             for (const resolve of job.next?.settled ?? []) resolve(false);
@@ -112,19 +129,44 @@ export function queueLiveReactionReads(
     scope: AbortSignal,
     exact = false,
     settled?: (published: boolean) => void,
+    account?: {
+      done: (covered: boolean) => void;
+      failed: (error: unknown) => void;
+    },
   ) => {
     if (scope.aborted || lifetime.aborted) {
       settled?.(false);
+      account?.done(false);
       return;
     }
     for (const address of addresses) {
       const key = address.channelId + address.postId;
       const queued = jobs.get(key);
       const callbacks = queued?.next?.settled ?? [];
-      if (settled) callbacks.push(settled);
-      const next = { address, scope, exact, settled: callbacks };
+      if (settled) callbacks.push((ok) => settled(ok));
+      if (account)
+        callbacks.push((ok, error, unavailable) =>
+          error !== undefined
+            ? account.failed(error)
+            : account.done(ok || !!unavailable),
+        );
+      const prior = queued?.next;
+      // A conversation can leave while the account still needs this read.
+      // Keep that consumer even if a later request upgrades the read to exact.
+      const keepScope =
+        prior &&
+        !prior.scope.aborted &&
+        !account &&
+        (prior.account || (prior.exact && !exact));
+      const next = {
+        address,
+        scope: keepScope ? prior.scope : scope,
+        exact: exact || !!prior?.exact,
+        account: !!account || !!(keepScope && prior.account),
+        settled: callbacks,
+      };
       if (queued) {
-        if (exact || !queued.next?.exact) queued.next = next;
+        queued.next = next;
       } else {
         const job = { next };
         jobs.set(key, job);

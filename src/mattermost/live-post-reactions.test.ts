@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { isAndroid } from "../build-platform.ts";
 import { queueLiveReactionReads } from "./live-post-reactions.ts";
 
 const root = { channelId: "c".repeat(26), postId: "r".repeat(26) };
@@ -99,6 +100,7 @@ test("an acknowledged action and adjacent events share one account-owned refresh
     root,
     expect.objectContaining({ aborted: false }),
     true,
+    false,
   );
   expect(first).toHaveBeenCalledExactlyOnceWith(true);
   expect(second).toHaveBeenCalledExactlyOnceWith(true);
@@ -157,4 +159,68 @@ test("exact read rejection or an overtaking read does not confirm publication", 
   await vi.runAllTimersAsync();
   expect(next).toHaveBeenCalledExactlyOnceWith(false);
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+test.each([true, false])(
+  "account dirty work survives a closed conversation (account first: %s)",
+  async (first) => {
+    vi.useFakeTimers();
+    const owner = new AbortController(),
+      visit = new AbortController();
+    const read = vi
+      .fn<Parameters<typeof queueLiveReactionReads>[0]>()
+      .mockResolvedValue({ reactions: [] });
+    const queue = queueLiveReactionReads(read, owner.signal);
+    const account = { done: vi.fn(), failed: vi.fn() };
+    const enqueue = () =>
+      queue([root], owner.signal, false, undefined, account);
+    if (first) enqueue();
+    queue([root], visit.signal);
+    if (!first) enqueue();
+    visit.abort();
+    await vi.runAllTimersAsync();
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      root,
+      expect.any(AbortSignal),
+      false,
+      true,
+    );
+    expect(account.done).toHaveBeenCalledExactlyOnceWith(true);
+  },
+);
+
+test("hidden desktop accounts keep dirty reads, never treat skipped or superseded reads as covered", async () => {
+  vi.useFakeTimers();
+  const scope = new AbortController().signal;
+  const read = vi
+    .fn<Parameters<typeof queueLiveReactionReads>[0]>()
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("unavailable");
+  const queue = queueLiveReactionReads(read, scope, !isAndroid);
+  const account = { done: vi.fn(), failed: vi.fn() };
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  try {
+    queue([reply], scope);
+    queue([root], scope, false, undefined, account);
+    await vi.runAllTimersAsync();
+    if (isAndroid) {
+      expect(read).not.toHaveBeenCalled();
+      expect(account.done).toHaveBeenCalledWith(false);
+      return;
+    }
+    expect(read).toHaveBeenCalledExactlyOnceWith(
+      root,
+      expect.any(AbortSignal),
+      false,
+      true,
+    );
+    expect(account.done).toHaveBeenCalledWith(false);
+    queue([root], scope, false, undefined, account);
+    await vi.runAllTimersAsync();
+    expect(account.done).toHaveBeenLastCalledWith(true);
+  } finally {
+    visibility.mockRestore();
+  }
 });

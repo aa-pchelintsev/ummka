@@ -395,6 +395,7 @@ export type ChannelPostChange =
   | Extract<ReceivedPostChange, { kind: "remove" }>
   | (Extract<ReceivedPostChange, { kind: "save" }> & {
       cachedProjection?: true;
+      reactionObservation?: string;
       cardRevision?: CardRevision;
       threadSummaryObservation?: string;
       channelMentionsObservation?: string;
