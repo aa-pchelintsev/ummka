@@ -2080,3 +2080,48 @@ test.each(["body", "unavailable", "cutoff"] as const)(
     expect(link()).toBeNull();
   },
 );
+
+test.each(["body", "remove"] as const)(
+  "drops the result link when a confirming snapshot arrives after %s",
+  async (kind) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    let finish!: (post: LocalPost) => void;
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    account.readPermalinkPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    act(() => {
+      if (kind === "body")
+        changes.notifyAccess(bot.channelId, undefined, {
+          kind,
+          postId: bot.id,
+        });
+      else
+        changes.notify(bot.channelId, undefined, [
+          { kind, channelId: bot.channelId, id: bot.id },
+        ]);
+    });
+    await act(async () => finish(bot));
+    expect(document.querySelector(".published-command-note a")).toBeNull();
+    expect(commands.blocked(bot)).toBe(true);
+    expect(account.executeCardAction).toHaveBeenCalledOnce();
+  },
+);

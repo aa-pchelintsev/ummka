@@ -86,8 +86,12 @@ function pending(state?: State) {
   );
 }
 
+// A command keeps its target through send, verification and read retries.
+// A snapshot taken before withdrawal can arrive after it at the same revision.
+const withdrawn = new WeakSet<Target>();
 function withoutSource(state?: State): State | undefined {
   if (!state) return;
+  withdrawn.add(state.target);
   return {
     ...state,
     result: state.phase === "accepted" ? undefined : state.result,
@@ -193,7 +197,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     const previous = prior?.phase === "failed" ? prior : prior?.previous;
     publish(id, { target, action, phase: "checking", result, previous });
     try {
-      const current = await account.readPermalinkPost(
+      const snapshot = await account.readPermalinkPost(
         channelId,
         id,
         true,
@@ -203,6 +207,8 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         publish(id);
         return;
       }
+      const current =
+        withdrawn.has(target) && snapshot?.cards?.length ? null : snapshot;
       // A history write notifies each surface before its async projection has
       // necessarily caught up. Older rows must not execute a second command.
       // Indexes are meaningful only for this exact public card snapshot.
@@ -219,7 +225,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           choices.set(action, selection);
         }
         record(id, { ...version(current), selections: choices });
-      } else record(id, { ...before, content: "" });
+      } else if (!withdrawn.has(target)) record(id, { ...before, content: "" });
       // Visibility answers whether the card can be read, not whether the
       // command ran. Only a visible card supports a content comparison.
       const phase =
