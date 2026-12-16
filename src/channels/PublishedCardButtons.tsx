@@ -32,7 +32,7 @@ const text = {
     failed: "Couldn’t check the card. Try again.",
     check: "Check card",
     unresolved: (names: string[]) =>
-      `No confirmation for ${names.map((name) => `“${name}”`).join(", ")}. Pressing again will send it again.`,
+      `No confirmation for ${names.map((name) => `“${name}”`).join(", ")}. The bot may have run the command. Pressing again will send it again.`,
   },
   ru: {
     integrationError: "Ошибка интеграции.",
@@ -50,7 +50,7 @@ const text = {
     failed: "Не удалось проверить карточку. Попробуйте ещё раз.",
     check: "Проверить карточку",
     unresolved: (names: string[]) =>
-      `Без подтверждения — ${names.map((name) => `«${name}»`).join(", ")}. Повторное нажатие отправит команду ещё раз.`,
+      `Без подтверждения — ${names.map((name) => `«${name}»`).join(", ")}. Бот мог выполнить действие. Повторное нажатие отправит команду ещё раз.`,
   },
 };
 

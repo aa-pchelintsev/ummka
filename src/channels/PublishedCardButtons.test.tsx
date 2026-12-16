@@ -2125,3 +2125,66 @@ test.each(["body", "remove"] as const)(
     expect(account.executeCardAction).toHaveBeenCalledOnce();
   },
 );
+
+test("an integration failure preserves both pending names and the side-effect warning", async () => {
+  const fixture = setup();
+  const other = { ...button, id: "other", name: "Nikita" };
+  const post = { ...bot, cards: [{ fields: [], actions: [button, other] }] };
+  fixture.account.readPermalinkPost.mockResolvedValue(post);
+  fixture.account.executeCardAction
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({ kind: "unconfirmed", integrationError: true });
+  render(<Timeline fixture={fixture} post={post} />);
+  for (const id of [button.id, other.id])
+    await act(async () => fixture.commands.send(post, id, true));
+  const warning = screen.getByText(/Integration error/).textContent;
+  expect(warning).toContain("Anna");
+  expect(warning).toContain("Nikita");
+  expect(warning).toContain("The bot may have run");
+  expect(warning?.match(/Pressing again/g)).toHaveLength(1);
+});
+
+test("shows the returned address when a newer commit restores the source before verification", async () => {
+  const fixture = setup();
+  const { account, commands, changes } = fixture;
+  let finish!: () => void;
+  const version = (dispatch: number, cards = bot.cards) => ({
+    ...bot,
+    cards,
+    cardRevision: { updateAt: bot.updateAt, dispatch },
+  });
+  account.executeCardAction.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            kind: "accepted",
+            gotoLocation: "https://ci.example.org/log",
+          });
+      }),
+  );
+  account.readPermalinkPost.mockResolvedValue(version(3));
+  const scene = (dispatch: number) => (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+    >
+      <Timeline fixture={fixture} post={version(dispatch)} />
+    </PublishedLinkNavigation>
+  );
+  const view = render(scene(1));
+  let sending!: Promise<void>;
+  act(() => {
+    sending = commands.send(version(1), button.id, true);
+  });
+  act(() => {
+    for (const post of [version(2, []), version(3)])
+      changes.notify(bot.channelId, undefined, [{ ...post, kind: "save" }]);
+  });
+  view.rerender(scene(3));
+  await act(async () => {
+    finish();
+    await sending;
+  });
+  expect(document.querySelector(".published-command-note a")).toBeTruthy();
+  expect(account.readPermalinkPost).toHaveBeenCalledOnce();
+});
