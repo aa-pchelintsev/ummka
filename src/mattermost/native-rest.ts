@@ -2564,6 +2564,9 @@ export async function openAccountRestConnection(
                   notice.collapsed,
                 );
               } else if (notice.kind === "reconcile") {
+                // The ordered departure follows the early audience change. A
+                // buffered reply may have reached the account in between.
+                if (notice.joinedTeams) historyChanges.teamLeft();
                 historyChanges.reconcileSources(
                   notice.joinedTeams
                     ? { kind: "roster", teams: new Set(notice.joinedTeams) }

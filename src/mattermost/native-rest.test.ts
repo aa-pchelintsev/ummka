@@ -8405,10 +8405,15 @@ test("the signed account observer publishes closed-channel revocations and confi
     );
     expect(sourceChanged).toHaveBeenCalledTimes(3);
     expect(otherChanged).not.toHaveBeenCalled();
+    const removed = vi.fn();
+    const stop = account.subscribeToDepartures(removed);
     await listener({ kind: "reconcile" }, account.lifetime);
+    expect(removed).not.toHaveBeenCalled();
     expect(sourceChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
     expect(otherChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
     await listener({ kind: "reconcile", joinedTeams: [] }, account.lifetime);
+    expect(removed).toHaveBeenCalledOnce();
+    stop();
     expect(sourceChanged).toHaveBeenLastCalledWith({
       kind: "roster",
       teams: new Set(),

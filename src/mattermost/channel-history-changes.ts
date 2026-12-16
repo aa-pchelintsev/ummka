@@ -173,9 +173,9 @@ export function createChannelHistoryChanges(account?: string) {
       if (previous && [...previous].some((team) => !ids.has(team)))
         for (const listener of audience.departures) listener();
     },
-    teamLeft(teamId: string) {
+    teamLeft(teamId?: string) {
       if (closed) return;
-      audience.teams?.delete(teamId);
+      if (teamId) audience.teams?.delete(teamId);
       for (const listener of audience.departures) listener();
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
