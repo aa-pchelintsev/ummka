@@ -173,6 +173,46 @@ test.each([true, false])(
   },
 );
 
+test("a burst of 100 reaction notifications while open needs only a single trailing read", async () => {
+  const { model, account, notify, order } = fixture();
+  await model.revalidate(false);
+  const read = account.readReceivedReactions.mockClear();
+  read
+    .mockResolvedValueOnce(page([item("first", 1)]))
+    .mockResolvedValue(page([item("last", 2)]));
+  for (let i = 0; i < 100; i++) notify();
+  expect(read).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(order()).toEqual(["last"]));
+  expect(read).toHaveBeenCalledTimes(2);
+  model.close();
+});
+
+test("reaction paging progresses while publications arrive during every rebuild", async () => {
+  const { model, account, notify, order } = fixture();
+  const read = account.readReceivedReactions;
+  const first = page([item("one", 3)], true),
+    second = page([item("two", 2)], true);
+  read.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  await model.revalidate(false);
+  await model.load();
+  read.mockClear();
+  let publications = 10;
+  read.mockImplementation(async (_team, cursor) => {
+    if (publications-- > 0) queueMicrotask(notify);
+    if (!cursor) return first;
+    return cursor.id === "one" ? second : page([item("three", 1)]);
+  });
+  notify();
+  await model.load();
+  expect(read.mock.calls.slice(0, 3).map(([, cursor]) => cursor?.id)).toEqual([
+    undefined,
+    "one",
+    "two",
+  ]);
+  expect(order()).toEqual(["one", "two", "three"]);
+  model.close();
+});
+
 test("live reactions replace first load with a warm refresh while the server is pending", async () => {
   const { account, model, notify } = fixture();
   let finish!: () => void;

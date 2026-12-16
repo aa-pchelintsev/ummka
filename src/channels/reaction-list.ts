@@ -58,14 +58,18 @@ export function openReactionList(account: Account, teamId: string) {
   let reading: (() => readonly string[]) | undefined;
 
   function rebuild() {
-    if (readingMore) {
+    if (readingMore || rebuilding) {
       changed = true;
-      return;
+      return rebuilding;
     }
+    changed = false;
     const task = read();
     rebuilding = task;
     void task.then(() => {
-      if (rebuilding === task) rebuilding = undefined;
+      if (rebuilding !== task) return;
+      rebuilding = undefined;
+      // Give a queued continuation the refreshed cursor before the next rebuild.
+      if (changed && state.edge !== "loading") void rebuild();
     });
     return task;
   }
@@ -281,10 +285,7 @@ export function openReactionList(account: Account, teamId: string) {
       await read(true, beforeAppend);
       if (current !== visit) return;
       readingMore = false;
-      if (changed) {
-        changed = false;
-        await rebuild();
-      }
+      if (changed) await rebuild();
     },
     setChannelDenied(id: string, deniedNow: boolean) {
       if (deniedNow) {

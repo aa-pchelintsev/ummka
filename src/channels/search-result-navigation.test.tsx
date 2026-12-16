@@ -4378,32 +4378,49 @@ test("closing reactions after both breakpoints restores the remounted desktop tr
   await waitFor(() => expect(document.activeElement === button).toBe(true));
 });
 
-test("removing the only reaction row focuses the empty state", async () => {
-  resizeWorkspace(1440);
-  const { account } = fixture();
-  account.readReceivedReactions.mockResolvedValue({
-    membership: "0",
-    items: [{ post: { ...root, message: "Last reaction" }, at: 70 }],
-    next: null,
-  });
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Reactions to my messages" }),
-  );
-  (await screen.findByRole("button", { name: /Last reaction/ })).focus();
-  account.readReceivedReactions.mockResolvedValue({
-    membership: "0",
-    items: [],
-    next: null,
-  });
-  await act(async () => {
-    for (const [notify] of account.subscribeToReactionActivity.mock.calls)
-      notify();
-  });
-  const empty = await screen.findByRole("heading", {
-    name: "No reactions yet",
-  });
-  expect(document.activeElement === empty).toBe(true);
-});
+test.each(["ready", "refreshing", "search"])(
+  "removing the only reaction row respects the active control (%s)",
+  async (mode) => {
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    let finish!: () => void;
+    if (mode !== "ready")
+      account.refreshReceivedReactions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve("updated");
+          }),
+      );
+    account.readReceivedReactions.mockResolvedValue({
+      membership: "0",
+      items: [{ post: { ...root, message: "Last reaction" }, at: 70 }],
+      next: null,
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    (await screen.findByRole("button", { name: /Last reaction/ })).focus();
+    account.readReceivedReactions.mockResolvedValue({
+      membership: "0",
+      items: [],
+      next: null,
+    });
+    await act(async () => {
+      for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+        notify();
+    });
+    const control =
+      mode === "search"
+        ? await screen.findByRole("button", { name: "Search" })
+        : undefined;
+    control?.focus();
+    if (mode !== "ready") await act(async () => finish());
+    const empty = await screen.findByRole("heading", {
+      name: "No reactions yet",
+    });
+    expect(document.activeElement === (control ?? empty)).toBe(true);
+  },
+);
 
 test("received reactions keep the focused post through a resize and restore focus to the visible trigger", async () => {
   const resize = resizeWorkspace(741);

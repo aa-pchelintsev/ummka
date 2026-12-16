@@ -228,6 +228,7 @@ export function useCollectionReading(
 }
 
 export class CollectionScroll extends Component<Props> {
+  private waitingHeading: HTMLElement | null = null;
   // Capture the reading position before React changes row or status heights.
   getSnapshotBeforeUpdate(old: Props): Snapshot {
     const pane = this.props.pane.current;
@@ -310,6 +311,17 @@ export class CollectionScroll extends Component<Props> {
         pane.scrollTop += surviving.getBoundingClientRect().top - y;
       else if (pane.querySelector(rowSelector)) pane.scrollTop = 0;
     }
+    if (this.waitingHeading) {
+      const target = pane.querySelector<HTMLElement>(
+        "[data-collection-post], .panel-state--empty h3[tabindex], [data-collection-retry]",
+      );
+      if (this.waitingHeading !== document.activeElement)
+        this.waitingHeading = null;
+      else if (target) {
+        this.waitingHeading = null;
+        target.focus({ preventScroll: true });
+      }
+    }
     if (
       previous.focused &&
       !previous.focused.isConnected &&
@@ -328,14 +340,16 @@ export class CollectionScroll extends Component<Props> {
               `[data-collection-remove="${CSS.escape(neighbor.dataset.collectionPost)}"]:not(:disabled)`,
             )
           : null;
-      (
+      const target =
         (same || nextAction || neighbor) ??
         surviving ??
         rows[0] ??
         pane.querySelector<HTMLElement>("[data-collection-page]:enabled") ??
-        pane.querySelector<HTMLElement>(".panel-state--empty h3[tabindex]") ??
-        pane.closest("aside")?.querySelector("h2")
-      )?.focus({ preventScroll: true });
+        pane.querySelector<HTMLElement>(".panel-state--empty h3[tabindex]");
+      const heading = pane.closest("aside")?.querySelector("h2") ?? null;
+      if (!target && pane.querySelector(".panel-state--pending"))
+        this.waitingHeading = heading;
+      (target ?? heading)?.focus({ preventScroll: true });
     }
   }
   render() {
