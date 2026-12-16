@@ -159,7 +159,8 @@ async function checkFooterLinks(
   host: HTMLElement,
   view: ReturnType<typeof createRoot>,
 ) {
-  for (const label of ["plain", "strong", "space", "mono"]) {
+  for (const label of ["plain", "strong", "space", "mono", "code"]) {
+    let opened = false;
     flushSync(() =>
       view.render(
         <IntegrationCardDisclosure
@@ -168,9 +169,19 @@ async function checkFooterLinks(
           label="Status"
           footer={
             <>
-              <a href="/report">
+              <a
+                href="/report"
+                onClick={(event) => {
+                  event.preventDefault();
+                  opened = true;
+                }}
+              >
                 {label === "strong" ? (
                   <strong>Report</strong>
+                ) : label === "code" ? (
+                  <code style={{ padding: "0 3px", border: "1px solid" }}>
+                    Report
+                  </code>
                 ) : label === "space" ? (
                   "Report "
                 ) : (
@@ -189,7 +200,7 @@ async function checkFooterLinks(
     if (label === "mono") footer.style.fontFamily = "monospace";
     await document.fonts.ready;
     const text = document.createRange();
-    const value = (report.querySelector("strong") ?? report).firstChild;
+    const value = (report.querySelector("strong,code") ?? report).firstChild;
     if (!(value instanceof Text)) throw Error("Missing report label");
     text.setStart(value, 0);
     text.setEnd(value, "Report".length);
@@ -213,6 +224,12 @@ async function checkFooterLinks(
         )
           throw Error("Unexpected footer link visibility");
       });
+      if (!clipped && label === "code") {
+        report.focus();
+        report.click();
+        if (document.activeElement !== report || !opened || report.tabIndex < 0)
+          throw Error("Visible code link is unavailable");
+      }
     }
   }
 }

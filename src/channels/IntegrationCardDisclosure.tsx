@@ -93,16 +93,16 @@ function ellipsisWidth(label: HTMLElement) {
 }
 
 function footerControlBounds(control: Element) {
-  // A Markdown link may own the space between its last word and the
-  // next run. Clipping only that separator leaves the full label readable.
+  // Measure the last glyph, excluding a trailing separator or the right
+  // border and padding of inline code at the edge of the ellipsis.
   let tail: Node = control;
   while (tail.lastChild) tail = tail.lastChild;
   if (tail instanceof Text) {
     const end = tail.data.search(/[ \t\r\n]+$/u);
-    if (end >= 0) {
+    if (end >= 0 || tail.parentElement?.closest("code")) {
       const content = document.createRange();
       content.selectNodeContents(control);
-      content.setEnd(tail, end);
+      content.setEnd(tail, end >= 0 ? end : tail.length);
       return content.getBoundingClientRect();
     }
   }
