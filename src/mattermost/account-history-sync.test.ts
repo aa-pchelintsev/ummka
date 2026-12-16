@@ -2292,6 +2292,14 @@ test("resumes durable reactions and checks missing bodies once per channel befor
     action: "body",
   };
   const other = { ...missing, postId: "o".repeat(26) };
+  // Only the journal delta contributes the newer observation.
+  owner.page.mockImplementation(async () => ({
+    order: [],
+    changes: [],
+    oldest: 100,
+    updated: store.pendingReactions.mock.calls.length ? 250 : 0,
+    limited: false,
+  }));
   store.pendingReactions
     .mockResolvedValueOnce([missing, other, known])
     .mockResolvedValueOnce([{ ...missing, action: "done" }, other, known]);
@@ -2299,7 +2307,7 @@ test("resumes durable reactions and checks missing bodies once per channel befor
   await vi.waitFor(() =>
     expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, {
       captured: 10,
-      recovered: 0,
+      recovered: 250,
       membership: "0",
     }),
   );

@@ -1710,6 +1710,37 @@ export async function openAccountRestConnection(
     });
   }
 
+  function publishStoredChanges(
+    channelId: string,
+    source: AbortSignal,
+    committed: Extract<PostEventWrite, { kind: "applied" }>,
+  ) {
+    historyChanges.notify(
+      channelId,
+      source,
+      committed.changes,
+      undefined,
+      undefined,
+      withheldBodies(committed.archived),
+    );
+    // A mounted thread can already have this body at the same version.
+    for (const post of committed.changes) {
+      if (
+        post.kind === "save" &&
+        post.reactions &&
+        post.reactionObservation &&
+        committed.confirmedReactions?.includes(post.id)
+      ) {
+        historyChanges.notifyReaction(source, {
+          channelId,
+          postId: post.id,
+          reactions: post.reactions,
+          observation: post.reactionObservation,
+        });
+      }
+    }
+  }
+
   async function refreshStoredPost(
     channelId: string,
     postId: string,
@@ -1784,16 +1815,8 @@ export async function openAccountRestConnection(
         "store_channel_history_changes",
         { rid, load, changes, archived: denied ? [postId] : [] },
       );
-      if (committed.kind === "applied") {
-        historyChanges.notify(
-          channelId,
-          active,
-          committed.changes,
-          undefined,
-          undefined,
-          withheldBodies(committed.archived),
-        );
-      }
+      if (committed.kind === "applied")
+        publishStoredChanges(channelId, active, committed);
       if (reactionProbe) {
         if (committed.kind === "superseded")
           throw new PostObservationSuperseded();
@@ -2648,33 +2671,11 @@ export async function openAccountRestConnection(
               superseded = true;
               continue;
             }
-            historyChanges.notify(
-              channelId,
-              scope,
-              result.changes,
-              undefined,
-              undefined,
-              withheldBodies(result.archived),
-            );
+            publishStoredChanges(channelId, scope, result);
             // A newer body can win independently of its reaction snapshot.
-            for (const post of result.changes) {
-              if (post.kind !== "save") continue;
-              if (!coversReactions(result, post.id)) {
+            for (const post of result.changes)
+              if (post.kind === "save" && !coversReactions(result, post.id))
                 missing.push({ channelId, postId: post.id });
-              } else if (
-                post.reactions &&
-                post.reactionObservation &&
-                result.confirmedReactions?.includes(post.id)
-              ) {
-                // A mounted thread can already have this body at the same version.
-                historyChanges.notifyReaction(scope, {
-                  channelId,
-                  postId: post.id,
-                  reactions: post.reactions,
-                  observation: post.reactionObservation,
-                });
-              }
-            }
           }
         });
         // These reads publish through the same serial queue as the search.

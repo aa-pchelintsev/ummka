@@ -272,6 +272,25 @@ export function accountHistorySync(
     );
     while (!(await next())) signal.throwIfAborted();
   }
+  async function readRecoveryPage(
+    state: Catalog,
+    query: ChannelRefreshRequest,
+    signal: AbortSignal,
+  ) {
+    const { channelId } = query;
+    const receipt = await owner.page(query, signal);
+    signal.throwIfAborted();
+    // The persisted recovery cursor can be deliberately lower for a
+    // disjoint cache or a cut page. Keep the signed page time separately.
+    if (baseline.size)
+      for (const team of activityTeams(state, channelId)) {
+        const initial = baseline.get(team);
+        if (initial)
+          initial.recovered = Math.max(initial.recovered, receipt.updated);
+      }
+    return receipt;
+  }
+
   // The oldest rows of the single window containing the signed channel head
   // are a durable continuation, even if a separate unread window exists.
   async function extendUnreadWindow(
@@ -291,7 +310,8 @@ export function accountHistorySync(
         (edge.postId === null) === (previous.postId === null))
     )
       return;
-    await owner.page(
+    await readRecoveryPage(
+      state,
       {
         channelId,
         collapsedThreads: state.collapsed,
@@ -316,17 +336,7 @@ export function accountHistorySync(
     const readPage = async (query: ChannelRefreshRequest) => {
       await yieldToJournal();
       signal.throwIfAborted();
-      const receipt = await owner.page(query, signal);
-      signal.throwIfAborted();
-      // The persisted recovery cursor can be deliberately lower for a
-      // disjoint cache or a cut page. Keep the signed page time separately.
-      if (baseline.size)
-        for (const team of activityTeams(state, channelId)) {
-          const initial = baseline.get(team);
-          if (initial)
-            initial.recovered = Math.max(initial.recovered, receipt.updated);
-        }
-      return receipt;
+      return readRecoveryPage(state, query, signal);
     };
     let boundary = await store.checkpoint(channelId, collapsedThreads);
     const checkpoint = async (
@@ -760,7 +770,8 @@ export function accountHistorySync(
                     // This probe does not establish a new channel boundary. Read
                     // the journal again to see which addresses the delta covered.
                     try {
-                      await owner.page(
+                      await readRecoveryPage(
+                        state,
                         {
                           kind: "since",
                           channelId,
