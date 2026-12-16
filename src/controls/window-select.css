@@ -419,9 +419,11 @@
 .window-select--search[data-directory][data-short] .window-select__search {
   margin: 0 0 4px 48px;
 }
-.window-select--search[data-directory][data-short]
-  .window-select__list:not(:empty) {
+/* Leave space for a wrapped address at the current text scale. When
+   the keyboard clips the list, a swipe must also move the search body. */
+.window-select--search[data-directory] .window-select__list:not(:empty) {
   min-height: 4rem;
+  overscroll-behavior: auto;
 }
 .window-select--search[data-directory][data-short]
   .window-select__heading

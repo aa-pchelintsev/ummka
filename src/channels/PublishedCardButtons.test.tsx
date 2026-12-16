@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import {
   act,
   cleanup,
@@ -1678,23 +1679,29 @@ test("Enter requires the entire wrapped channel address when only its prefix dif
   if (!body) throw Error("No search viewport");
   const [, second] = screen.getAllByRole("option");
   vi.spyOn(body, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(8, 24, 304, 112),
+    () => new DOMRect(8, 24, 304, 148),
   );
-  let height = 52;
+  // At 175% text scale in a 320 x 241 viewport the two handles
+  // differ only on their first line. The details take six lines.
+  const styles = readFileSync("src/controls/window-select.css", "utf8");
+  render(<style>{`${styles}\n:root { font-size: 28px; }`}</style>);
+  const layout = getComputedStyle(list);
+  expect(layout.overscrollBehavior).toBe("auto");
+  let height = 83;
   vi.spyOn(list, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(8, 136 - height, 304, height),
+    () => new DOMRect(8, 172 - height, 304, height),
   );
   vi.spyOn(second, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(8, 44, 304, 92),
+    () => new DOMRect(8, 32, 304, 140),
   );
   vi.spyOn(detail, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(72, 68, 232, 64),
+    () => new DOMRect(72, 72, 232, 96),
   );
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(account.executeCardAction).not.toHaveBeenCalled();
-  height = 100;
+  height = Math.max(height, Number.parseFloat(layout.minHeight));
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "Enter" });
