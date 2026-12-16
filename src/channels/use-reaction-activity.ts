@@ -18,6 +18,7 @@ type Account = Pick<
 type Activity = Awaited<ReturnType<Account["readReactionActivity"]>>;
 export type ActivityTab = Activity["compactTab"];
 const initial: Activity = {
+  membership: "",
   compactTab: "mentions",
   hasNew: false,
   seenThrough: null,
@@ -27,6 +28,7 @@ export function useReactionActivity(
   account: Account,
   teamId: string,
   shown: ReceivedPost[] | undefined,
+  covered = false,
 ) {
   const [saved, setSaved] = useState(initial);
   const [ready, setReady] = useState(false);
@@ -58,14 +60,25 @@ export function useReactionActivity(
     };
   }, [account, teamId, observe]);
 
-  const presented = useRef(0);
+  const presented = useRef<{ membership: string; through: number } | undefined>(
+    undefined,
+  );
   const visible = shown !== undefined;
   useEffect(() => {
-    if (!shown?.length) return;
+    if (covered || !shown?.length) return;
     function record() {
       if (document.visibilityState === "hidden" || !document.hasFocus()) return;
-      for (const item of shown ?? [])
-        presented.current = Math.max(presented.current, item.receivedAt);
+      for (const item of shown ?? []) {
+        const previous = presented.current;
+        if (
+          previous?.membership !== item.membership ||
+          previous.through < item.receivedAt
+        )
+          presented.current = {
+            membership: item.membership,
+            through: item.receivedAt,
+          };
+      }
     }
     record();
     window.addEventListener("focus", record);
@@ -74,23 +87,29 @@ export function useReactionActivity(
       window.removeEventListener("focus", record);
       document.removeEventListener("visibilitychange", record);
     };
-  }, [shown]);
+  }, [shown, covered]);
   useLayoutEffect(() => {
     if (!visible) return;
     return () => {
-      const through = presented.current;
-      presented.current = 0;
+      const snapshot = presented.current;
+      presented.current = undefined;
       if (
-        through &&
+        snapshot &&
         document.visibilityState !== "hidden" &&
         document.hasFocus()
       )
-        observe(account.markReactionActivitySeen(teamId, through));
+        observe(
+          account.markReactionActivitySeen(
+            teamId,
+            snapshot.through,
+            snapshot.membership,
+          ),
+        );
     };
   }, [visible, account, teamId, observe]);
   function select(tab: ActivityTab) {
     setSaved((previous) => ({ ...previous, compactTab: tab }));
-    observe(account.setCompactActivityTab(teamId, tab));
+    observe(account.setCompactActivityTab(teamId, tab, saved.membership));
   }
   return { ...saved, select, ready };
 }

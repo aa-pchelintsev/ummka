@@ -910,6 +910,7 @@ export function ChannelsWorkspace({
     connection,
     team.id,
     position || browser.handoff ? undefined : reactionItems,
+    Boolean(drawerOpener),
   );
   const activityTabs =
     compact && currentActivity ? (

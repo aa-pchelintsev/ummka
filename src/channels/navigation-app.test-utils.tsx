@@ -453,6 +453,7 @@ export function fixture({
     readReactionActivity: vi
       .fn<Account["readReactionActivity"]>()
       .mockResolvedValue({
+        membership: "0",
         seenThrough: 50,
         compactTab: "mentions",
         hasNew: false,
@@ -460,6 +461,7 @@ export function fixture({
     markReactionActivitySeen: vi
       .fn<Account["markReactionActivitySeen"]>()
       .mockResolvedValue({
+        membership: "0",
         seenThrough: 100,
         compactTab: "mentions",
         hasNew: false,
@@ -468,16 +470,19 @@ export function fixture({
       .fn<Account["setCompactActivityTab"]>()
       .mockImplementation(async (_team, tab) => ({
         compactTab: tab,
+        membership: "0",
         seenThrough: 50,
         hasNew: false,
       })),
     readReceivedReactions: vi
       .fn<Account["readReceivedReactions"]>()
-      .mockResolvedValue({ items: [], next: null }),
+      .mockResolvedValue({ membership: "0", items: [], next: null }),
     refreshReceivedReactions: vi
       .fn<Account["refreshReceivedReactions"]>()
       .mockResolvedValue("updated"),
-    subscribeToReactionActivity: vi.fn(() => vi.fn()),
+    subscribeToReactionActivity: vi.fn<Account["subscribeToReactionActivity"]>(
+      () => vi.fn(),
+    ),
     openRecentMentions: vi.fn<Account["openRecentMentions"]>(),
     readSavedPosts: vi.fn<Account["readSavedPosts"]>().mockResolvedValue({
       items: [

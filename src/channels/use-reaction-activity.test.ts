@@ -11,6 +11,7 @@ afterEach(() => {
 function fixture() {
   type Account = Parameters<typeof useReactionActivity>[0];
   const value = {
+    membership: "0",
     seenThrough: 1,
     compactTab: "mentions" as const,
     hasNew: true,
@@ -33,9 +34,9 @@ function fixture() {
       })),
   };
   const hook = renderHook(
-    ({ shown }: { shown?: ReceivedPost[] }) =>
-      useReactionActivity(account, "team", shown),
-    { initialProps: {} as { shown?: ReceivedPost[] } },
+    ({ shown, covered }: { shown?: ReceivedPost[]; covered?: boolean }) =>
+      useReactionActivity(account, "team", shown, covered),
+    { initialProps: {} as { shown?: ReceivedPost[]; covered?: boolean } },
   );
   return { account, ...hook };
 }
@@ -44,6 +45,7 @@ const row = (receivedAt: number) => ({
   rootId: null,
   messageSource: null,
   receivedAt,
+  membership: "10",
 });
 
 test("only leaving a foreground reaction visit marks its rendered maximum, independent of newer activity", async () => {
@@ -66,6 +68,7 @@ test("only leaving a foreground reaction visit marks its rendered maximum, indep
   expect(account.markReactionActivitySeen).toHaveBeenCalledExactlyOnceWith(
     "team",
     30,
+    "10",
   );
   await waitFor(() => expect(result.current.seenThrough).toBe(30));
   expect(result.current.hasNew).toBe(true);
@@ -79,7 +82,12 @@ test("a delayed activity read cannot reset a later compact tab choice", async ()
     () =>
       new Promise((resolve) => {
         pending = () =>
-          resolve({ seenThrough: 1, compactTab: "mentions", hasNew: true });
+          resolve({
+            membership: "0",
+            seenThrough: 1,
+            compactTab: "mentions",
+            hasNew: true,
+          });
       }),
   );
   act(() => account.subscribeToReactionActivity.mock.calls[0][0]());
@@ -87,4 +95,19 @@ test("a delayed activity read cannot reset a later compact tab choice", async ()
   await act(async () => pending());
   expect(result.current.compactTab).toBe("reactions");
   expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
+});
+
+test("a drawer hides later reactions without ending the visit", async () => {
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, rerender, result } = fixture();
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  rerender({ shown: [row(70)] });
+  rerender({ shown: [row(80)], covered: true });
+  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
+  rerender({});
+  expect(account.markReactionActivitySeen).toHaveBeenCalledExactlyOnceWith(
+    "team",
+    70,
+    "10",
+  );
 });

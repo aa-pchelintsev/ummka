@@ -8,6 +8,7 @@ const item = (id: string, at: number, channelId = "room") => ({
   post: { ...root, id, channelId, rootId: null, messageSource: null },
 });
 const page = (items: ReturnType<typeof item>[], more = false) => ({
+  membership: "0",
   items,
   next: more
     ? { at: items.at(-1)?.at ?? 0, id: items.at(-1)?.post.id ?? "" }
@@ -131,6 +132,7 @@ test("one author contributes at most one name ordered by newest active reaction 
     reactionAuthors({
       ...post,
       receivedAt: 4,
+      membership: "0",
       reactions: [
         row("b", 1),
         row("a", 3),
@@ -139,4 +141,59 @@ test("one author contributes at most one name ordered by newest active reaction 
       ],
     }),
   ).toEqual(["b", "a", "c"]);
+});
+
+test.each([true, false])(
+  "a newer offline publication settles the initial load (empty %s)",
+  async (empty) => {
+    const { model, account, notify, order } = fixture();
+    const read = account.readReceivedReactions;
+    let first!: () => void, latest!: () => void;
+    read
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            first = () => resolve(page([item("old", 1)]));
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            latest = () => resolve(page(empty ? [] : [item("new", 3)]));
+          }),
+      );
+    const initial = model.revalidate(false);
+    notify();
+    first();
+    await initial;
+    latest();
+    await vi.waitFor(() => expect(model.getSnapshot().status).toBe("ready"));
+    expect(order()).toEqual(empty ? [] : ["new"]);
+    model.close();
+  },
+);
+
+test("paging waits for the refreshed cursor and retains newly discovered rows", async () => {
+  const { model, account, order } = fixture();
+  const read = account.readReceivedReactions;
+  const fresh = page([item("new", 40), item("a", 30)], true);
+  let complete!: () => void;
+  read
+    .mockResolvedValueOnce(page([item("a", 30), item("b", 20)], true))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = () => resolve(fresh);
+        }),
+    )
+    .mockResolvedValueOnce(page([item("b", 20)]));
+  const pending = model.revalidate(true);
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  const loading = model.load();
+  expect(read).toHaveBeenCalledTimes(2);
+  complete();
+  await Promise.all([pending, loading]);
+  expect(read).toHaveBeenLastCalledWith("team", fresh.next);
+  expect(order()).toEqual(["new", "a", "b"]);
+  model.close();
 });

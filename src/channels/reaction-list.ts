@@ -10,6 +10,7 @@ type Account = Pick<
 type Page = Awaited<ReturnType<Account["readReceivedReactions"]>>;
 export type ReceivedPost = Page["items"][number]["post"] & {
   receivedAt: number;
+  membership: string;
 };
 type State = {
   items: ReceivedPost[];
@@ -49,6 +50,23 @@ export function openReactionList(account: Account, teamId: string) {
   let pages = 1;
   let stop: (() => void) | undefined;
   let received = false;
+  let refreshing: Promise<void> | undefined;
+  let rebuilding: Promise<void> | undefined;
+  let readingMore = false;
+  let changed = false;
+
+  function rebuild() {
+    if (readingMore) {
+      changed = true;
+      return;
+    }
+    const task = read();
+    rebuilding = task;
+    void task.then(() => {
+      if (rebuilding === task) rebuilding = undefined;
+    });
+    return task;
+  }
   function failed(error: unknown, source: "storage" | "network", more = false) {
     const status = workspaceFailure(error, source);
     if (!mayKeepCache(status)) {
@@ -75,8 +93,16 @@ export function openReactionList(account: Account, teamId: string) {
       for (let i = 0; i < count; i++) {
         const page = await account.readReceivedReactions(teamId, next);
         if (current !== revision) return;
+        if (next && items.length && items[0].membership !== page.membership) {
+          pages = 1;
+          return read();
+        }
         items.push(
-          ...page.items.map(({ at, post }) => ({ ...post, receivedAt: at })),
+          ...page.items.map(({ at, post }) => ({
+            ...post,
+            receivedAt: at,
+            membership: page.membership,
+          })),
         );
         next = page.next;
         if (!next) break;
@@ -102,8 +128,13 @@ export function openReactionList(account: Account, teamId: string) {
         items: ordered,
         next,
         hasResponse: true,
-        edge: "idle",
-        status: state.status === "storage" ? "ready" : state.status,
+        edge: more || !next ? "idle" : state.edge,
+        status:
+          state.status === "storage" ||
+          (!refreshing &&
+            (state.status === "loading" || state.status === "refreshing"))
+            ? "ready"
+            : state.status,
       });
     } catch (error) {
       if (current !== revision) return;
@@ -116,31 +147,41 @@ export function openReactionList(account: Account, teamId: string) {
     stop?.();
     stop = undefined;
     revision++;
+    rebuilding = undefined;
+    refreshing = undefined;
+    readingMore = false;
+    changed = false;
   }
-  async function revalidate(online: boolean) {
+  function revalidate(online: boolean) {
     suspend();
+    const task = refresh(online);
+    refreshing = task;
+    return task.finally(() => {
+      if (refreshing !== task) return;
+      refreshing = undefined;
+      if (
+        state.hasResponse &&
+        (state.status === "loading" || state.status === "refreshing")
+      )
+        publish({ status: "ready" });
+    });
+  }
+  async function refresh(online: boolean) {
     const request = new AbortController();
     visit = request;
-    stop = account.subscribeToReactionActivity(() => void read());
+    stop = account.subscribeToReactionActivity(() => void rebuild());
     publish({
       status: state.hasResponse ? "refreshing" : "loading",
       edge: "idle",
     });
-    await read();
-    if (request.signal.aborted) return;
-    if (!online) {
-      if (state.hasResponse && state.status !== "storage")
-        publish({ status: "ready" });
-      return;
-    }
+    await rebuild();
+    if (request.signal.aborted || !online) return;
     if (state.status !== "storage")
       publish({ status: state.items.length ? "refreshing" : "loading" });
     try {
       await account.refreshReceivedReactions(teamId, request.signal);
       if (request.signal.aborted) return;
-      await read();
-      if (!request.signal.aborted && state.status !== "storage")
-        publish({ status: "ready" });
+      await rebuild();
     } catch (error) {
       if (!request.signal.aborted) failed(error, "network");
     }
@@ -159,16 +200,32 @@ export function openReactionList(account: Account, teamId: string) {
       };
     },
     revalidate,
-    load() {
-      if (!visit || !state.next || state.edge === "loading") return;
+    async load() {
+      const current = visit;
+      if (!current || !state.next || state.edge === "loading") return;
       publish({ edge: "loading" });
-      return read(true);
+      // Revalidation may replace both the head and its cursor.
+      while (current === visit && (refreshing || rebuilding))
+        await (refreshing ?? rebuilding);
+      if (current !== visit || !state.next) return;
+      if (state.status === "storage") {
+        publish({ edge: "storage" });
+        return;
+      }
+      readingMore = true;
+      await read(true);
+      if (current !== visit) return;
+      readingMore = false;
+      if (changed) {
+        changed = false;
+        await rebuild();
+      }
     },
     setChannelDenied(id: string, deniedNow: boolean) {
       if (deniedNow) {
         denied.add(id);
         publish({ items: state.items.filter((post) => post.channelId !== id) });
-      } else if (denied.delete(id) && visit) void read();
+      } else if (denied.delete(id) && visit) void rebuild();
     },
     suspend,
     close() {

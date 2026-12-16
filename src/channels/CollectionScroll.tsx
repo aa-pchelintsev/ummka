@@ -2,6 +2,7 @@ import {
   Component,
   type ReactNode,
   type RefObject,
+  useCallback,
   useLayoutEffect,
   useRef,
 } from "react";
@@ -139,6 +140,40 @@ export function restoreCollectionRow(
   else if (box.top < top || box.bottom > bounds.bottom)
     row.scrollIntoView({ block: "nearest" });
   return true;
+}
+
+export function useCollectionPaging(
+  model: { load(): unknown },
+  items: readonly { id: string }[],
+  status: string,
+  list: RefObject<HTMLElement | null>,
+  edge: RefObject<HTMLButtonElement | null>,
+  heading: RefObject<HTMLHeadingElement | null>,
+) {
+  const focusedPage = useRef<number | null>(null);
+  const readNext = useCallback(() => {
+    if (edge.current && document.activeElement === edge.current)
+      focusedPage.current = items.length;
+    void model.load();
+  }, [model, items.length, edge]);
+  useLayoutEffect(() => {
+    const index = focusedPage.current;
+    if (index === null || status === "loading") return;
+    focusedPage.current = null;
+    if (
+      document.activeElement !== document.body &&
+      document.activeElement !== edge.current
+    )
+      return;
+    const fresh = items[index];
+    const row =
+      fresh &&
+      list.current?.querySelector<HTMLButtonElement>(
+        `[data-collection-post="${CSS.escape(fresh.id)}"]`,
+      );
+    (row ?? edge.current ?? heading.current)?.focus({ preventScroll: true });
+  }, [items, status, list, edge, heading]);
+  return readNext;
 }
 
 export function useCollectionReading(

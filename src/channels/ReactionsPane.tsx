@@ -1,4 +1,10 @@
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
@@ -8,6 +14,7 @@ import {
 import {
   type CollectionReading,
   CollectionScroll,
+  useCollectionPaging,
   useCollectionReading,
 } from "./CollectionScroll.tsx";
 import { collectionCopy } from "./collection-copy.ts";
@@ -78,6 +85,17 @@ export function ActivityTabs({
   onSelect: (tab: ActivityTab) => void;
 }) {
   const text = reactionCopy[language];
+  const tabs = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = tabs.current;
+    return () => {
+      if (node?.contains(document.activeElement))
+        node
+          .closest(".mentions-pane")
+          ?.querySelector<HTMLElement>("h2")
+          ?.focus({ preventScroll: true });
+    };
+  }, []);
   function change(tab: ActivityTab) {
     if (tab === selected) return;
     onSelect(tab);
@@ -89,6 +107,7 @@ export function ActivityTabs({
   }
   return (
     <div
+      ref={tabs}
       role="tablist"
       aria-label={text.both}
       className="activity-tabs inbox-tabs panel-tabs"
@@ -168,6 +187,14 @@ export function ReactionsPane({
   const list = useRef<HTMLElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
     edge = useRef<HTMLButtonElement>(null);
+  const readNext = useCollectionPaging(
+    model,
+    state.items,
+    state.edge,
+    list,
+    edge,
+    heading,
+  );
   const initial = useRef(restore);
   useCollectionReading(
     list,
@@ -201,13 +228,13 @@ export function ReactionsPane({
             (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
           )
         )
-          void model.load();
+          readNext();
       },
       { root: list.current },
     );
     observer.observe(edge.current);
     return () => observer.disconnect();
-  }, [model, state.next, state.status, state.edge]);
+  }, [readNext, state.next, state.status, state.edge]);
   return (
     <aside
       className="mentions-pane reactions-pane"
@@ -366,7 +393,7 @@ export function ReactionsPane({
                 type="button"
                 ref={edge}
                 className="page-edge__action text-action"
-                onClick={() => void model.load()}
+                onClick={readNext}
               >
                 {state.edge === "storage" ? common.retry : text.load}
               </button>

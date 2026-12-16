@@ -1,13 +1,4 @@
-import {
-  memo,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-} from "react";
+import { memo, type ReactNode, useEffect, useId, useMemo, useRef } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
@@ -19,6 +10,7 @@ import {
 import {
   type CollectionReading,
   CollectionScroll,
+  useCollectionPaging,
   useCollectionReading,
 } from "./CollectionScroll.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
@@ -136,29 +128,14 @@ export function MentionsPane({
   const emptyTitle = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLElement>(null);
   const edge = useRef<HTMLButtonElement>(null);
-  const focusedPage = useRef<number | null>(null);
-  const readNext = useCallback(() => {
-    if (edge.current && document.activeElement === edge.current)
-      focusedPage.current = state.items.length;
-    void model.load();
-  }, [model, state.items.length]);
-  useLayoutEffect(() => {
-    const index = focusedPage.current;
-    if (index === null || state.edge === "loading") return;
-    focusedPage.current = null;
-    if (
-      document.activeElement !== document.body &&
-      document.activeElement !== edge.current
-    )
-      return;
-    const fresh = state.items[index];
-    const row =
-      fresh &&
-      list.current?.querySelector<HTMLButtonElement>(
-        `[data-collection-post="${CSS.escape(fresh.id)}"]`,
-      );
-    (row ?? edge.current ?? heading.current)?.focus({ preventScroll: true });
-  }, [state]);
+  const readNext = useCollectionPaging(
+    model,
+    state.items,
+    state.edge,
+    list,
+    edge,
+    heading,
+  );
   const initial = useRef(restore);
   useCollectionReading(list, heading, initial, reading);
   useEffect(() => {
