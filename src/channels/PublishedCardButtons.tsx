@@ -3,6 +3,7 @@ import { guardButtonActivation } from "../controls/button-activation.ts";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import { CardDirectorySelect } from "./CardDirectorySelect.tsx";
 import { cardChanged } from "./card-commands.ts";
 import { PostActionScope } from "./post-action-scope.ts";
 
@@ -144,11 +145,7 @@ export function usePublishedCardButtons(
   if (unresolved?.size && post?.cards) {
     const visible = post.cards.flatMap(
       (card) =>
-        card.actions?.filter(
-          (action) =>
-            (action.kind === "button" || action.kind === "options") &&
-            unresolved.has(action.id),
-        ) ?? [],
+        card.actions?.filter((action) => unresolved.has(action.id)) ?? [],
     );
     const refused = displayed?.phase === "unavailable";
     if (visible.some((action) => refused || action.id !== displayed?.action)) {
@@ -195,7 +192,10 @@ export function usePublishedCardButtons(
   function controls(card: IntegrationCard) {
     if (!scope || !commands || !post || !card.actions) return;
     const actions = card.actions.filter(
-      (action) => action.kind === "button" || action.kind === "options",
+      (action) =>
+        action.kind === "button" ||
+        action.kind === "options" ||
+        scope.cardDirectory,
     );
     if (!actions.length) return;
     return (
@@ -203,13 +203,15 @@ export function usePublishedCardButtons(
         {actions.map((action) => {
           const disabled = action.disabled || commands.blocked(post);
           const sending = !checking && state?.action === action.id && busy;
+          const generation = commands.generation(post.id);
+          const receipt = commands.selection(post, action.id);
           if (action.kind === "options") {
-            const generation = commands.generation(post.id);
             const selected =
-              commands.selection(post, action.id) ??
-              action.options.findIndex(
-                (item) => item.value === action.defaultOption,
-              );
+              typeof receipt === "number"
+                ? receipt
+                : action.options.findIndex(
+                    (item) => item.value === action.defaultOption,
+                  );
             return (
               <WindowSelect
                 key={action.id}
@@ -236,6 +238,42 @@ export function usePublishedCardButtons(
                     scope.online,
                     Number(index),
                   );
+                }}
+              />
+            );
+          }
+          if (action.kind !== "button") {
+            const directory = scope.cardDirectory;
+            if (!directory) return null;
+            return (
+              <CardDirectorySelect
+                key={JSON.stringify([directory.teamId, action.id, action.kind])}
+                context={directory}
+                source={action.kind}
+                label={action.name}
+                locale={locale}
+                online={scope.online}
+                disabled={disabled}
+                selected={
+                  typeof receipt === "object" && receipt.kind === action.kind
+                    ? receipt
+                    : undefined
+                }
+                command={{
+                  className: "published-command",
+                  busy: sending,
+                  revision: JSON.stringify([generation, action]),
+                  onMount: keepFocus,
+                  onOpenChange: scope.setCardPickerOpen,
+                }}
+                onChange={(selection) => {
+                  if (generation === commands.generation(post.id))
+                    void commands.send(
+                      post,
+                      action.id,
+                      scope.online,
+                      selection,
+                    );
                 }}
               />
             );

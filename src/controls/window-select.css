@@ -327,3 +327,26 @@
     white-space: nowrap;
   }
 }
+.window-select--search .window-select__option[data-mark] {
+  grid-template-columns: 16px 24px minmax(0, 1fr);
+}
+.window-select__option[data-mark] > small {
+  grid-column: 3;
+}
+.window-select__mark {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  height: 24px;
+  background: var(--divider);
+  border-radius: 50%;
+  font-size: 0.75rem;
+}
+.window-select__retry {
+  align-self: center;
+  min-height: 44px;
+  color: var(--accent);
+  border: 0;
+  background: transparent;
+}

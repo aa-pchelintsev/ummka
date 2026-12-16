@@ -61,6 +61,7 @@ function setup() {
     subscribeToChannelHistory: changes.subscribe,
     readSavedPost: vi.fn().mockResolvedValue(bot),
     lifetime: owner.signal,
+    readCardDirectory: vi.fn(),
     executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
     readPermalinkPost: vi.fn().mockResolvedValue(bot),
     getSavedPostState: vi.fn(),
@@ -76,10 +77,12 @@ function setup() {
 function Timeline({
   fixture: { account, commands, issue },
   post = bot,
+  teamId = "t".repeat(26),
   online = true,
 }: {
   fixture: ReturnType<typeof setup>;
   post?: LocalPost;
+  teamId?: string;
   online?: boolean;
 }) {
   const scope = usePostActionScope(
@@ -95,7 +98,18 @@ function Timeline({
     vi.fn(),
   );
   return (
-    <PostActionScope value={{ ...scope, cardCommands: commands }}>
+    <PostActionScope
+      value={{
+        ...scope,
+        cardCommands: commands,
+        cardDirectory: {
+          account,
+          teamId,
+          format: "full_name",
+          sessionIssue: issue,
+        },
+      }}
+    >
       <ChannelTimeline
         channelId={post.channelId}
         locale="en"
@@ -1328,3 +1342,239 @@ test.each(["removed", "current", "changed during lookup"])(
     leave();
   },
 );
+
+const directoryPost: LocalPost = {
+  ...bot,
+  cards: [
+    {
+      fields: [],
+      actions: [
+        button,
+        { id: "assign", kind: "users", name: "Assign", disabled: false },
+        { id: "notify", kind: "channels", name: "Notify", disabled: false },
+      ],
+    },
+  ],
+};
+const people = ["anna", "orlova"].map((username, i) => ({
+  kind: "user",
+  id: "ab"[i].repeat(26),
+  username,
+  label: "Anna Orlova",
+}));
+const room = {
+  kind: "channel",
+  id: "r".repeat(26),
+  name: "staff",
+  label: "Team",
+  private: true,
+  archived: true,
+};
+
+test("a directory action sends only an explicitly chosen ID and confirms its unique handle across views", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.readCardDirectory.mockResolvedValue({
+    items: people,
+    nextPage: null,
+  });
+  account.readPermalinkPost.mockResolvedValue(directoryPost);
+  render(
+    <>
+      <Timeline fixture={fixture} post={directoryPost} />
+      <Timeline fixture={fixture} post={directoryPost} />
+    </>,
+  );
+  expect(account.readCardDirectory).not.toHaveBeenCalled();
+  const [first, other] = screen.getAllByRole("button", { name: "Assign" });
+  fireEvent.click(first);
+  await screen.findByText("@orlova");
+  const input = screen.getByRole("combobox");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "A" } });
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
+  await screen.findByText("@anna");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).toHaveBeenCalledWith(
+    bot.id,
+    "assign",
+    people[1].id,
+  );
+  expect(other.textContent).toBe("Assign");
+  await waitFor(() => expect(other.textContent).toBe("Assign: @orlova"));
+  fireEvent.click(other);
+  expect(
+    (await screen.findByRole("option", { selected: true })).textContent,
+  ).toContain("@orlova");
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "Escape" });
+  expect(account.executeCardAction).toHaveBeenCalledTimes(1);
+});
+
+test("a team change closes the picker and cancels a late result", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  let finish!: (page: unknown) => void;
+  account.readCardDirectory.mockReturnValue(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const view = render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Notify" }));
+  await waitFor(() => expect(account.readCardDirectory).toHaveBeenCalledOnce());
+  const [query, signal] = account.readCardDirectory.mock.calls[0];
+  expect(query).toMatchObject({
+    source: "channels",
+    term: "",
+    teamId: "t".repeat(26),
+  });
+  view.rerender(
+    <Timeline fixture={fixture} post={directoryPost} teamId={"s".repeat(26)} />,
+  );
+  expect(signal.aborted).toBe(true);
+  await act(async () => finish({ items: [room], nextPage: null }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+});
+
+test("offline and failed directory reads never dispatch and retry can choose a private archived channel", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.readCardDirectory
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValue({ items: [room], nextPage: null });
+  account.readPermalinkPost.mockResolvedValue(directoryPost);
+  const view = render(
+    <Timeline fixture={fixture} post={directoryPost} online={false} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Notify" }));
+  await screen.findByText("Offline.");
+  expect(account.readCardDirectory).not.toHaveBeenCalled();
+  view.rerender(<Timeline fixture={fixture} post={directoryPost} />);
+  await screen.findByText("Could not load the list.");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText(/~staff.*Private.*Archived/));
+  expect(account.executeCardAction).toHaveBeenCalledWith(
+    bot.id,
+    "notify",
+    room.id,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: /Notify/ }).textContent).toBe(
+      "Notify: ~staff",
+    ),
+  );
+});
+
+test("the next page preserves the current ID across overlaps and ignores repeated scrolls", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  let finish!: (page: unknown) => void;
+  account.readCardDirectory
+    .mockResolvedValueOnce({ items: people, nextPage: 1 })
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+  account.readPermalinkPost.mockResolvedValue(directoryPost);
+  render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+  await screen.findByText("@orlova");
+  const input = screen.getByRole("combobox");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  const list = screen.getByRole("listbox");
+  fireEvent.scroll(list);
+  expect(account.readCardDirectory).toHaveBeenCalledTimes(2);
+  expect(account.readCardDirectory.mock.calls[1][0]).toMatchObject({
+    page: 1,
+    term: "",
+  });
+  const last = { ...people[0], id: "z".repeat(26), username: "last" };
+  await act(async () => finish({ items: [people[1], last], nextPage: null }));
+  expect(screen.getAllByRole("option")).toHaveLength(3);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).toHaveBeenCalledWith(
+    bot.id,
+    "assign",
+    people[1].id,
+  );
+  await screen.findByRole("button", { name: /Assign.*@orlova/ });
+});
+
+test("replacing the connection closes a picker without copying its query or dispatching a choice", async () => {
+  const fixture = setup(),
+    replacement = setup();
+  fixture.account.readCardDirectory.mockResolvedValue({
+    items: people,
+    nextPage: null,
+  });
+  const view = render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+  await screen.findByText("@anna");
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "anna" } });
+  view.rerender(<Timeline fixture={replacement} post={directoryPost} />);
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(replacement.account.readCardDirectory).not.toHaveBeenCalled();
+  expect(replacement.account.executeCardAction).not.toHaveBeenCalled();
+});
+
+test("late pages cannot replace a filtered result, and a card edit retires that result", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  let first!: (page: unknown) => void;
+  account.readCardDirectory
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        first = resolve;
+      }),
+    )
+    .mockResolvedValue({ items: [people[1]], nextPage: null });
+  const view = render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "ann" } });
+  fireEvent.change(input, { target: { value: "ann orl" } });
+  await screen.findByText("@orlova");
+  expect(account.readCardDirectory).toHaveBeenCalledTimes(2);
+  expect(account.readCardDirectory.mock.calls[0][1].aborted).toBe(true);
+  expect(account.readCardDirectory.mock.calls[1][0].term).toBe("ann orl");
+  await act(async () => first({ items: [people[0]], nextPage: 1 }));
+  expect(screen.queryByText("@anna")).toBeNull();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  view.rerender(
+    <Timeline
+      fixture={fixture}
+      post={{ ...directoryPost, updateAt: bot.updateAt + 1 }}
+    />,
+  );
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+});
+
+test("failed continuation retires prior choices and retry needs a fresh keyboard selection", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.readCardDirectory
+    .mockResolvedValueOnce({ items: people, nextPage: 1 })
+    .mockRejectedValueOnce(new Error("lost access"))
+    .mockResolvedValueOnce({ items: people, nextPage: null });
+  render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+  await screen.findByText("@orlova");
+  const input = screen.getByRole("combobox");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
+  fireEvent.click(retry);
+  await screen.findByText("@orlova");
+  expect(account.readCardDirectory.mock.calls[2][0].page).toBe(0);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+});

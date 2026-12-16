@@ -1,5 +1,6 @@
 import {
   type KeyboardEvent,
+  type ReactNode,
   useId,
   useLayoutEffect,
   useRef,
@@ -17,6 +18,7 @@ type Option<Value extends string> = {
   disabledReason?: string;
   detail?: string;
   suffix?: string;
+  mark?: ReactNode;
 };
 
 function normalize(text: string) {
@@ -109,6 +111,12 @@ export function WindowSelect<Value extends string>({
     empty: string;
     back: string;
     currentLabel: string;
+    remote?: {
+      query: (term: string) => void;
+      more?: () => void;
+      retry?: { label: string; run: () => void };
+      status?: string;
+    };
     onOpen?: () => void;
   };
   disabled?: boolean;
@@ -143,7 +151,8 @@ export function WindowSelect<Value extends string>({
   const open = showing && !blocked;
   const dialogId = search ? `${id}-dialog` : undefined;
   const listId = `${id}-options`;
-  const term = normalize(query);
+  const remote = search?.remote;
+  const term = remote ? "" : normalize(query);
   const visible = term
     ? options.filter(
         (option) =>
@@ -152,7 +161,7 @@ export function WindowSelect<Value extends string>({
       )
     : options;
   const index = visible.findIndex((option) => option.value === active);
-  const activeIndex = index < 0 && visible.length ? 0 : index;
+  const activeIndex = index < 0 && visible.length && !remote ? 0 : index;
   const descendant =
     open && activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined;
   const choices =
@@ -242,13 +251,15 @@ export function WindowSelect<Value extends string>({
     if (trigger.current) return onMount?.(trigger.current);
   }, [onMount]);
 
+  const noRemoteRows = Boolean(remote) && !visible.length;
   const searchable = Boolean(search);
   useLayoutEffect(() => {
     if (!open || !list.current || !searchable) return;
+    if (noRemoteRows) setActive(null);
     followActive.current = true;
     if (query) list.current.scrollTop = 0;
     reveal(list.current, list.current.querySelector("[data-active]"));
-  }, [open, query, searchable]);
+  }, [open, query, searchable, noRemoteRows]);
 
   function show() {
     if (blocked || open) return;
@@ -256,7 +267,7 @@ export function WindowSelect<Value extends string>({
     search?.onOpen?.();
     setSheet(prefersActionSheet());
     setQuery("");
-    setActive(value);
+    setActive(remote ? null : value);
     setShowing(true);
   }
   function close() {
@@ -267,6 +278,7 @@ export function WindowSelect<Value extends string>({
     if (!option) return;
     followActive.current = true;
     setActive(option.value);
+    if (scroll && index === visible.length - 1) remote?.more?.();
     if (scroll && list.current)
       reveal(list.current, list.current.children[index]);
   }
@@ -284,7 +296,7 @@ export function WindowSelect<Value extends string>({
       !["Tab", "ArrowUp", "ArrowDown", "Enter"].includes(event.key)
     )
       return;
-    if (event.key === "Tab" && search && sheet) return;
+    if (event.key === "Tab" && ((search && sheet) || remote?.retry)) return;
     if (event.key === "Enter" || event.target !== input.current) {
       guardButtonActivation(event);
       if (event.defaultPrevented) {
@@ -418,7 +430,7 @@ export function WindowSelect<Value extends string>({
             close();
           }}
           onKeyDown={(event) => {
-            if (event.key === "Tab" && search && sheet) {
+            if (event.key === "Tab" && search && sheet && !remote?.retry) {
               event.preventDefault();
               event.stopPropagation();
               const toBack =
@@ -472,7 +484,8 @@ export function WindowSelect<Value extends string>({
                   onKeyDown={move}
                   onChange={(event) => {
                     setQuery(event.target.value);
-                    setActive(value);
+                    remote?.query(event.target.value);
+                    setActive(remote ? null : value);
                   }}
                 />
               </label>
@@ -481,8 +494,20 @@ export function WindowSelect<Value extends string>({
                 role="status"
                 aria-live="polite"
               >
-                {open && !visible.length && search.empty}
+                {open && (remote?.status ?? (!visible.length && search.empty))}
               </p>
+              {remote?.retry && (
+                <button
+                  className="window-select__retry"
+                  type="button"
+                  onClick={() => {
+                    input.current?.focus({ preventScroll: true });
+                    remote.retry?.run();
+                  }}
+                >
+                  {remote.retry.label}
+                </button>
+              )}
             </>
           ) : (
             <h3
@@ -513,6 +538,13 @@ export function WindowSelect<Value extends string>({
             ref={list}
             onScroll={(event) => {
               const results = event.currentTarget;
+              if (
+                results.scrollHeight -
+                  results.scrollTop -
+                  results.clientHeight <
+                80
+              )
+                remote?.more?.();
               const row = results
                 .querySelector("[data-active]")
                 ?.getBoundingClientRect();
@@ -534,6 +566,7 @@ export function WindowSelect<Value extends string>({
                   // biome-ignore lint/a11y/useKeyWithClickEvents: The listbox handles keyboard selection for its active row.
                   <div
                     key={option.value}
+                    data-mark={option.mark ? "" : undefined}
                     className="window-select__option"
                     id={optionId}
                     role="option"
@@ -560,6 +593,11 @@ export function WindowSelect<Value extends string>({
                     <svg viewBox="0 0 16 16" aria-hidden="true">
                       <path d="m3 8 3 3 7-7" />
                     </svg>
+                    {option.mark && (
+                      <span className="window-select__mark" aria-hidden="true">
+                        {option.mark}
+                      </span>
+                    )}
                     <span id={`${optionId}-label`}>{option.label}</span>
                     {option.suffix && (
                       <span

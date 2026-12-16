@@ -8,6 +8,12 @@ import {
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
+export type DirectorySelection = {
+  kind: "users" | "channels";
+  id: string;
+  handle: string;
+};
+type Selection = number | DirectorySelection;
 type Target = Pick<LocalPost, "id" | "channelId" | "updateAt">;
 type Displayed = Target & Pick<LocalPost, "cards" | "cardRevision">;
 type Version = Pick<Displayed, "updateAt" | "cardRevision"> & {
@@ -56,7 +62,7 @@ type State = {
   target: Target;
   outcome?: Outcome;
   before?: Version;
-  selection?: number;
+  selection?: Selection;
   offlinePress?: boolean;
   unresolved?: ReadonlySet<string>;
   // Preserve the last visible notice while the next request is pending.
@@ -99,7 +105,7 @@ export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
 
 function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   const states = new Map<string, State>();
-  type Verified = Version & { selections?: Map<string, number> };
+  type Verified = Version & { selections?: Map<string, Selection> };
   const verified = new Map<string, Verified & { generation: number }>();
   const generation = (id: string) => verified.get(id)?.generation ?? 0;
   // An edit and its restoration may both arrive before React renders.
@@ -158,7 +164,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     action: string,
     outcome: Outcome,
     before: Version,
-    selection?: number,
+    selection?: Selection,
   ) {
     const { id, channelId } = target;
     const prior = states.get(id);
@@ -377,7 +383,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     observe(post: Displayed) {
       if (
         post.cards?.some((card) =>
-          card.actions?.some((action) => action.kind === "options"),
+          card.actions?.some((action) => action.kind !== "button"),
         )
       ) {
         track(post, true);
@@ -392,7 +398,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       post: Displayed,
       action: string,
       online: boolean,
-      selection?: number,
+      selection?: Selection,
     ) {
       const { id, channelId, updateAt } = post;
       const target = { id, channelId, updateAt };
@@ -404,8 +410,14 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         const menu = post.cards
           ?.flatMap((card) => card.actions ?? [])
           .find((item) => item.id === action);
-        if (menu?.kind !== "options") return;
-        value = menu.options[selection]?.value;
+        if (!menu || menu.disabled) return;
+        if (typeof selection === "number") {
+          if (menu.kind !== "options") return;
+          value = menu.options[selection]?.value;
+        } else {
+          if (menu.kind !== selection.kind) return;
+          value = selection.id;
+        }
         if (!value) return;
       }
       if (!online) {

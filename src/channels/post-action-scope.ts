@@ -18,6 +18,7 @@ import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import { isSavedPostWriteRefused } from "../mattermost/post-collection-actions.ts";
 import { canonicalServerUrl } from "../mattermost/server-url.ts";
+import type { DirectoryContext } from "./CardDirectorySelect.tsx";
 import type { cardCommandsFor } from "./card-commands.ts";
 import type { ReportWorkspaceFeedback } from "./WorkspaceFeedback.tsx";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -277,6 +278,7 @@ export type QuoteDraft = {
 export const PostActionScope = createContext<
   | (ReturnType<typeof usePostActionScope> & {
       cardCommands?: ReturnType<typeof cardCommandsFor>;
+      cardDirectory?: DirectoryContext;
       setCardPickerOpen?: (open: boolean) => void;
       quoteDrafts?: { channel: QuoteDraft | null; thread: QuoteDraft | null };
     })

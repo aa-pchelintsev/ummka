@@ -84,6 +84,55 @@ test("the wide workspace owns Back for a channel card selector without a thread"
   expect(executeCardAction).not.toHaveBeenCalled();
 });
 
+test("Back cancels an open directory in the workspace before its first page arrives", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
+  const listen = vi.mocked(onBackButtonPress);
+  listen.mockClear();
+  const { account } = fixture({});
+  const executeCardAction = vi.fn();
+  const readCardDirectory = vi.fn().mockReturnValue(new Promise(() => {}));
+  Object.assign(account, { executeCardAction, readCardDirectory });
+  account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+    posts: [
+      {
+        ...post,
+        channelId,
+        message: "Daily",
+        cards: [
+          {
+            fields: [],
+            actions: [
+              {
+                kind: "users" as const,
+                id: "assign",
+                name: "Assign",
+                disabled: false,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  const trigger = await screen.findByRole("button", { name: "Assign" });
+  fireEvent.click(trigger);
+  await screen.findByRole("combobox", { name: "Name or @username" });
+  expect(readCardDirectory).toHaveBeenCalledOnce();
+  const [, signal] = readCardDirectory.mock.calls[0];
+  if (process.env.TAURI_ENV_PLATFORM === "android") {
+    const [press] = listen.mock.calls.at(-1) ?? [];
+    if (!press) throw new Error("Missing Back listener");
+    await act(async () => press({ canGoBack: false }));
+  } else fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+  await waitFor(() => expect(signal.aborted).toBe(true));
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(executeCardAction).not.toHaveBeenCalled();
+});
+
 test("an edit committed during the initial quote lookup blocks the first stale menu", async () => {
   const { account } = fixture({});
   const executeCardAction = vi.fn();
