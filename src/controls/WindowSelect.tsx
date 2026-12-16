@@ -464,7 +464,7 @@ export function WindowSelect<Value extends string>({
                     <path d="M14 8H2m5-5L2 8l5 5" />
                   </svg>
                 </button>
-                {label}
+                <span>{label}</span>
               </h3>
               <label className="window-select__search">
                 <svg viewBox="0 0 16 16" aria-hidden="true">

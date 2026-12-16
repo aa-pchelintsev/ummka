@@ -269,7 +269,14 @@
   gap: 6px;
   padding: 0;
 }
+.window-select__heading > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .window-select__heading button {
+  flex: none;
   width: 44px;
   height: 44px;
   display: grid;
