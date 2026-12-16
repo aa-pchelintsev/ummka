@@ -603,9 +603,22 @@ export function WorkspaceSidebar({
                   action ||
                   (hasRowMenu &&
                     closeConversation?.(item.id, item.kind, item.archived));
+                const expanded =
+                  menu?.id === item.id &&
+                  (menu.section === section.id || !menu.opener.isConnected);
                 return (
                   <li
                     key={item.id}
+                    data-sidebar-menu-open={expanded || undefined}
+                    onFocus={(event) => {
+                      event.currentTarget.dataset.sidebarFocus =
+                        event.target.hasAttribute("data-sidebar-favorite")
+                          ? "menu"
+                          : "row";
+                    }}
+                    onBlur={(event) => {
+                      event.currentTarget.removeAttribute("data-sidebar-focus");
+                    }}
                     data-sidebar-drag-source={
                       drag?.source.rooms.includes(item.id)
                         ? drag.kind
@@ -637,11 +650,7 @@ export function WorkspaceSidebar({
                         title={item.title}
                         kind={item.kind}
                         language={language}
-                        expanded={
-                          menu?.id === item.id &&
-                          (menu.section === section.id ||
-                            !menu.opener.isConnected)
-                        }
+                        expanded={expanded}
                         menuId={`${prefix}-menu`}
                         show={(opener) => {
                           lastRowMenu.current = item.id;

@@ -2137,6 +2137,21 @@ test("the header and sidebar share a pending mute and the confirmed setting", as
   expect(
     muted.querySelectorAll(".sidebar-conversation-row__icon"),
   ).toHaveLength(1);
+  const item = muted.closest("li");
+  const actions = screen.getByRole("button", { name: "Actions for Home" });
+  const keyboard = userEvent.setup();
+  muted.focus();
+  expect(item?.dataset.sidebarFocus).toBe("row");
+  await keyboard.tab();
+  expect(document.activeElement).toBe(actions);
+  expect(item?.dataset.sidebarFocus).toBe("menu");
+  await keyboard.keyboard("{Enter}");
+  expect(item?.hasAttribute("data-sidebar-focus")).toBe(false);
+  expect(item?.hasAttribute("data-sidebar-menu-open")).toBe(true);
+  await keyboard.keyboard("{Escape}");
+  expect(item?.hasAttribute("data-sidebar-menu-open")).toBe(false);
+  await keyboard.tab();
+  expect(item?.hasAttribute("data-sidebar-focus")).toBe(false);
   fireEvent.click(opener);
   fireEvent.click(screen.getByRole("menuitem", { name: "Unmute" }));
   expect(
