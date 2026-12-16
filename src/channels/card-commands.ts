@@ -199,6 +199,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         true,
         account.lifetime,
       );
+      if (states.get(id)?.target !== target) return;
       if (account.lifetime.aborted) {
         publish(id);
         return;
@@ -256,6 +257,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
+      if (states.get(id)?.target !== target) return;
       if (account.lifetime.aborted) {
         publish(id);
         return;
@@ -394,6 +396,17 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           }
         }
       },
+      undefined,
+      (change) => {
+        if (change.kind !== "left") return;
+        // A rejoin can load the same post ID and revision. Drop pending
+        // targets too, so callbacks from the old membership cannot settle.
+        for (const [id, state] of states)
+          if (state.target.channelId === channelId) {
+            verified.delete(id);
+            publish(id);
+          }
+      },
     );
   }
   function track(post: Displayed, picker: boolean) {
@@ -526,6 +539,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         ? account.executeCardAction(id, action)
         : account.executeCardAction(id, action, value)
       ).catch(() => ({ kind: "unconfirmed" }) as const);
+      if (states.get(id)?.target !== target) return;
       if (account.lifetime.aborted) {
         publish(id);
         return;

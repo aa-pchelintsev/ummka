@@ -2286,9 +2286,14 @@ test.each(["accepted", "unconfirmed"] as const)(
   },
 );
 
-test.each([false, true])(
-  "drops the result for a deleted thread root (pending %s)",
-  async (pending) => {
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  "drops the result after loss of access (pending %s, leave and return %s)",
+  async (pending, leave) => {
     const fixture = setup();
     const { account, commands, changes } = fixture;
     const post = { ...bot, rootId: "r".repeat(26) };
@@ -2319,13 +2324,20 @@ test.each([false, true])(
       await act(async () => finish());
       expect(screen.getByRole("link", { name: href })).toBeTruthy();
     }
-    act(() =>
-      changes.notify(post.channelId, undefined, [
-        { kind: "remove", id: post.rootId, channelId: post.channelId },
-      ]),
-    );
+    if (leave)
+      act(() => {
+        changes.sourceChanged(post.channelId, { kind: "left" });
+        changes.sourceChanged(post.channelId, { kind: "joined" });
+      });
+    else
+      act(() =>
+        changes.notify(post.channelId, undefined, [
+          { kind: "remove", id: post.rootId, channelId: post.channelId },
+        ]),
+      );
     if (pending) await act(async () => finish());
     expect(screen.queryByRole("link", { name: href })).toBeNull();
-    expect(commands.blocked(post)).toBe(true);
+    if (leave) expect(commands.state(post.id)).toBeUndefined();
+    else expect(commands.blocked(post)).toBe(true);
   },
 );
