@@ -464,6 +464,7 @@ export function WindowSelect<Value extends string>({
                 <h3 className="window-select__heading">
                   <button
                     ref={back}
+                    onFocus={remote ? () => setActive(null) : undefined}
                     type="button"
                     aria-label={search.back}
                     onClick={close}
@@ -544,6 +545,7 @@ export function WindowSelect<Value extends string>({
             <div
               className="window-select__list"
               role="listbox"
+              data-remote={remote ? "" : undefined}
               id={listId}
               ref={list}
               onScroll={(event) => {

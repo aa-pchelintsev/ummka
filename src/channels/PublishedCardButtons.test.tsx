@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import {
   type LocalPost,
@@ -1580,6 +1580,11 @@ test("failed continuation retires prior choices and retry needs a fresh keyboard
 });
 
 test("keyboard selection reveals the second namesake's handle above the software keyboard", async () => {
+  vi.stubGlobal("innerWidth", 320);
+  vi.stubGlobal("innerHeight", 160);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   const fixture = setup();
   const { account } = fixture;
   account.readCardDirectory.mockResolvedValue({
@@ -1619,6 +1624,20 @@ test("keyboard selection reveals the second namesake's handle above the software
   expect(input.getAttribute("aria-activedescendant")).toBe(second.id);
   expect(handle.getBoundingClientRect().top).toBeGreaterThanOrEqual(24);
   expect(handle.getBoundingClientRect().bottom).toBeLessThanOrEqual(136);
+  if (process.env.TAURI_ENV_PLATFORM === "android") {
+    fireEvent.keyDown(input, { key: "Tab" });
+    const back = screen.getByRole("button", { name: "Back" });
+    expect(document.activeElement).toBe(back);
+    body.scrollTop = 0;
+    fireEvent.keyDown(back, { key: "Tab" });
+    expect(document.activeElement).toBe(input);
+    expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(account.executeCardAction).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(handle.getBoundingClientRect().bottom).toBeLessThanOrEqual(136);
+  }
   fireEvent.keyDown(input, { key: "Enter" });
   expect(account.executeCardAction).toHaveBeenCalledWith(
     bot.id,
