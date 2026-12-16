@@ -220,6 +220,7 @@ function mount(
   online = true,
   options: {
     displayTimezone?: TeamWorkspace["displayTimezone"];
+    queuedRecovery?: boolean;
     accountEvents?: boolean;
     updateReady?: boolean;
     archived?: boolean;
@@ -511,7 +512,10 @@ function mount(
       >
     ) {
       if (checkBeforeRead && signal) {
-        const mark = await checkBeforeRead(signal);
+        const mark = await checkBeforeRead(
+          signal,
+          Boolean(options.queuedRecovery && writeThreadRead.mock.calls.length),
+        );
         if (mark) return mark;
       }
       return writeThreadRead(
@@ -8196,8 +8200,8 @@ test("thread selection motion belongs to the confirmed new window, with a static
   expect(feed().dataset.selectionMotion).toBeUndefined();
 });
 
-testThreadReadRecovery((direct) => {
-  const account = mount(true);
+testThreadReadRecovery((direct, queuedRecovery) => {
+  const account = mount(true, true, { queuedRecovery });
   const source = unreadInbox(account, direct);
   return { account, initial: { ...inboxItem(source), following: true } };
 }, handleEscape);

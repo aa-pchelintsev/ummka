@@ -351,7 +351,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               signal.throwIfAborted();
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
               if (mark && command.kind === "auto") {
-                if (command.retryOf) setUncertainty();
+                if (command.retryOf) {
+                  if (!operation.sent && mark.unreadReplies > 0) manual = true;
+                  setUncertainty();
+                }
                 entryConfirmed = true;
                 if (command.reply) covered.add(command.reply.id);
                 for (const row of dispatchedWindow?.rows ?? [])

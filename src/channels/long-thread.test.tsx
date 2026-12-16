@@ -184,7 +184,7 @@ test.each([
     const sentAt: number[] = [];
     account.markFollowedThreadRead.mockImplementation(
       async (_team, _id, at, signal, sent, check) => {
-        const prior = signal && (await check?.(signal));
+        const prior = signal && (await check?.(signal, false));
         if (prior) return prior;
         const through = (typeof at === "function" ? at() : at) ?? Date.now();
         sentAt.push(through);

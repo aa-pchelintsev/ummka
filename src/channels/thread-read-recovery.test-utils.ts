@@ -32,7 +32,10 @@ type Account = {
 };
 
 export function testThreadReadRecovery(
-  setup: (direct?: boolean) => {
+  setup: (
+    direct?: boolean,
+    queued?: boolean,
+  ) => {
     account: Account;
     initial: Awaited<ReturnType<Connection["readFollowedThreadState"]>>;
   },
@@ -183,6 +186,92 @@ export function testThreadReadRecovery(
       ).toBeTruthy();
     },
   );
+
+  test.each(["read", "manual"])(
+    "a queued recovery rechecks a late %s before sending",
+    async (reason) => {
+      const { account, initial } = setup(false, true);
+      account.markFollowedThreadRead.mockImplementationOnce(
+        async (_team, _root, _at, _signal, sent) => {
+          sent?.();
+          throw new TypeError("Lost receipt");
+        },
+      );
+      const final =
+        reason === "read"
+          ? { ...initial, lastViewedAt: 500, unreadReplies: 0 }
+          : { ...initial, lastViewedAt: 201 };
+      account.readFollowedThreadState
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValue(final);
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+      const button = await screen.findByRole("button", {
+        name: "Check read status",
+      });
+      account.setOnline(false);
+      account.setOnline(true);
+      await waitFor(() =>
+        expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2),
+      );
+      await waitFor(() => expect(button.isConnected).toBe(false));
+      expect(
+        Boolean(screen.queryByRole("separator", { name: "Unread replies" })),
+      ).toBe(reason === "manual");
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    },
+  );
+
+  test("returning to the same verified end rechecks a lost receipt", async () => {
+    const { account, initial } = setup();
+    let lose!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      lose = resolve;
+    });
+    account.markFollowedThreadRead
+      .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        await pending;
+        throw new TypeError("Lost receipt");
+      })
+      .mockResolvedValue({ ...initial, lastViewedAt: 203, unreadReplies: 0 });
+    account.readFollowedThreadState.mockResolvedValue(initial);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    const feed = screen.getByRole("region", { name: "Replies" });
+    Object.defineProperties(feed, {
+      clientHeight: { value: 300 },
+      scrollHeight: { value: 800 },
+    });
+    feed.scrollTop = 500;
+    fireEvent.scroll(feed);
+    feed.scrollTop = 100;
+    fireEvent.scroll(feed);
+    await act(async () => lose());
+    const button = await screen.findByRole("button", {
+      name: "Check read status",
+    });
+    account.setOnline(false);
+    account.setOnline(true);
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+    );
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    feed.scrollTop = 500;
+    fireEvent.scroll(feed);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
+    expect(button.isConnected).toBe(false);
+  });
 
   test("focus and reconnect respect Retry-After on an automatic status check", async () => {
     const { account, initial } = setup();

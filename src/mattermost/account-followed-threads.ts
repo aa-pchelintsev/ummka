@@ -121,7 +121,7 @@ export function accountFollowedThreads(
   const writes = new Map<Promise<void>, string | null>();
   function write<T>(
     threadId: string | null,
-    send: (options: NativeRequestInit) => Promise<T>,
+    send: (options: NativeRequestInit, queued: boolean) => Promise<T>,
     caller?: AbortSignal,
     onNativeSend?: () => void,
   ) {
@@ -181,7 +181,7 @@ export function accountFollowedThreads(
     const start = () =>
       whileOpen(async () => {
         signal.throwIfAborted();
-        return send(options);
+        return send(options, waiting.length > 0);
       }, signal);
     const request = waiting.length ? Promise.all(waiting).then(start) : start();
     void request.then(() => {
@@ -250,13 +250,14 @@ export function accountFollowedThreads(
       onNativeSend?: () => void,
       checkBeforeRead?: (
         signal: AbortSignal,
+        queued: boolean,
       ) => Promise<ReturnType<typeof threadReadState> | undefined>,
     ) {
       return write(
         threadId,
-        async (options) => {
+        async (options, queued) => {
           if (checkBeforeRead && options.signal) {
-            const observed = await checkBeforeRead(options.signal);
+            const observed = await checkBeforeRead(options.signal, queued);
             options.signal.throwIfAborted();
             if (observed) return observed;
           }

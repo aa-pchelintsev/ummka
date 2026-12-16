@@ -258,9 +258,11 @@ export function useThreadPaneRead(
         ? { ...window, previousViewedAt, readAt: next }
         : { ...window, previousViewedAt };
     };
-    const checkBeforeRead = async (active: AbortSignal) => {
-      // The account runs this check after any earlier thread or team write.
-      let membership = inbox.currentMembership(rootId);
+    const checkBeforeRead = async (active: AbortSignal, queued: boolean) => {
+      // A late PUT or bulk write can settle after the recovery GET. Observe
+      // again inside the queue before choosing a timestamp for the retry.
+      let membership =
+        recovery && queued ? undefined : inbox.currentMembership(rootId);
       while (!membership) {
         const accept = inbox.beginMembershipRead();
         const observed = await visit.observe(active);
@@ -269,7 +271,11 @@ export function useThreadPaneRead(
           throw new DOMException("Thread visit ended", "AbortError");
         accept(observed);
         membership = inbox.currentMembership(rootId);
+        if (recovery && membership?.lastViewedAt !== observed.lastViewedAt)
+          membership = undefined;
       }
+      if (recovery && membership.lastViewedAt !== recovery.previousViewedAt)
+        return membership;
       const visibleThrough = Math.max(
         reply?.createAt ?? 0,
         readWindow().through,
@@ -304,6 +310,7 @@ export function useThreadPaneRead(
             previewMembership,
           );
         const accepted = inbox.latestMembership(rootId) ?? outcome.mark;
+        if (recovery && through === undefined) setObservation(outcome.mark);
         setCommandMark(accepted);
         return accepted;
       }

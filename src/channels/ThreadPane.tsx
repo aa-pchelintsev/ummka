@@ -1998,7 +1998,7 @@ type FeedProps = {
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
-  onEnd?: (id: string) => void;
+  onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
   membershipAt?: number;
   outgoingTail: boolean;
@@ -2724,6 +2724,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
             }
             if (movement && !this.centering.pending) {
               this.markUserScroll();
+              if (this.props.onEnd && !this.isReadingAtEnd())
+                this.props.onEnd(undefined);
               if (this.props.openingPreview === undefined)
                 approachThreadEdge(
                   pane,
