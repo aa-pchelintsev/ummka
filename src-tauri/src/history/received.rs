@@ -43,10 +43,9 @@ pub(super) const CHANNELS: &str = "
         SELECT 1 FROM channel_membership_change m WHERE m.channel_id=s.channel_id AND m.departed=1
     )";
 pub(super) const CANDIDATES: &str = "
-    SELECT p.id,p.last_peer_reaction_at,p.root_id
+    SELECT p.id,p.last_peer_reaction_at,p.root_id,p.create_at
     FROM history_post p INDEXED BY history_received_order
     WHERE p.channel_id=?1 AND p.last_peer_reaction_at IS NOT NULL
-      AND (?5=0 OR p.create_at>?5)
       AND p.last_peer_reaction_at>?4 AND (p.last_peer_reaction_at,p.id)<(?2,?3)
     ORDER BY p.last_peer_reaction_at DESC,p.id DESC";
 
@@ -84,11 +83,12 @@ fn candidates(
         let channel: String = entry.get(0)?;
         let name: String = entry.get(1)?;
         let cutoff: i64 = entry.get(2)?;
-        let ordered = cutoff == 0 || large_tail.exists(params![channel, cutoff])?;
+        let mut skipped = 0;
+        let mut ordered = cutoff == 0 || large_tail.exists(params![channel, cutoff])?;
         let mut rows = if !ordered {
             after_cutoff.query(params![channel, before.at, before.id, newer_than, cutoff])?
         } else {
-            statement.query(params![channel, before.at, before.id, newer_than, cutoff])?
+            statement.query(params![channel, before.at, before.id, newer_than])?
         };
         while let Some(row) = rows.next()? {
             let key = Cursor {
@@ -99,6 +99,18 @@ fn candidates(
             if position == limit {
                 if ordered {
                     break;
+                }
+                continue;
+            }
+            // A cutoff can hide the newest reaction keys even with a large
+            // visible tail. Continue strictly below the last skipped key.
+            if ordered && cutoff > 0 && row.get::<_, i64>(3)? <= cutoff {
+                skipped += 1;
+                if skipped == 32 {
+                    ordered = false;
+                    drop(rows);
+                    rows =
+                        after_cutoff.query(params![channel, key.at, key.id, newer_than, cutoff])?;
                 }
                 continue;
             }
@@ -137,10 +149,10 @@ fn confirmed_boundary(tx: &Transaction<'_>, team: &str, mut latest: i64) -> rusq
     let mut eligible = channels.query([team])?;
     let mut bodies = tx.prepare_cached(
         "SELECT p.id,p.update_at,p.root_id FROM history_post p INDEXED BY history_post_by_channel
-         JOIN history_body_access b ON b.post_id=p.id AND b.channel_id=p.channel_id
+         LEFT JOIN history_body_access b ON b.post_id=p.id
          WHERE p.channel_id=?1 AND p.update_at>?2 AND (?3=0 OR p.create_at>?3)
-           AND p.update_at=b.body_version AND b.body_version=b.known_version
-           AND b.confirmed_at>coalesce(b.denied_at,0)
+           AND (b.post_id IS NULL OR (b.channel_id=p.channel_id AND p.update_at=b.body_version
+                AND b.body_version=b.known_version AND b.confirmed_at>coalesce(b.denied_at,0)))
          ORDER BY p.update_at DESC",
     )?;
     while let Some(entry) = eligible.next()? {

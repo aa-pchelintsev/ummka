@@ -178,7 +178,8 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
             }
         )?
         .seen_through,
-        Some(80)
+        // The preserved body version is newer than its last reaction (80).
+        Some(100)
     );
     assert!(!view.reaction_activity(TEAM, Operation::Read)?.has_new);
     assert_eq!(
@@ -294,7 +295,7 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     view.read(|tx| {
         let plan = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {CANDIDATES}"))?
-            .query_map(params![CHANNEL, 81, "", 0, 0], |r| r.get::<_, String>(3))?
+            .query_map(params![CHANNEL, 81, "", 0], |r| r.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
         assert!(
@@ -357,7 +358,7 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
             for (watermark, limit, expected) in [(0, 31, 31), (1, 1, 1), (5001, 1, 0)] {
                 let mut query = tx.prepare(CANDIDATES)?;
                 let rows = query
-                    .query_map(params![CHANNEL, 5002, "", watermark, 1], |row| {
+                    .query_map(params![CHANNEL, 5002, "", watermark], |row| {
                         row.get::<_, i64>(1)
                     })?
                     .take(limit + 1)
@@ -393,6 +394,45 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
             )?
             .has_new
     );
+    // Keep 32 visible keys, buried under 5,000 newer reactions on hidden posts.
+    view.write(|tx|{
+        tx.execute("DELETE FROM history_post WHERE create_at>33", [])?;
+        tx.execute("WITH RECURSIVE numbers(i) AS (VALUES(10001) UNION ALL SELECT i+1 FROM numbers WHERE i<15000)
+            INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned,
+            reactions,reaction_update_at,reaction_observation,from_webhook,last_peer_reaction_at)
+            SELECT printf('%026d',i),?1,?2,1,i,0,'','saved','',0,
+            json_array(json_array(?3,'wave',i,i,json('false'),null)),i,1,0,i FROM numbers",params![CHANNEL,ALICE,BOB])?;
+        tx.execute_batch("DELETE FROM sqlite_stat1; ANALYZE sqlite_schema")
+    })?;
+    let steps = |view: &mut AccountHistory| {
+        view.read(|tx| {
+            let ordered = tx.prepare_cached(CANDIDATES)?.reset_status(VmStep);
+            let visible = tx.prepare_cached(AFTER_CUTOFF)?.reset_status(VmStep);
+            Ok(ordered + visible)
+        })
+    };
+    for analyze in [false, true] {
+        if analyze {
+            view.write(|tx| tx.execute_batch("ANALYZE"))?;
+        }
+        steps(&mut view)?;
+        let page = view.read_received_reactions(TEAM, None, 30)?;
+        let work = steps(&mut view)?;
+        assert!((1..3000).contains(&work), "{work} steps for mixed page");
+        assert_eq!(
+            page.items.iter().map(|item| item.at).collect::<Vec<_>>(),
+            (4..=33).rev().collect::<Vec<_>>()
+        );
+        let next = view.read_received_reactions(TEAM, page.next, 30)?;
+        assert_eq!(
+            next.items.iter().map(|item| item.at).collect::<Vec<_>>(),
+            [3, 2]
+        );
+        steps(&mut view)?;
+        assert!(!view.reaction_activity(TEAM, Operation::Read)?.has_new);
+        let work = steps(&mut view)?;
+        assert!((1..3000).contains(&work), "{work} steps for mixed activity");
+    }
     Ok(())
 }
 
@@ -420,6 +460,9 @@ fn startup_includes_signed_body_versions_ahead_of_the_checkpoint() -> Result<(),
         Ok(())
     };
     save(&mut view, ROOT, 100, None)?;
+    assert_eq!(view.reaction_activity(TEAM, Capture)?.baseline, Some(100));
+    // Format 72 only backfilled denials for pre-existing signed bodies.
+    view.write(|tx| tx.execute("DELETE FROM history_body_access WHERE post_id=?1", [ROOT]))?;
     save(&mut view, OTHER, 200, None)?;
     let ticket = view.begin_cached_post_observation(OTHER.into())?;
     view.archive_cached_post(ticket)?;
