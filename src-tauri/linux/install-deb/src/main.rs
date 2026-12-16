@@ -136,6 +136,12 @@ fn apt(path: &Path) -> Command {
             "-y",
             "--no-remove",
             "--no-allow-downgrades",
+            // A system-wide Force-Yes overrides the downgrade check.
+            "-o",
+            "APT::Get::Force-Yes=false",
+            // Disable APT's pseudo-terminal so dpkg keeps unpack errors on stderr.
+            "-o",
+            "DPkg::Use-Pty=0",
             "-o",
             "DPkg::Lock::Timeout=10",
             "install",

@@ -24,7 +24,7 @@ check-linux: check-scripts build-linux
 	sh scripts/check-linux-pdf-source.sh
 	TAURI_ENV_PLATFORM=linux npm exec -- vite build scripts/webview-check/linux-brand --config vite.config.ts --base ./ --outDir "$(CURDIR)/.check-tools/linux-brand"
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 45 gjs scripts/webview-check/linux-brand/check.js .check-tools/linux-brand/index.html
-	cargo test --manifest-path src-tauri/linux/install-deb/Cargo.toml --locked
+	cargo test --manifest-path src-tauri/linux/install-deb/Cargo.toml --locked $(if $(filter github-hosted,$(RUNNER_ENVIRONMENT)),-- --include-ignored)
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 	GDK_BACKEND=x11 GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1200x24" dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib linux_wheel::desktop_check::fractional_mouse_steps -- --exact --ignored
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib password_page::view::tests::maps_password_and_code_at_full_width_without_resizing -- --exact --ignored

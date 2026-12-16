@@ -92,12 +92,71 @@ fn apt_only_receives_the_protected_local_package_and_fixed_options() {
             "--no-remove",
             "--no-allow-downgrades",
             "-o",
+            "APT::Get::Force-Yes=false",
+            "-o",
+            "DPkg::Use-Pty=0",
+            "-o",
             "DPkg::Lock::Timeout=10",
             "install",
             "--",
             "/var/tmp/with spaces/ummka.deb"
         ]
     );
+}
+
+#[test]
+#[ignore = "runs a real APT transaction in Docker"]
+fn reports_disk_full_during_dpkg_unpack() {
+    assert_apt_failure(
+        "mkdir -p /tmp/pkg/limited
+         dd if=/dev/zero of=/tmp/pkg/limited/data bs=1M count=2 status=none",
+        Failure::Space,
+    );
+}
+
+#[test]
+#[ignore = "runs a real APT transaction in Docker"]
+fn refuses_downgrades_even_with_system_force_yes() {
+    assert_apt_failure(
+        r#"build 2
+           dpkg -i /tmp/probe.deb
+           echo 'APT::Get::Force-Yes "true";' > /etc/apt/apt.conf.d/99probe"#,
+        Failure::Conflict,
+    );
+}
+
+// Run the installer's actual arguments against a private dpkg database.
+fn assert_apt_failure(setup: &str, expected: Failure) {
+    let command = apt(Path::new("/tmp/probe.deb"));
+    let script = format!(
+        r#"
+        mkdir -p /tmp/pkg/DEBIAN
+        build() {{
+            printf '%s\n' 'Package: ummka-probe' "Version: $1" 'Architecture: all' \
+                'Maintainer: Test <test@example.org>' 'Description: Test' > /tmp/pkg/DEBIAN/control
+            dpkg-deb -b /tmp/pkg /tmp/probe.deb
+        }}
+        {setup}
+        build 1
+        exec "$@"
+    "#
+    );
+    for image in ["ubuntu:24.04", "ubuntu:26.04"] {
+        let output = Command::new("docker")
+            .args(["run", "--rm", "--network=none", "--tmpfs=/limited:size=1m"])
+            .args([image, "sh", "-ec", &script, "probe"])
+            .arg(command.get_program())
+            .args(command.get_args())
+            .stdout(Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(100), "{image}");
+        assert_eq!(
+            read_apt_errors(&output.stderr[..]).unwrap(),
+            expected,
+            "{image}"
+        );
+    }
 }
 
 #[test]
