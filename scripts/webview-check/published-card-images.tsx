@@ -159,17 +159,23 @@ async function checkFooterLinks(
   host: HTMLElement,
   view: ReturnType<typeof createRoot>,
 ) {
-  for (const formatted of [false, true]) {
+  for (const label of ["plain", "strong", "space"]) {
     flushSync(() =>
       view.render(
         <IntegrationCardDisclosure
-          key={String(formatted)}
+          key={label}
           locale="en"
           label="Status"
           footer={
             <>
               <a href="/report">
-                {formatted ? <strong>Report</strong> : "Report"}
+                {label === "strong" ? (
+                  <strong>Report</strong>
+                ) : label === "space" ? (
+                  "Report "
+                ) : (
+                  "Report"
+                )}
               </a>{" "}
               <a href="/details">Deployment details</a>
             </>
@@ -182,7 +188,10 @@ async function checkFooterLinks(
     const [report, details] = footer.querySelectorAll("a");
     await document.fonts.ready;
     const text = document.createRange();
-    text.selectNodeContents(report.querySelector("strong") ?? report);
+    const value = (report.querySelector("strong") ?? report).firstChild;
+    if (!(value instanceof Text)) throw Error("Missing report label");
+    text.setStart(value, 0);
+    text.setEnd(value, "Report".length);
     const end =
       text.getBoundingClientRect().right - footer.getBoundingClientRect().left;
     const em = parseFloat(getComputedStyle(footer).fontSize);

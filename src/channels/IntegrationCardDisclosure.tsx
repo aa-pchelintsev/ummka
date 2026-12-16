@@ -69,6 +69,23 @@ function truncatedFooter(label: HTMLElement) {
   );
 }
 
+function footerControlBounds(control: Element) {
+  // A Markdown link may own the space between its last word and the
+  // next run. Clipping only that separator leaves the full label readable.
+  let tail: Node = control;
+  while (tail.lastChild) tail = tail.lastChild;
+  if (tail instanceof Text) {
+    const end = tail.data.search(/[ \t\r\n]+$/u);
+    if (end >= 0) {
+      const content = document.createRange();
+      content.selectNodeContents(control);
+      content.setEnd(tail, end);
+      return content.getBoundingClientRect();
+    }
+  }
+  return control.getBoundingClientRect();
+}
+
 function markClipped(node: Element) {
   if (node.hasAttribute("inert")) return;
   node.setAttribute(clipped, node.getAttribute("aria-hidden") ?? "");
@@ -254,7 +271,7 @@ export function IntegrationCardDisclosure({
             for (const control of footerNode.querySelectorAll(
               disclosureControls,
             )) {
-              const rect = control.getBoundingClientRect();
+              const rect = footerControlBounds(control);
               if (rect.left >= bounds.left && rect.right <= edge) continue;
               markClipped(control);
               if (control.contains(active)) {
