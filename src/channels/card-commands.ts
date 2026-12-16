@@ -208,10 +208,12 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       // withdrawal may finish after the history notification.
       const last = verified.get(id);
       const stale =
-        snapshot?.cards?.length &&
+        snapshot &&
         last &&
         (order(snapshot, last) < 0 ||
-          (!last.content && order(snapshot, last) === 0));
+          (!last.content &&
+            snapshot.cards?.length &&
+            order(snapshot, last) === 0));
       // Settle against the latest visible revision. A late snapshot can
       // confirm a command but cannot replace a newer card or a withdrawal.
       const current = stale
@@ -248,10 +250,9 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         phase,
         before,
         unresolved,
-        result:
-          snapshot?.cards?.length && verified.get(id)?.content
-            ? result
-            : { outcome, integrationError: result.integrationError },
+        result: current?.content
+          ? result
+          : { outcome, integrationError: result.integrationError },
       });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
@@ -364,24 +365,30 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       record(id, { ...latest, content: "", selections: undefined });
       publish(id, withoutSource(states.get(id)));
     }
+    function withdrawThread(id: string) {
+      withdraw(id);
+      for (const { target } of states.values())
+        if (target.channelId === channelId && target.rootId === id)
+          withdraw(target.id);
+    }
     account.subscribeToChannelHistory(
       channelId,
       (_, changes, _order, _read, _reaction, access) => {
         for (const change of changes ?? []) {
-          if (change.kind === "remove") withdraw(change.id);
+          if (change.kind === "remove") withdrawThread(change.id);
           else if (change.cardRevision || change.cards) observe(change);
         }
         for (const loss of access ?? []) {
-          if (loss.kind !== "cutoff") withdraw(loss.postId);
-          if (loss.kind === "body") continue;
+          if (loss.kind !== "cutoff") {
+            if (loss.kind === "body") withdraw(loss.postId);
+            else withdrawThread(loss.postId);
+            continue;
+          }
           for (const { target } of states.values()) {
-            if (target.channelId !== channelId) continue;
             if (
-              loss.kind === "cutoff"
-                ? (!loss.rootId ||
-                    loss.rootId === (target.rootId || target.id)) &&
-                  (target.createAt ?? 0) <= loss.time
-                : target.rootId === loss.postId
+              target.channelId === channelId &&
+              (!loss.rootId || loss.rootId === (target.rootId || target.id)) &&
+              (target.createAt ?? 0) <= loss.time
             )
               withdraw(target.id);
           }

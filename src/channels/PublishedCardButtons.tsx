@@ -177,7 +177,7 @@ export function usePublishedCardButtons(
   // This is a raw URL from JSON, not Markdown. Preserve literal entity text.
   const target =
     location && /^(?:https?:\/\/|\/)/iu.test(location)
-      ? publishedLinkTarget(location.replaceAll("&", "&amp;"))
+      ? publishedLinkTarget(location.replace(/&/g, "&amp;"))
       : null;
   const href = publishedLinkHref(target, navigation?.serverUrl);
   if (href && !message) message = copy.accepted;

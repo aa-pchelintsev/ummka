@@ -2189,44 +2189,53 @@ test("shows the returned address when a newer commit restores the source before 
   expect(account.readPermalinkPost).toHaveBeenCalledOnce();
 });
 
-test("keeps the returned address when a newer edit still has cards before snapshot delivery", async () => {
-  const fixture = setup();
-  const { account, commands, changes } = fixture;
-  let finish!: (post: LocalPost) => void;
-  const version = (dispatch: number) => ({
-    ...bot,
-    cards: [{ title: String(dispatch), fields: [], actions: [button] }],
-    cardRevision: { updateAt: bot.updateAt, dispatch },
-  });
-  account.executeCardAction.mockResolvedValueOnce({
-    kind: "accepted",
-    gotoLocation: "https://ci.example.org/log",
-  });
-  account.readPermalinkPost.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const show = (dispatch: number) => (
-    <PublishedLinkNavigation
-      value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
-    >
-      <Timeline fixture={fixture} post={version(dispatch)} />
-    </PublishedLinkNavigation>
-  );
-  const view = render(show(1));
-  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
-  await waitFor(() => expect(account.readPermalinkPost).toHaveBeenCalledOnce());
-  act(() =>
-    changes.notify(bot.channelId, undefined, [{ ...version(2), kind: "save" }]),
-  );
-  view.rerender(show(2));
-  await act(async () => finish(version(1)));
-  expect(document.querySelector(".published-command-note a")).toBeTruthy();
-  expect(commands.blocked(version(1))).toBe(true);
-  expect(commands.blocked(version(2))).toBe(false);
-});
+test.each([true, false])(
+  "keeps the returned address when a newer edit still has cards before snapshot delivery (empty snapshot %s)",
+  async (empty) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    let finish!: (post: LocalPost) => void;
+    const version = (dispatch: number) => ({
+      ...bot,
+      cards: [{ title: String(dispatch), fields: [], actions: [button] }],
+      cardRevision: { updateAt: bot.updateAt, dispatch },
+    });
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    account.readPermalinkPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const show = (dispatch: number) => (
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} post={version(dispatch)} />
+      </PublishedLinkNavigation>
+    );
+    const view = render(show(1));
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    act(() =>
+      changes.notify(bot.channelId, undefined, [
+        { ...version(2), kind: "save" },
+      ]),
+    );
+    view.rerender(show(2));
+    await act(async () =>
+      finish(empty ? { ...version(1), cards: [] } : version(1)),
+    );
+    expect(document.querySelector(".published-command-note a")).toBeTruthy();
+    expect(commands.blocked(version(1))).toBe(true);
+    expect(commands.blocked(version(2))).toBe(false);
+  },
+);
 
 test.each(["accepted", "unconfirmed"] as const)(
   "a newer observation settles a late %s picker receipt against the visible card",
@@ -2274,5 +2283,49 @@ test.each(["accepted", "unconfirmed"] as const)(
       expect(screen.getByText(/The card changed/)).toBeTruthy();
       expect(commands.blocked(first)).toBe(true);
     }
+  },
+);
+
+test.each([false, true])(
+  "drops the result for a deleted thread root (pending %s)",
+  async (pending) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    const post = { ...bot, rootId: "r".repeat(26) };
+    const href = "https://ci.example.org/log?a=1&b=2";
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: href,
+    });
+    let finish!: () => void;
+    account.readPermalinkPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(post);
+        }),
+    );
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} post={post} />
+      </PublishedLinkNavigation>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    if (!pending) {
+      await act(async () => finish());
+      expect(screen.getByRole("link", { name: href })).toBeTruthy();
+    }
+    act(() =>
+      changes.notify(post.channelId, undefined, [
+        { kind: "remove", id: post.rootId, channelId: post.channelId },
+      ]),
+    );
+    if (pending) await act(async () => finish());
+    expect(screen.queryByRole("link", { name: href })).toBeNull();
+    expect(commands.blocked(post)).toBe(true);
   },
 );
