@@ -8608,3 +8608,60 @@ test("closing the inline edit during a clipboard read stops the batch before nat
     await account.close();
   }
 });
+
+test.each([403, 404])(
+  "a late permalink %s only hides a body when SQLite applied the denial",
+  async (status) => {
+    const postId = "p".repeat(26),
+      channelId = "c".repeat(26);
+    ipc.mockResolvedValueOnce(9);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const get = vi
+      .spyOn(PostsApi.prototype, "getPost")
+      .mockImplementation(async () => {
+        throw new ResponseError(new Response(null, { status }));
+      });
+    const current = { id: postId, channelId, cards: [{ title: "Restored" }] };
+    let effective = true;
+    let reads = 0;
+    ipc.mockImplementation(async (command, args) => {
+      if (command === "begin_channel_history_load") return 12;
+      if (command === "store_channel_history_changes") {
+        expect(args).toMatchObject({ changes: [], archived: [postId] });
+        return {
+          kind: "applied",
+          confirmed: [],
+          changes: [],
+          ...(effective && { archived: [postId] }),
+        };
+      }
+      if (command === "read_saved_post") {
+        expect(args).toMatchObject({
+          postId,
+          channelId,
+          requireMembership: true,
+        });
+        reads++;
+        return current;
+      }
+      if (command === "close_account_rest_connection") return;
+      throw Error(String(command));
+    });
+    try {
+      const read = () =>
+        account.readPermalinkPost(channelId, postId, true, account.lifetime);
+      expect(await read()).toBeNull();
+      expect(reads).toBe(0);
+      effective = false;
+      expect(await read()).toBe(current);
+      expect(reads).toBe(1);
+    } finally {
+      get.mockRestore();
+      ipc.mockResolvedValue(undefined);
+      await account.close();
+    }
+  },
+);
