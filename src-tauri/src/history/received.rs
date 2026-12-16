@@ -43,24 +43,11 @@ pub(super) const CHANNELS: &str = "
         SELECT 1 FROM channel_membership_change m WHERE m.channel_id=s.channel_id AND m.departed=1
     )";
 pub(super) const CANDIDATES: &str = "
-    SELECT p.id,p.last_peer_reaction_at,p.root_id,p.create_at
+    SELECT p.id,p.last_peer_reaction_at,p.root_id
     FROM history_post p INDEXED BY history_received_order
-    WHERE p.channel_id=?1 AND p.last_peer_reaction_at IS NOT NULL
+    WHERE p.channel_id=?1 AND p.last_peer_reaction_at IS NOT NULL AND p.reaction_hidden=0
       AND p.last_peer_reaction_at>?4 AND (p.last_peer_reaction_at,p.id)<(?2,?3)
     ORDER BY p.last_peer_reaction_at DESC,p.id DESC";
-
-// Inspect at most one page plus one key. For short tails seek directly
-// past the signed cutoff. For larger ones seek by reaction time instead.
-pub(super) const LARGE_TAIL: &str = "
-    SELECT 1 FROM history_post INDEXED BY history_received_time
-    WHERE channel_id=?1 AND last_peer_reaction_at IS NOT NULL AND create_at>?2
-    LIMIT 1 OFFSET 31";
-pub(super) const AFTER_CUTOFF: &str = "
-    SELECT p.id,p.last_peer_reaction_at,p.root_id
-    FROM history_post p INDEXED BY history_received_time
-    WHERE p.channel_id=?1 AND p.last_peer_reaction_at IS NOT NULL
-      AND p.create_at>?5 AND p.last_peer_reaction_at>?4
-      AND (p.last_peer_reaction_at,p.id)<(?2,?3)";
 
 fn candidates(
     tx: &Transaction<'_>,
@@ -75,21 +62,12 @@ fn candidates(
     });
     let mut channels = tx.prepare_cached(CHANNELS)?;
     let mut statement = tx.prepare_cached(CANDIDATES)?;
-    let mut after_cutoff = tx.prepare_cached(AFTER_CUTOFF)?;
-    let mut large_tail = tx.prepare_cached(LARGE_TAIL)?;
     let mut items: Vec<Cursor> = Vec::with_capacity(limit + 1);
     let mut eligible = channels.query([team])?;
     while let Some(entry) = eligible.next()? {
         let channel: String = entry.get(0)?;
         let name: String = entry.get(1)?;
-        let cutoff: i64 = entry.get(2)?;
-        let mut skipped = 0;
-        let mut ordered = cutoff == 0 || large_tail.exists(params![channel, cutoff])?;
-        let mut rows = if !ordered {
-            after_cutoff.query(params![channel, before.at, before.id, newer_than, cutoff])?
-        } else {
-            statement.query(params![channel, before.at, before.id, newer_than])?
-        };
+        let mut rows = statement.query(params![channel, before.at, before.id, newer_than])?;
         while let Some(row) = rows.next()? {
             let key = Cursor {
                 id: row.get(0)?,
@@ -97,22 +75,7 @@ fn candidates(
             };
             let position = items.partition_point(|current| current > &key);
             if position == limit {
-                if ordered {
-                    break;
-                }
-                continue;
-            }
-            // A cutoff can hide the newest reaction keys even with a large
-            // visible tail. Continue strictly below the last skipped key.
-            if ordered && cutoff > 0 && row.get::<_, i64>(3)? <= cutoff {
-                skipped += 1;
-                if skipped == 32 {
-                    ordered = false;
-                    drop(rows);
-                    rows =
-                        after_cutoff.query(params![channel, key.at, key.id, newer_than, cutoff])?;
-                }
-                continue;
+                break;
             }
             if !permitted(tx, row, &key.id, &channel, &name)? {
                 continue;
@@ -142,19 +105,20 @@ fn permitted(
     }
 }
 
+pub(super) const BODY_BOUNDARY: &str =
+    "SELECT p.id,p.update_at,p.root_id FROM history_post p INDEXED BY history_post_by_version
+         LEFT JOIN history_body_access b ON b.post_id=p.id
+         WHERE p.channel_id=?1 AND p.update_at>?2 AND (?3=0 OR p.create_at>?3)
+           AND (b.post_id IS NULL OR (b.channel_id=p.channel_id AND p.update_at=b.body_version
+                AND b.body_version=b.known_version AND b.confirmed_at>coalesce(b.denied_at,0)))
+         ORDER BY p.update_at DESC";
+
 // One-time capture only. A point or event can confirm a newer body before
 // the channel checkpoint advances, even when reactions are still unknown.
 fn confirmed_boundary(tx: &Transaction<'_>, team: &str, mut latest: i64) -> rusqlite::Result<i64> {
     let mut channels = tx.prepare_cached(CHANNELS)?;
     let mut eligible = channels.query([team])?;
-    let mut bodies = tx.prepare_cached(
-        "SELECT p.id,p.update_at,p.root_id FROM history_post p INDEXED BY history_post_by_channel
-         LEFT JOIN history_body_access b ON b.post_id=p.id
-         WHERE p.channel_id=?1 AND p.update_at>?2 AND (?3=0 OR p.create_at>?3)
-           AND (b.post_id IS NULL OR (b.channel_id=p.channel_id AND p.update_at=b.body_version
-                AND b.body_version=b.known_version AND b.confirmed_at>coalesce(b.denied_at,0)))
-         ORDER BY p.update_at DESC",
-    )?;
+    let mut bodies = tx.prepare_cached(BODY_BOUNDARY)?;
     while let Some(entry) = eligible.next()? {
         let channel: String = entry.get(0)?;
         let name: String = entry.get(1)?;

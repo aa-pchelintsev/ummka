@@ -1,7 +1,7 @@
 use super::{ALICE, BASE, BOB, CHANNEL, REPLY, ROOT, account, post, reaction};
 use crate::history::{
     AccountHistory, HistoryDatabase, HistoryError, ReactionRead,
-    received::{AFTER_CUTOFF, CANDIDATES, CHANNELS, LARGE_TAIL},
+    received::{BODY_BOUNDARY, CANDIDATES, CHANNELS},
     schema::{MIGRATIONS, Migration},
 };
 use rusqlite::params;
@@ -209,12 +209,9 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
             assert_eq!(count,4935);
             let cutoff:i64=tx.prepare(CHANNELS)?.query_row([OTHER],|row|row.get(2))?;
             assert_eq!(cutoff,1);
-            let mut gate=tx.prepare(LARGE_TAIL)?;
-            assert!(!gate.exists(params![OTHER,cutoff])?);
-            assert!(gate.get_status(rusqlite::StatementStatus::VmStep)<100);
             for watermark in [0,1] {
-                let mut query=tx.prepare(AFTER_CUTOFF)?;
-                assert!(!query.exists(params![OTHER,201,"",watermark,cutoff])?);
+                let mut query=tx.prepare(CANDIDATES)?;
+                assert!(!query.exists(params![OTHER,201,"",watermark])?);
                 let steps=query.get_status(rusqlite::StatementStatus::VmStep);
                 assert!(steps<100,"{steps} instructions to reject a hidden range");
             }
@@ -352,9 +349,6 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
             view.write(|tx| tx.execute_batch("ANALYZE"))?;
         }
         view.read(|tx| {
-            let mut gate = tx.prepare(LARGE_TAIL)?;
-            assert!(gate.exists(params![CHANNEL, 1])?);
-            assert!(gate.get_status(VmStep) < 300);
             for (watermark, limit, expected) in [(0, 31, 31), (1, 1, 1), (5001, 1, 0)] {
                 let mut query = tx.prepare(CANDIDATES)?;
                 let rows = query
@@ -394,45 +388,114 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
             )?
             .has_new
     );
-    // Keep 32 visible keys, buried under 5,000 newer reactions on hidden posts.
-    view.write(|tx|{
-        tx.execute("DELETE FROM history_post WHERE create_at>33", [])?;
-        tx.execute("WITH RECURSIVE numbers(i) AS (VALUES(10001) UNION ALL SELECT i+1 FROM numbers WHERE i<15000)
-            INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned,
-            reactions,reaction_update_at,reaction_observation,from_webhook,last_peer_reaction_at)
-            SELECT printf('%026d',i),?1,?2,1,i,0,'','saved','',0,
-            json_array(json_array(?3,'wave',i,i,json('false'),null)),i,1,0,i FROM numbers",params![CHANNEL,ALICE,BOB])?;
-        tx.execute_batch("DELETE FROM sqlite_stat1; ANALYZE sqlite_schema")
-    })?;
+    // A few or many newer reactions on hidden posts must not force a scan
+    // of either side of the cutoff. The visible creation order is reversed.
     let steps = |view: &mut AccountHistory| {
-        view.read(|tx| {
-            let ordered = tx.prepare_cached(CANDIDATES)?.reset_status(VmStep);
-            let visible = tx.prepare_cached(AFTER_CUTOFF)?.reset_status(VmStep);
-            Ok(ordered + visible)
-        })
+        view.read(|tx| Ok(tx.prepare_cached(CANDIDATES)?.reset_status(VmStep)))
     };
+    for hidden in [32, 5000] {
+        view.write(|tx| {
+            tx.execute("DELETE FROM history_post WHERE create_at=1", [])?;
+            tx.execute("UPDATE history_post SET create_at=5003-last_peer_reaction_at", [])?;
+            tx.execute("WITH RECURSIVE numbers(i) AS (VALUES(10001) UNION ALL SELECT i+1 FROM numbers WHERE i<10000+?4)
+                INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned,
+                reactions,reaction_update_at,reaction_observation,from_webhook)
+                SELECT printf('%026d',i),?1,?2,1,i,0,'','saved','',0,
+                json_array(json_array(?3,'wave',i,i,json('false'),null)),i,1,0 FROM numbers",params![CHANNEL,ALICE,BOB,hidden])?;
+            tx.execute("UPDATE history_post SET reactions=reactions WHERE create_at=1", [])?;
+            tx.execute_batch("DELETE FROM sqlite_stat1; ANALYZE sqlite_schema")
+        })?;
+        for analyze in [false, true] {
+            if analyze {
+                view.write(|tx| tx.execute_batch("ANALYZE"))?;
+            }
+            steps(&mut view)?;
+            let page = view.read_received_reactions(TEAM, None, 30)?;
+            let work = steps(&mut view)?;
+            assert!((1..1500).contains(&work), "{work} steps for mixed page");
+            assert_eq!(
+                page.items.iter().map(|item| item.at).collect::<Vec<_>>(),
+                (4972..=5001).rev().collect::<Vec<_>>()
+            );
+            let next = view.read_received_reactions(TEAM, page.next, 30)?;
+            assert_eq!(next.items[0].at, 4971);
+            steps(&mut view)?;
+            assert!(!view.reaction_activity(TEAM, Operation::Read)?.has_new);
+            let work = steps(&mut view)?;
+            assert!((1..100).contains(&work), "{work} steps for mixed activity");
+        }
+    }
+    for (cutoff, expected) in [(0, 15000), (2, 5000), (1, 5001)] {
+        view.write(|tx| {
+            tx.execute(
+                "UPDATE history_access SET cutoff=?1 WHERE channel_id=?2 AND thread_id=''",
+                params![cutoff, CHANNEL],
+            )
+        })?;
+        assert_eq!(
+            view.read_received_reactions(TEAM, None, 1)?.items[0].at,
+            expected
+        );
+    }
+    view.write(|tx| tx.execute("DELETE FROM history_access WHERE channel_id=?1", [CHANNEL]))?;
+    assert_eq!(
+        view.read_received_reactions(TEAM, None, 1)?.items[0].at,
+        15000
+    );
+    Ok(())
+}
+
+#[test]
+fn startup_seeks_past_covered_versions_on_upgrade() -> Result<(), HistoryError> {
+    use rusqlite::StatementStatus::VmStep;
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut old = HistoryDatabase::open_with(dir.path(), BASE, &MIGRATIONS[..98])?;
+    let owner = old.restore(&identity)?;
+    old.write(&owner,|tx|{
+        tx.execute("WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<5000)
+            INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned)
+            SELECT printf('%026d',i),?1,?2,1,i,0,'','saved','',0 FROM numbers",params![CHANNEL,ALICE])?;
+        tx.execute("INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids)
+                    VALUES(?1,1,5000,'[]')",[CHANNEL])?;
+        Ok(())
+    })?;
+    drop(old);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    catalog(&mut view)?;
     for analyze in [false, true] {
         if analyze {
             view.write(|tx| tx.execute_batch("ANALYZE"))?;
         }
-        steps(&mut view)?;
-        let page = view.read_received_reactions(TEAM, None, 30)?;
-        let work = steps(&mut view)?;
-        assert!((1..3000).contains(&work), "{work} steps for mixed page");
-        assert_eq!(
-            page.items.iter().map(|item| item.at).collect::<Vec<_>>(),
-            (4..=33).rev().collect::<Vec<_>>()
-        );
-        let next = view.read_received_reactions(TEAM, page.next, 30)?;
-        assert_eq!(
-            next.items.iter().map(|item| item.at).collect::<Vec<_>>(),
-            [3, 2]
-        );
-        steps(&mut view)?;
-        assert!(!view.reaction_activity(TEAM, Operation::Read)?.has_new);
-        let work = steps(&mut view)?;
-        assert!((1..3000).contains(&work), "{work} steps for mixed activity");
+        view.read(|tx| {
+            let plan = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {BODY_BOUNDARY}"))?
+                .query_map(params![CHANNEL, 5000, 0], |r| r.get::<_, String>(3))?
+                .collect::<Result<Vec<_>, _>>()?
+                .join(" ");
+            assert!(
+                plan.contains("history_post_by_version (channel_id=? AND update_at>?")
+                    && !plan.contains("TEMP B-TREE"),
+                "{plan}"
+            );
+            let mut q = tx.prepare(BODY_BOUNDARY)?;
+            assert!(!q.exists(params![CHANNEL, 5000, 0])?);
+            assert!(q.get_status(VmStep) < 100);
+            Ok(())
+        })?;
     }
+    let load = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_events(
+        load,
+        vec![serde_json::from_value(post(ROOT, 5001, None)).unwrap()],
+        vec![],
+        &[],
+    )?;
+    assert_eq!(
+        view.reaction_activity(TEAM, crate::history::received::Operation::Capture)?
+            .baseline,
+        Some(5001)
+    );
     Ok(())
 }
 

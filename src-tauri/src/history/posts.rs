@@ -519,7 +519,8 @@ pub struct PreviewAccess {
     pub bodies: HashMap<String, Option<StoredPost>>,
 }
 
-pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cached
+pub(super) const WITHHELD_BODIES: &str =
+    "SELECT b.post_id FROM history_post cached INDEXED BY history_post_by_channel
      JOIN history_body_access b ON b.post_id=cached.id
      WHERE cached.channel_id=?1 AND b.denied_at=?2 AND NOT EXISTS
        (SELECT 1 FROM history_visible_post p WHERE p.id=b.post_id)

@@ -1439,9 +1439,14 @@ pub(super) const MIGRATIONS: &[Migration] = &[
     Migration {
         statements: &[
             "ALTER TABLE history_post ADD COLUMN last_peer_reaction_at INTEGER",
+            "ALTER TABLE history_post ADD COLUMN reaction_hidden INTEGER NOT NULL DEFAULT 0",
             RECEIVED_INDEX,
             RECEIVED_TIME,
             RECEIVED_TRIGGER,
+            RECEIVED_CUTOFF_INSERT,
+            RECEIVED_CUTOFF_CHANGE,
+            RECEIVED_CUTOFF_DELETE,
+            BODY_VERSIONS,
         ],
         objects: RECEIVED_OBJECTS,
     },
@@ -1627,13 +1632,33 @@ const PROFILE_TIME_ZONE_OBJECTS: &[&str] = history_sync_objects!(@profiles CHANN
 
 const POSTS_V99: &str = include_str!("migrations/0099_posts_schema.sql");
 const RECEIVED_TRIGGER: &str = include_str!("migrations/0099_received_reactions.sql");
-const RECEIVED_INDEX: &str = "CREATE INDEX history_received_order ON history_post(channel_id,last_peer_reaction_at DESC,id DESC) WHERE last_peer_reaction_at IS NOT NULL";
+const RECEIVED_INDEX: &str = "CREATE INDEX history_received_order ON history_post(channel_id,last_peer_reaction_at DESC,id DESC) WHERE last_peer_reaction_at IS NOT NULL AND reaction_hidden=0";
 const RECEIVED_TIME: &str = "CREATE INDEX history_received_time ON history_post(channel_id,create_at) WHERE last_peer_reaction_at IS NOT NULL";
-const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME);
+const BODY_VERSIONS: &str =
+    "CREATE INDEX history_post_by_version ON history_post(channel_id,update_at DESC)";
+// Only the changed part of the sparse creation index is touched. Retain the
+// reaction timestamp so a lower cutoff can restore order without parsing JSON.
+const RECEIVED_CUTOFF_INSERT: &str =
+    "CREATE TRIGGER received_cutoff_insert AFTER INSERT ON history_access
+    WHEN NEW.thread_id='' AND NEW.cutoff>0 BEGIN
+    UPDATE history_post SET reaction_hidden=1 WHERE channel_id=NEW.channel_id
+    AND last_peer_reaction_at IS NOT NULL AND create_at<=NEW.cutoff; END";
+const RECEIVED_CUTOFF_CHANGE: &str =
+    "CREATE TRIGGER received_cutoff_change AFTER UPDATE OF cutoff ON history_access
+    WHEN NEW.thread_id='' AND NEW.cutoff<>OLD.cutoff BEGIN
+    UPDATE history_post SET reaction_hidden=(create_at<=NEW.cutoff) WHERE channel_id=NEW.channel_id
+    AND last_peer_reaction_at IS NOT NULL AND create_at>min(OLD.cutoff,NEW.cutoff)
+    AND create_at<=max(OLD.cutoff,NEW.cutoff); END";
+const RECEIVED_CUTOFF_DELETE: &str =
+    "CREATE TRIGGER received_cutoff_delete AFTER DELETE ON history_access
+    WHEN OLD.thread_id='' AND OLD.cutoff>0 BEGIN
+    UPDATE history_post SET reaction_hidden=0 WHERE channel_id=OLD.channel_id
+    AND last_peer_reaction_at IS NOT NULL AND create_at<=OLD.cutoff; END";
+const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS);
 
 const REACTION_VIEW: &str = include_str!("migrations/0101_reaction_view.sql");
 const RESET_REACTION_VIEW: &str = "CREATE TRIGGER reset_reaction_view AFTER UPDATE OF generation ON history_owner WHEN NEW.generation<>OLD.generation BEGIN DELETE FROM history_reaction_view WHERE owner=OLD.slot; END";
-const REACTION_VIEW_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, REACTION_VIEW, RESET_REACTION_VIEW);
+const REACTION_VIEW_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS, REACTION_VIEW, RESET_REACTION_VIEW);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =
