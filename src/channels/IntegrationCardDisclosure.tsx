@@ -69,6 +69,29 @@ function truncatedFooter(label: HTMLElement) {
   );
 }
 
+function ellipsisWidth(label: HTMLElement) {
+  // The replacement glyph can be much narrower than an em (Roboto).
+  // Keep the probe outside the observed subtree and the card's text.
+  const font = getComputedStyle(label);
+  const probe = document.createElement("span");
+  probe.textContent = "…";
+  probe.setAttribute("aria-hidden", "true");
+  Object.assign(probe.style, {
+    position: "fixed",
+    visibility: "hidden",
+    whiteSpace: "nowrap",
+    fontFamily: font.fontFamily,
+    fontSize: font.fontSize,
+    fontWeight: font.fontWeight,
+    fontStyle: font.fontStyle,
+    letterSpacing: font.letterSpacing,
+  });
+  document.body.append(probe);
+  const width = probe.getBoundingClientRect().width;
+  probe.remove();
+  return width || parseFloat(font.fontSize);
+}
+
 function footerControlBounds(control: Element) {
   // A Markdown link may own the space between its last word and the
   // next run. Clipping only that separator leaves the full label readable.
@@ -259,11 +282,13 @@ export function IntegrationCardDisclosure({
       if (footerNode) {
         const active = document.activeElement;
         exposeContent(footerNode);
-        if (!expanded && footerOverflow) {
+        if (
+          !expanded &&
+          footerOverflow &&
+          footerNode.querySelector(disclosureControls)
+        ) {
           const bounds = footerNode.getBoundingClientRect();
-          // Reserve the last em for the ellipsis.
-          const edge =
-            bounds.right - parseFloat(getComputedStyle(footerNode).fontSize);
+          const edge = bounds.right - ellipsisWidth(footerNode);
           // Chromium includes the adjacent ellipsis in link and descendant
           // boxes. Measure without it, keeping formatting and inline media.
           footerNode.setAttribute("data-measuring-links", "");

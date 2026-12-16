@@ -159,7 +159,7 @@ async function checkFooterLinks(
   host: HTMLElement,
   view: ReturnType<typeof createRoot>,
 ) {
-  for (const label of ["plain", "strong", "space"]) {
+  for (const label of ["plain", "strong", "space", "mono"]) {
     flushSync(() =>
       view.render(
         <IntegrationCardDisclosure
@@ -186,6 +186,7 @@ async function checkFooterLinks(
     const footer = host.querySelector<HTMLElement>(".published-card-footer");
     if (!footer) throw Error("Missing footer");
     const [report, details] = footer.querySelectorAll("a");
+    if (label === "mono") footer.style.fontFamily = "monospace";
     await document.fonts.ready;
     const text = document.createRange();
     const value = (report.querySelector("strong") ?? report).firstChild;
@@ -194,10 +195,15 @@ async function checkFooterLinks(
     text.setEnd(value, "Report".length);
     const end =
       text.getBoundingClientRect().right - footer.getBoundingClientRect().left;
-    const em = parseFloat(getComputedStyle(footer).fontSize);
+    const ellipsis = document.createElement("span");
+    ellipsis.style.position = "absolute";
+    ellipsis.textContent = "…";
+    footer.append(ellipsis);
+    const widthOfMark = ellipsis.getBoundingClientRect().width;
+    ellipsis.remove();
     for (const [width, clipped] of [
-      [end + em + 0.75, false],
-      [end + em / 2, true],
+      [end + widthOfMark + 0.75, false],
+      [end + widthOfMark / 2, true],
     ] as const) {
       footer.style.width = `${width}px`;
       await waitFor(() => {
