@@ -252,8 +252,29 @@ function channelViewDelivery(
   }
   return {
     start: drain,
-    receive(notice: Notice) {
+    receive(notice: Notice, delivery: AbortSignal) {
       if (stop.aborted) return;
+      // A history snapshot cannot recover an ephemeral creation or deletion.
+      // Let the account reader order these deliveries and await the view.
+      if (notice.kind === "personalPost")
+        return withAbortSignals([delivery, stop], async (active) => {
+          try {
+            await apply(notice, active);
+          } catch (error) {
+            // A detached view must not close the account's background reader.
+            if (
+              !stop.aborted ||
+              delivery.aborted ||
+              (error !== active.reason &&
+                !(
+                  active.reason === undefined &&
+                  error instanceof DOMException &&
+                  error.name === "AbortError"
+                ))
+            )
+              throw error;
+          }
+        });
       if (
         notice.kind === "channelReadIntent" ||
         notice.kind === "postActivity"
@@ -336,7 +357,7 @@ function shareAccountEvents(
           if (signal.aborted || delivery.aborted) return;
           listener.notice(account, notice, delivery);
           if (notice.kind !== "persistentNotification")
-            deliveryToView?.receive(notice);
+            await deliveryToView?.receive(notice, delivery);
         },
         signal,
         (value) => {

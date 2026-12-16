@@ -25,6 +25,8 @@ mod profile_picture;
 pub(crate) use profile_picture::{ProfilePictureChange, ProfileStatusChange};
 mod read_state;
 pub use read_state::{FollowedThreadChange, OwnReadChange};
+mod personal_post;
+pub use personal_post::PersonalPost;
 mod reminder_receipt;
 mod scheduled_post_change;
 mod typing;

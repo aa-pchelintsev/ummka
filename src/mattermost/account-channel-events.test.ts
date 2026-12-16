@@ -1523,7 +1523,24 @@ const created = {
   ],
 } satisfies ChannelEventNotice;
 
+const personal = {
+  kind: "personalPost",
+  change: "created",
+  postId: first.receiptId,
+  channelId: first.channelId,
+  rootId: null,
+  userId: null,
+  username: null,
+  at: 1_817_000_123_000,
+  message: "Only for me",
+  attachments: [],
+} satisfies ChannelEventNotice;
 test.each([
+  {
+    scene: "personal post",
+    notice: personal,
+    peerNotice: { ...personal, postId: "b".repeat(26) },
+  },
   {
     scene: "reminder receipt",
     notice: first,
