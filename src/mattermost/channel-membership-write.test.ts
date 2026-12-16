@@ -46,6 +46,33 @@ test("confirms another user's add and removal with the existing endpoints", asyn
   ]);
 });
 
+test("only sends the originating thread root for an invitation from a reply", async () => {
+  const { channels, fetchApi } = setup();
+  const postRootId = "r".repeat(26);
+  for (const root of [undefined, postRootId]) {
+    fetchApi.mockResolvedValueOnce(Response.json(member, { status: 201 }));
+    await expect(
+      changeChannelMember(channels, actor, address, {
+        kind: "add",
+        postRootId: root,
+      }),
+    ).resolves.toEqual({ kind: "applied" });
+  }
+  expect(
+    fetchApi.mock.calls.map(([, init]) => JSON.parse(String(init?.body))),
+  ).toEqual([
+    { user_id: address.userId },
+    { user_id: address.userId, post_root_id: postRootId },
+  ]);
+  await expect(
+    changeChannelMember(channels, actor, address, {
+      kind: "add",
+      postRootId: "invalid",
+    }),
+  ).rejects.toThrow("Invalid Mattermost");
+  expect(fetchApi).toHaveBeenCalledTimes(2);
+});
+
 test("changes the admin flag after reading the addressed channel member", async () => {
   const { channels, fetchApi } = setup();
   fetchApi
