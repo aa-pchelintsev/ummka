@@ -10,8 +10,12 @@ import { createServer } from "vite";
 type Point = { x: number; y: number };
 type RGB = [number, number, number];
 
-async function waitFor<T>(read: () => T | Promise<T>, description: string) {
-  const end = Date.now() + 8_000;
+async function waitFor<T>(
+  read: () => T | Promise<T>,
+  description: string,
+  timeout = 8_000,
+) {
+  const end = Date.now() + timeout;
   while (Date.now() < end) {
     const result = await read();
     if (result) return result;
@@ -521,14 +525,32 @@ try {
   const address = vite.httpServer?.address();
   assert.ok(address && typeof address !== "string");
 
-  const load = (
+  const load = async (
     theme: string,
     appPort = address.port,
     params: Record<string, string> = {},
-  ) =>
-    cdp("Page.navigate", {
-      url: `http://127.0.0.1:${appPort}/scripts/webview-check/reaction-surface.html?${new URLSearchParams({ theme, ...params })}`,
+  ) => {
+    const url = `http://127.0.0.1:${appPort}/scripts/webview-check/reaction-surface.html?${new URLSearchParams({ theme, ...params })}`;
+    const previous = await evaluate(() => performance.timeOrigin, null);
+    const { errorText } = await cdp<{ errorText?: string }>("Page.navigate", {
+      url,
     });
+    assert.equal(errorText, undefined, `Could not navigate to ${url}`);
+    // The first page on each Vite server also waits for dependency optimization.
+    await waitFor(
+      () =>
+        evaluate(
+          ({ url, theme, previous }) =>
+            location.href === url &&
+            performance.timeOrigin !== previous &&
+            document.documentElement.dataset.appearance === theme &&
+            Boolean(document.getElementById("root")?.firstElementChild),
+          { url, theme, previous },
+        ),
+      `mounted ${theme} reaction fixture at ${url}`,
+      30_000,
+    );
+  };
   const checkWideMore = async (input: "pen" | "touch", theme: string) => {
     await viewport(900);
     await cdp("Emulation.setTouchEmulationEnabled", {
@@ -712,14 +734,6 @@ try {
         Math.round(value * (1 - weight) + ink[i] * weight),
       ) as RGB;
     await load(theme);
-    await waitFor(
-      () =>
-        evaluate(
-          (theme) => document.documentElement?.dataset.appearance === theme,
-          theme,
-        ),
-      `the ${theme} palette`,
-    );
     assert.ok(
       await evaluate(
         () => matchMedia("(hover: hover) and (pointer: fine)").matches,
