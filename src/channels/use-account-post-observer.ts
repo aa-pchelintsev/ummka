@@ -188,7 +188,10 @@ export function useAccountPostObserver(
     }
 
     const stopDepartures = personal
-      ? current.subscribeToDepartures(personal.discardPersonal)
+      ? current.subscribeToDepartures(
+          personal.discardPersonal,
+          personal.hasPersonal,
+        )
       : undefined;
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();

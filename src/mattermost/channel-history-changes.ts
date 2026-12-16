@@ -45,7 +45,7 @@ type Departure = (channelId?: string) => void;
 type Sidebar = { ids: Set<string>; confirmed: boolean };
 type Audience = {
   sidebars: Map<string, Sidebar>;
-  departures: Set<Departure>;
+  departures: Map<Departure, (channelId: string) => boolean>;
   teams?: Set<string>;
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
@@ -61,7 +61,7 @@ export function createChannelHistoryChanges(account?: string) {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
     sidebars: new Map<string, Sidebar>(),
-    departures: new Set<Departure>(),
+    departures: new Map<Departure, (channelId: string) => boolean>(),
     quoteSources: new Map<string, QuoteSource>(),
   };
   audience.handles++;
@@ -148,10 +148,13 @@ export function createChannelHistoryChanges(account?: string) {
       subscriptions.add(unsubscribe);
       return unsubscribe;
     },
-    subscribeToDepartures(receive: Departure) {
+    subscribeToDepartures(
+      receive: Departure,
+      hasReply: (channelId: string) => boolean = () => true,
+    ) {
       if (closed) return () => {};
       const listener: Departure = (channelId) => receive(channelId);
-      audience.departures.add(listener);
+      audience.departures.set(listener, hasReply);
       function unsubscribe() {
         audience.departures.delete(listener);
         subscriptions.delete(unsubscribe);
@@ -161,7 +164,7 @@ export function createChannelHistoryChanges(account?: string) {
     },
     sourceChanged(channelId: string, change: SourceChange) {
       if (change.kind === "left")
-        for (const listener of audience.departures) listener(channelId);
+        for (const listener of audience.departures.keys()) listener(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
@@ -176,7 +179,7 @@ export function createChannelHistoryChanges(account?: string) {
       for (const teamId of audience.sidebars.keys())
         if (!ids.has(teamId)) audience.sidebars.delete(teamId);
       if (previous && [...previous].some((team) => !ids.has(team)))
-        for (const listener of audience.departures) listener();
+        for (const listener of audience.departures.keys()) listener();
     },
     needsSidebarSeed(teamId: string) {
       return (
@@ -185,23 +188,33 @@ export function createChannelHistoryChanges(account?: string) {
         !audience.sidebars.has(teamId)
       );
     },
-    sidebar(teamId: string, channels: readonly { id: string }[], seed = false) {
+    async sidebar(
+      teamId: string,
+      channels: readonly { id: string }[],
+      seed = false,
+      stillMember?: (channelId: string) => Promise<boolean>,
+    ) {
       const previous = audience.sidebars.get(teamId);
       if (closed || (seed && previous)) return;
       const ids = new Set(channels.map((row) => row.id));
       audience.sidebars.set(teamId, { ids, confirmed: !seed });
       if (!previous) return;
-      // A moved channel keeps its ID. Only a signed destination roster
-      // can establish continued membership across the two reads.
+      // A channel can move without losing members. When its destination
+      // has not refreshed yet, check just the channels with temporary replies.
+      const retained = (id: string) =>
+        [...audience.sidebars.values()].some(
+          (other) => other.confirmed && other.ids.has(id),
+        );
       for (const id of previous.ids) {
-        if (ids.has(id)) continue;
         if (
-          [...audience.sidebars.values()].some(
-            (other) => other.confirmed && other.ids.has(id),
-          )
+          ids.has(id) ||
+          retained(id) ||
+          ![...audience.departures.values()].some((has) => has(id))
         )
           continue;
-        for (const listener of audience.departures) listener(id);
+        if (stillMember && (await stillMember(id))) continue;
+        if (closed || retained(id)) continue;
+        for (const listener of audience.departures.keys()) listener(id);
       }
     },
     teamLeft(teamId?: string) {
@@ -210,7 +223,7 @@ export function createChannelHistoryChanges(account?: string) {
         audience.teams?.delete(teamId);
         audience.sidebars.delete(teamId);
       }
-      for (const listener of audience.departures) listener();
+      for (const listener of audience.departures.keys()) listener();
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
       audience.quoteSources.clear();

@@ -164,6 +164,11 @@ export function privateMessages() {
         previous ? rows.map((r) => (r === previous ? row : r)) : [...rows, row],
       );
     },
+    hasPersonal(channelId: string) {
+      for (const place of places.values())
+        if (place && JSON.parse(place.room)[0] === channelId) return true;
+      return false;
+    },
     discardPersonal(channelId?: string) {
       for (const [postId, place] of places)
         if (place && (!channelId || JSON.parse(place.room)[0] === channelId))
