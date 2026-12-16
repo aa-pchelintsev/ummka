@@ -146,7 +146,8 @@ pub(crate) enum Tab {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Operation {
     Read,
-    Initialize,
+    Capture,
+    Initialize { through: i64 },
     Seen { through: i64 },
     Select { tab: Tab },
 }
@@ -157,6 +158,8 @@ pub(crate) struct Activity {
     pub(super) compact_tab: Tab,
     pub(super) seen_through: Option<i64>,
     pub(super) has_new: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) baseline: Option<i64>,
 }
 
 impl AccountHistory {
@@ -166,11 +169,12 @@ impl AccountHistory {
         operation: Operation,
     ) -> Result<Activity, HistoryError> {
         if !is_mattermost_id(team)
+            || matches!(operation, Operation::Initialize{through} if !(0..=MAX_TIME).contains(&through))
             || matches!(operation,Operation::Seen { through } if !(1..=MAX_TIME).contains(&through))
         {
             return Err(HistoryError::InvalidDirectory);
         }
-        let behavior = if matches!(operation, Operation::Read) {
+        let behavior = if matches!(operation, Operation::Read | Operation::Capture) {
             TransactionBehavior::Deferred
         } else {
             TransactionBehavior::Immediate
@@ -194,6 +198,7 @@ impl Operation {
             seen_through: row.get(0)?,
             compact_tab: if row.get(1)? { Tab::Reactions } else { Tab::Mentions },
             has_new: false,
+            baseline:None,
         })).optional()?.unwrap_or_default();
         let latest = |since| -> rusqlite::Result<Option<i64>> {
             Ok(candidates(tx, team, None, 1, since)?
@@ -214,16 +219,23 @@ impl Operation {
                 state.compact_tab = tab;
                 None
             }
-            Self::Initialize if state.seen_through.is_none() => {
+            Self::Capture if state.seen_through.is_none() => {
+                // Capture active peer reactions before recovery starts. A live
+                // read may commit between this snapshot and initialization.
+                state.baseline = Some(latest(0)?.unwrap_or(0));
+                return Ok(state);
+            }
+            Self::Initialize { through } if state.seen_through.is_none() => {
                 let checkpoint: i64 = tx.query_row(
                     &format!(
-                        "SELECT coalesce(max(c.updated),0) FROM ({CHANNELS}) s
-                        JOIN history_sync_checkpoint c USING(channel_id)"
+                        "SELECT coalesce(max(max(c.updated,coalesce(m.value,0))),0)
+                        FROM ({CHANNELS}) s JOIN history_sync_checkpoint c USING(channel_id)
+                        LEFT JOIN json_each(c.thread_marks) m ON true"
                     ),
                     [team],
                     |row| row.get(0),
                 )?;
-                Some(latest(checkpoint)?.unwrap_or(checkpoint))
+                Some(through.max(checkpoint))
             }
             Self::Seen { through } if state.seen_through.is_none_or(|old| old < through) => {
                 Some(through)

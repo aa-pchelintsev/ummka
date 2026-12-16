@@ -2488,12 +2488,13 @@ export async function openAccountRestConnection(
   function reactionActivity(
     teamId: string,
     operation:
-      | { kind: "read" | "initialize" }
-      | { kind: "seen"; through: number }
+      | { kind: "read" | "capture" }
+      | { kind: "seen" | "initialize"; through: number }
       | { kind: "select"; tab: "mentions" | "reactions" },
   ) {
     return readWhileOpen(() =>
       invoke<{
+        baseline?: number;
         seenThrough: number | null;
         hasNew: boolean;
         compactTab: "mentions" | "reactions";
@@ -4764,10 +4765,10 @@ export async function openAccountRestConnection(
           : null;
       }, signal);
     },
-    readReactionActivity: (teamId: string) =>
-      reactionActivity(teamId, { kind: "read" }),
-    initializeReactionActivity: (teamId: string) =>
-      reactionActivity(teamId, { kind: "initialize" }),
+    readReactionActivity: (teamId: string, capture = false) =>
+      reactionActivity(teamId, { kind: capture ? "capture" : "read" }),
+    initializeReactionActivity: (teamId: string, through: number) =>
+      reactionActivity(teamId, { kind: "initialize", through }),
     markReactionActivitySeen: (teamId: string, through: number) =>
       reactionActivity(teamId, { kind: "seen", through }),
     setCompactActivityTab: (teamId: string, tab: "mentions" | "reactions") =>

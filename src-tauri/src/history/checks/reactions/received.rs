@@ -161,8 +161,12 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
         tx.execute_batch("ANALYZE")
     })?;
     use crate::history::received::Operation;
+    let through = view
+        .reaction_activity(TEAM, Operation::Capture)?
+        .baseline
+        .unwrap();
     assert_eq!(
-        view.reaction_activity(TEAM, Operation::Initialize)?
+        view.reaction_activity(TEAM, Operation::Initialize { through })?
             .seen_through,
         Some(80)
     );
@@ -263,13 +267,18 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
                     VALUES(?1,1,100,'[]'),(?2,1,10,'[]')",[OTHER,CHANNEL])?;
         Ok(())
     })?;
-    let baseline = other.reaction_activity(TEAM, Initialize)?;
+    let through = other
+        .reaction_activity(TEAM, crate::history::received::Operation::Capture)?
+        .baseline
+        .unwrap();
+    let baseline = other.reaction_activity(TEAM, Initialize { through })?;
     assert_eq!(
         baseline,
         Activity {
             seen_through: Some(10),
             compact_tab: Tab::Reactions,
-            has_new: false
+            has_new: false,
+            baseline: None
         }
     );
     save(&mut view, REPLY, 10, 11, true)?;
@@ -277,7 +286,11 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     save(&mut view, REPLY, 20, 20, true)?;
     let shown = view.read_received_reactions(TEAM, None, 30)?.items[0].at;
     assert_eq!(shown, 20);
-    assert!(other.reaction_activity(TEAM, Initialize)?.has_new);
+    assert!(
+        other
+            .reaction_activity(TEAM, Initialize { through: 100 })?
+            .has_new
+    );
     assert!(view.read_post(REPLY)?.is_some());
     save(&mut other, ROOT, 30, 30, true)?;
     assert!(
@@ -298,7 +311,8 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
         Activity {
             seen_through: Some(20),
             compact_tab: Tab::Mentions,
-            has_new: true
+            has_new: true,
+            baseline: None
         }
     );
     save(&mut other, ROOT, 40, 40, false)?;
@@ -306,7 +320,7 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     save(&mut other, ROOT, 50, 50, true)?;
     view.set_permalink_membership(CHANNEL, false)?;
     assert!(!view.reaction_activity(TEAM, Read)?.has_new);
-    other.reaction_activity(OTHER, Initialize)?;
+    other.reaction_activity(OTHER, Initialize { through: 0 })?;
     view.remove_departed_team(TEAM)?;
     assert_eq!(
         other.reaction_activity(TEAM, Seen { through: 50 })?,
@@ -327,6 +341,51 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     ));
     let mut fresh = AccountHistory::open(dir.path(), &identity)?;
     assert_eq!(fresh.reaction_activity(OTHER, Read)?, Activity::default());
+    Ok(())
+}
+
+#[test]
+fn startup_snapshot_separates_later_live_reactions_from_old_thread_history()
+-> Result<(), HistoryError> {
+    use crate::history::received::Operation::{Capture, Initialize, Read};
+    for with_thread in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
+        catalog(&mut view)?;
+        let save = |view: &mut AccountHistory, time: i64| -> Result<(), HistoryError> {
+            let mut r = reaction(ROOT, BOB, "heart", CHANNEL);
+            r["createAt"] = json!(2);
+            r["updateAt"] = json!(time);
+            let load = view.begin_channel_load(CHANNEL)?;
+            view.apply_channel_page(
+                load,
+                &[serde_json::from_value(post(ROOT, time, Some(json!([r])))).unwrap()],
+            )?;
+            Ok(())
+        };
+        save(&mut view, 10)?;
+        let through = view.reaction_activity(TEAM, Capture)?.baseline.unwrap();
+        assert_eq!(through, 10);
+        let marks = if with_thread {
+            json!({ROOT:100})
+        } else {
+            json!({})
+        };
+        view.write(|tx|tx.execute("INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids,thread_marks)
+                     VALUES(?1,1,10,'[]',?2)",params![CHANNEL, marks.to_string()]))?;
+        if !with_thread {
+            save(&mut view, 50)?;
+        }
+        let activity = view.reaction_activity(TEAM, Initialize { through })?;
+        if with_thread {
+            save(&mut view, 50)?;
+        }
+        assert_eq!(
+            activity.seen_through,
+            Some(if with_thread { 100 } else { 10 })
+        );
+        assert_eq!(view.reaction_activity(TEAM, Read)?.has_new, !with_thread);
+    }
     Ok(())
 }
 
