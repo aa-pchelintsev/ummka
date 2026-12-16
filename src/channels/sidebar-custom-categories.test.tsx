@@ -2110,6 +2110,21 @@ function startMute(width = 1180, applied = true, initiallyMuted = false) {
   return { account, held, resize };
 }
 
+test("Escape restores visible focus to a muted row's pointer-opened menu button", async () => {
+  startMute(1180, true, true);
+  await draft();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  const trigger = screen.getByRole("button", { name: "Actions for Home" });
+  const user = userEvent.setup();
+  await user.click(trigger);
+  await user.unhover(trigger);
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.closest("li")?.dataset.sidebarFocus).toBe("menu");
+  await user.tab();
+  expect(trigger.closest("li")?.dataset.sidebarFocus).toBeUndefined();
+});
+
 test("removing a focused menu button restores the muted row on resize", async () => {
   const { resize } = startMute(1180, true, true);
   await draft();

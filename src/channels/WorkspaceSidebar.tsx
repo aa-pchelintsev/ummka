@@ -1,4 +1,5 @@
 import {
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   useCallback,
@@ -45,6 +46,22 @@ type Menu = {
   opener: HTMLButtonElement;
 } & ({ kind: "category" | "row" } | { kind: "move"; rooms: readonly string[] });
 type MoveMenu = Extract<Menu, { kind: "move" }>;
+
+function showSidebarFocus({
+  currentTarget,
+  target,
+}: FocusEvent<HTMLLIElement>) {
+  // Escape can restore visible focus after a pointer click without a Tab press.
+  const visible = CSS.supports("selector(:focus-visible)")
+    ? target.matches(":focus-visible")
+    : document.documentElement.hasAttribute("data-keyboard-navigation");
+  if (visible)
+    currentTarget.dataset.sidebarFocus = target.hasAttribute(
+      "data-sidebar-favorite",
+    )
+      ? "menu"
+      : "row";
+}
 
 // Removing a focused trigger on resize does not dispatch React's blur event.
 function clearMenuFocus(row: HTMLLIElement | null) {
@@ -617,12 +634,7 @@ export function WorkspaceSidebar({
                     key={item.id}
                     ref={hasActions ? undefined : clearMenuFocus}
                     data-sidebar-menu-open={expanded || undefined}
-                    onFocus={(event) => {
-                      event.currentTarget.dataset.sidebarFocus =
-                        event.target.hasAttribute("data-sidebar-favorite")
-                          ? "menu"
-                          : "row";
-                    }}
+                    onFocus={showSidebarFocus}
                     onBlur={(event) => {
                       event.currentTarget.removeAttribute("data-sidebar-focus");
                     }}

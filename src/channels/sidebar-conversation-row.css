@@ -32,7 +32,7 @@
   --sidebar-icon: var(--navigation-quiet-icon);
 }
 /* Older Android WebViews lack :has() and :focus-within. */
-[data-keyboard-navigation] [data-sidebar-focus],
+[data-sidebar-focus],
 [data-sidebar-menu-open] {
   --navigation-quiet: var(--navigation-muted);
   --navigation-quiet-icon: var(--navigation-muted);

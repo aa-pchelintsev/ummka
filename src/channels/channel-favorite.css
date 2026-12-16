@@ -47,7 +47,7 @@
 }
 
 .sidebar-conversation-actions:hover,
-[data-keyboard-navigation] [data-sidebar-focus="menu"],
+[data-sidebar-focus="menu"],
 .sidebar-conversation-actions[data-sidebar-menu-open] {
   --sidebar-trigger-opacity: 1;
   --sidebar-row-end: 29px;
