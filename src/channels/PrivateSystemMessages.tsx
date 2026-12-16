@@ -430,7 +430,7 @@ export function HistoricalPrivateMessage({
     >
       {notices.map((notice) => (
         <PrivateSystemMessage
-          key={`${notice.id}-${notice.personal?.revision ?? 0}`}
+          key={notice.id}
           notice={notice}
           locale={locale}
           timeZone={timeZone}
@@ -452,6 +452,74 @@ function replyFocusTarget(element: HTMLElement) {
   );
 }
 
+function replyControls(node: HTMLElement) {
+  return Array.from(
+    node.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
+  );
+}
+
+function captureReplyFocus(
+  node: HTMLElement | null,
+  focus: PrivateNotice["focus"],
+) {
+  if (!node) return;
+
+  const current = document.activeElement;
+  if (!(current instanceof HTMLElement)) return;
+  // A portal trigger can own the dialog itself or the listbox inside it.
+  if (!node.contains(current) && !current.closest("dialog")) return;
+  const candidates = replyControls(node);
+  const index = candidates.findIndex((control) => {
+    if (control === current) return true;
+    const id = control.getAttribute("aria-controls");
+    return id && document.getElementById(id)?.contains(current);
+  });
+  if (index >= 0) {
+    focus.target = candidates[index].dataset.commandFocus ?? index;
+    const fallback = replyFocusTarget(node);
+    const pane = node.closest(".timeline-scroll");
+    // Transfer focus during this commit only, including the channel scroller's fallback.
+    queueMicrotask(() => {
+      if (
+        focus.target !== undefined &&
+        (document.activeElement === document.body ||
+          document.activeElement === pane) &&
+        fallback?.isConnected
+      )
+        fallback.focus({ preventScroll: true });
+      delete focus.target;
+    });
+  }
+}
+
+// Reset only the bot controls on an edit. The adjacent invitation can
+// still own a confirmation dialog or a pending membership check.
+function PrivateCards({
+  article,
+  notice,
+  locale,
+  authorName,
+}: {
+  article: RefObject<HTMLElement | null>;
+  notice: PrivateNotice;
+  locale: EntryLanguage;
+  authorName: string;
+}) {
+  const { focus, personal } = notice;
+  useLayoutEffect(
+    () => () => captureReplyFocus(article.current, focus),
+    [article, focus],
+  );
+  return personal ? (
+    <PublishedPostCards
+      personal={personal}
+      cards={personal.cards}
+      locale={locale}
+      authorName={authorName}
+    />
+  ) : null;
+}
+
 export function PrivateSystemMessage({
   notice,
   locale,
@@ -462,21 +530,21 @@ export function PrivateSystemMessage({
   timeZone?: string;
 }) {
   const article = useRef<HTMLElement>(null);
-  const focus = notice.focus;
+  const { focus } = notice;
+  useLayoutEffect(() => {
+    const node = article.current;
+    if (node) return () => captureReplyFocus(node, focus);
+  }, [focus]);
   useLayoutEffect(() => {
     const node = article.current;
     if (!node) return;
-    const controls = () =>
-      Array.from(
-        node.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
-      );
     if (
       focus.target !== undefined &&
       (document.activeElement === document.body ||
         document.activeElement ===
           node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
     ) {
-      const actions = controls();
+      const actions = replyControls(node);
       const target =
         typeof focus.target === "string"
           ? (actions.find(
@@ -492,35 +560,7 @@ export function PrivateSystemMessage({
       });
     }
     delete focus.target;
-    return () => {
-      const current = document.activeElement;
-      if (!(current instanceof HTMLElement)) return;
-      // A portal trigger can own the dialog itself or the listbox inside it.
-      if (!node.contains(current) && !current.closest("dialog")) return;
-      const candidates = controls();
-      const index = candidates.findIndex((control) => {
-        if (control === current) return true;
-        const id = control.getAttribute("aria-controls");
-        return id && document.getElementById(id)?.contains(current);
-      });
-      if (index >= 0) {
-        focus.target = candidates[index].dataset.commandFocus ?? index;
-        const fallback = replyFocusTarget(node);
-        const pane = node.closest(".timeline-scroll");
-        // Transfer focus during this commit only, including the channel scroller's fallback.
-        queueMicrotask(() => {
-          if (
-            focus.target !== undefined &&
-            (document.activeElement === document.body ||
-              document.activeElement === pane) &&
-            fallback?.isConnected
-          )
-            fallback.focus({ preventScroll: true });
-          delete focus.target;
-        });
-      }
-    };
-  }, [focus]);
+  });
   const store = useContext(PrivateMessages);
   const bot = notice.personal?.username;
   const system = bot || (locale === "ru" ? "Система" : "System");
@@ -605,9 +645,10 @@ export function PrivateSystemMessage({
           )
         )}
         {notice.personal?.cards.length ? (
-          <PublishedPostCards
-            personal={notice.personal}
-            cards={notice.personal.cards}
+          <PrivateCards
+            key={notice.personal.revision}
+            article={article}
+            notice={notice}
             locale={locale}
             authorName={system}
           />

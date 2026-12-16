@@ -307,7 +307,7 @@ export function TimelineDays({
       dayFor(notice.at).day.rows.push({
         node: (
           <PrivateSystemMessage
-            key={`system-${notice.id}-${notice.personal?.revision ?? 0}`}
+            key={`system-${notice.id}`}
             notice={notice}
             locale={locale === "ru" ? "ru" : "en"}
             timeZone={timeZone}
