@@ -74,6 +74,23 @@ test("only leaving a foreground reaction visit marks its rendered maximum, indep
   expect(result.current.hasNew).toBe(true);
 });
 
+test("only the latest compact tab choice is written when the initial membership arrives", async () => {
+  const { account, result } = fixture();
+  act(() => {
+    result.current.select("reactions");
+    result.current.select("mentions");
+    result.current.select("reactions");
+  });
+  expect(account.setCompactActivityTab).not.toHaveBeenCalled();
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  expect(account.setCompactActivityTab).toHaveBeenCalledExactlyOnceWith(
+    "team",
+    "reactions",
+    "0",
+  );
+  expect(result.current.compactTab).toBe("reactions");
+});
+
 test("a delayed activity read cannot reset a later compact tab choice", async () => {
   const { account, result } = fixture();
   await waitFor(() => expect(result.current.ready).toBe(true));

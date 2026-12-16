@@ -4183,6 +4183,19 @@ test("reaction paging returns focus to retry and then the first appended post", 
   expect(document.activeElement).toBe(older);
 });
 
+test("reactions from the Threads list use the main area even with a retained channel", async () => {
+  resizeWorkspace(1440);
+  fixture();
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const heading = await screen.findByRole("heading", { name: "Reactions" });
+  expect(
+    heading.closest(".reactions-pane")?.hasAttribute("data-standalone"),
+  ).toBe(true);
+});
+
 test("reaction tabs retain selection and scrolling without stealing keyboard focus when SQLite returns", async () => {
   const resize = resizeWorkspace(1440);
   const { account } = fixture();
@@ -4228,6 +4241,21 @@ test("reaction tabs retain selection and scrolling without stealing keyboard foc
       }),
   );
   fireEvent.keyDown(mentions, { key: "ArrowRight" });
+  fireEvent.keyDown(
+    await screen.findByRole("tab", { name: "Reactions", selected: true }),
+    { key: "ArrowLeft" },
+  );
+  await act(async () => finish());
+  account.readReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(page);
+      }),
+  );
+  fireEvent.keyDown(
+    await screen.findByRole("tab", { name: "Mentions", selected: true }),
+    { key: "ArrowRight" },
+  );
   const tab = await screen.findByRole("tab", {
     name: "Reactions",
     selected: true,

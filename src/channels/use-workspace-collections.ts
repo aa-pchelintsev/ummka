@@ -117,16 +117,21 @@ export function useWorkspaceCollections(
       },
       attach(pane) {
         viewport = pane;
+        if (view.kind === "reactions")
+          view.model.trackReading(() => {
+            const place = view.model.getSnapshot().hasResponse
+              ? collectionReadingPlace(pane)
+              : remembered.place;
+            return [place?.anchor?.id, place?.focusedId].filter(
+              (id) => id !== undefined,
+            );
+          });
         return () => {
           viewport = null;
+          if (view.kind === "reactions") view.model.trackReading();
           const snapshot = remembered.model.getSnapshot();
-          remembered.place = (
-            "value" in snapshot
-              ? snapshot.value
-              : snapshot.hasResponse
-          )
-            ? collectionReadingPlace(pane)
-            : undefined;
+          if ("value" in snapshot ? snapshot.value : snapshot.hasResponse)
+            remembered.place = collectionReadingPlace(pane);
           if (
             "retainReading" in remembered.model &&
             view.kind !== "pins" &&
@@ -159,8 +164,10 @@ export function useWorkspaceCollections(
       (failure === "forbidden" ||
         failure === "unauthorized" ||
         failure === "session")
-    )
+    ) {
       remembered.place = undefined;
+      remembered.currentId = undefined;
+    }
   }, [remembered, failure]);
   const reported = useRef<View | null>(null);
   useEffect(() => {

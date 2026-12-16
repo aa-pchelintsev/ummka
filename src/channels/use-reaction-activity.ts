@@ -36,6 +36,7 @@ export function useReactionActivity(
   const [saved, setSaved] = useState(initial);
   const [ready, setReady] = useState(false);
   const order = useRef(0);
+  const pendingTab = useRef<ActivityTab | undefined>(undefined);
   const observe = useCallback((response: Promise<Activity>) => {
     const revision = ++order.current;
     return response.then(
@@ -59,6 +60,7 @@ export function useReactionActivity(
     );
   }, []);
   useLayoutEffect(() => {
+    pendingTab.current = undefined;
     setSaved(initial);
     setReady(!account.readReactionActivity);
     if (!account.readReactionActivity) return;
@@ -137,7 +139,18 @@ export function useReactionActivity(
         );
     };
   }, [visible, account, teamId, observe]);
+  useLayoutEffect(() => {
+    const tab = pendingTab.current;
+    if (!tab || !saved.membership) return;
+    pendingTab.current = undefined;
+    setSaved((previous) => ({ ...previous, compactTab: tab }));
+    observe(account.setCompactActivityTab(teamId, tab, saved.membership));
+  }, [account, teamId, saved.membership, observe]);
   function select(tab: ActivityTab) {
+    if (!saved.membership) {
+      pendingTab.current = tab;
+      return;
+    }
     setSaved((previous) => ({ ...previous, compactTab: tab }));
     observe(account.setCompactActivityTab(teamId, tab, saved.membership));
   }

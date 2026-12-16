@@ -788,9 +788,12 @@ export function ChannelsWorkspace({
       ? collections.view
       : null;
   function showActivity(tab: ActivityTab, opener: HTMLButtonElement) {
+    const standalone =
+      currentActivity?.standalone ??
+      (inbox.visible ? !inbox.selection : !chosen);
     if (tab === "reactions")
       showCollection(
-        { kind: "reactions", teamId: team.id, standalone: !chosen },
+        { kind: "reactions", teamId: team.id, standalone },
         opener,
       );
     else if (archivePolicy !== undefined)
@@ -798,7 +801,7 @@ export function ChannelsWorkspace({
         {
           kind: "mentions",
           archivedChannels: archivePolicy,
-          standalone: !chosen,
+          standalone,
         },
         opener,
       );

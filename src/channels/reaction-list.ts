@@ -55,6 +55,7 @@ export function openReactionList(account: Account, teamId: string) {
   let readingMore = false;
   let changed = false;
   let traversal = new Set<string>();
+  let reading: (() => readonly string[]) | undefined;
 
   function rebuild() {
     if (readingMore) {
@@ -108,19 +109,20 @@ export function openReactionList(account: Account, teamId: string) {
         next = page.next;
         if (!next) break;
       }
-      // A newer head can push an opening row past the cursor. Recheck
+      // A newer head can push a focused or opened row past the cursor. Recheck
       // only displaced IDs with the same access rules as the page itself.
       if (
         !more &&
         next &&
-        traversal.size &&
+        (traversal.size || reading) &&
         items.length &&
-        items[0]?.membership === state.items[0]?.membership
+        (!state.hasResponse ||
+          items[0].membership === state.items[0]?.membership)
       ) {
         const present = new Set(items.map((post) => post.id));
-        const missing = state.items.flatMap(({ id }) =>
-          traversal.has(id) && !present.has(id) ? [id] : [],
-        );
+        const retain = new Set(reading?.());
+        for (const { id } of state.items) if (traversal.has(id)) retain.add(id);
+        const missing = [...retain].filter((id) => !present.has(id));
         for (let i = 0; i < missing.length; i += 30) {
           const page = await account.readReceivedReactions(
             teamId,
@@ -225,6 +227,9 @@ export function openReactionList(account: Account, teamId: string) {
   }
   return {
     getSnapshot: () => state,
+    trackReading(ids?: () => readonly string[]) {
+      reading = ids;
+    },
     retainTraversal(ids: readonly string[]) {
       traversal = new Set(ids);
     },
