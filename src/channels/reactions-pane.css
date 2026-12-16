@@ -1,7 +1,3 @@
-.reactions-trigger,
-.mentions-trigger {
-  position: relative;
-}
 .reactions-trigger svg {
   width: 20px;
   height: 20px;

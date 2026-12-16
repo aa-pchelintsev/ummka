@@ -15,9 +15,6 @@
 .mentions-pane[data-standalone] {
   flex: 1;
 }
-.mentions-trigger:hover {
-  background: color-mix(in srgb, var(--on-topbar) 13%, transparent);
-}
 .mentions-pane .collection-rows {
   padding: 13px 14px;
   overflow: auto;
