@@ -111,3 +111,17 @@ test("a drawer hides later reactions without ending the visit", async () => {
     "10",
   );
 });
+
+test("a burst of account publications while the pane is closed needs only one trailing activity read", async () => {
+  const { account, result } = fixture();
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  const read = account.readReactionActivity;
+  const before = result.current;
+  read.mockClear();
+  const notify = account.subscribeToReactionActivity.mock.calls[0][0];
+  await act(async () => {
+    for (let i = 0; i < 100; i++) notify();
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(result.current).toBe(before);
+});

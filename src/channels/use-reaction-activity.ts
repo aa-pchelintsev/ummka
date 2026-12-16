@@ -35,10 +35,18 @@ export function useReactionActivity(
   const order = useRef(0);
   const observe = useCallback((response: Promise<Activity>) => {
     const revision = ++order.current;
-    void response.then(
+    return response.then(
       (value) => {
         if (revision === order.current) {
-          if (value) setSaved(value);
+          if (value)
+            setSaved((previous) =>
+              previous.membership === value.membership &&
+              previous.compactTab === value.compactTab &&
+              previous.seenThrough === value.seenThrough &&
+              previous.hasNew === value.hasNew
+                ? previous
+                : value,
+            );
           setReady(true);
         }
       },
@@ -50,11 +58,26 @@ export function useReactionActivity(
   useLayoutEffect(() => {
     setSaved(initial);
     setReady(!account.readReactionActivity);
-    const read = () => observe(account.readReactionActivity(teamId));
     if (!account.readReactionActivity) return;
-    read();
-    const stop = account.subscribeToReactionActivity(read);
+    let reading = false,
+      changed = false,
+      closed = false;
+    async function read() {
+      if (reading) {
+        changed = true;
+        return;
+      }
+      reading = true;
+      do {
+        changed = false;
+        await observe(account.readReactionActivity(teamId));
+      } while (!closed && changed);
+      reading = false;
+    }
+    void read();
+    const stop = account.subscribeToReactionActivity(() => void read());
     return () => {
+      closed = true;
       ++order.current;
       stop();
     };
