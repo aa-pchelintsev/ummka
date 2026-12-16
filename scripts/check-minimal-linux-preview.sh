@@ -116,6 +116,7 @@ docker run -d --name "$desktop" -v "$package:/tmp/ummka.deb:ro" \
     -v "$PWD/scripts/native-http/fixtures/clip.mp4:/tmp/clip.mp4:ro" \
     -v "$PWD/scripts/check-minimal-linux-links.sh:/tmp/check-links.sh:ro" \
     -v "$PWD/scripts/check-linux-wayland-drop.sh:/tmp/check-wayland-drop.sh:ro" \
+    -v "$PWD/scripts/update-ubuntu-apt.sh:/tmp/update-ubuntu-apt.sh:ro" \
     -v "$PWD/scripts/check-linux-entry-form.js:/tmp/check-entry.js:ro" "$desktop_image" sleep infinity >/dev/null
 if [ -n "$upgrade" ]; then
     docker cp "$upgrade" "$desktop:/tmp/update.deb"
@@ -123,8 +124,7 @@ elif [ -n "$gtk_test" ]; then
     docker cp "$gtk_test" "$desktop:/tmp/gtk-test"
 fi
 docker exec "$desktop" sh -ec '
-    sed -i "s|http://security\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|" /etc/apt/sources.list.d/ubuntu.sources
-    apt-get --error-on=any update -qq || { sleep 5; apt-get --error-on=any update -qq; }
+    sh /tmp/update-ubuntu-apt.sh -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     update-ca-certificates
 '
