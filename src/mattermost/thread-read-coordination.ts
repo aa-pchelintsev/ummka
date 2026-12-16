@@ -268,6 +268,20 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             });
             observer?.addEventListener("abort", stopObserving, { once: true });
             const onSend = () => {
+              // Native preparation is asynchronous. Recheck the live viewport
+              // and membership before committing to the prepared timestamp.
+              if (
+                command.kind === "auto" &&
+                command.recovery &&
+                (!available() ||
+                  root.unknown !== command.recovery ||
+                  !dispatchedWindow ||
+                  command.prepareWindow?.().readAt !== dispatchedWindow.readAt)
+              )
+                throw new DOMException(
+                  "Thread recovery superseded",
+                  "AbortError",
+                );
               if (!operation.sent) startDeadline();
               operation.sent = true;
             };
@@ -556,6 +570,11 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 (root.active && root.active.action !== "auto")
               )
                 return Promise.resolve(notSent("busy"));
+              const supersedesRecovery =
+                afterUnknown &&
+                root.checked === afterUnknown &&
+                root.active &&
+                !root.active.sent;
               if (command.kind === "unread") manual = true;
               if (root.unknown) {
                 // Consuming the permission to proceed does not settle the old write.
@@ -577,7 +596,17 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 root.waiting = {
                   cancel,
                   settle(outcome) {
-                    if (root.unknown) cancel(blocked());
+                    // Only the old, already checked receipt may be bypassed.
+                    // A retry lost after dispatch needs a fresh observation.
+                    if (
+                      root.unknown &&
+                      !(
+                        supersedesRecovery &&
+                        outcome.kind === "not-sent" &&
+                        outcome.reason === "cancelled"
+                      )
+                    )
+                      cancel(blocked());
                     else if (
                       accessRefused(outcome) ||
                       (outcome.kind === "not-sent" &&

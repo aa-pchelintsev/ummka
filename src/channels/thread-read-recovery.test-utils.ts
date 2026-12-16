@@ -133,6 +133,57 @@ export function testThreadReadRecovery(
     },
   );
 
+  test.each(["blur", "scroll"] as const)(
+    "a %s before native dispatch stops recovery",
+    async (reason) => {
+      const { account, initial } = setup();
+      let release!: () => void;
+      const preparing = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const dispatch = vi.fn();
+      account.markFollowedThreadRead
+        .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+          sent?.();
+          throw new TypeError("Lost receipt");
+        })
+        .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+          await preparing;
+          sent?.();
+          dispatch();
+          return { ...initial, unreadReplies: 0, lastViewedAt: 203 };
+        });
+      account.readFollowedThreadState.mockResolvedValue(initial);
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+      await screen.findByRole("button", { name: "Check read status" });
+      account.setOnline(false);
+      account.setOnline(true);
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+      );
+      if (reason === "blur") {
+        vi.spyOn(document, "hasFocus").mockReturnValue(false);
+        fireEvent.blur(window);
+      } else {
+        const feed = document.querySelector(".thread-feed");
+        if (!feed) throw Error("Missing feed");
+        Object.defineProperties(feed, {
+          clientHeight: { value: 300 },
+          scrollHeight: { value: 800 },
+        });
+        fireEvent.scroll(feed);
+      }
+      await act(async () => release());
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("button", { name: "Check read status" }),
+      ).toBeTruthy();
+    },
+  );
+
   test("a temporary failure without an offline event rechecks before writing", async () => {
     const { account, initial } = setup();
     account.markFollowedThreadRead.mockImplementationOnce(

@@ -222,6 +222,56 @@ test("a malformed receipt is uncertain rather than an invitation to retry the wr
   expect(proof.writes).toHaveLength(1);
 });
 
+test.each(["before dispatch", "after dispatch"] as const)(
+  "a checked manual unread during an automatic recovery %s",
+  async (timing) => {
+    const proof = fixture();
+    const window = () => ({
+      rows: [{ id: reply, createAt: 40 }],
+      through: 40,
+      previousViewedAt: 20,
+      readAt: 41,
+    });
+    proof.request.mockRejectedValueOnce(Error("lost response"));
+    expect(
+      (await proof.visit.auto(observer().signal, undefined, window)).kind,
+    ).toBe("unknown");
+    const attempt = proof.visit.getUncertainty();
+    await proof.visit.observe();
+    const preparation = deferred<void>();
+    const receipt = deferred<Response>();
+    if (timing === "before dispatch")
+      proof.holdPreparation(preparation.promise);
+    else proof.request.mockReturnValueOnce(receipt.promise);
+    const recovery = proof.visit.auto(
+      observer().signal,
+      undefined,
+      window,
+      undefined,
+      attempt,
+    );
+    await vi.waitFor(() => expect(proof.fetchApi).toHaveBeenCalledTimes(3));
+    const manual = proof.visit.manual(unreadCommand(), attempt);
+    if (timing === "before dispatch") {
+      preparation.resolve();
+      expect(await recovery).toMatchObject({
+        kind: "not-sent",
+        reason: "cancelled",
+      });
+      expect((await manual).kind).toBe("confirmed");
+      expect(proof.writes.map((w) => w.method)).toEqual(["PUT", "POST"]);
+    } else {
+      receipt.reject(Error("lost again"));
+      expect((await recovery).kind).toBe("unknown");
+      expect(await manual).toMatchObject({
+        kind: "not-sent",
+        reason: "previous-unknown",
+      });
+      expect(proof.writes.map((w) => w.method)).toEqual(["PUT", "PUT"]);
+    }
+  },
+);
+
 test("a late GET cannot publish a snapshot fetched before a new mark", async () => {
   const proof = fixture();
   const response = deferred<Response>();
