@@ -152,15 +152,33 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     drop(old);
     let mut view = AccountHistory::open(dir.path(), &identity)?;
     catalog(&mut view)?;
-    view.write(|tx| tx.execute_batch("ANALYZE"))?;
+    view.write(|tx| {
+        tx.execute("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,delete_at,muted)
+                    VALUES(?1,0,?1,'P','busy','Busy','','',0,0), (?2,1,?3,'D','dm','','','',0,0)", [OTHER,TEAM,ROOT])?;
+        tx.execute("UPDATE history_post SET channel_id=?1 WHERE CAST(id AS INT)<=30",[ROOT])?;
+        tx.execute("UPDATE history_post SET channel_id=?1,reactions=json_array(json_array(?2,'wave',1,200,json('false'),null))
+            WHERE CAST(id AS INT)>65",[OTHER,BOB])?;
+        tx.execute_batch("ANALYZE")
+    })?;
+    use crate::history::received::Operation;
+    assert_eq!(
+        view.reaction_activity(TEAM, Operation::Initialize)?
+            .seen_through,
+        Some(80)
+    );
+    assert!(!view.reaction_activity(TEAM, Operation::Read)?.has_new);
+    assert_eq!(
+        view.read_received_reactions(OTHER, None, 1)?.items[0].at,
+        200
+    );
     view.read(|tx| {
         let plan = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {CANDIDATES}"))?
-            .query_map(params![TEAM, 81, "", 0], |r| r.get::<_, String>(3))?
+            .query_map(params![CHANNEL, 81, "", 0], |r| r.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
         assert!(
-            plan.contains("SEARCH p USING INDEX history_received_order")
+            plan.contains("SEARCH p USING INDEX history_received_order (channel_id=?")
                 && !plan.contains("TEMP B-TREE"),
             "{plan}"
         );

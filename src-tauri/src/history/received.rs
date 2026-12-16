@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 const MAX_TIME: i64 = (1 << 53) - 1;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Cursor {
     at: i64,
@@ -29,15 +29,16 @@ pub(crate) struct Page {
 
 // A channel can still be in the old sidebar after a team move. Hidden DMs and
 // GMs remain in the catalog even when they are absent from the rendered list.
+const CHANNELS: &str = "
+    SELECT s.channel_id,t.name FROM sidebar_channel s JOIN joined_team t USING(team_id)
+    WHERE s.team_id=?1 AND s.delete_at=0 AND NOT EXISTS (
+        SELECT 1 FROM channel_team_observation c WHERE c.channel_id=s.channel_id AND c.team_id<>?1
+    )";
 pub(super) const CANDIDATES: &str = "
-    SELECT p.id,p.channel_id,p.last_peer_reaction_at,t.name,p.root_id
+    SELECT p.id,p.last_peer_reaction_at,p.root_id
     FROM history_post p INDEXED BY history_received_order
-    CROSS JOIN joined_team t ON t.team_id=?1
-    WHERE p.last_peer_reaction_at IS NOT NULL AND p.last_peer_reaction_at>?4 AND (p.last_peer_reaction_at,p.id)<(?2,?3)
-      AND EXISTS (SELECT 1 FROM sidebar_channel s
-          WHERE s.team_id=?1 AND s.channel_id=p.channel_id AND s.delete_at=0)
-      AND NOT EXISTS (SELECT 1 FROM channel_team_observation c
-          WHERE c.channel_id=p.channel_id AND c.team_id<>?1)
+    WHERE p.channel_id=?1 AND p.last_peer_reaction_at IS NOT NULL
+      AND p.last_peer_reaction_at>?4 AND (p.last_peer_reaction_at,p.id)<(?2,?3)
     ORDER BY p.last_peer_reaction_at DESC,p.id DESC";
 
 fn candidates(
@@ -51,32 +52,43 @@ fn candidates(
         at: MAX_TIME + 1,
         id: String::new(),
     });
+    let mut channels = tx.prepare_cached(CHANNELS)?;
     let mut statement = tx.prepare_cached(CANDIDATES)?;
-    let mut rows = statement.query(params![team, before.at, before.id, newer_than])?;
-    let mut items = Vec::with_capacity(limit);
-    while let Some(row) = rows.next()? {
-        let id: String = row.get(0)?;
-        let channel: String = row.get(1)?;
-        let name: String = row.get(3)?;
-        if !post_permitted(tx, &id, Some(&channel), Some(&name))? {
-            continue;
-        };
-        // A signed reply need not include its root. A known restriction on
-        // either body still applies even when the other one is visible.
-        if let Some(root) = row.get::<_,Option<String>>(4)?
-            && tx.prepare_cached("SELECT 1 FROM history_post WHERE id=?1
-                UNION ALL SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL
-                UNION ALL SELECT 1 FROM history_post_deletion WHERE channel_id=?2 AND post_id=?1")?.exists(params![root,channel])?
-            && !post_permitted(tx, &root, Some(&channel), Some(&name))?
-        {
-            continue;
-        }
-        items.push(Cursor {
-            at: row.get(2)?,
-            id,
-        });
-        if items.len() == limit {
-            break;
+    let mut known_root = tx.prepare_cached(
+        "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2
+        UNION ALL SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL
+        UNION ALL SELECT 1 FROM history_post_deletion WHERE channel_id=?2 AND post_id=?1",
+    )?;
+    let mut items: Vec<Cursor> = Vec::with_capacity(limit + 1);
+    let mut eligible = channels.query([team])?;
+    while let Some(entry) = eligible.next()? {
+        let channel: String = entry.get(0)?;
+        let name: String = entry.get(1)?;
+        let mut rows = statement.query(params![channel, before.at, before.id, newer_than])?;
+        while let Some(row) = rows.next()? {
+            let key = Cursor {
+                id: row.get(0)?,
+                at: row.get(1)?,
+            };
+            // Each channel stream is descending. Once a key misses the top
+            // page, all older rows of this channel can be skipped.
+            let position = items.partition_point(|current| current > &key);
+            if position == limit {
+                break;
+            }
+            if !post_permitted(tx, &key.id, Some(&channel), Some(&name))? {
+                continue;
+            }
+            // A signed reply need not include its root. A known restriction
+            // still applies even when the reply itself is visible.
+            if let Some(root) = row.get::<_, Option<String>>(2)?
+                && known_root.exists(params![root, channel])?
+                && !post_permitted(tx, &root, Some(&channel), Some(&name))?
+            {
+                continue;
+            }
+            items.insert(position, key);
+            items.truncate(limit);
         }
     }
     Ok(items)

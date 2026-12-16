@@ -1626,7 +1626,7 @@ const PROFILE_TIME_ZONE_OBJECTS: &[&str] = history_sync_objects!(@profiles CHANN
 
 const POSTS_V99: &str = include_str!("migrations/0099_posts_schema.sql");
 const RECEIVED_TRIGGER: &str = include_str!("migrations/0099_received_reactions.sql");
-const RECEIVED_INDEX: &str = "CREATE INDEX history_received_order ON history_post(last_peer_reaction_at DESC,id DESC) WHERE last_peer_reaction_at IS NOT NULL";
+const RECEIVED_INDEX: &str = "CREATE INDEX history_received_order ON history_post(channel_id,last_peer_reaction_at DESC,id DESC) WHERE last_peer_reaction_at IS NOT NULL";
 const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX);
 
 const REACTION_VIEW: &str = include_str!("migrations/0101_reaction_view.sql");
