@@ -646,7 +646,7 @@ export function ChannelsWorkspace({
   );
   const mentionLabels = mentionCopy[language];
   const reactionLabels = reactionCopy[language];
-  const mentionOpener = useRef<HTMLButtonElement>(null);
+  const { mentionOpener, reactionOpener } = collections;
   const reactionItems = collections.reactionState?.items;
   const allowChannelFiles = policy.server.value?.search?.files === true;
   const collectionLabels = collectionCopy[language];
@@ -5810,6 +5810,7 @@ export function ChannelsWorkspace({
             {!compact && (
               <button
                 type="button"
+                ref={reactionOpener}
                 className="channels-icon-action reactions-trigger"
                 aria-label={
                   reactionLabels.button +

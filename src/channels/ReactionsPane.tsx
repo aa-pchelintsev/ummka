@@ -253,6 +253,7 @@ export function ReactionsPane({
 }) {
   const list = useRef<HTMLElement>(null),
     heading = useRef<HTMLHeadingElement>(null),
+    emptyTitle = useRef<HTMLHeadingElement>(null),
     edge = useRef<HTMLButtonElement>(null);
   const readNext = useCollectionPaging(
     model,
@@ -419,6 +420,7 @@ export function ReactionsPane({
           <PanelState
             variant="empty"
             title={online ? text.empty : text.device}
+            titleRef={emptyTitle}
             message={text.detail}
           />
         )}

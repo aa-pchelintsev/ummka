@@ -4268,6 +4268,49 @@ test("reaction tabs retain selection and scrolling without stealing keyboard foc
   expect(document.activeElement === tab).toBe(true);
 });
 
+test("closing reactions after both breakpoints restores the remounted desktop trigger", async () => {
+  const resize = resizeWorkspace(741);
+  fixture();
+  const opener = () =>
+    screen.findByRole("button", { name: "Reactions to my messages" });
+  fireEvent.click(await opener());
+  resize(740);
+  await screen.findByRole("tab", { name: "Reactions", selected: true });
+  resize(741);
+  fireEvent.keyDown(await screen.findByRole("heading", { name: "Reactions" }), {
+    key: "Escape",
+  });
+  const button = await opener();
+  await waitFor(() => expect(document.activeElement === button).toBe(true));
+});
+
+test("removing the only reaction row focuses the empty state", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  account.readReceivedReactions.mockResolvedValue({
+    membership: "0",
+    items: [{ post: { ...root, message: "Last reaction" }, at: 70 }],
+    next: null,
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  (await screen.findByRole("button", { name: /Last reaction/ })).focus();
+  account.readReceivedReactions.mockResolvedValue({
+    membership: "0",
+    items: [],
+    next: null,
+  });
+  await act(async () => {
+    for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+      notify();
+  });
+  const empty = await screen.findByRole("heading", {
+    name: "No reactions yet",
+  });
+  expect(document.activeElement === empty).toBe(true);
+});
+
 test("received reactions keep the focused post through a resize and restore focus to the visible trigger", async () => {
   const resize = resizeWorkspace(741);
   const { account } = fixture();

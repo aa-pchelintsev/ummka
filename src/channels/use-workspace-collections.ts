@@ -78,14 +78,19 @@ export function useWorkspaceCollections(
       })
     | null
   >(null);
-  const returnFocus = useRef<HTMLButtonElement | null>(null);
+  const mentionOpener = useRef<HTMLButtonElement>(null);
+  const reactionOpener = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<
+    HTMLButtonElement | "reactions" | "mentions" | null
+  >(null);
   useLayoutEffect(() => {
     if (view || !returnFocus.current) return;
-    const button = returnFocus.current;
+    const target = returnFocus.current;
     returnFocus.current = null;
-    if (button.isConnected) button.focus();
-    else if (button.matches(".reactions-trigger"))
-      document.querySelector<HTMLButtonElement>(".mentions-trigger")?.focus();
+    if (target === "reactions")
+      (reactionOpener.current ?? mentionOpener.current)?.focus();
+    else if (target === "mentions") mentionOpener.current?.focus();
+    else target.focus();
   }, [view]);
   const activation = useRef<{ id: string; controller: AbortController } | null>(
     null,
@@ -252,7 +257,11 @@ export function useWorkspaceCollections(
       if (previous.kind === "all") closeSavedSurface();
       origin.current = null;
       setRestore(null);
-      returnFocus.current = focus ? previous.opener : null;
+      returnFocus.current = !focus
+        ? null
+        : previous.kind === "reactions" || previous.kind === "mentions"
+          ? previous.kind
+          : previous.opener;
       setView(null);
     },
     [abort, closeSavedSurface],
@@ -366,6 +375,8 @@ export function useWorkspaceCollections(
     mentionState,
     reactionState,
     reading,
+    mentionOpener,
+    reactionOpener,
     retainPins,
     setChannelDenied,
     open: show,

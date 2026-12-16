@@ -173,6 +173,29 @@ test.each([true, false])(
   },
 );
 
+test("reaction paging resumes at the replacement cursor after membership changes", async () => {
+  const { model, account, order } = fixture();
+  const read = account.readReceivedReactions;
+  const replacement = { ...page([item("new", 40)], true), membership: "2" };
+  read
+    .mockResolvedValueOnce(page([item("old", 20)], true))
+    .mockResolvedValueOnce({ ...page([]), membership: "2" })
+    .mockResolvedValueOnce(replacement)
+    .mockResolvedValueOnce({ ...page([item("older", 30)]), membership: "2" });
+  await model.revalidate(false);
+  await model.load();
+  expect(order()).toEqual(["new"]);
+  expect(model.getSnapshot()).toMatchObject({
+    status: "ready",
+    edge: "idle",
+    next: replacement.next,
+  });
+  await model.load();
+  expect(read).toHaveBeenLastCalledWith("team", replacement.next);
+  expect(order()).toEqual(["new", "older"]);
+  model.close();
+});
+
 test("paging waits for the refreshed cursor and retains newly discovered rows", async () => {
   const { model, account, order } = fixture();
   const read = account.readReceivedReactions;

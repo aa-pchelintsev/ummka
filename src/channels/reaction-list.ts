@@ -86,6 +86,13 @@ export function openReactionList(account: Account, teamId: string) {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
   }
+  function restartForMembership(): Promise<void> {
+    pages = 1;
+    traversal.clear();
+    received = false;
+    publish({ ...initial, status: "loading" });
+    return read();
+  }
   async function read(more = false, beforeAppend?: (count: number) => void) {
     const current = ++revision;
     const items: ReceivedPost[] = more ? [...state.items] : [];
@@ -95,10 +102,8 @@ export function openReactionList(account: Account, teamId: string) {
       for (let i = 0; i < count; i++) {
         const page = await account.readReceivedReactions(teamId, next);
         if (current !== revision) return;
-        if (next && items.length && items[0].membership !== page.membership) {
-          pages = 1;
-          return read();
-        }
+        if (next && items.length && items[0].membership !== page.membership)
+          return restartForMembership();
         items.push(
           ...page.items.map(({ at, post }) => ({
             ...post,
@@ -131,10 +136,8 @@ export function openReactionList(account: Account, teamId: string) {
             missing.slice(i, i + 30),
           );
           if (current !== revision) return;
-          if (page.membership !== items[0].membership) {
-            traversal.clear();
-            return read();
-          }
+          if (page.membership !== items[0].membership)
+            return restartForMembership();
           for (const { post, at } of page.items)
             items.push({
               ...post,
