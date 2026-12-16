@@ -150,16 +150,19 @@ export function OutsideMention({
     ((allowed || (manageable && !scope.online)) && candidates.length > 0);
   const disabled = busy || !scope.online;
   const complete = !remaining.length && !restrictedUsernames.length;
-  const confirm = candidates.length > 1 || room.private;
+  const choose =
+    candidates.length > 1 ||
+    (retry !== undefined &&
+      !candidates.some((p) => retry.get(p.id) === p.username));
   const action = busy
     ? t.working
     : held
       ? t.check
-      : candidates.length > 1
+      : choose
         ? ru
           ? "Выбрать участников"
           : "Choose people"
-        : status && candidates.some((p) => retry?.get(p.id) === p.username)
+        : status && retry
           ? t.retry
           : ru
             ? "Добавить в канал"
@@ -195,8 +198,6 @@ export function OutsideMention({
     const chosen = held
       ? new Map(retry)
       : new Map(selected.map((p) => [p.id, p.username]));
-    const count =
-      stopped && confirmed.size ? t.added(confirmed.size, chosen.size) : "";
     const success: string[] = [];
     for (const id of confirmed) {
       const name = chosen.get(id);
@@ -219,19 +220,21 @@ export function OutsideMention({
       added: [...added, ...success],
       checking: unresolved,
       retry: chosen.size ? chosen : undefined,
-      status: [count, stopped].filter(Boolean).join(" "),
+      status: stopped,
     });
   }
 
   return (
     <div className="outside-mention published-post">
       <span role="status">
-        {complete ? (
+        {added.length > 0 && (
           <>
-            {names(usernames, locale)}
+            {names(added, locale)}
             {ru ? " теперь в канале." : " now in the channel."}
+            {!complete && " "}
           </>
-        ) : (
+        )}
+        {!complete && (
           <>
             {names([...remaining, ...restrictedUsernames], locale)}
             {ru
@@ -290,7 +293,7 @@ export function OutsideMention({
           onKeyDown={(event) => guardButtonActivation(event, disabled)}
           onClick={() => {
             if (disabled) return;
-            if (!held && confirm) setDialog(selection);
+            if (!held && (choose || room.private)) setDialog(selection);
             else void submit(candidates);
           }}
         >
@@ -300,6 +303,7 @@ export function OutsideMention({
       {dialog === selection && allowed && scope.online && !busy && (
         <ConfirmInvitation
           people={candidates}
+          choose={choose}
           retry={retry}
           room={room}
           locale={locale}
@@ -314,6 +318,7 @@ export function OutsideMention({
 
 function ConfirmInvitation({
   people,
+  choose,
   retry,
   room,
   locale,
@@ -322,6 +327,7 @@ function ConfirmInvitation({
   submit,
 }: {
   people: ChannelProfile[];
+  choose: boolean;
   retry?: Invitation["retry"];
   room: InvitationChannel;
   locale: EntryLanguage;
@@ -340,14 +346,11 @@ function ConfirmInvitation({
     () =>
       new Set(
         people
-          .filter(
-            (p) =>
-              people.length === 1 || !retry || retry.get(p.id) === p.username,
-          )
+          .filter((p) => !retry || retry.get(p.id) === p.username)
           .map((p) => p.id),
       ),
   );
-  const who = people.length === 1 ? `@${people[0].username} ` : "";
+  const who = !choose ? `@${people[0].username} ` : "";
   const heading = ru
     ? `Добавить ${who}в ${room.private ? "закрытый " : ""}канал «${room.name}»?`
     : `Add ${who}to ${room.private ? "private " : ""}channel ${room.name}?`;
@@ -404,7 +407,7 @@ function ConfirmInvitation({
               ? "Выберите, кого добавить."
               : "Choose who to add."}
         </p>
-        {people.length > 1 &&
+        {choose &&
           people.map((person) => (
             <ChannelMemberOption
               key={person.id}

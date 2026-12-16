@@ -182,9 +182,14 @@ test("profile identities win over array order and restricted members stay out of
     { kind: "add", postRootId: rootId },
     account.lifetime,
   );
-  expect(screen.queryByText("@Maria")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain(
+    "@Maria now in the channel.",
+  );
   fireEvent.click(add());
   await screen.findByText(/restricted by group/);
+  expect(screen.getByRole("status").textContent).toContain(
+    "@Maria, @Ilya now in the channel.",
+  );
   expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
     [maria.id, ilya.id],
   );
@@ -240,8 +245,12 @@ test("a partial refusal only retries the outstanding person", async () => {
     .mockResolvedValueOnce({ kind: "ineligible" });
   fireEvent.click(screen.getByText("Choose people"));
   fireEvent.click(screen.getByText("Add"));
-  fireEvent.click(await screen.findByText("Try again"));
-  await screen.findByText(/now in the channel/);
+  const again = await screen.findByText("Try again");
+  expect(screen.getByRole("status").textContent).toContain(
+    "@Ilya now in the channel.",
+  );
+  await act(async () => fireEvent.click(again));
+  expect(screen.queryByText(/outside the channel/)).toBeNull();
   expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
     [ilya.id, maria.id, maria.id],
   );
@@ -413,8 +422,9 @@ test("readback after losing the first profile leaves the next person available",
     admin: false,
   });
   fireEvent.click(screen.getByText("Check"));
-  fireEvent.click(await screen.findByText("Add to channel"));
-  await screen.findByText(/now in the channel/);
+  const next = await screen.findByText("Add to channel");
+  await act(async () => fireEvent.click(next));
+  expect(screen.queryByText(/outside the channel/)).toBeNull();
   expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
     [ilya.id, maria.id],
   );
@@ -422,3 +432,32 @@ test("readback after losing the first profile leaves the next person available",
     account.readChannelMemberState.mock.calls.map(([a]) => a.userId),
   ).toEqual([ilya.id, ilya.id, maria.id]);
 });
+
+test.each([true, false])(
+  "losing the failed profile cannot select the excluded person, private %s",
+  async (closed) => {
+    const { account, scope, refresh } = await setup({ multiple: true, closed });
+    account.changeChannelMember.mockResolvedValueOnce({ kind: "ineligible" });
+    fireEvent.click(screen.getByText("Choose people"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Maria/ }));
+    fireEvent.click(screen.getByText("Add"));
+    await screen.findByText("Choose people");
+    scope.person = (name) => (name === "maria" ? maria : undefined);
+    refresh();
+    fireEvent.click(screen.getByText("Choose people"));
+    const remaining = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /Maria/,
+    });
+    expect(remaining.checked).toBe(false);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Add" }).disabled,
+    ).toBe(true);
+    expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
+    fireEvent.click(remaining);
+    fireEvent.click(screen.getByText("Add"));
+    await screen.findByText(/now in the channel/);
+    expect(
+      account.changeChannelMember.mock.calls.map(([a]) => a.userId),
+    ).toEqual([ilya.id, maria.id]);
+  },
+);
