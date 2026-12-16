@@ -16,6 +16,7 @@ import {
 } from "../mattermost/integration-cards.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
+import { type Invitation, OutsideMention } from "./OutsideMention.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { initials } from "./profile-initials.ts";
@@ -47,6 +48,7 @@ export type PrivateNotice = {
     updatedAt: number;
     username: string | null;
     cards: readonly IntegrationCard[];
+    invitation?: Invitation;
   };
 };
 const empty: readonly PrivateNotice[] = [];
@@ -151,6 +153,15 @@ export function privateMessages() {
           );
         return;
       }
+      const existing = previous?.personal?.invitation;
+      const mentions = event.outsideMentions;
+      const unchanged =
+        existing &&
+        mentions &&
+        (["userIds", "usernames", "restrictedUsernames"] as const).every(
+          (key) =>
+            JSON.stringify(existing[key]) === JSON.stringify(mentions[key]),
+        );
       const row: PrivateNotice = {
         id: presentation,
         at,
@@ -162,6 +173,17 @@ export function privateMessages() {
           order,
           updatedAt: event.at,
           username: event.username,
+          invitation: unchanged
+            ? existing
+            : mentions && {
+                ...mentions,
+                channelId: event.channelId,
+                rootId: event.rootId ?? undefined,
+                added: [],
+                checking: new Set(),
+                busy: false,
+                status: "",
+              },
           cards,
         },
       };
@@ -169,6 +191,22 @@ export function privateMessages() {
         room,
         previous ? rows.map((r) => (r === previous ? row : r)) : [...rows, row],
       );
+    },
+    // Only the displayed version may start or complete a membership change.
+    updateInvitation(current: Invitation, next: Invitation) {
+      const room = key(current);
+      const rows = conversations.get(room);
+      if (!rows?.some((row) => row.personal?.invitation === current))
+        return false;
+      publish(
+        room,
+        rows.map((row) =>
+          row.personal?.invitation === current
+            ? { ...row, personal: { ...row.personal, invitation: next } }
+            : row,
+        ),
+      );
+      return true;
     },
     hasPersonal(channelId: string) {
       for (const place of places.values())
@@ -421,8 +459,15 @@ export function PrivateSystemMessage({
     delete focus.index;
     return () => {
       const current = document.activeElement;
-      if (!(current instanceof HTMLElement) || !node.contains(current)) return;
-      const index = controls().indexOf(current);
+      if (!(current instanceof HTMLElement)) return;
+      // A confirmation can own focus outside the row through a portal.
+      const dialog = current.closest("dialog")?.id;
+      if (!node.contains(current) && !dialog) return;
+      const index = controls().findIndex(
+        (control) =>
+          control === current ||
+          (Boolean(dialog) && control.getAttribute("aria-controls") === dialog),
+      );
       if (index >= 0) {
         focus.index = index;
         const fallback = replyFocusTarget(node);
@@ -441,6 +486,7 @@ export function PrivateSystemMessage({
       }
     };
   }, [focus]);
+  const store = useContext(PrivateMessages);
   const bot = notice.personal?.username;
   const system = bot || (locale === "ru" ? "Система" : "System");
   const visibility =
@@ -507,13 +553,21 @@ export function PrivateSystemMessage({
             </button>
           )}
         </header>
-        {notice.text && (
-          <PublishedPostBody
-            message={notice.text}
+        {notice.personal?.invitation && store ? (
+          <OutsideMention
+            invitation={notice.personal.invitation}
+            update={store.updateInvitation}
             locale={locale}
-            authorName={system}
-            inlineBlocks
           />
+        ) : (
+          notice.text && (
+            <PublishedPostBody
+              message={notice.text}
+              locale={locale}
+              authorName={system}
+              inlineBlocks
+            />
+          )
         )}
         {notice.personal?.cards.length ? (
           <PublishedPostCards

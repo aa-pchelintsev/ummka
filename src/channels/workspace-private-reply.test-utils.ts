@@ -9,6 +9,7 @@ import { expect, type Mock, vi } from "vitest";
 import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { ChannelEventNotice } from "../mattermost/account-channel-events.ts";
+import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { privateMessages } from "./PrivateSystemMessages.tsx";
 import { general, root } from "./workspace-thread.test-utils.ts";
 
@@ -125,4 +126,132 @@ export async function checkClosedThreadReply(
       .read({ channelId: general, rootId: root.id })
       .some((row) => row.personal),
   ).toBe(false);
+}
+
+export const mentionedPerson = channelProfile({
+  id: "x".repeat(26),
+  username: "maria",
+});
+export const secondPerson = channelProfile({
+  id: "y".repeat(26),
+  username: "ilya",
+});
+export async function checkOutsideMention(
+  account: {
+    accountConnection: Connection;
+    readChannelMemberCount: Mock<Connection["readChannelMemberCount"]>;
+    submitDraft: Connection["submitDraft"];
+    deliverAccountNotice(notice: ChannelEventNotice): Promise<void>;
+  },
+  threadOpen: boolean,
+) {
+  const person = mentionedPerson;
+  const changeChannelMember = vi
+    .fn<Connection["changeChannelMember"]>()
+    .mockResolvedValue({ kind: "applied" });
+  const readChannelMemberDirectory =
+    vi.fn<Connection["readChannelMemberDirectory"]>();
+  Object.assign(account.accountConnection, {
+    changeChannelMember,
+    readChannelMemberDirectory,
+    readChannelIdentity: vi.fn().mockResolvedValue({ kind: "O", deleteAt: 0 }),
+    readChannelMemberState: vi
+      .fn<Connection["readChannelMemberState"]>()
+      .mockResolvedValue({ kind: "absent" }),
+  });
+  async function deliver(rootId: string | null) {
+    const people = rootId ? [person] : [person, secondPerson];
+    await act(async () => {
+      await account.deliverAccountNotice({
+        kind: "personalPost",
+        change: "created",
+        channelId: general,
+        rootId,
+        postId: "z".repeat(26),
+        userId: null,
+        username: null,
+        at: Date.now(),
+        message: "Warning",
+        attachments: [],
+        outsideMentions: {
+          userIds: people.map((p) => p.id),
+          usernames: people.map((p) => p.username),
+          restrictedUsernames: [],
+        },
+      });
+    });
+  }
+  if (threadOpen) {
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+    );
+    const thread = within(
+      await screen.findByRole("complementary", { name: "Thread" }),
+    );
+    await thread.findByRole("textbox", { name: "Reply in thread…" });
+    expect(thread.queryByText("Add to channel")).toBeNull();
+    await deliver(root.id);
+    fireEvent.click(
+      await thread.findByRole("button", { name: "Add to channel" }),
+    );
+    await thread.findByText(/now in the channel/);
+    expect(changeChannelMember).toHaveBeenCalledExactlyOnceWith(
+      { channelId: general, userId: person.id },
+      { kind: "add", postRootId: root.id },
+      account.accountConnection.lifetime,
+    );
+    expect(account.submitDraft).not.toHaveBeenCalled();
+
+    return;
+  }
+  const member = (profile: typeof person) => ({
+    profile,
+    schemeGuest: false,
+    schemeAdmin: false,
+    roles: "channel_user",
+  });
+  const original = Array.from({ length: 101 }, (_, index) =>
+    member(
+      channelProfile({
+        id: String(index).padStart(26, "b"),
+        username: "other" + index,
+      }),
+    ),
+  );
+  const after = [member(person), ...original];
+  account.readChannelMemberCount.mockResolvedValue(101);
+  readChannelMemberDirectory
+    .mockResolvedValueOnce({ members: original.slice(0, 100), nextPage: 1 })
+    .mockResolvedValueOnce({ members: after.slice(0, 100), nextPage: 1 })
+    .mockResolvedValueOnce({ members: after.slice(100), nextPage: null });
+  const header = await screen.findByRole("button", { name: /^Members · / });
+  fireEvent.click(header);
+  const roster = within(
+    await screen.findByRole("complementary", { name: "Members" }),
+  );
+  await roster.findByText("other99");
+  account.readChannelMemberCount.mockResolvedValue(102);
+  await deliver(null);
+  let refuse!: () => void;
+  changeChannelMember
+    .mockResolvedValueOnce({ kind: "applied" })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = () => resolve({ kind: "ineligible" });
+        }),
+    );
+  fireEvent.click(await screen.findByText("Choose people"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByText("Add"));
+  await roster.findByText("maria");
+  await screen.findByRole("button", { name: "Members · 102" });
+  fireEvent.click(roster.getByRole("button", { name: "Show more members" }));
+  await roster.findByText("other100");
+  expect(changeChannelMember).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Applying…")).toBeTruthy();
+  await act(async () => refuse());
+  await screen.findByText("Try again");
+  expect(
+    readChannelMemberDirectory.mock.calls.map(([, query]) => query),
+  ).toEqual([0, 0, 1].map((page) => ({ kind: "page", page })));
 }

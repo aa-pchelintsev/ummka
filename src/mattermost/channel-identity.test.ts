@@ -73,3 +73,18 @@ test("discards a partial success and closes its response body", async () => {
   );
   expect(cancel).toHaveBeenCalledOnce();
 });
+
+test.each([
+  [{ membership: true }, true],
+  [{ upload_file: true }, false],
+] as const)(
+  "membership policy is independent of other policy actions %o",
+  async (policy_actions, governed) => {
+    const { api } = fixture(
+      Response.json({ ...room, policy_enforced: true, policy_actions }),
+    );
+    expect(
+      "membershipGoverned" in (await readChannelIdentity(api, channelId)),
+    ).toBe(governed);
+  },
+);

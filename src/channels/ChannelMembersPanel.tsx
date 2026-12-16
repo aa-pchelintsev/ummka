@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -88,6 +89,7 @@ type Props = {
   online: boolean;
   compact?: boolean;
   back?: () => void;
+  refreshMembers?: RefObject<((id: string) => void) | null>;
   manageBack?: RefObject<(() => void) | null>;
   direct?: boolean;
   close: () => void;
@@ -106,6 +108,7 @@ export function ChannelMembersPanel({
   online,
   compact = false,
   back,
+  refreshMembers,
   manageBack,
   close,
   name,
@@ -137,6 +140,9 @@ export function ChannelMembersPanel({
       return { page, rows: result.members, next: result.nextPage };
     },
     sessionIssue,
+  });
+  useImperativeHandle(refreshMembers, () => (id: string) => {
+    if (channelId === id && online) reading.refresh();
   });
   const { state, rows } = reading;
   const profileScope = useContext(PublishedMentionProfiles);

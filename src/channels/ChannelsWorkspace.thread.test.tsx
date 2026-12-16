@@ -114,7 +114,12 @@ import {
   mockedProfileRefresh,
   workspaceCommandModifier,
 } from "./workspace-dom.test-utils.ts";
-import { checkClosedThreadReply } from "./workspace-private-reply.test-utils.ts";
+import {
+  checkClosedThreadReply,
+  checkOutsideMention,
+  mentionedPerson,
+  secondPerson,
+} from "./workspace-private-reply.test-utils.ts";
 import {
   design,
   foreign,
@@ -4107,6 +4112,29 @@ test.each([100, 500])(
       fireEvent.scroll(pane);
       expect(thread.getAllByText("Images expanded")).toHaveLength(1);
     }
+  },
+);
+
+function outsideMentionWorkspace() {
+  return mount(true, true, {
+    privateReplies: privateSystem.privateMessages(),
+    accountEvents: true,
+    directoryPermissions: [
+      "read_channel_content",
+      "manage_public_channel_members",
+    ],
+    additionalProfiles: [mentionedPerson, secondPerson],
+  });
+}
+
+test("an outside mention delivered to the open thread uses its own membership address", () =>
+  checkOutsideMention(outsideMentionWorkspace(), true));
+
+test.skipIf(isMobile)(
+  "an outside mention refreshes the open roster before its next page",
+  () => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1280);
+    return checkOutsideMention(outsideMentionWorkspace(), false);
   },
 );
 

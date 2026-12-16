@@ -8,6 +8,7 @@ import {
   useRef,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import type { ChannelPermission } from "../mattermost/channel-permissions.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { DisclosureMention } from "./disclosure-mentions.tsx";
 import {
@@ -20,7 +21,15 @@ import {
   publishedMentionTarget,
 } from "./published-mentions.ts";
 
+export type InvitationChannel = {
+  name: string;
+  private: boolean;
+  permission: ChannelPermission;
+  changed: () => void;
+};
+
 export type MentionProfiles = ProfileTriggerScope & {
+  invitationChannel?: (id: string) => InvitationChannel | undefined;
   register: (
     handle: string,
     channel: string | undefined,
@@ -136,13 +145,23 @@ export function PublishedMentionText({ node }: { node: Mention }) {
 export function PublishedMention({
   node,
   locale,
+  verified,
 }: {
   node: Mention;
   locale: EntryLanguage;
+  verified?: { id?: string; label: string };
 }) {
   const profiles = useContext(PublishedMentionProfiles);
   const interactive = useContext(PublishedMentionActions);
-  const mention = resolveMention(node, profiles);
+  const resolved = resolveMention(node, profiles);
+  const mention =
+    !verified ||
+    (verified.id &&
+      resolved?.target.kind === "person" &&
+      resolved.target.profile.id === verified.id &&
+      resolved.target.handle === node.handle)
+      ? resolved
+      : undefined;
   const person =
     mention?.target.kind === "person" ? mention.target.profile : undefined;
   const source = useRef<HTMLElement>(null);
@@ -156,12 +175,19 @@ export function PublishedMention({
     locale,
     { key: node.text, element: source, fallback: marker, requiresOnline: true },
   );
-  let content = retainSource ? (
-    <span ref={rememberSource} tabIndex={-1}>
-      {node.text}
+  const fallback = verified ? (
+    <span className="published-mention" data-kind="person">
+      <MentionLabel display={verified.label} literal={node.text} />
     </span>
   ) : (
     node.text
+  );
+  let content = retainSource ? (
+    <span ref={rememberSource} tabIndex={-1}>
+      {fallback}
+    </span>
+  ) : (
+    fallback
   );
   if (mention && !sourceDenied) {
     const { target, literal, scope } = mention;

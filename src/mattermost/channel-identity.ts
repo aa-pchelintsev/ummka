@@ -24,7 +24,9 @@ export async function readChannelIdentity(
     !identity.displayName.trim()
   )
     throw new TypeError("Invalid Mattermost channel identity.");
-  return identity;
+  return membershipGoverned(channel)
+    ? { ...identity, membershipGoverned: true as const }
+    : identity;
 }
 
 export function channelIdentity(channel: Channel) {
@@ -42,4 +44,18 @@ export function channelIdentity(channel: Channel) {
   if (!(teamChannel && isMattermostId(teamId)) && !(direct && teamId === ""))
     throw new TypeError("Invalid Mattermost conversation kind or team.");
   return { id: channel.id, kind, teamId, name, displayName, deleteAt } as const;
+}
+
+export function membershipGoverned({ policyActions, policyEnforced }: Channel) {
+  if (policyEnforced !== undefined && typeof policyEnforced !== "boolean")
+    throw new TypeError("Invalid Mattermost channel policy flag.");
+  if (policyActions === undefined) return policyEnforced === true;
+  if (
+    !policyActions ||
+    typeof policyActions !== "object" ||
+    Array.isArray(policyActions) ||
+    !Object.values(policyActions).every((value) => typeof value === "boolean")
+  )
+    throw new TypeError("Invalid Mattermost channel policy actions.");
+  return policyActions.membership === true;
 }
