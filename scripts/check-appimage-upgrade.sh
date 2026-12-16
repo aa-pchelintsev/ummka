@@ -11,13 +11,13 @@ discard_fixture() {
     done
     rm -rf --one-file-system "$fixture"
 }
-trap '
-    result=$?
-    if ! discard_fixture && [ "$result" -eq 0 ]; then
+finish() {
+    if ! discard_fixture && [ "$1" -eq 0 ]; then
         exit 1
     fi
-    exit "$result"
-' EXIT
+    exit "$1"
+}
+trap 'finish "$?"' EXIT
 UMMKA_OLD_IMAGE=$(realpath -e -- "${1:?original AppImage}")
 export UMMKA_TEST_IMAGE="$fixture/update.AppImage"
 export UMMKA_TEST_KEY="$fixture/key.pub"
