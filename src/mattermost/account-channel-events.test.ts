@@ -2064,3 +2064,67 @@ test("an unopened background account confirms the native route before receipts, 
     vi.useRealTimers();
   }
 });
+
+test.each(["edited", "deleted", "left", "closed"] as const)(
+  "personal handles retire when the post or observer is %s",
+  async (transition) => {
+    const native = fixture();
+    const stop = new AbortController();
+    const owner = {
+      executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
+    };
+    const other = { executeCardAction: vi.fn() };
+    let commands: Extract<
+      ChannelEventNotice,
+      { kind: "personalPost"; change: "created" | "edited" }
+    >["commands"];
+    const observing = accountChannelEvents(
+      1,
+      owner.executeCardAction,
+    ).observeChannelEvents(async (event) => {
+      if (event.kind === "personalPost" && event.change === "created")
+        commands = event.commands;
+    }, stop.signal);
+    try {
+      await native.send("1", "initial", {
+        ...personal,
+        attachments: [{ actions: [{ id: "go", cookie: "private" }] }],
+      });
+      await vi.waitFor(() => expect(commands).toBeDefined());
+      if (transition !== "closed") {
+        await native.send(
+          "1",
+          "change",
+          transition === "left"
+            ? {
+                kind: "ownChannelMembership",
+                channelId: personal.channelId,
+                change: "left",
+              }
+            : transition === "deleted"
+              ? {
+                  kind: "personalPost",
+                  change: "deleted",
+                  postId: personal.postId,
+                }
+              : {
+                  ...personal,
+                  change: "edited",
+                  at: personal.at + 1,
+                  attachments: [{ actions: [{ id: "go", cookie: "fresh" }] }],
+                },
+        );
+        await vi.waitFor(() =>
+          expect(native.acknowledgements).toContain("change"),
+        );
+      } else stop.abort();
+      expect((await commands?.send(owner, "go"))?.kind).toBe("unavailable");
+      expect(owner.executeCardAction).not.toHaveBeenCalled();
+      expect((await commands?.send(other, "go"))?.kind).toBe("unavailable");
+      expect(other.executeCardAction).not.toHaveBeenCalled();
+    } finally {
+      stop.abort();
+      await observing;
+    }
+  },
+);

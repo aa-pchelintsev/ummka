@@ -1537,7 +1537,17 @@ export async function openAccountRestConnection(
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
   let liveTeamIconMaxBytes: string | undefined;
   let liveTyping: ChannelTypingPolicy | null = null;
-  const channelEvents = accountChannelEvents(rid);
+  function sendCardAction(
+    postId: string,
+    actionId: string,
+    selectedOption?: string,
+    cookie?: string,
+  ) {
+    return readWhileOpen(() =>
+      executeCardAction(posts, postId, actionId, selectedOption, cookie),
+    );
+  }
+  const channelEvents = accountChannelEvents(rid, sendCardAction);
   function refreshEventAfterDeletion(commit: { eventRoot?: string }) {
     const root = commit.eventRoot;
     if (!root) return;
@@ -4203,16 +4213,7 @@ export async function openAccountRestConnection(
         ),
       );
     },
-    executeCardAction(
-      postId: string,
-      actionId: string,
-      selectedOption?: string,
-      cookie?: string,
-    ) {
-      return readWhileOpen(() =>
-        executeCardAction(posts, postId, actionId, selectedOption, cookie),
-      );
-    },
+    executeCardAction: sendCardAction,
     executeServerCommand(
       location: DraftLocation & { teamId: string },
       text: string,

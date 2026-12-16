@@ -3,7 +3,10 @@ import { isMobile } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
-import { takePersonalActions } from "./personal-card-actions.ts";
+import {
+  type PersonalSender,
+  takePersonalActions,
+} from "./personal-card-actions.ts";
 
 // The server sorts usernames independently from IDs. Match through a profile.
 export type OutsideMentions = {
@@ -231,6 +234,7 @@ async function observe(
   apply: Apply,
   signal: AbortSignal,
   reminderReceipts: Set<string>,
+  sender: PersonalSender | undefined,
   onSocket?: (socket: string | null) => void,
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
   onReader?: (active: boolean) => void,
@@ -257,7 +261,16 @@ async function observe(
   let activityScope = new AbortController();
   let current: { receipt: string; attempt: AbortController } | undefined;
   let closed: Promise<void> | undefined;
+  const handles = new Map<
+    string,
+    { channelId: string; rootId: string | null; at: number; retire: () => void }
+  >();
+  function revoke(channelId?: string) {
+    for (const entry of handles.values())
+      if (!channelId || entry.channelId === channelId) entry.retire();
+  }
   function close() {
+    revoke();
     activityScope.abort();
     current?.attempt.abort();
     onReader?.(false);
@@ -344,6 +357,10 @@ async function observe(
       // Audience invalidation cannot wait for an earlier history receipt.
       try {
         audienceRevision = packet.revision;
+        if (packet.change.kind === "membership" && packet.change.own === "left")
+          revoke(packet.change.channelId);
+        if (packet.change.kind === "teamDeparture" && packet.change.own)
+          revoke();
         if (packet.change.kind === "policyChanged") {
           if (packet.policyGeneration === undefined)
             throw new Error("Missing workspace policy generation");
@@ -363,9 +380,37 @@ async function observe(
     const attempt = new AbortController();
     current = { receipt: packet.receipt, attempt };
     const wire = packet.notice;
-    if (wire.kind === "personalPost" && wire.change !== "deleted") {
-      const commands = takePersonalActions(wire.postId, wire.attachments);
-      if (commands) wire.commands = commands;
+    if (wire.kind === "ownChannelMembership" && wire.change === "left")
+      revoke(wire.channelId);
+    if (wire.kind === "personalPost") {
+      const { postId } = wire;
+      const previous = handles.get(postId);
+      if (wire.change === "deleted") previous?.retire();
+      else {
+        const { channelId, rootId, at } = wire;
+        const replace =
+          !previous ||
+          (wire.change === "edited" &&
+            previous.channelId === channelId &&
+            previous.rootId === rootId &&
+            at >= previous.at);
+        if (replace) previous?.retire();
+        const commands = takePersonalActions(
+          postId,
+          wire.attachments,
+          replace ? sender : undefined,
+          () => handles.delete(postId),
+        );
+        if (commands) {
+          wire.commands = commands;
+          handles.set(postId, {
+            channelId,
+            rootId,
+            at,
+            retire: commands.retire,
+          });
+        }
+      }
     }
     // The WebView can suspend channel callbacks after Rust sends the packet.
     const notice: ChannelEventNotice =
@@ -484,7 +529,7 @@ async function observe(
 }
 
 /** One subscription per signed window. A remount waits for its cancelled predecessor to close. */
-export function accountChannelEvents(rid: number) {
+export function accountChannelEvents(rid: number, sender?: PersonalSender) {
   let activeSocket: string | null = null;
   let appliedAudienceRevision = 0;
   let current: { signal: AbortSignal; done: Promise<void> } | undefined;
@@ -516,6 +561,7 @@ export function accountChannelEvents(rid: number) {
         apply,
         signal,
         reminderReceipts,
+        sender,
         (socket) => {
           activeSocket = socket;
           appliedAudienceRevision = 0;

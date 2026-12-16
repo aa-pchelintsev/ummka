@@ -1,5 +1,6 @@
 import type { executeCardAction } from "./execute-card-action.ts";
 
+export type PersonalSender = Connection["executeCardAction"];
 type Connection = {
   executeCardAction(
     postId: string,
@@ -14,6 +15,8 @@ type Connection = {
 export function takePersonalActions(
   postId: string,
   attachments: Record<string, unknown>[],
+  sender: PersonalSender | undefined,
+  release?: () => void,
 ) {
   const tokens = new Map<string, string>();
   const seen = new Set<string>();
@@ -24,7 +27,12 @@ export function takePersonalActions(
       delete action.cookie;
       if (typeof id !== "string" || !id) continue;
       if (seen.has(id)) tokens.delete(id);
-      else if (!action.disabled && typeof cookie === "string" && cookie)
+      else if (
+        sender &&
+        !action.disabled &&
+        typeof cookie === "string" &&
+        cookie
+      )
         tokens.set(id, cookie);
       seen.add(id);
     }
@@ -33,20 +41,18 @@ export function takePersonalActions(
     if (Array.isArray(card.actions))
       card.actions = card.actions.filter((action) => tokens.has(action.id));
   }
-  if (!tokens.size) return;
+  if (!tokens.size || !sender) return;
   return {
     retire() {
+      if (!tokens.size) return;
       tokens.clear();
+      release?.();
     },
     async send(connection: Connection, actionId: string, selection?: string) {
       const cookie = tokens.get(actionId);
-      if (!cookie) return { kind: "unavailable" } as const;
-      const receipt = await connection.executeCardAction(
-        postId,
-        actionId,
-        selection,
-        cookie,
-      );
+      if (!cookie || sender !== connection.executeCardAction)
+        return { kind: "unavailable" } as const;
+      const receipt = await sender(postId, actionId, selection, cookie);
       return tokens.has(actionId)
         ? receipt
         : ({ kind: "unavailable" } as const);

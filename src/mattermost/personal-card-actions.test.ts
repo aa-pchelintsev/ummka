@@ -16,7 +16,10 @@ test("personal callbacks belong to one revision and never enter serialized card 
       ],
     },
   ];
-  const actions = takePersonalActions("p", raw);
+  const actions = takePersonalActions("p", raw, account.executeCardAction);
+  const peer = { executeCardAction: vi.fn() };
+  expect((await actions?.send(peer, "go"))?.kind).toBe("unavailable");
+  expect(peer.executeCardAction).not.toHaveBeenCalled();
   expect(raw).toEqual([{ actions: [{ id: "go" }, { id: "stage" }] }]);
   expect(JSON.stringify({ raw, actions })).not.toContain("opaque");
   expect((await actions?.send(account, "other"))?.kind).toBe("unavailable");
@@ -40,6 +43,6 @@ test("duplicate IDs, missing cookies and disabled personal actions never dispatc
     },
     { actions: [{ id: "one" }, { id: "three", cookie: "" }] },
   ];
-  expect(takePersonalActions("p", raw)).toBeUndefined();
+  expect(takePersonalActions("p", raw, vi.fn())).toBeUndefined();
   expect(raw).toEqual([{ actions: [] }, { actions: [] }]);
 });

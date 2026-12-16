@@ -355,6 +355,12 @@ function shareAccountEvents(
       .observeChannelEvents(
         async (notice, delivery) => {
           if (signal.aborted || delivery.aborted) return;
+          if (
+            !deliveryToView &&
+            notice.kind === "personalPost" &&
+            notice.change !== "deleted"
+          )
+            notice.commands?.retire();
           listener.notice(account, notice, delivery);
           if (notice.kind !== "persistentNotification")
             await deliveryToView?.receive(notice, delivery);
