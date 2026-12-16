@@ -2232,19 +2232,27 @@ test.each(["saved", "storageUnavailable"] as const)(
       screen.getByRole("region", { name: "Conversation messages" }),
     );
     await timeline.findByText("Response from the first attempt");
+    if (settlement === "saved")
+      await waitFor(() => expect(input.value).toBe(""));
+    else
+      await screen.findByText(
+        /The server responded. Your saved draft could not be updated/,
+      );
     rows.set(place, {
       message,
       revision: "second-attempt",
       commandPending: true,
     });
     fireEvent(window, new Event("focus"));
-    await waitFor(() =>
-      expect(screen.queryByText(/server answered/i)).toBeNull(),
-    );
+    await screen.findByText(/It’s unclear whether the command ran/);
+    await screen.findByRole("button", { name: "Run again" });
     expect(input.value).toBe(message);
     expect(input.readOnly).toBe(true);
-    expect(screen.getByRole("button", { name: "Run again" })).toBeTruthy();
-    expect(screen.queryByText(/server answered/i)).toBeNull();
+    expect(
+      screen.queryByText(
+        /The server responded. Your saved draft could not be updated/,
+      ),
+    ).toBeNull();
   },
 );
 
