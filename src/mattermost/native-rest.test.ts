@@ -8919,90 +8919,111 @@ test.each([403, 404])(
   },
 );
 
-test("the first reaction search retries superseded writes and failed exact snapshots", async () => {
-  const userId = "a".repeat(26),
-    channelId = "c".repeat(26),
-    id = "p".repeat(26),
-    team = "t".repeat(26);
-  ipc.mockResolvedValueOnce(41);
-  const account = await openAccountRestConnection(
-    "https://fixture.test",
-    userId,
-  );
-  const profile = vi
-    .spyOn(UsersApi.prototype, "getUser")
-    .mockResolvedValue({ id: userId, username: "alice" } as User);
-  const search = vi.spyOn(PostsApi.prototype, "searchPosts").mockResolvedValue({
-    order: [id],
-    matches: {},
-    firstInaccessiblePostTime: 0,
-    posts: {
-      [id]: {
-        id,
-        channelId,
-        userId,
-        rootId: "",
-        createAt: 1,
-        updateAt: 2,
-        editAt: 0,
-        deleteAt: 0,
-        type: "",
-        message: "works",
-        hashtags: "",
-        props: {},
-        hasReactions: true,
-        isPinned: false,
-      },
-    },
-  } as Awaited<ReturnType<PostsApi["searchPosts"]>>);
-  const get = vi
-    .spyOn(ReactionsApi.prototype, "getReactions")
-    .mockRejectedValueOnce(new Error("lost GET"))
-    .mockResolvedValue([]);
-  const saved = {
-    [channelId]: { kind: "applied", confirmed: [id], changes: [] },
-  };
-  try {
-    ipc
-      .mockResolvedValueOnce({})
-      .mockResolvedValueOnce(1)
-      .mockResolvedValueOnce(null);
-    await expect(account.refreshReceivedReactions(team)).rejects.toThrow();
-    ipc
-      .mockResolvedValueOnce({})
-      .mockResolvedValueOnce(1)
-      .mockResolvedValueOnce({ [channelId]: { kind: "superseded" } });
-    await expect(account.refreshReceivedReactions(team)).rejects.toThrow();
-    ipc
-      .mockResolvedValueOnce({})
-      .mockResolvedValueOnce(2)
-      .mockResolvedValueOnce(saved)
-      .mockResolvedValueOnce({ kind: "needed", load: 3 })
-      .mockResolvedValueOnce(undefined);
-    await expect(account.refreshReceivedReactions(team)).rejects.toThrow(
-      "lost GET",
+test.each([false, true])(
+  "the first reaction search retries an unconfirmed snapshot (complete payload: %s)",
+  async (complete) => {
+    const userId = "a".repeat(26),
+      channelId = "c".repeat(26),
+      id = "p".repeat(26),
+      team = "t".repeat(26);
+    ipc.mockResolvedValueOnce(41);
+    const account = await openAccountRestConnection(
+      "https://fixture.test",
+      userId,
     );
-    ipc
-      .mockResolvedValueOnce({})
-      .mockResolvedValueOnce(4)
-      .mockResolvedValueOnce(saved)
-      .mockResolvedValueOnce({ kind: "needed", load: 5 })
-      .mockResolvedValueOnce({ reactions: [], observation: "6" });
-    await expect(account.refreshReceivedReactions(team)).resolves.toBe(
-      "updated",
-    );
-    await account.refreshReceivedReactions(team);
-    expect(search).toHaveBeenCalledTimes(4);
-    expect(get).toHaveBeenCalledTimes(2);
-    expect(ipc).toHaveBeenCalledWith("store_live_reactions", {
-      rid: 41,
-      load: 5,
-      rows: [],
-    });
-  } finally {
-    profile.mockRestore();
-    search.mockRestore();
-    get.mockRestore();
-    await account.close();
-  }
-});
+    const profile = vi
+      .spyOn(UsersApi.prototype, "getUser")
+      .mockResolvedValue({ id: userId, username: "alice" } as User);
+    const search = vi
+      .spyOn(PostsApi.prototype, "searchPosts")
+      .mockResolvedValue({
+        order: [id],
+        matches: {},
+        firstInaccessiblePostTime: 0,
+        posts: {
+          [id]: {
+            id,
+            channelId,
+            userId,
+            rootId: "",
+            createAt: 1,
+            updateAt: 2,
+            editAt: 0,
+            deleteAt: 0,
+            type: "",
+            message: "works",
+            hashtags: "",
+            props: {},
+            hasReactions: true,
+            ...(complete && {
+              metadata: {
+                reactions: [
+                  {
+                    userId: "b".repeat(26),
+                    postId: id,
+                    channelId,
+                    emojiName: "wave",
+                    createAt: 2,
+                    updateAt: 2,
+                    deleteAt: 0,
+                    remoteId: "",
+                  },
+                ],
+              },
+            }),
+            isPinned: false,
+          },
+        },
+      } as Awaited<ReturnType<PostsApi["searchPosts"]>>);
+    const get = vi
+      .spyOn(ReactionsApi.prototype, "getReactions")
+      .mockRejectedValueOnce(new Error("lost GET"))
+      .mockResolvedValue([]);
+    const saved = {
+      [channelId]: { kind: "applied", confirmed: [id], changes: [] },
+    };
+    try {
+      ipc
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(null);
+      await expect(account.refreshReceivedReactions(team)).rejects.toThrow();
+      ipc
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce({ [channelId]: { kind: "superseded" } });
+      await expect(account.refreshReceivedReactions(team)).rejects.toThrow();
+      ipc
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(2)
+        .mockResolvedValueOnce(saved)
+        .mockResolvedValueOnce({ kind: "needed", load: 3 })
+        .mockResolvedValueOnce(undefined);
+      await expect(account.refreshReceivedReactions(team)).rejects.toThrow(
+        "lost GET",
+      );
+      ipc
+        .mockResolvedValueOnce({})
+        .mockResolvedValueOnce(4)
+        .mockResolvedValueOnce(saved)
+        .mockResolvedValueOnce({ kind: "needed", load: 5 })
+        .mockResolvedValueOnce({ reactions: [], observation: "6" });
+      await expect(account.refreshReceivedReactions(team)).resolves.toBe(
+        "updated",
+      );
+      await account.refreshReceivedReactions(team);
+      expect(search).toHaveBeenCalledTimes(4);
+      expect(get).toHaveBeenCalledTimes(2);
+      expect(ipc).toHaveBeenCalledWith("store_live_reactions", {
+        rid: 41,
+        load: 5,
+        rows: [],
+      });
+    } finally {
+      profile.mockRestore();
+      search.mockRestore();
+      get.mockRestore();
+      await account.close();
+    }
+  },
+);

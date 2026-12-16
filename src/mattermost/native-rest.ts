@@ -173,7 +173,7 @@ import {
 } from "./channel-permissions.ts";
 import {
   applyPostEventHistory,
-  coversReactionRevision,
+  coversReactions,
   isArchivedPostResponse,
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
@@ -1706,7 +1706,7 @@ export async function openAccountRestConnection(
     postId: string,
     active: AbortSignal,
     requestedFile?: string,
-    reactionRevision?: string,
+    reactionProbe = false,
   ) {
     const load = await historyWriter.begin(channelId);
     const changes: ReturnType<typeof channelPostChange>[] = [];
@@ -1714,7 +1714,7 @@ export async function openAccountRestConnection(
     try {
       const post = await posts.getPost({ postId }, { signal: active });
       if (
-        reactionRevision !== undefined &&
+        reactionProbe &&
         post.userId !== userId &&
         post.id === postId &&
         post.channelId === channelId
@@ -1725,8 +1725,7 @@ export async function openAccountRestConnection(
       changes.push(
         channelPostChange(channelId, postId, post, {
           embeds: "complete",
-          reactionCoverage:
-            reactionRevision !== undefined ? "complete" : "partial",
+          reactionCoverage: reactionProbe ? "complete" : "partial",
           acknowledgementCoverage: "complete",
           reminderCoverage: "complete",
         }),
@@ -1786,10 +1785,10 @@ export async function openAccountRestConnection(
           withheldBodies(committed.archived),
         );
       }
-      if (reactionRevision !== undefined) {
+      if (reactionProbe) {
         if (committed.kind === "superseded")
           throw new PostObservationSuperseded();
-        return coversReactionRevision(committed, postId, reactionRevision);
+        return coversReactions(committed, postId);
       }
       // An older denial can lose to a newer signed observation. Only a
       // membership-checked permalink read may use the winning stored body.
@@ -2647,15 +2646,9 @@ export async function openAccountRestConnection(
               undefined,
               withheldBodies(result.archived),
             );
-            const incomplete = changes.filter(
-              (c) =>
-                c.kind === "save" &&
-                c.channelId === channelId &&
-                c.reactions === undefined &&
-                result.confirmed.includes(c.id),
-            );
-            for (const c of incomplete)
-              missing.push({ channelId, postId: c.id });
+            for (const postId of result.confirmed)
+              if (!coversReactions(result, postId))
+                missing.push({ channelId, postId });
           }
         });
         // These reads publish through the same serial queue as the search.
@@ -5242,9 +5235,9 @@ export async function openAccountRestConnection(
         historyChanges.activityChanged();
         return saved.membership === snapshot.membership;
       },
-      probeReaction({ channelId, postId, revision }, signal) {
+      probeReaction({ channelId, postId }, signal) {
         return backgroundPage(signal, () =>
-          refreshStoredPost(channelId, postId, signal, undefined, revision),
+          refreshStoredPost(channelId, postId, signal, undefined, true),
         );
       },
       reaction({ channelId, postId, action }, signal) {

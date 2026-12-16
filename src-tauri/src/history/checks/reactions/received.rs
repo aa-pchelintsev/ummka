@@ -1073,7 +1073,11 @@ fn signed_search_uses_dispatch_order_and_never_opens_a_channel_window() -> Resul
     ));
     assert!(view.read_post(REPLY)?.is_none());
     let first = view.begin_reaction_search(TEAM.into())?;
-    view.store_reaction_search(first, vec![own(), empty(ROOT)])?;
+    let written = view.store_reaction_search(first, vec![own(), empty(ROOT)])?;
+    assert_eq!(
+        serde_json::to_value(written).unwrap()[CHANNEL]["confirmedReactions"],
+        json!([REPLY])
+    );
     assert!(view.read_latest_window(CHANNEL, false, 30)?.is_none());
     assert!(view.read_post(ROOT)?.is_none());
     assert_eq!(
@@ -1087,11 +1091,24 @@ fn signed_search_uses_dispatch_order_and_never_opens_a_channel_window() -> Resul
         channel_id: CHANNEL.into(),
         post_id: REPLY.into(),
     };
-    let ReactionRead::Needed { load } = view.begin_live_reaction_load(address, true)? else {
+    let ReactionRead::Needed { load } = view.begin_live_reaction_load(address.clone(), true)?
+    else {
         panic!()
     };
     view.store_live_reactions(load, vec![])?;
-    view.store_reaction_search(late, vec![own()])?;
+    let newer = view.store_reaction_search(late, vec![own()])?;
+    assert_eq!(
+        serde_json::to_value(newer).unwrap()[CHANNEL]["confirmedReactions"],
+        json!([REPLY])
+    );
+    let lost = view.begin_reaction_search(TEAM.into())?;
+    assert!(matches!(
+        view.begin_live_reaction_load(address, true)?,
+        ReactionRead::Needed { .. }
+    ));
+    let fenced = serde_json::to_value(view.store_reaction_search(lost, vec![own()])?).unwrap();
+    assert!(fenced[CHANNEL]["confirmedReactions"].is_null());
+    assert_eq!(fenced[CHANNEL]["confirmed"], json!([REPLY]));
     assert!(
         view.read_received_reactions(TEAM, None, 30)?
             .items
@@ -1130,7 +1147,8 @@ fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(
     let mut foreign = post(OTHER, 10, None);
     foreign["userId"] = json!(BOB);
     let load = view.begin_channel_load(CHANNEL)?;
-    let changes = [post(ROOT, 10, None), foreign].map(|p| serde_json::from_value(p).unwrap());
+    let changes =
+        [post(ROOT, 10, Some(json!([]))), foreign].map(|p| serde_json::from_value(p).unwrap());
     view.apply_channel_page(load, &changes)?;
     view.invalidate_post_reactions(vec![
         address(OTHER),
@@ -1169,7 +1187,8 @@ fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(
     let receipt = serde_json::to_value(receipt).unwrap();
     assert_eq!(receipt["kind"], "applied");
     assert_eq!(receipt["changes"][0]["id"], ROOT);
-    assert!(receipt["changes"][0]["reactionObservation"].is_null());
+    assert!(receipt["changes"][0]["reactionObservation"].is_string());
+    assert!(receipt["confirmedReactions"].is_null());
     let next = pending(&mut view)?;
     assert_eq!(next[1]["action"], "dirty");
     assert_ne!(work[1]["revision"], next[1]["revision"]);

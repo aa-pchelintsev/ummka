@@ -3,7 +3,7 @@ import { type Post, ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelPostChange } from "./account-channel-events.ts";
 import {
   applyPostEventHistory,
-  coversReactionRevision,
+  coversReactions,
 } from "./channel-post-event-history.ts";
 import { channelPostChange } from "./channel-post-records.ts";
 
@@ -186,19 +186,13 @@ test("a successful body write with an older stored reaction snapshot cannot reti
   const receipt = {
     kind: "applied" as const,
     confirmed: [postId],
-    changes: [{ ...change, reactions: [], reactionObservation: "9" }],
+    changes: [{ ...change, reactions: [], reactionObservation: "13" }],
   };
-  expect(coversReactionRevision(receipt, postId, "10")).toBe(false);
-  receipt.changes[0].reactionObservation = "11";
-  expect(coversReactionRevision(receipt, postId, "10")).toBe(true);
+  expect(coversReactions(receipt, postId)).toBe(false);
+  const covered = { ...receipt, confirmedReactions: [postId] };
+  expect(coversReactions(covered, postId)).toBe(true);
   expect(
-    coversReactionRevision(
-      { ...receipt, changes: [], archived: [postId] },
-      postId,
-      "10",
-    ),
+    coversReactions({ ...receipt, changes: [], archived: [postId] }, postId),
   ).toBe(true);
-  expect(
-    coversReactionRevision({ ...receipt, changes: [] }, postId, "10"),
-  ).toBe(false);
+  expect(coversReactions({ ...receipt, changes: [] }, postId)).toBe(false);
 });
