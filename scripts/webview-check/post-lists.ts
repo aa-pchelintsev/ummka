@@ -30,11 +30,15 @@ export function checkPostLists(host: HTMLElement) {
     const text = checkbox?.nextSibling;
     if (!checkbox || !text) throw Error("Missing task marker or label");
 
+    const size = 0.95 * Number.parseFloat(getComputedStyle(task).fontSize);
+    const { top, width, height } = checkbox.getBoundingClientRect();
+    if (Math.abs(width - size) > 0.5 || Math.abs(height - size) > 0.5)
+      throw Error("Task marker does not scale with its label");
+
     // Measure the first line's x-height midpoint in the active WebView font.
     const midpoint = document.createElement("span");
     midpoint.style.cssText = "display:inline-block;vertical-align:middle";
     checkbox.after(midpoint);
-    const { top, height } = checkbox.getBoundingClientRect();
     const expected = midpoint.getBoundingClientRect().top;
     midpoint.remove();
     if (Math.abs(top + height / 2 - expected) > 1)
