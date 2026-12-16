@@ -114,17 +114,32 @@ export function restoreCollectionRow(
     scroll: number;
     offset?: number;
     neighbor?: number;
+    openingOrder?: readonly string[];
   } | null,
   notice?: HTMLElement | null,
 ) {
   if (!pane || !previous) return false;
   const exact = postRow(pane, previous.id);
   const rows =
-    !exact && previous.neighbor !== undefined
+    !exact && (previous.neighbor !== undefined || previous.openingOrder)
       ? pane.querySelectorAll<HTMLButtonElement>(rowSelector)
       : null;
-  const row =
-    exact ?? rows?.item(Math.min(previous.neighbor ?? 0, rows.length - 1));
+  let row = exact;
+  if (rows) {
+    // Resolve against mounted rows. The list may still have been loading on Back.
+    const ids = previous.openingOrder;
+    const index = ids?.indexOf(previous.id) ?? -1;
+    if (ids && index >= 0) {
+      const byId = new Map(
+        Array.from(rows, (node) => [node.dataset.collectionPost, node]),
+      );
+      for (let d = 1; !row && d < ids.length; d++)
+        row = byId.get(ids[index + d]) ?? byId.get(ids[index - d]) ?? null;
+    }
+    row ??= rows.item(
+      Math.min(previous.neighbor ?? Math.max(0, index), rows.length - 1),
+    );
+  }
   if (!row) {
     const empty =
       rows &&

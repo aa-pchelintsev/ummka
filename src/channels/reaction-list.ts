@@ -276,6 +276,8 @@ export function openReactionList(account: Account, teamId: string) {
       const current = visit;
       if (!current || !state.next || state.edge === "loading") return;
       publish({ edge: "loading" });
+      if (state.status === "storage" && !refreshing && !rebuilding)
+        await rebuild();
       // Revalidation may replace both the head and its cursor.
       while (current === visit && (refreshing || rebuilding))
         await (refreshing ?? rebuilding);

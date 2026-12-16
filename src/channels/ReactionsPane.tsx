@@ -251,7 +251,11 @@ export function ReactionsPane({
   seenThrough: number | null;
   tabs: ((prefix: string) => ReactNode) | null;
   reading?: CollectionReading;
-  restore: { id: string; scroll: number } | null;
+  restore: {
+    id: string;
+    scroll: number;
+    openingOrder?: readonly string[];
+  } | null;
   openRow: (id: string, button: HTMLButtonElement, scroll: number) => void;
   close: () => void;
 }) {

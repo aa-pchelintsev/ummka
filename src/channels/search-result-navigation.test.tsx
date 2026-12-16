@@ -4034,14 +4034,14 @@ test("received reactions show all badges, open a reply and restore the row and t
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-test.each(["neighbor", "empty", "pending"])(
+test.each(["neighbor", "empty", "pending", "late neighbor"])(
   "back to reactions after removal restores the neighbor or empty state (%s)",
   async (mode) => {
-    const neighbor = mode === "neighbor";
+    const neighbor = mode.endsWith("neighbor");
     resizeWorkspace(1440);
     const { account } = fixture();
     let finish!: () => void;
-    if (mode === "pending")
+    if (mode === "pending" || mode === "late neighbor")
       account.refreshReceivedReactions.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
@@ -4073,15 +4073,26 @@ test.each(["neighbor", "empty", "pending"])(
     });
     account.readReceivedReactions.mockResolvedValue({
       ...page,
-      items: neighbor ? [survivor] : [],
+      items: mode === "neighbor" ? [survivor] : [],
     });
     await act(async () => {
       for (const [notify] of account.subscribeToReactionActivity.mock.calls)
         notify();
     });
     fireEvent.click(back);
-    if (mode === "pending") {
+    if (mode === "pending" || mode === "late neighbor") {
       await screen.findByText("Loading reactions…");
+      if (neighbor)
+        account.readReceivedReactions.mockResolvedValue({
+          ...page,
+          items: [
+            {
+              post: { ...root, id: "z".repeat(26), message: "New reaction" },
+              at: 120,
+            },
+            survivor,
+          ],
+        });
       await act(async () => finish());
     }
     const target = neighbor
@@ -4210,6 +4221,65 @@ test.each([true, false])(
     expect(document.activeElement === appended).toBe(true);
   },
 );
+
+test("reaction paging retry rebuilds a failed refreshed head before appending", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const cached = {
+    membership: "0",
+    items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
+    next: { at: 70, id: root.id },
+  };
+  const cursor = { at: 100, id: "z".repeat(26) };
+  let finish!: () => void;
+  account.refreshReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve("updated");
+      }),
+  );
+  const read = account.readReceivedReactions;
+  read
+    .mockResolvedValueOnce(cached)
+    .mockRejectedValueOnce(new Error("storage"))
+    .mockResolvedValueOnce({
+      ...cached,
+      items: [
+        { post: { ...root, id: cursor.id, message: "New reaction" }, at: 100 },
+      ],
+      next: cursor,
+    })
+    .mockImplementation(async (_team, next, _limit, retained) => {
+      if (retained) return { ...cached, items: [], next: null };
+      if (!next) throw new Error("Missing continuation cursor");
+      return {
+        ...cached,
+        items: [{ post: { ...reply, message: "Older reaction" }, at: 20 }],
+        next: null,
+      };
+    });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const load = await screen.findByRole("button", { name: "Load more" });
+  load.focus();
+  fireEvent.click(load);
+  await act(async () => finish());
+  await waitFor(() =>
+    expect(
+      document.activeElement?.classList.contains("page-edge__action"),
+    ).toBe(true),
+  );
+  const retry = document.activeElement as HTMLButtonElement;
+  expect(retry.textContent).toBe("Try again");
+  fireEvent.click(retry);
+  await waitFor(() => expect(read).toHaveBeenLastCalledWith(winter, cursor));
+  const appended = await screen.findByRole("button", {
+    name: /Older reaction/,
+  });
+  await waitFor(() => expect(document.activeElement === appended).toBe(true));
+  expect(account.refreshReceivedReactions).toHaveBeenCalledTimes(1);
+});
 
 test("reaction paging returns focus to retry and then the first appended post", async () => {
   resizeWorkspace(1440);
