@@ -54,6 +54,7 @@ async function setup({
   restricted = false,
   governed = false,
   converted = false,
+  readOnly = false,
 } = {}) {
   const store = privateMessages();
   const account = {
@@ -116,7 +117,17 @@ async function setup({
   const feed = () => (
     <PrivateMessages value={store}>
       <PublishedMentionProfiles value={{ ...scope }}>
-        <Feed thread={thread} />
+        <section
+          className={thread ? "channels-thread" : "channels-conversation"}
+        >
+          <div className="channels-pane-head">
+            <h2 tabIndex={-1}>Conversation</h2>
+          </div>
+          <Feed thread={thread} />
+          <div className="draft-box">
+            <textarea readOnly={readOnly} />
+          </div>
+        </section>
       </PublishedMentionProfiles>
     </PrivateMessages>
   );
@@ -686,3 +697,26 @@ test("a retained warning in an archived channel never links a new owner of the h
   expect(screen.queryByText("Add to channel")).toBeNull();
   expect(account.changeChannelMember).not.toHaveBeenCalled();
 });
+
+test.each([false, true])(
+  "deleting the warning closes its dialog and returns focus to the thread, read-only %s",
+  async (readOnly) => {
+    const { store, account } = await setup({
+      thread: true,
+      closed: true,
+      readOnly,
+    });
+    add().focus();
+    fireEvent.click(add());
+    expect(document.activeElement).toBe(screen.getByText("Cancel"));
+    await act(async () =>
+      store.receive({ kind: "personalPost", change: "deleted", postId }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("article")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole(readOnly ? "heading" : "textbox"),
+    );
+    expect(account.changeChannelMember).not.toHaveBeenCalled();
+  },
+);

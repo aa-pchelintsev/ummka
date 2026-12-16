@@ -315,6 +315,10 @@ export function OutsideMention({
           type="button"
           ref={actionButton}
           className="outside-mention-action"
+          aria-controls={dialog === selection ? dialogId : undefined}
+          aria-haspopup={
+            !held && (choose || room.private) ? "dialog" : undefined
+          }
           aria-disabled={disabled || undefined}
           aria-busy={busy || undefined}
           onKeyDown={(event) => guardButtonActivation(event, disabled)}

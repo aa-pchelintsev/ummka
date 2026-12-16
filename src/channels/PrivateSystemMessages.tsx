@@ -459,8 +459,15 @@ export function PrivateSystemMessage({
     delete focus.index;
     return () => {
       const current = document.activeElement;
-      if (!(current instanceof HTMLElement) || !node.contains(current)) return;
-      const index = controls().indexOf(current);
+      if (!(current instanceof HTMLElement)) return;
+      // A confirmation can own focus outside the row through a portal.
+      const dialog = current.closest("dialog")?.id;
+      if (!node.contains(current) && !dialog) return;
+      const index = controls().findIndex(
+        (control) =>
+          control === current ||
+          (Boolean(dialog) && control.getAttribute("aria-controls") === dialog),
+      );
       if (index >= 0) {
         focus.index = index;
         const fallback = replyFocusTarget(node);
