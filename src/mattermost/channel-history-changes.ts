@@ -184,16 +184,10 @@ export function createChannelHistoryChanges(account?: string) {
         !audience.sidebars.has(teamId)
       );
     },
-    sidebar(
-      teamId: string,
-      channels: readonly { id: string; deleteAt?: number }[],
-      seed = false,
-    ) {
+    sidebar(teamId: string, channels: readonly { id: string }[], seed = false) {
       const previous = audience.sidebars.get(teamId);
       if (closed || (seed && previous)) return;
-      const ids = new Set(
-        channels.filter((row) => !row.deleteAt).map((row) => row.id),
-      );
+      const ids = new Set(channels.map((row) => row.id));
       audience.sidebars.set(teamId, ids);
       if (previous)
         for (const id of previous)

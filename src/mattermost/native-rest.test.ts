@@ -5449,6 +5449,44 @@ test("a visit stores only its signed membership while departure and an absent ca
   }
 });
 
+test.each(["abort", "fail"])(
+  "interrupted sidebar baseline (%s) releases the reservation",
+  async (mode) => {
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "b".repeat(26),
+    );
+    const teamId = "z".repeat(26),
+      controller = new AbortController(),
+      reason = new Error("interrupted");
+    const stop = account.subscribeToDepartures(vi.fn());
+    const read = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockResolvedValue({ teamId, channels: [], categories: [] });
+    try {
+      ipc.mockImplementation(async (command) => {
+        if (command === "begin_sidebar_load") return 11;
+        if (command === "read_team_sidebar") {
+          if (mode === "fail") throw reason;
+          controller.abort(reason);
+          return null;
+        }
+      });
+      await expect(
+        account.refreshTeamSidebar(teamId, controller.signal),
+      ).rejects.toBe(reason);
+      expect(ipc).toHaveBeenLastCalledWith("cancel_sidebar_load", {
+        rid: 7,
+        load: 11,
+      });
+    } finally {
+      stop();
+      read.mockRestore();
+      await account.close();
+    }
+  },
+);
 test.each([true, false])(
   "only an accepted sidebar loss clears cached channel memberships (read first: %s)",
   async (readFirst) => {
@@ -5486,8 +5524,25 @@ test.each([true, false])(
       expect(await account.refreshTeamSidebar(teamId)).toBe(false);
       expect(removed).not.toHaveBeenCalled();
       accept = true;
+      const archived = "x".repeat(26);
+      read.mockResolvedValue({
+        teamId,
+        categories: [],
+        channels: [
+          {
+            channel: {
+              id: archived,
+              type: "P",
+              name: "closed",
+              displayName: "Closed",
+              deleteAt: 123,
+            },
+            membership: { channelId: archived, userId: "h".repeat(26) },
+          },
+        ],
+      });
       expect(await account.refreshTeamSidebar(teamId)).toBe(true);
-      expect(removed).toHaveBeenCalledWith(id);
+      expect(removed).toHaveBeenCalledExactlyOnceWith(id);
     } finally {
       stop();
       read.mockRestore();
