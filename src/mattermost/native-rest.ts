@@ -1038,13 +1038,13 @@ export async function openAccountRestConnection(
             await loadTeamDirectory(config, userId, teamId, active, expected),
           );
           checks.validate(data.channels);
+          // A background refresh may be the first visit to this team.
+          // Read before publication so a failed read releases the load.
+          if (historyChanges.needsSidebarSeed(teamId))
+            await readTeamSidebar(teamId);
           return data;
         },
         async (load, data) => {
-          // A background refresh may be the first visit to this team.
-          if (historyChanges.needsSidebarSeed(teamId))
-            await readTeamSidebar(teamId);
-          active.throwIfAborted();
           const stored = await invoke<boolean>("store_team_sidebar", {
             rid,
             load,
