@@ -39,6 +39,7 @@ export type PrivateNotice = {
   group?: string | symbol;
   personal?: {
     postId: string;
+    order: number;
     updatedAt: number;
     username: string | null;
     cards: readonly IntegrationCard[];
@@ -57,7 +58,7 @@ export function privateMessages() {
   // A repeated creation must not undo a dismissal. Keep only the ID after removal.
   const places = new Map<
     string,
-    { room: string; at: number; updatedAt: number } | null
+    { room: string; at: number; order: number; updatedAt: number } | null
   >();
   function publish(room: string, next: PrivateNotice[]) {
     if (next.length) conversations.set(room, next);
@@ -103,9 +104,11 @@ export function privateMessages() {
           card.actions?.length,
       );
 
-      // Image-only replies have no row. Keep only the address and times
-      // so a later edit can supply text without reviving dismissed content.
-      places.set(postId, { room, at, updatedAt: event.at });
+      // A hidden reply keeps its original place in the live timeline. A
+      // new presentation ID lets a later visible edit alert a historical view.
+      const presentation = previous?.id ?? ++id;
+      const order = location?.order ?? presentation;
+      places.set(postId, { room, at, order, updatedAt: event.at });
       if (!cards.length && !visibleMessageBlocks(event.message).length) {
         if (previous)
           publish(
@@ -115,13 +118,14 @@ export function privateMessages() {
         return;
       }
       const row: PrivateNotice = {
-        id: previous?.id ?? ++id,
+        id: presentation,
         at,
         focus: previous?.focus ?? {},
         text: event.message,
         dismiss: () => dismiss(postId),
         personal: {
           postId,
+          order,
           updatedAt: event.at,
           username: event.username,
           cards,

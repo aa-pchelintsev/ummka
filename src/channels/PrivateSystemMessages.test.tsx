@@ -348,7 +348,7 @@ test("personal integration replies may gain supported text until dismissed or wi
       {
         pretext: "[unused]: https://example.test",
         image_url: "https://site.test/a.png",
-        fields: [{ value: "  " }],
+        fields: [{ value: "  " }, { value: "[unused]: https://example.test" }],
       },
     ],
   };
@@ -400,4 +400,46 @@ test("personal integration replies never hide a local refusal in history", () =>
   act(() => store.receive(event));
   expect(page.getByText("Status")).toBeTruthy();
   expect(page.getByText("Refused")).toBeTruthy();
+});
+
+test("personal integration replies keep their order through hidden edits", () => {
+  const store = privateMessages();
+  const place = { channelId: "room" };
+  const first = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "first",
+    username: null,
+    userId: null,
+    message: "First",
+    at: 500,
+    attachments: [],
+  };
+  store.receive(first);
+  store.receive({ ...first, postId: "second", message: "Second" });
+  const view = render(
+    <PrivateMessages value={store}>
+      <Days place={place} />
+    </PrivateMessages>,
+  );
+  const rows = () =>
+    within(view.container)
+      .queryAllByRole("article")
+      .map((row) => row.textContent);
+  const original = rows();
+  expect(original).toHaveLength(2);
+  act(() =>
+    store.receive({
+      ...first,
+      change: "edited",
+      at: 600,
+      message: "",
+      attachments: [{ image_url: "https://site.test/a.png" }],
+    }),
+  );
+  expect(rows()).toEqual([original[1]]);
+  act(() => store.receive({ ...first, change: "edited", at: 700 }));
+  expect(rows()).toEqual(original);
 });

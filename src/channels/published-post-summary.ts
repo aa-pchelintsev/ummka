@@ -68,19 +68,13 @@ export function integrationCardFields(
   inlineMath = false,
 ) {
   const fields = card.fields
-    .filter((field) => field.title?.trim() || field.value?.trim())
     .map((field) => ({
       title: field.title ?? "",
-      blocks: field.value
-        ? publishedPostDocument(
-            { message: field.value },
-            "channels",
-            inlineMath,
-          )
-        : [],
+      blocks: visibleMessageBlocks(field.value, inlineMath),
       short: field.short,
       paired: false,
-    }));
+    }))
+    .filter((field) => field.title.trim() || field.blocks.length);
   for (let i = 0; i + 1 < fields.length; i++) {
     if (fields[i].short && fields[i + 1].short) {
       fields[i].paired = true;

@@ -5449,6 +5449,53 @@ test("a visit stores only its signed membership while departure and an absent ca
   }
 });
 
+test.each([true, false])(
+  "only an accepted sidebar loss clears cached channel memberships (read first: %s)",
+  async (readFirst) => {
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "h".repeat(26),
+    );
+    const teamId = "t".repeat(26),
+      id = "c".repeat(26);
+    const removed = vi.fn();
+    const stop = account.subscribeToDepartures(removed);
+    const read = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockResolvedValue({ teamId, channels: [], categories: [] });
+    try {
+      let stored = false,
+        accept = false;
+      ipc.mockImplementation(async (command) => {
+        switch (command) {
+          case "begin_sidebar_load":
+            return 11;
+          case "read_team_sidebar":
+            return {
+              data: {
+                channels: stored ? [] : [{ id }, { id: "x".repeat(26) }],
+              },
+            };
+          case "store_team_sidebar":
+            stored = accept;
+            return accept;
+        }
+      });
+      if (readFirst) await account.readTeamSidebar(teamId);
+      expect(await account.refreshTeamSidebar(teamId)).toBe(false);
+      expect(removed).not.toHaveBeenCalled();
+      accept = true;
+      expect(await account.refreshTeamSidebar(teamId)).toBe(true);
+      expect(removed).toHaveBeenCalledWith(id);
+    } finally {
+      stop();
+      read.mockRestore();
+      await account.close();
+    }
+  },
+);
+
 test("aborting an active channel directory releases the native ticket and skips publication", async () => {
   ipc.mockResolvedValueOnce(7);
   const account = await openAccountRestConnection(
@@ -8611,37 +8658,6 @@ test("closing the inline edit during a clipboard read stops the batch before nat
       "paste_draft_image",
     );
   } finally {
-    await account.close();
-  }
-});
-
-test("only an accepted sidebar loss clears cached channel memberships", async () => {
-  ipc.mockResolvedValueOnce(7);
-  const account = await openAccountRestConnection(
-    "https://chat.example.test",
-    "h".repeat(26),
-  );
-  const teamId = "t".repeat(26),
-    id = "c".repeat(26);
-  const removed = vi.fn();
-  const stop = account.subscribeToDepartures(removed);
-  const read = vi
-    .spyOn(directory, "loadTeamDirectory")
-    .mockResolvedValue({ teamId, channels: [], categories: [] });
-  try {
-    ipc.mockResolvedValueOnce({
-      data: { channels: [{ id }, { id: "x".repeat(26) }] },
-    });
-    await account.readTeamSidebar(teamId);
-    ipc.mockResolvedValueOnce(11).mockResolvedValueOnce(false);
-    await account.refreshTeamSidebar(teamId);
-    expect(removed).not.toHaveBeenCalled();
-    ipc.mockResolvedValueOnce(12).mockResolvedValueOnce(true);
-    await account.refreshTeamSidebar(teamId);
-    expect(removed).toHaveBeenCalledWith(id);
-  } finally {
-    stop();
-    read.mockRestore();
     await account.close();
   }
 });

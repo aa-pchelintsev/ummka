@@ -177,6 +177,13 @@ export function createChannelHistoryChanges(account?: string) {
       if (previous && [...previous].some((team) => !ids.has(team)))
         for (const listener of audience.departures) listener();
     },
+    needsSidebarSeed(teamId: string) {
+      return (
+        !closed &&
+        audience.departures.size > 0 &&
+        !audience.sidebars.has(teamId)
+      );
+    },
     sidebar(
       teamId: string,
       channels: readonly { id: string; deleteAt?: number }[],
