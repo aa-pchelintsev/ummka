@@ -175,15 +175,16 @@ export function createChannelHistoryChanges(account?: string) {
     sourceChanged(
       channelId: string,
       change: SourceChange,
-      replayedDeparture = false,
+      replayedMembership = false,
     ) {
       if (
-        !replayedDeparture &&
+        !replayedMembership &&
         (change.kind === "left" || change.kind === "joined")
       )
         audience.missing.delete(channelId);
-      if (change.kind === "left" && !replayedDeparture) departed(channelId);
-      if (change.kind === "joined") audience.left.delete(channelId);
+      if (change.kind === "left" && !replayedMembership) departed(channelId);
+      if (change.kind === "joined" && !replayedMembership)
+        audience.left.delete(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])

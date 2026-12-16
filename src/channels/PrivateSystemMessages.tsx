@@ -144,8 +144,7 @@ export function privateMessages() {
           card.footer?.trim() ||
           integrationCardFields(card).some(
             (field) => field.title.trim() || hasPersonalContent(field.blocks),
-          ) ||
-          card.actions?.length,
+          ),
       );
 
       // A hidden reply keeps its original place in the live timeline. A

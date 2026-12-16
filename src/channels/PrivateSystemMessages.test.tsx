@@ -527,3 +527,29 @@ test("personal integration edits use server edit time even when the supplied cre
   store.receive({ ...first, change: "edited", at: 500, message: "Stale" });
   expect(store.read(place)[0]).toMatchObject({ text: "Corrected", at: 900 });
 });
+
+test("an action-only personal reply without rendered controls can gain text later", () => {
+  const store = privateMessages(),
+    place = { channelId: "room" };
+  const first = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "only",
+    username: null,
+    userId: null,
+    message: "",
+    at: 500,
+    attachments: [{ actions: [{ id: "go", name: "Go", type: "button" }] }],
+  };
+  store.receive(first);
+  expect(store.read(place)).toHaveLength(0);
+  store.receive({
+    ...first,
+    change: "edited",
+    message: "Description",
+    at: 600,
+  });
+  expect(store.read(place)[0]).toMatchObject({ at: 500, text: "Description" });
+});

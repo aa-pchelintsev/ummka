@@ -262,7 +262,7 @@ export function useAccountPostObserver(
       if (notice.kind === "ownDraftChange" || notice.kind === "reconcile")
         workingDrafts.invalidate(current, notice.kind === "reconcile");
       if (notice.kind === "ownChannelMembership") {
-        if (notice.change === "left" && !notice.replayedDeparture)
+        if (notice.change === "left" && !notice.replayedMembership)
           personal?.discardPersonal(notice.channelId);
         workingDrafts.membership(
           current,
@@ -337,14 +337,14 @@ export function useAccountPostObserver(
           (change) => {
             switch (change.kind) {
               case "membership":
-                if (change.own === "left" && !change.replayedDeparture)
+                if (change.own === "left" && !change.replayedMembership)
                   personal?.discardPersonal(change.channelId);
                 audience.membership(change.channelId, change.own);
                 break;
               case "teamDeparture":
                 // Personal events have no team ID. Do not retain rows across
                 // a loss of team access when ownership cannot be established.
-                if (change.own && !change.replayedDeparture)
+                if (change.own && !change.replayedMembership)
                   personal?.discardPersonal();
                 audience.teamDeparture(change.teamId, change.own);
                 break;

@@ -120,7 +120,7 @@ export async function checkClosedThreadReply(
       kind: "ownChannelMembership",
       change: "left",
       channelId: general,
-      replayedDeparture: true,
+      replayedMembership: true,
     }),
   );
   expect(screen.getByText("Deployment receipt")).toBeTruthy();

@@ -116,8 +116,8 @@ pub(crate) enum EventPacket {
         active: bool,
     },
     Notice {
-        #[serde(rename = "departureId", skip_serializing_if = "Option::is_none")]
-        departure_id: Option<String>,
+        #[serde(rename = "membershipId", skip_serializing_if = "Option::is_none")]
+        membership_id: Option<String>,
         receipt: String,
         generation: u32,
         notice: Notice,
@@ -132,8 +132,8 @@ pub(crate) enum EventPacket {
         policy_generation: Option<u32>,
     },
     Audience {
-        #[serde(rename = "departureId", skip_serializing_if = "Option::is_none")]
-        departure_id: Option<String>,
+        #[serde(rename = "membershipId", skip_serializing_if = "Option::is_none")]
+        membership_id: Option<String>,
         generation: u32,
         socket: Option<String>,
         revision: u32,
@@ -515,7 +515,7 @@ async fn deliver(
     observer: &str,
     events: &Channel<EventPacket>,
     notice: Notice,
-    departure_id: Option<String>,
+    membership_id: Option<String>,
 ) -> Result<(), EventConnectionError> {
     let receipt = Uuid::new_v4().to_string();
     let (sent, completed) = oneshot::channel();
@@ -540,7 +540,7 @@ async fn deliver(
     };
     events
         .send(EventPacket::Notice {
-            departure_id,
+            membership_id,
             receipt,
             generation,
             notice,
@@ -602,7 +602,7 @@ struct WindowSink {
 
 // Both the immediate audience change and its ordered delivery can replay
 // when a later item in the same native batch fails to be acknowledged.
-fn departure_id(cursor: &crate::realtime::EventCursor) -> String {
+fn membership_id(cursor: &crate::realtime::EventCursor) -> String {
     format!("{}:{}", cursor.connection_id(), cursor.next_sequence())
 }
 
@@ -640,7 +640,7 @@ impl WindowSink {
     fn audience_event(
         &self,
         change: ChannelAudienceChange,
-        departure_id: Option<String>,
+        membership_id: Option<String>,
     ) -> Result<(), EventConnectionError> {
         let packet = {
             let mut window = self.owner.events.lock().unwrap();
@@ -668,7 +668,7 @@ impl WindowSink {
                 None => (None, 0),
             };
             EventPacket::Audience {
-                departure_id,
+                membership_id,
                 generation: listener.generation,
                 socket,
                 revision,
@@ -817,7 +817,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             let audience = ChannelAudienceChange::from(&membership);
             let own = own_membership(membership);
             let departure = matches!(own, Some(OwnChannelMembership::Left { .. }))
-                .then(|| departure_id(cursor));
+                .then(|| membership_id(cursor));
             self.audience_event(audience, departure)?;
             return Ok(own.map(|change| Address::Membership(change, cursor.clone())));
         }
@@ -830,10 +830,10 @@ impl crate::realtime::EventConsumer for WindowSink {
                     team_id: team_id.to_owned(),
                     own,
                 },
-                own.then(|| departure_id(cursor)),
+                own.then(|| membership_id(cursor)),
             )?;
             return Ok(
-                own.then(|| Address::TeamDeparture(team_id.to_owned(), departure_id(cursor)))
+                own.then(|| Address::TeamDeparture(team_id.to_owned(), membership_id(cursor)))
             );
         }
         if event
@@ -934,11 +934,9 @@ impl crate::realtime::EventConsumer for WindowSink {
     async fn apply(&self, addresses: Vec<Address>) -> Result<(), EventConnectionError> {
         let mut addresses = addresses.into_iter().peekable();
         while let Some(address) = addresses.next() {
-            let departure = match &address {
+            let membership = match &address {
                 Address::TeamDeparture(_, id) => Some(id.clone()),
-                Address::Membership(OwnChannelMembership::Left { .. }, cursor) => {
-                    Some(departure_id(cursor))
-                }
+                Address::Membership(_, cursor) => Some(membership_id(cursor)),
                 _ => None,
             };
             let notice = match address {
@@ -1073,7 +1071,14 @@ impl crate::realtime::EventConsumer for WindowSink {
                 },
                 Address::Reconcile => Notice::Reconcile { joined_teams: None },
             };
-            deliver(&self.owner, &self.observer, &self.events, notice, departure).await?;
+            deliver(
+                &self.owner,
+                &self.observer,
+                &self.events,
+                notice,
+                membership,
+            )
+            .await?;
         }
         Ok(())
     }

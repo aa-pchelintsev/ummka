@@ -2660,7 +2660,7 @@ export async function openAccountRestConnection(
               } else if (notice.kind === "reconcile") {
                 // The ordered departure follows the early audience change. A
                 // buffered reply may have reached the account in between.
-                if (notice.joinedTeams && !notice.replayedDeparture)
+                if (notice.joinedTeams && !notice.replayedMembership)
                   historyChanges.teamLeft();
                 historyChanges.reconcileSources(
                   notice.joinedTeams
@@ -2673,7 +2673,7 @@ export async function openAccountRestConnection(
                   {
                     kind: notice.change,
                   },
-                  notice.change === "left" && notice.replayedDeparture,
+                  notice.replayedMembership,
                 );
               } else if (notice.kind === "posts") {
                 for (const change of notice.changes) {
@@ -2723,7 +2723,7 @@ export async function openAccountRestConnection(
               if (
                 change.kind === "teamDeparture" &&
                 change.own &&
-                !change.replayedDeparture
+                !change.replayedMembership
               )
                 historyChanges.teamLeft(change.teamId);
               onAudience?.(change);

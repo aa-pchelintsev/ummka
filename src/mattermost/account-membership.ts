@@ -126,9 +126,15 @@ export async function observeChannelMembership(
       channelId,
       signal,
     );
-    if (state === "absent" && !signal.aborted) onDeparture?.(channelId);
-    if (state !== expected || !local) return state;
+    signal.throwIfAborted();
+    if (state !== expected) return state;
+    if (!local) {
+      notify?.(channelId, { kind: state === "member" ? "joined" : "left" });
+      return state;
+    }
     const result = await local.retryLocal();
+    if (state === "absent" && result.kind === "localPending")
+      onDeparture?.(channelId);
     return result.kind === "applied" ? state : result.kind;
   } finally {
     await local?.release();
@@ -267,8 +273,6 @@ export function accountMembership(
             write.requireJoinCheck();
           return result;
         }
-        // The server already applied the leave even if SQLite needs a retry.
-        if (change === "leave") onDeparture?.(channel.id);
         if (!local) {
           appliedJoin?.();
           notify?.(channel.id, { kind: change === "join" ? "joined" : "left" });
@@ -276,6 +280,9 @@ export function accountMembership(
         }
         const completion = await local.retryLocal();
         preserve = completion.kind === "localPending";
+        // A superseded receipt must not undo a newer join. A server-confirmed
+        // leave waiting for local retry is already effective for personal replies.
+        if (preserve && change === "leave") onDeparture?.(channel.id);
         if (preserve && change === "join") write.requireJoinCheck();
         return completion;
       } finally {

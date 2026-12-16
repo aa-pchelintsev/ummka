@@ -33,7 +33,7 @@ export type ChannelHistoryNotice =
   | {
       kind: "reconcile";
       joinedTeams?: string[];
-      replayedDeparture?: true;
+      replayedMembership?: true;
       recoverUnreadChannel?: string;
     };
 
@@ -47,13 +47,13 @@ type MembershipAudienceChange =
       kind: "membership";
       channelId: string;
       own?: "joined" | "left";
-      replayedDeparture?: true;
+      replayedMembership?: true;
     }
   | {
       kind: "teamDeparture";
       teamId: string;
       own: boolean;
-      replayedDeparture?: true;
+      replayedMembership?: true;
     }
   | { kind: "readingPaused" }
   | { kind: "activeMembersChanged" };
@@ -139,6 +139,7 @@ export type ChannelEventNotice =
   | {
       kind: "ownChannelMembership";
       change: "joined";
+      replayedMembership?: true;
       channelId: string;
       teamId: string | null;
     }
@@ -146,7 +147,7 @@ export type ChannelEventNotice =
       kind: "ownChannelMembership";
       change: "left";
       channelId: string;
-      replayedDeparture?: true;
+      replayedMembership?: true;
     }
   | {
       kind: "ownDraftChange";
@@ -200,7 +201,7 @@ type Packet =
   | { kind: "reader"; generation: number; active: boolean }
   | {
       kind: "notice";
-      departureId?: string;
+      membershipId?: string;
       receipt: string;
       generation: number;
       notice:
@@ -221,7 +222,7 @@ type Packet =
     }
   | {
       kind: "audience";
-      departureId?: string;
+      membershipId?: string;
       generation: number;
       socket: string | null;
       revision: number;
@@ -292,11 +293,19 @@ function personalCommands() {
     revoke(channelId);
     return true;
   }
-  function appliedDeparture(id: string) {
+  function appliedMembership(id: string) {
     pending.delete(id);
     remember(seen, "ordered" + id);
   }
-  return { handles, revoke, departure, blocked, freshQueue, appliedDeparture };
+  return {
+    handles,
+    revoke,
+    departure,
+    blocked,
+    freshQueue,
+    appliedMembership,
+    replayed: (id: string) => seen.has("ordered" + id),
+  };
 }
 
 function available() {
@@ -317,7 +326,8 @@ async function observe(
     departure,
     blocked,
     freshQueue,
-    appliedDeparture,
+    appliedMembership,
+    replayed,
   }: ReturnType<typeof personalCommands>,
   sender: PersonalSender | undefined,
   onSocket?: (socket: string | null) => void,
@@ -435,14 +445,14 @@ async function observe(
       try {
         audienceRevision = packet.revision;
         if (packet.change.kind === "membership" && packet.change.own === "left")
-          if (!departure(packet.departureId, "early", packet.change.channelId))
-            packet.change.replayedDeparture = true;
+          if (!departure(packet.membershipId, "early", packet.change.channelId))
+            packet.change.replayedMembership = true;
         if (
           packet.change.kind === "teamDeparture" &&
           packet.change.own &&
-          !departure(packet.departureId, "early")
+          !departure(packet.membershipId, "early")
         )
-          packet.change.replayedDeparture = true;
+          packet.change.replayedMembership = true;
         if (packet.change.kind === "policyChanged") {
           if (packet.change.freshQueue) freshQueue();
           if (packet.policyGeneration === undefined)
@@ -470,12 +480,19 @@ async function observe(
     if (
       wire.kind === "reconcile" &&
       wire.joinedTeams &&
-      !departure(packet.departureId, "ordered")
+      !departure(packet.membershipId, "ordered")
     )
-      wire.replayedDeparture = true;
+      wire.replayedMembership = true;
     if (wire.kind === "ownChannelMembership" && wire.change === "left")
-      if (!departure(packet.departureId, "ordered", wire.channelId))
-        wire.replayedDeparture = true;
+      if (!departure(packet.membershipId, "ordered", wire.channelId))
+        wire.replayedMembership = true;
+    if (
+      wire.kind === "ownChannelMembership" &&
+      wire.change === "joined" &&
+      packet.membershipId &&
+      replayed(packet.membershipId)
+    )
+      wire.replayedMembership = true;
     if (wire.kind === "personalPost") {
       const { postId } = wire;
       const previous = handles.get(postId);
@@ -584,8 +601,8 @@ async function observe(
             );
             // Revocation starts on receipt. Clear the gate only once the
             // ordered invalidation actually reached the application.
-            if (packet.departureId && !delivery.aborted)
-              appliedDeparture(packet.departureId);
+            if (packet.membershipId && !delivery.aborted)
+              appliedMembership(packet.membershipId);
             if (!delivery.aborted && receiptId !== undefined) {
               if (notice.kind === "personalPost" && notice.change !== "deleted")
                 notice.commands?.accept();
