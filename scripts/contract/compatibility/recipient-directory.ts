@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readCardDirectory } from "../../../src/mattermost/card-directory.ts";
 import { readConversationRecipients } from "../../../src/mattermost/conversation-recipients.ts";
 import {
   Configuration,
@@ -30,6 +31,12 @@ export async function checkRecipientDirectory(
     api.searchUsers({
       searchUsersRequest: { term, teamId, allowInactive, limit },
     });
+  const cardPeople = (term: string) =>
+    readCardDirectory(
+      signed,
+      { teamId, source: "users", term, format: "full_name" },
+      new AbortController().signal,
+    );
   const first = await list(teamId, 0, 1);
   const second = await list(teamId, 1, 1);
   assert.equal(first.length, 1);
@@ -51,6 +58,18 @@ export async function checkRecipientDirectory(
     [outsider.id],
   );
   assert.deepEqual(await find(outsider.username, teamId), []);
+  assert.deepEqual(
+    (await cardPeople("")).map((row) => row.id),
+    (await list()).map((row) => row.id),
+  );
+  assert.deepEqual(
+    (await cardPeople(` @${outsider.username}`)).map((row) => row.id),
+    [outsider.id],
+  );
+  assert.deepEqual(
+    (await cardPeople(self.username)).map((row) => row.id),
+    [self.id],
+  );
   assert.deepEqual(await find("unmatchedemmkatestprofile"), []);
   assert.ok((await find("conversation-peer")).length >= 2);
   assert.equal(
@@ -112,6 +131,11 @@ export async function checkRecipientDirectory(
     "/api/v4/users",
   ]);
   await deactivateOutsider();
+  assert.deepEqual(await cardPeople(outsider.username), []);
+  assert(!(await cardPeople("")).some((row) => row.id === outsider.id));
+  console.log(
+    `Mattermost ${version} verified card directory visibility outside the team and after deactivation.`,
+  );
   const deactivated = await readConversationRecipients(
     signed,
     self.id,

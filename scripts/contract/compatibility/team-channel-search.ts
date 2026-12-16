@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { availableDirectoryChannels } from "../../../src/channels/open-channel-directory.ts";
 import { openDirectorySearch } from "../../../src/channels/open-directory-search.ts";
+import { readCardDirectory } from "../../../src/mattermost/card-directory.ts";
 import {
   readChannelDirectoryPage,
   readGuestInviteChannelPolicies,
@@ -320,5 +321,53 @@ export async function checkTeamChannelSearch(
   );
   console.log(
     `Mattermost ${version} verified team-scoped directory search as an ordinary member of two teams.`,
+  );
+
+  const cardChannels = (teamId: string, term: string) =>
+    readCardDirectory(
+      config,
+      { teamId, source: "channels", term },
+      new AbortController().signal,
+    );
+  assert.deepEqual(
+    (await cardChannels(home, " ~findable ")).map((c) => c.id),
+    projected.map((c) => c.id),
+  );
+  assert.deepEqual(
+    (await cardChannels(neighbor, "findable")).map((c) => c.id),
+    [other],
+  );
+  const refused = (error: unknown) =>
+    error instanceof ResponseError && error.response.status === 403;
+  await assert.rejects(cardChannels(outside, "findable"), refused);
+  assert.equal(
+    (
+      await changeOwnMembership(
+        config,
+        reader.id,
+        { kind: "channel", id: own },
+        "leave",
+      )
+    ).kind,
+    "applied",
+  );
+  assert.deepEqual(
+    (await cardChannels(home, "findable")).map((c) => c.id),
+    [open],
+  );
+  assert.equal(
+    (
+      await changeOwnMembership(
+        config,
+        reader.id,
+        { kind: "team", id: home },
+        "leave",
+      )
+    ).kind,
+    "applied",
+  );
+  await assert.rejects(cardChannels(home, ""), refused);
+  console.log(
+    `Mattermost ${version} verified card directory scope after leaving a private channel and team.`,
   );
 }

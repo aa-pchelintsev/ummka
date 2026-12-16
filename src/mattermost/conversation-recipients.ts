@@ -3,13 +3,12 @@ import {
   FetchError,
   ResponseError,
   SharedChannelsApi,
-  UsersApi,
 } from "../../vendor/mattermost/index.js";
-import { type ChannelProfile, channelProfile } from "./channel-profiles.ts";
+import { readActiveProfiles } from "./active-profile-directory.ts";
+import type { ChannelProfile } from "./channel-profiles.ts";
 import { isMattermostId } from "./model-fields.ts";
 import type { ServerPolicy } from "./workspace-preferences.ts";
 
-const pageSize = 100;
 export type RecipientQuery =
   | { kind: "page"; page: number }
   | { kind: "search"; term: string };
@@ -93,44 +92,12 @@ export async function readConversationRecipients(
   const { dmRecipientScope, sharedChannelDMs } = (await readPolicy()) ?? {};
   signal?.throwIfAborted();
   const team = dmRecipientScope === "any" ? undefined : teamId;
-  const api = new UsersApi(config);
-  const request =
-    page !== null
-      ? api.getUsersRaw(
-          { active: true, page, perPage: pageSize, inTeam: team },
-          { signal },
-        )
-      : api.searchUsersRaw(
-          {
-            searchUsersRequest: {
-              term,
-              teamId: team,
-              allowInactive: false,
-              limit: pageSize,
-            },
-          },
-          { signal },
-        );
-  const { headers, rows } = await request
-    .then(async (response) => {
-      signal?.throwIfAborted();
-      return { headers: response.raw.headers, rows: await response.value() };
-    })
-    .catch((error: unknown) => {
-      signal?.throwIfAborted();
-      throw error;
-    });
-  signal?.throwIfAborted();
-  if (!Array.isArray(rows) || rows.length > pageSize)
-    throw TypeError("Invalid Mattermost recipient response.");
-  const profiles = rows.map(channelProfile);
-  if (
-    profiles.some((profile) => profile.deleteAt !== 0) ||
-    new Set(profiles.map((p) => p.id)).size !== profiles.length
-  ) {
-    throw TypeError("Invalid Mattermost recipient identities.");
-  }
-  const nextPage = page !== null && rows.length === pageSize ? page + 1 : null;
+  const { headers, rows, profiles, nextPage } = await readActiveProfiles(
+    config,
+    team,
+    page === null ? { term } : { page },
+    signal,
+  );
   const remoteIds = new Set(
     profiles
       .filter((profile, index) => profile.id !== userId && rows[index].remoteId)

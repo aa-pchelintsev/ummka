@@ -118,6 +118,10 @@ import {
   readAttachmentImage,
 } from "./attachment-image.ts";
 import { openCachedPdf } from "./cached-pdf.ts";
+import {
+  type CardDirectoryQuery,
+  readCardDirectory,
+} from "./card-directory.ts";
 import { type CardImageTarget, openCardImageView } from "./card-image-frame.ts";
 import { accountChannelAudience } from "./channel-audience.ts";
 import { readChannelBookmarks } from "./channel-bookmarks.ts";
@@ -3211,6 +3215,11 @@ export async function openAccountRestConnection(
     },
     readFileAnchor(fileId: string, signal?: AbortSignal) {
       return readWhileOpen(() => readFileAnchor(files, fileId, signal), signal);
+    },
+    readCardDirectory(query: CardDirectoryQuery, signal: AbortSignal) {
+      return readSearchSuggestions(query.teamId, signal, (active) =>
+        readCardDirectory(config, query, active),
+      );
     },
     searchChannelDirectory(teamId: string, name: string, signal?: AbortSignal) {
       return readWhileOpen(

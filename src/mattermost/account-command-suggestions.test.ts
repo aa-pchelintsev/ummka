@@ -230,3 +230,71 @@ test("rejects invalid or cancelled reads before issue and retires an in-flight c
   expect(requests.map(({ connection }) => connection)).toEqual([11, 12]);
   expect(cancelled).toEqual([requests[0].exchange]);
 });
+
+test.each(["users", "channels"] as const)(
+  "a closed account cannot publish late %s card suggestions into its replacement",
+  async (source) => {
+    let unblock!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => {
+      unblock = resolve;
+    });
+    const { requests, cancelled } = fixture(({ connection }) =>
+      connection === 11 ? held : Response.json([]),
+    );
+    const account = await openAccountRestConnection(server, userId);
+    const query = {
+      source,
+      teamId,
+      term: "test",
+      format: "full_name" as const,
+    };
+    const signal = new AbortController().signal;
+    const pending = account
+      .readCardDirectory(query, signal)
+      .catch((error: unknown) => error);
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await account.close();
+    const replacement = await openAccountRestConnection(server, otherUser);
+    await expect(replacement.readCardDirectory(query, signal)).resolves.toEqual(
+      [],
+    );
+    unblock(Response.json([]));
+    expect(await pending).toBe("cancelled");
+    expect(cancelled).toEqual([requests[0].exchange]);
+    expect(requests.map(({ connection }) => connection)).toEqual([11, 12]);
+    await replacement.close();
+  },
+);
+
+test("canceling a team lookup retires only that request and a denied card directory stays unavailable", async () => {
+  let unblock!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    unblock = resolve;
+  });
+  const { requests, cancelled } = fixture(({ exchange }) =>
+    exchange === 1
+      ? held
+      : Response.json(
+          { id: "api.context.permissions.app_error" },
+          { status: 403 },
+        ),
+  );
+  const account = await openAccountRestConnection(server, userId);
+  const query = { source: "channels" as const, teamId, term: "ops" };
+  const first = new AbortController();
+  const pending = account
+    .readCardDirectory(query, first.signal)
+    .catch((error: unknown) => error);
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  first.abort("left team");
+  const next = account.readCardDirectory(
+    { ...query, teamId: "b".repeat(26) },
+    new AbortController().signal,
+  );
+  await expect(next).rejects.toMatchObject({ response: { status: 403 } });
+  unblock(Response.json([]));
+  expect(await pending).toBe("left team");
+  expect(cancelled).toContain(requests[0].exchange);
+  expect(requests).toHaveLength(2);
+  await account.close();
+});
