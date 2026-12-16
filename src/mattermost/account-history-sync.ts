@@ -51,7 +51,11 @@ export type QueuedHistory = {
 export type ReactionWork = Pick<Work, "channelId" | "postId" | "revision"> & {
   action: "done" | "dirty" | "exact" | "body";
 };
-type ReactionBaseline = { through: number; membership: string };
+type ReactionBaseline = {
+  captured: number;
+  recovered: number;
+  membership: string;
+};
 type Store = {
   pendingReactions(except: string[]): Promise<ReactionWork[]>;
   finishReaction(row: ReactionWork): Promise<unknown>;
@@ -292,7 +296,15 @@ export function accountHistorySync(
     const readPage = async (query: ChannelRefreshRequest) => {
       await yieldToJournal();
       signal.throwIfAborted();
-      return owner.page(query, signal);
+      const receipt = await owner.page(query, signal);
+      signal.throwIfAborted();
+      // The persisted recovery cursor can be deliberately lower for a
+      // disjoint cache or a cut page. Keep the signed page time separately.
+      const team = state.channels.get(channelId);
+      const initial = team && baseline.get(team);
+      if (initial)
+        initial.recovered = Math.max(initial.recovered, receipt.updated);
+      return receipt;
     };
     let boundary = await store.checkpoint(channelId, collapsedThreads);
     const checkpoint = async (
@@ -308,10 +320,6 @@ export function accountHistorySync(
       signal.throwIfAborted();
       if (!(await store.advance(channelId, collapsedThreads, boundary, next)))
         throw new PostObservationSuperseded();
-      // Include only pages from this recovery, never a later live checkpoint.
-      const team = state.channels.get(channelId);
-      const initial = team && baseline.get(team);
-      if (initial) initial.through = Math.max(initial.through, receipt.updated);
       return next;
     };
     let cutHead: HistoryPageReceipt | undefined;

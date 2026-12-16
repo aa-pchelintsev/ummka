@@ -106,7 +106,11 @@ function fixture(initial: number | null = null) {
   const owner = {
     probeReaction: vi.fn(async () => false),
     reaction: vi.fn(async () => {}),
-    captureActivity: vi.fn(async () => ({ through: 10, membership: "0" })),
+    captureActivity: vi.fn(async () => ({
+      captured: 10,
+      recovered: 0,
+      membership: "0",
+    })),
     initializeActivity: vi.fn(async () => true),
     isMember: vi.fn(
       async (_team: string, _channel: string, _signal: AbortSignal) => true,
@@ -2291,7 +2295,8 @@ test("resumes durable reactions and checks missing bodies once per channel befor
   sync.online(true);
   await vi.waitFor(() =>
     expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, {
-      through: 10,
+      captured: 10,
+      recovered: 0,
       membership: "0",
     }),
   );
@@ -2364,30 +2369,36 @@ test.each([403, 404])(
   },
 );
 
-test("a cold team starts at its first signed page instead of an empty cache", async () => {
-  const { sync, owner, teamId, lifetime } = fixture();
-  sync.online(true);
-  await vi.waitFor(() =>
-    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, {
-      through: 100,
-      membership: "0",
-    }),
-  );
-  expect(owner.captureActivity).toHaveBeenCalledOnce();
-  lifetime.abort();
-});
+test.each([null, 25])(
+  "a cold team starts at its first signed page even with an older history edge (%s)",
+  async (earliest) => {
+    const { sync, owner, teamId, lifetime, store } = fixture();
+    store.oldestMember.mockResolvedValue(earliest);
+    sync.online(true);
+    await vi.waitFor(() =>
+      expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, {
+        captured: 10,
+        recovered: 100,
+        membership: "0",
+      }),
+    );
+    expect(owner.captureActivity).toHaveBeenCalledOnce();
+    lifetime.abort();
+  },
+);
 
 test("rejoining during recovery requires a fresh capture before initialization", async () => {
   const { sync, owner, teamId, lifetime } = fixture(200);
   owner.initializeActivity.mockResolvedValueOnce(false);
   owner.captureActivity
-    .mockResolvedValueOnce({ through: 10, membership: "0" })
-    .mockResolvedValueOnce({ through: 52, membership: "12" });
+    .mockResolvedValueOnce({ captured: 10, recovered: 0, membership: "0" })
+    .mockResolvedValueOnce({ captured: 52, recovered: 0, membership: "12" });
   sync.online(true);
   await vi.waitFor(
     () =>
       expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, {
-        through: 52,
+        captured: 52,
+        recovered: 0,
         membership: "12",
       }),
     { timeout: 2500 },

@@ -5235,16 +5235,12 @@ export async function openAccountRestConnection(
         );
         return baseline === undefined
           ? undefined
-          : { through: baseline, membership };
+          : { captured: baseline, recovered: 0, membership };
       },
-      async initializeActivity(teamId, { through, membership }) {
-        const saved = await api.initializeReactionActivity(
-          teamId,
-          through,
-          membership,
-        );
+      async initializeActivity(teamId, snapshot) {
+        const saved = await api.initializeReactionActivity(teamId, snapshot);
         historyChanges.activityChanged();
-        return saved.membership === membership;
+        return saved.membership === snapshot.membership;
       },
       probeReaction({ channelId, postId, revision }, signal) {
         return backgroundPage(signal, () =>
