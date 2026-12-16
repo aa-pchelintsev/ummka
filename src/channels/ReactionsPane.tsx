@@ -78,11 +78,13 @@ export const reactionCopy = {
   },
 };
 export function ActivityTabs({
+  prefix,
   selected,
   language,
   fresh,
   onSelect,
 }: {
+  prefix: string;
   selected: ActivityTab;
   language: EntryLanguage;
   fresh: boolean;
@@ -122,6 +124,8 @@ export function ActivityTabs({
           type="button"
           className="panel-tabs__tab"
           role="tab"
+          id={`${prefix}-${tab}`}
+          aria-controls={`${prefix}-page`}
           aria-selected={selected === tab}
           tabIndex={selected === tab ? 0 : -1}
           onClick={() => change(tab)}
@@ -245,7 +249,7 @@ export function ReactionsPane({
   author: TimelineAuthor;
   channelName: (id: string) => string | undefined;
   seenThrough: number | null;
-  tabs: ReactNode;
+  tabs: ((prefix: string) => ReactNode) | null;
   reading?: CollectionReading;
   restore: { id: string; scroll: number } | null;
   openRow: (id: string, button: HTMLButtonElement, scroll: number) => void;
@@ -274,7 +278,10 @@ export function ReactionsPane({
     heading,
     initial,
     reading,
-    !!reading?.place && readingCache,
+    (!!reading?.place && readingCache) ||
+      (!!initial.current &&
+        !state.items.length &&
+        (state.status === "loading" || state.status === "refreshing")),
   );
   const label = useId();
   const text = reactionCopy[language],
@@ -320,8 +327,13 @@ export function ReactionsPane({
           {compact ? text.both : text.title}
         </h2>
       </CollectionHeader>
-      {tabs}
-      <CollectionScroll pane={list} label={text.button} preserveLeading>
+      {tabs?.(label)}
+      <CollectionScroll
+        tab={tabs ? { prefix: label, selected: "reactions" } : undefined}
+        pane={list}
+        label={text.button}
+        preserveLeading
+      >
         {!online && state.items.length > 0 && (
           <PanelState variant="stale" role="status" message={text.offline} />
         )}

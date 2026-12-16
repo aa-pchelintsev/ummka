@@ -289,6 +289,46 @@ test("reaction paging resumes at the replacement cursor after membership changes
   model.close();
 });
 
+test("queued reaction paging waits for the server commit even during a prior publication", async () => {
+  const { model, account, notify, order } = fixture();
+  const read = account.readReceivedReactions;
+  const cached = page([item("a", 30), item("b", 20)], true);
+  const updated = page([item("new", 40), item("a", 30)], true);
+  let finish!: () => void, release!: () => void;
+  account.refreshReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve("updated");
+      }),
+  );
+  read
+    .mockResolvedValueOnce(cached)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(cached);
+        }),
+    )
+    .mockResolvedValueOnce(updated)
+    .mockResolvedValueOnce(page([item("b", 20), item("c", 10)]));
+  const pending = model.revalidate(true);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  notify();
+  const load = model.load();
+  finish();
+  await Promise.resolve();
+  release();
+  await Promise.all([pending, load]);
+  expect(read.mock.calls.map(([, cursor]) => cursor)).toEqual([
+    null,
+    null,
+    null,
+    updated.next,
+  ]);
+  expect(order()).toEqual(["new", "a", "b", "c"]);
+  model.close();
+});
+
 test("paging waits for the refreshed cursor and retains newly discovered rows", async () => {
   const { model, account, order } = fixture();
   const read = account.readReceivedReactions;

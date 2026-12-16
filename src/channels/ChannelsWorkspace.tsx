@@ -920,18 +920,24 @@ export function ChannelsWorkspace({
     (compact && !activity.ready) ||
     (entryTab === "mentions" && archivePolicy === undefined);
   const activityTabs =
-    compact && currentActivity ? (
-      <ActivityTabs
-        language={language}
-        selected={currentActivity.kind}
-        fresh={activity.hasNew}
-        onSelect={(tab) => {
-          if (tab === "mentions" && archivePolicy === undefined) return;
-          activity.select(tab);
-          showActivity(tab, mentionOpener.current ?? currentActivity.opener);
-        }}
-      />
-    ) : null;
+    compact && currentActivity
+      ? (prefix: string) => (
+          <ActivityTabs
+            prefix={prefix}
+            language={language}
+            selected={currentActivity.kind}
+            fresh={activity.hasNew}
+            onSelect={(tab) => {
+              if (tab === "mentions" && archivePolicy === undefined) return;
+              activity.select(tab);
+              showActivity(
+                tab,
+                mentionOpener.current ?? currentActivity.opener,
+              );
+            }}
+          />
+        )
+      : null;
   const savedRevoked = position?.savedRevoked;
   const [readRevocation, setReadRevocation] = useState<typeof savedRevoked>();
   const revocationActive = savedRevoked && savedRevoked !== readRevocation;

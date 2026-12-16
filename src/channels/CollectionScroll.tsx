@@ -10,6 +10,7 @@ import {
 type Props = {
   pane: RefObject<HTMLElement | null>;
   label: string;
+  tab?: { prefix: string; selected: string };
   children: ReactNode;
   pins?: boolean;
   preserveLeading?: boolean;
@@ -358,8 +359,14 @@ export class CollectionScroll extends Component<Props> {
         ref={this.props.pane}
         data-update-content
         className="channels-pane-body collection-rows"
-        aria-label={this.props.label}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can scroll the results even when there are no row buttons.
+        role={this.props.tab ? "tabpanel" : undefined}
+        id={this.props.tab ? `${this.props.tab.prefix}-page` : undefined}
+        aria-labelledby={
+          this.props.tab
+            ? `${this.props.tab.prefix}-${this.props.tab.selected}`
+            : undefined
+        }
+        aria-label={this.props.tab ? undefined : this.props.label}
         tabIndex={0}
       >
         {this.props.children}

@@ -102,7 +102,7 @@ export function MentionsPane({
   close,
 }: {
   compact: boolean;
-  tabs?: ReactNode;
+  tabs?: ((prefix: string) => ReactNode) | null;
   activityTitle?: string;
   state: Snapshot;
   model: Model;
@@ -196,8 +196,9 @@ export function MentionsPane({
           {activityTitle ?? text.title}
         </h2>
       </CollectionHeader>
-      {tabs}
+      {tabs?.(id)}
       <CollectionScroll
+        tab={tabs ? { prefix: id, selected: "mentions" } : undefined}
         pane={list}
         label={collectionCopy[language].content}
         preserveLeading

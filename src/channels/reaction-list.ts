@@ -243,7 +243,10 @@ export function openReactionList(account: Account, teamId: string) {
     try {
       await account.refreshReceivedReactions(teamId, request.signal);
       if (request.signal.aborted) return;
-      await rebuild();
+      // A publication started before the server commit may still read the old cursor.
+      if (rebuilding) await rebuilding;
+      if (request.signal.aborted) return;
+      await (rebuilding ?? rebuild());
     } catch (error) {
       if (!request.signal.aborted) failed(error, "network");
     }

@@ -3692,7 +3692,10 @@ test.each(["Saved messages", "Pinned messages", "Mentions and reactions"])(
             ? "Back to conversation"
             : "Close collection",
     });
-    const contents = pane.getByRole("region", { name: "Side panel contents" });
+    const contents =
+      name === "Mentions and reactions"
+        ? pane.getByRole("tabpanel", { name: "Mentions" })
+        : pane.getByRole("region", { name: "Side panel contents" });
     expect(
       back.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -4031,11 +4034,20 @@ test("received reactions show all badges, open a reply and restore the row and t
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-test.each([true, false])(
-  "back to reactions after removal restores the neighbor or empty state (neighbor %s)",
-  async (neighbor) => {
+test.each(["neighbor", "empty", "pending"])(
+  "back to reactions after removal restores the neighbor or empty state (%s)",
+  async (mode) => {
+    const neighbor = mode === "neighbor";
     resizeWorkspace(1440);
     const { account } = fixture();
+    let finish!: () => void;
+    if (mode === "pending")
+      account.refreshReceivedReactions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve("updated");
+          }),
+      );
     const survivor = {
       post: { ...root, message: "Adjacent reaction" },
       at: 90,
@@ -4068,6 +4080,10 @@ test.each([true, false])(
         notify();
     });
     fireEvent.click(back);
+    if (mode === "pending") {
+      await screen.findByText("Loading reactions…");
+      await act(async () => finish());
+    }
     const target = neighbor
       ? await screen.findByRole("button", { name: /Adjacent reaction/ })
       : await screen.findByRole("heading", { name: "No reactions yet" });
@@ -4540,6 +4556,16 @@ test("received reactions remember the compact tab across visits and a fresh work
       await screen.findByRole("button", { name: /^Mentions and reactions/ }),
     );
   await open();
+  const checkPanel = async (name: string) => {
+    const tab = await screen.findByRole("tab", { name, selected: true });
+    const panel = screen.getByRole("tabpanel", { name });
+    expect(tab.id).toBeTruthy();
+    expect(panel.getAttribute("aria-labelledby")).toBe(tab.id);
+    expect(panel.id).toBeTruthy();
+    for (const button of screen.getAllByRole("tab"))
+      expect(button.getAttribute("aria-controls")).toBe(panel.id);
+  };
+  await checkPanel("Mentions");
   expect(screen.queryByRole("button", { name: /^Reactions to my/ })).toBeNull();
   fireEvent.keyDown(
     await screen.findByRole("tab", { name: "Mentions", selected: true }),
@@ -4547,6 +4573,7 @@ test("received reactions remember the compact tab across visits and a fresh work
   );
   const selected = () =>
     screen.findByRole("tab", { name: /^Reactions/, selected: true });
+  await checkPanel("Reactions");
   fireEvent.keyDown(await selected(), { key: "Escape" });
   expect(account.setCompactActivityTab).toHaveBeenCalledWith(
     winter,
@@ -7352,9 +7379,11 @@ test.each(["Saved messages", "Mentions and reactions"] as const)(
           );
         await pane.findByText(`Window row ${index}`);
       }
-      const scroller = pane.getByRole("region", {
-        name: "Side panel contents",
-      });
+      const scroller = saved
+        ? pane.getByRole("region", {
+            name: "Side panel contents",
+          })
+        : pane.getByRole("tabpanel", { name: "Mentions" });
       Object.defineProperty(scroller, "clientHeight", { value: 120 });
       geometry.mockImplementation(function (this: HTMLElement) {
         if (this === scroller) return new DOMRect(0, 20, 300, 120);
