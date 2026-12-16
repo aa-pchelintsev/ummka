@@ -1218,9 +1218,11 @@ test("an icon footer on a WebView without inert remeasures a deferred emoji with
     expect(screen.getByRole("button", { name: /Show full card/ })).toBeTruthy();
     inlineWidth = 120;
     screen.getByText(":white_check_mark:").replaceChildren("✅");
-    await waitFor(() => expect(link.tabIndex).toBe(0));
-    expect(link.hasAttribute("inert")).toBe(false);
-    expect(screen.queryByRole("button")).toBeNull();
+    await waitFor(() => {
+      expect(link.tabIndex).toBe(0);
+      expect(link.hasAttribute("inert")).toBe(false);
+      expect(screen.queryByRole("button")).toBeNull();
+    });
     expect(foot.parentElement?.hasAttribute("data-with-icon")).toBe(true);
   } finally {
     restore();
