@@ -7,6 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import {
   PrivateMessages,
@@ -556,18 +557,31 @@ test("a later warning only checks an uncertain add until absence is confirmed", 
   expect(account.changeChannelMember).toHaveBeenCalledTimes(2);
 });
 
-test.each(["absent", "membership error", "policy error"])(
-  "a second warning can own the add after the first preflight is withdrawn (%s)",
+test.each([
+  "absent",
+  "membership error",
+  "policy error",
+  "membership 403",
+  "policy 403",
+  "membership 401",
+  "policy 401",
+])(
+  "overlapping warnings retry only when a withdrawn preflight leaves the session valid (%s)",
   async (outcome) => {
     const { account, store, event, scope, hide } = await setup({
       thread: true,
     });
     let finish!: () => void;
-    if (outcome === "policy error")
+    const failure = outcome.endsWith("error")
+      ? new Error("network")
+      : new ResponseError(
+          new Response(null, { status: outcome.endsWith("401") ? 401 : 403 }),
+        );
+    if (outcome.startsWith("policy"))
       account.readChannelIdentity.mockImplementationOnce(
         () =>
           new Promise((_resolve, reject) => {
-            finish = () => reject(new Error("network"));
+            finish = () => reject(failure);
           }),
       );
     else
@@ -577,7 +591,7 @@ test.each(["absent", "membership error", "policy error"])(
             finish = () =>
               outcome === "absent"
                 ? resolve({ kind: "absent" })
-                : reject(new Error("network"));
+                : reject(failure);
           }),
       );
     await act(async () => fireEvent.click(add()));
@@ -596,6 +610,14 @@ test.each(["absent", "membership error", "policy error"])(
     fireEvent.click(await screen.findByText("Add to channel"));
     expect(account.changeChannelMember).not.toHaveBeenCalled();
     await act(async () => finish());
+    if (outcome.endsWith("401")) {
+      expect(scope.destination.sessionIssue).toHaveBeenCalledWith(
+        "unauthorized",
+      );
+      expect(account.changeChannelMember).not.toHaveBeenCalled();
+      expect(account.readChannelMemberState).toHaveBeenCalledTimes(1);
+      return;
+    }
     await screen.findByText(/now in the channel/);
     expect(account.readChannelMemberState).toHaveBeenCalledTimes(2);
     expect(account.changeChannelMember).toHaveBeenCalledExactlyOnceWith(

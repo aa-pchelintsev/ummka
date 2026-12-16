@@ -69,11 +69,13 @@ export async function addChannelMembers({
       } catch (error) {
         // Only a failed preflight can be handed off. Never retry a write
         // or drop an outstanding readback when its owner leaves the view.
+        const failure = workspaceFailure(error, "network");
         if (
           !readOnly &&
           !available(userId) &&
           !signal.aborted &&
-          workspaceFailure(error, "network") === "network"
+          failure !== "session" &&
+          failure !== "unauthorized"
         )
           return { kind: "withdrawn" };
         throw error;
