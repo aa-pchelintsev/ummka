@@ -162,7 +162,10 @@ import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { ReadingPaneLoading } from "./PanelState.tsx";
 import { CollectionMark, PostCollectionPane } from "./PostCollectionPane.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
-import { PrivateMessagesWithoutHistory } from "./PrivateSystemMessages.tsx";
+import {
+  PrivateMessages,
+  PrivateMessagesWithoutHistory,
+} from "./PrivateSystemMessages.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
 import {
   AttachmentWindow,
@@ -3038,12 +3041,14 @@ export function ChannelsWorkspace({
       !draftVisible,
     timeline.viewport,
   );
+  const privateReplies = useContext(PrivateMessages);
   const channelHistoryForbidden =
     timeline.status === "forbidden" || timeline.notice === "forbidden";
   const { invalidateChannel } = inbox;
   const { setChannelDenied } = collections;
   useLayoutEffect(() => {
     if (chosen && channelHistoryForbidden) {
+      privateReplies?.discardPersonal(chosen);
       invalidateChannel(chosen);
       setChannelDenied(chosen, true);
     } else if (chosen && timeline.status === "ready")
@@ -3051,6 +3056,7 @@ export function ChannelsWorkspace({
   }, [
     chosen,
     channelHistoryForbidden,
+    privateReplies,
     invalidateChannel,
     setChannelDenied,
     timeline.status,
@@ -3979,6 +3985,7 @@ export function ChannelsWorkspace({
           threadAtEnd && threadBefore.savedAuthorsPrepared === true,
         );
       if (outcome === "forbidden") {
+        privateReplies?.discardPersonal(eventChannel);
         channelUnread.denyAccess();
         threadUnread.denyAccess();
         if (inbox.visible) {
@@ -6064,6 +6071,7 @@ export function ChannelsWorkspace({
                   active.current?.connection === connection &&
                   active.current.teamId === team.id
                 ) {
+                  privateReplies?.discardPersonal(channel.id);
                   setChannelDenied(channel.id, true);
                   discardListReadings(infoReadings, {
                     deniedChannel: channel.id,

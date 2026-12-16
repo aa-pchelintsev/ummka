@@ -56,6 +56,7 @@ import * as accountRest from "../mattermost/native-rest.ts";
 import * as navigationData from "../mattermost/navigation-data.ts";
 import { outgoingRowState } from "../mattermost/outgoing-row-state.ts";
 import { patchOwnProfileFields } from "../mattermost/own-profile-fields.ts";
+import { takePersonalActions } from "../mattermost/personal-card-actions.ts";
 import { pictureFormats } from "../mattermost/picture-formats.ts";
 import { ConfirmedPostHistoryError } from "../mattermost/published-post-mutation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
@@ -9708,6 +9709,95 @@ test.each([{ rid: 2 }, { teamId: "n".repeat(26) }])(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
+test("a denied live history read retires the in-flight personal command even after reopening", async () => {
+  const personal = privateSystem.privateMessages();
+  const account = mount(true, true, {
+    second: true,
+    accountEvents: true,
+    privateReplies: personal,
+  });
+  await screen.findByRole("textbox", { name: "Message #General…" });
+  const pending =
+    deferred<Awaited<ReturnType<Connection["executeCardAction"]>>>();
+  const send = vi.fn(() => pending.promise);
+  account.accountConnection.executeCardAction = send;
+  const postId = "k".repeat(26);
+  const attachments = [
+    {
+      actions: [{ type: "button", id: "ship", name: "Ship", cookie: "opaque" }],
+    },
+  ];
+  const commands = takePersonalActions(postId, attachments, send);
+  act(() =>
+    personal.receive({
+      kind: "personalPost",
+      postId,
+      channelId: general,
+      rootId: null,
+      at: Date.now(),
+      userId: null,
+      username: "Bot",
+      message: "Release",
+      change: "created",
+      commands,
+      attachments,
+    }),
+  );
+  act(() =>
+    personal.receive({
+      kind: "personalPost",
+      change: "created",
+      userId: null,
+      username: "Bot",
+      at: Date.now(),
+      postId: "l".repeat(26),
+      channelId: design,
+      rootId: null,
+      attachments: [],
+      message: "Design receipt",
+    }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Ship" }));
+  expect(send).toHaveBeenCalledOnce();
+  account.refreshChannelHistory.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  await act(async () =>
+    account.deliverAccountNotice({
+      kind: "posts",
+      changes: [
+        {
+          kind: "created",
+          audience: { mentioned: false, following: false },
+          notification: { image: false, otherFile: false },
+          channelId: general,
+          postId: "j".repeat(26),
+          rootId: null,
+        },
+      ],
+    }),
+  );
+  await screen.findByRole("heading", {
+    name: "This content is no longer available to your account.",
+  });
+  await act(async () =>
+    pending.resolve({
+      kind: "accepted",
+      triggerId: "t".repeat(26),
+      gotoLocation: "https://example.test/obsolete",
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("heading", { name: "Design" });
+  await screen.findByText("Design receipt");
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await screen.findByRole("textbox", { name: "Message #General…" });
+  expect(screen.queryByRole("button", { name: "Ship" })).toBeNull();
+  expect(screen.queryByText(/obsolete/)).toBeNull();
+  await commands?.send(account.accountConnection, "ship");
+  expect(send).toHaveBeenCalledOnce();
+});
+
 test("a denied live channel read removes the open messages and the thread composer from the current workspace", async () => {
   const slot: { current: OpenEventTarget | null } = { current: null };
   const account = mount(true, true, { eventSlot: slot });
