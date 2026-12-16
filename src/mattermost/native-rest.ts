@@ -2639,6 +2639,14 @@ export async function openAccountRestConnection(
           channelEvents.observeChannelEvents(
             async (notice, delivery) => {
               if (
+                notice.kind === "personalPost" &&
+                notice.change !== "deleted" &&
+                historyChanges.hasLeft(notice.channelId)
+              ) {
+                notice.commands?.retire();
+                return;
+              }
+              if (
                 notice.kind === "threadModeChanged" ||
                 notice.kind === "reconcile" ||
                 notice.kind === "ownChannelMembership"

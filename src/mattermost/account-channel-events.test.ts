@@ -9,6 +9,7 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { targetPlatform } from "../build-platform.ts";
 import { channelVisitsFor } from "../channels/channel-visit.ts";
+import { privateMessages } from "../channels/PrivateSystemMessages.tsx";
 import {
   createAccountRosterCheck,
   createReadStateChecks,
@@ -2401,6 +2402,32 @@ test.each(["signOut", "leave", "reconcile", "pending", "team"])(
       await expect(pending).resolves.toEqual({ kind: "unavailable" });
       expect((await handle.send(account, "go")).kind).toBe("unavailable");
       expect(request).toHaveBeenCalledOnce();
+      if (kind !== "team" && kind !== "signOut") {
+        apply.mockClear();
+        await native.send("1", "buffered", {
+          ...personalButton(),
+          postId: "b".repeat(26),
+        });
+        await vi.waitFor(() =>
+          expect(native.acknowledgements).toContain("buffered"),
+        );
+        expect(apply).not.toHaveBeenCalled();
+        ipc.mockResolvedValueOnce(null);
+        await account.changeOwnMembership(
+          { kind: "channel", id: personal.channelId, teamId: "t".repeat(26) },
+          "join",
+        );
+        await native.send("1", "newer", {
+          ...personalButton(),
+          postId: "n".repeat(26),
+        });
+        await vi.waitFor(() =>
+          expect(native.acknowledgements).toContain("newer"),
+        );
+        expect(
+          (await apply.mock.calls[0][0].commands.send(account, "go")).kind,
+        ).toBe("accepted");
+      }
     } finally {
       stop.abort();
       await observing.catch(() => undefined);
@@ -2524,3 +2551,104 @@ test.each(["channel", "team"])(
     }
   },
 );
+
+test("dismissal in the store retires the pending result and future sends", async () => {
+  const native = fixture(),
+    stop = new AbortController(),
+    store = privateMessages();
+  const result = deferred<{ kind: "accepted" }>(),
+    owner = { executeCardAction: vi.fn().mockReturnValue(result.promise) };
+  const apply = vi.fn(async (notice) => store.receive(notice));
+  const observing = accountChannelEvents(
+    1,
+    owner.executeCardAction,
+  ).observeChannelEvents(apply, stop.signal);
+  try {
+    await native.send("1", "first", personalButton());
+    await vi.waitFor(() => expect(native.acknowledgements).toContain("first"));
+    const handle = apply.mock.calls[0][0].commands;
+    const pending = handle.send(owner, "go");
+    store.read({ channelId: personal.channelId })[0].dismiss?.();
+    result.resolve({ kind: "accepted" });
+    expect((await pending).kind).toBe("unavailable");
+    expect((await handle.send(owner, "go")).kind).toBe("unavailable");
+    expect(owner.executeCardAction).toHaveBeenCalledOnce();
+  } finally {
+    stop.abort();
+    await observing;
+  }
+});
+
+test("an ordered departure cancelled during history still clears replies on replay", async () => {
+  const native = fixture(),
+    stop = new AbortController(),
+    store = privateMessages();
+  const held = deferred<void>(),
+    started = deferred<void>(),
+    channelId = personal.channelId;
+  const observing = accountChannelEvents(1).observeChannelEvents(
+    async (notice) => {
+      if (notice.kind === "personalPost") store.receive(notice);
+      if (
+        notice.kind === "ownChannelMembership" &&
+        notice.change === "left" &&
+        !notice.replayedDeparture
+      )
+        store.discardPersonal(channelId);
+    },
+    stop.signal,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "workspace",
+    {
+      online: () => {},
+      notice: async (notice) => {
+        if (notice.kind === "ownChannelMembership") {
+          started.resolve();
+          await held.promise;
+        }
+      },
+    },
+  );
+  const leave = (receipt: string) =>
+    native.packet({
+      kind: "notice",
+      generation: 0,
+      receipt,
+      departureId: "queue:5",
+      notice: { kind: "ownChannelMembership", channelId, change: "left" },
+    });
+  try {
+    await vi.waitFor(() =>
+      expect(ipc).toHaveBeenCalledWith(
+        "run_channel_observer",
+        expect.anything(),
+      ),
+    );
+    native.packet({
+      kind: "audience",
+      generation: 0,
+      socket: null,
+      revision: 0,
+      departureId: "queue:5",
+      change: { kind: "membership", channelId, own: "left" },
+    });
+    await native.send("1", "buffered", personalButton());
+    await vi.waitFor(() =>
+      expect(native.acknowledgements).toContain("buffered"),
+    );
+    leave("lost");
+    await started.promise;
+    native.packet({ kind: "cancel", receipt: "lost" });
+    held.resolve();
+    leave("again");
+    await vi.waitFor(() => expect(native.acknowledgements).toContain("again"));
+    expect(store.read({ channelId })).toHaveLength(0);
+  } finally {
+    held.resolve();
+    stop.abort();
+    await observing;
+  }
+});

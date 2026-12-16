@@ -43,6 +43,7 @@ export type QuoteSourceRead = {
 };
 type Departure = (channelId?: string) => void;
 type Audience = {
+  left: Set<string>;
   missing: Map<string, symbol>;
   sidebars: Map<string, Set<string>>;
   departures: Map<Departure, (channelId: string) => boolean>;
@@ -60,6 +61,7 @@ export function createChannelHistoryChanges(account?: string) {
   const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
+    left: new Set<string>(),
     missing: new Map<string, symbol>(),
     sidebars: new Map<string, Set<string>>(),
     departures: new Map<Departure, (channelId: string) => boolean>(),
@@ -72,6 +74,7 @@ export function createChannelHistoryChanges(account?: string) {
   let closed = false;
   function departed(channelId?: string) {
     if (closed) return;
+    if (channelId) audience.left.add(channelId);
     for (const listener of audience.departures.keys()) listener(channelId);
   }
   function emit(channelId: string, args: Parameters<Listener>) {
@@ -154,6 +157,7 @@ export function createChannelHistoryChanges(account?: string) {
       return unsubscribe;
     },
     departed,
+    hasLeft: (channelId: string) => audience.left.has(channelId),
     subscribeToDepartures(
       receive: Departure,
       hasReply: (channelId: string) => boolean = () => true,
@@ -179,6 +183,7 @@ export function createChannelHistoryChanges(account?: string) {
       )
         audience.missing.delete(channelId);
       if (change.kind === "left" && !replayedDeparture) departed(channelId);
+      if (change.kind === "joined") audience.left.delete(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
@@ -216,7 +221,10 @@ export function createChannelHistoryChanges(account?: string) {
       // at the next signed refresh and ignore results superseded in between.
       const { missing } = audience;
       // Publish every confirmation before awaiting even the first lookup.
-      for (const id of ids) missing.delete(id);
+      for (const id of ids) {
+        missing.delete(id);
+        audience.left.delete(id);
+      }
       if (previous)
         for (const id of previous) if (!ids.has(id)) missing.set(id, Symbol());
       for (const id of [...missing.keys()]) {
@@ -232,6 +240,7 @@ export function createChannelHistoryChanges(account?: string) {
           continue;
         missing.delete(id);
         if (!member) departed(id);
+        else audience.left.delete(id);
       }
     },
     teamLeft(teamId?: string) {

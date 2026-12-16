@@ -286,14 +286,17 @@ function personalCommands() {
     if (id !== undefined) {
       const key = phase + id;
       if (seen.has(key)) return false;
-      remember(seen, key);
-      if (phase === "early") pending.set(id, channelId);
-      else pending.delete(id);
+      if (phase === "early") remember(seen, key);
+      pending.set(id, channelId);
     }
     revoke(channelId);
     return true;
   }
-  return { handles, revoke, departure, blocked, freshQueue };
+  function appliedDeparture(id: string) {
+    pending.delete(id);
+    remember(seen, "ordered" + id);
+  }
+  return { handles, revoke, departure, blocked, freshQueue, appliedDeparture };
 }
 
 function available() {
@@ -314,6 +317,7 @@ async function observe(
     departure,
     blocked,
     freshQueue,
+    appliedDeparture,
   }: ReturnType<typeof personalCommands>,
   sender: PersonalSender | undefined,
   onSocket?: (socket: string | null) => void,
@@ -578,6 +582,10 @@ async function observe(
                   : notice,
               delivery,
             );
+            // Revocation starts on receipt. Clear the gate only once the
+            // ordered invalidation actually reached the application.
+            if (packet.departureId && !delivery.aborted)
+              appliedDeparture(packet.departureId);
             if (!delivery.aborted && receiptId !== undefined) {
               if (notice.kind === "personalPost" && notice.change !== "deleted")
                 notice.commands?.accept();
