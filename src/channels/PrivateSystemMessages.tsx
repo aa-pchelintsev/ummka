@@ -142,6 +142,7 @@ export function privateMessages() {
           hasPersonalContent(integrationCardBody(card).blocks) ||
           hasPersonalContent(visibleMessageBlocks(card.pretext)) ||
           card.footer?.trim() ||
+          (event.commands && card.actions?.length) ||
           integrationCardFields(card).some(
             (field) => field.title.trim() || hasPersonalContent(field.blocks),
           ),
@@ -429,7 +430,7 @@ export function HistoricalPrivateMessage({
     >
       {notices.map((notice) => (
         <PrivateSystemMessage
-          key={notice.id}
+          key={`${notice.id}-${notice.personal?.revision ?? 0}`}
           notice={notice}
           locale={locale}
           timeZone={timeZone}
@@ -475,7 +476,9 @@ export function PrivateSystemMessage({
         document.activeElement ===
           node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
     ) {
-      controls()[focus.index]?.focus({ preventScroll: true });
+      (controls()[focus.index] ?? replyFocusTarget(node))?.focus({
+        preventScroll: true,
+      });
     }
     delete focus.index;
     return () => {
@@ -592,6 +595,7 @@ export function PrivateSystemMessage({
         )}
         {notice.personal?.cards.length ? (
           <PublishedPostCards
+            personal={notice.personal}
             cards={notice.personal.cards}
             locale={locale}
             authorName={system}

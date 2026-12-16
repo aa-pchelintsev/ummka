@@ -116,9 +116,14 @@ export function usePublishedCardButtons(
       >
     | undefined,
   locale: keyof typeof text,
+  personal?: ReturnType<
+    typeof import("../mattermost/personal-card-actions.ts").takePersonalActions
+  >,
 ) {
   const scope = useContext(PostActionScope);
-  const commands = scope?.cardCommands;
+  const commands = personal
+    ? scope?.cardCommands?.personal(personal)
+    : scope?.cardCommands;
   const id = post?.id;
   const prefix = useId();
   const subscribe = useCallback(

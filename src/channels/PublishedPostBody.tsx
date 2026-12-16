@@ -802,6 +802,7 @@ export const PublishedPostCards = memo(function PublishedPostCards({
   cards,
   mentionProfiles,
   post,
+  personal,
   locale,
   authorName,
   inThread,
@@ -809,11 +810,28 @@ export const PublishedPostCards = memo(function PublishedPostCards({
   cards: readonly IntegrationCard[];
   mentionProfiles?: MentionProfiles | null;
   post?: Parameters<typeof useVisibleCardImages>[1];
+  personal?: {
+    postId: string;
+    channelId: string;
+    updatedAt: number;
+    commands?: Parameters<typeof usePublishedCardButtons>[2];
+  };
   locale: Locale;
 } & ReaderOrigin) {
   const host = useRef<HTMLDivElement>(null);
   const images = useVisibleCardImages(host, post, cards);
-  const buttons = usePublishedCardButtons(post, locale);
+  const buttons = usePublishedCardButtons(
+    personal?.commands
+      ? {
+          id: personal.postId,
+          channelId: personal.channelId,
+          updateAt: personal.updatedAt,
+          cards,
+        }
+      : post,
+    locale,
+    personal?.commands,
+  );
   const inherited = useContext(PublishedMentionProfiles);
   return (
     <PostReaderOrigin value={{ authorName, inThread }}>

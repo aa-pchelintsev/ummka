@@ -411,6 +411,7 @@ function AccountWindow({
       readScope.current?.close();
       readScope.current = null;
       connection.current = null;
+      responses.current?.discardPersonal();
       responses.current = null;
       readVersion.current++;
       setChoosing(false);
@@ -608,6 +609,7 @@ function AccountWindow({
       readScope.current = null;
       readVersion.current++;
       connection.current = null;
+      responses.current?.discardPersonal();
       responses.current = null;
       if (acquired) void acquired.close().catch(() => {});
     };

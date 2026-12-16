@@ -113,18 +113,44 @@ type Account = Pick<
   | "subscribeToChannelHistory"
 >;
 type SessionIssue = (issue: "session" | "unauthorized") => void;
-const byAccount = new WeakMap<Account, ReturnType<typeof createCardCommands>>();
+type PersonalActions = NonNullable<
+  ReturnType<
+    typeof import("../mattermost/personal-card-actions.ts").takePersonalActions
+  >
+>;
+type Commands = ReturnType<typeof createCardCommands>;
+const byAccount = new WeakMap<
+  Account,
+  Commands & { personal(actions: PersonalActions): Commands }
+>();
 
 export function cardCommandsFor(account: Account, sessionIssue: SessionIssue) {
   let owner = byAccount.get(account);
   if (!owner) {
-    owner = createCardCommands(account, sessionIssue);
+    // Each event revision has its own command lifetime, even if the labels
+    // and timestamps stayed the same. Never key these by a public post ID.
+    const pending = new WeakMap<PersonalActions, Commands>();
+    owner = {
+      ...createCardCommands(account, sessionIssue),
+      personal(actions) {
+        let local = pending.get(actions);
+        if (!local) {
+          local = createCardCommands(account, sessionIssue, actions);
+          pending.set(actions, local);
+        }
+        return local;
+      },
+    };
     byAccount.set(account, owner);
   }
   return owner;
 }
 
-function createCardCommands(account: Account, sessionIssue: SessionIssue) {
+function createCardCommands(
+  account: Account,
+  sessionIssue: SessionIssue,
+  personal?: PersonalActions,
+) {
   const states = new Map<string, State>();
   type Verified = Version & { selections?: Map<string, Selection> };
   const verified = new Map<string, Verified & { generation: number }>();
@@ -186,19 +212,23 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
     result: Result,
     before: Version,
     selection?: Selection,
+    temporary?: Displayed,
   ) {
     const { outcome } = result;
     const { id, channelId } = target;
     const prior = states.get(id);
     const previous = prior?.phase === "failed" ? prior : prior?.previous;
-    publish(id, { target, action, phase: "checking", result, previous });
+    if (!temporary)
+      publish(id, { target, action, phase: "checking", result, previous });
     try {
-      const snapshot = await account.readPermalinkPost(
-        channelId,
-        id,
-        true,
-        account.lifetime,
-      );
+      const snapshot =
+        temporary ??
+        (await account.readPermalinkPost(
+          channelId,
+          id,
+          true,
+          account.lifetime,
+        ));
       if (states.get(id)?.target !== target) return;
       if (account.lifetime.aborted) {
         publish(id);
@@ -236,7 +266,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       )
         current.selections.set(action, selection);
       const phase =
-        outcome === "unconfirmed" && current
+        outcome === "unconfirmed" && current && !temporary
           ? current.content !== before.content
             ? "changed"
             : "unchanged"
@@ -411,7 +441,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   }
   function track(post: Displayed, picker: boolean) {
     const { channelId, id } = post;
-    watch(channelId);
+    if (!personal) watch(channelId);
     if (verified.has(id)) return;
     const window = opening.get(channelId);
     const prior = window?.rows.get(id);
@@ -535,9 +565,11 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         phase: "sending",
         previous: states.get(id),
       });
-      const result = await (value === undefined
-        ? account.executeCardAction(id, action)
-        : account.executeCardAction(id, action, value)
+      const result = await (personal
+        ? personal.send(account, action, value)
+        : value === undefined
+          ? account.executeCardAction(id, action)
+          : account.executeCardAction(id, action, value)
       ).catch(() => ({ kind: "unconfirmed" }) as const);
       if (states.get(id)?.target !== target) return;
       if (account.lifetime.aborted) {
@@ -554,7 +586,14 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         receipt.integrationError = true;
       if (result.kind === "accepted" && result.gotoLocation)
         receipt.gotoLocation = result.gotoLocation;
-      await check(target, action, receipt, before, selection);
+      await check(
+        target,
+        action,
+        receipt,
+        before,
+        selection,
+        personal ? post : undefined,
+      );
     },
     retryRead(id: string) {
       const state = states.get(id);
