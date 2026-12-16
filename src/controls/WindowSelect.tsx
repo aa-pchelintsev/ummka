@@ -1,5 +1,7 @@
 import {
+  Fragment,
   type KeyboardEvent,
+  type ReactNode,
   useId,
   useLayoutEffect,
   useRef,
@@ -16,7 +18,9 @@ type Option<Value extends string> = {
   label: string;
   disabledReason?: string;
   detail?: string;
+  detailNote?: string;
   suffix?: string;
+  mark?: ReactNode;
 };
 
 function normalize(text: string) {
@@ -38,6 +42,8 @@ function placePanel(
   const search = panel.classList.contains("window-select--search");
   if (sheet) panel.setAttribute("data-sheet", "");
   else panel.removeAttribute("data-sheet");
+  if (sheet && search && height <= 240) panel.setAttribute("data-short", "");
+  else panel.removeAttribute("data-short");
   if (search) panel.style.height = sheet ? `${height}px` : "";
 
   if (sheet) {
@@ -72,13 +78,74 @@ function placePanel(
   panel.style.top = `${up ? field.top - gap - panel.offsetHeight : field.bottom + gap}px`;
 }
 
+// Prefer the whole row. When even the detail cannot fit, keep the
+// complete handle visible and allow the trailing statuses to scroll.
+function choiceRect(option: Element, available: number) {
+  const full = option.getBoundingClientRect();
+  if (full.height <= available) return full;
+  const detail = option.querySelector("small");
+  if (!detail) return full;
+  const rect = detail.getBoundingClientRect();
+  if (rect.height <= available) return rect;
+  return detail.querySelector("[data-handle]")?.getBoundingClientRect() ?? rect;
+}
+
 function reveal(list: HTMLDivElement, option: Element | null | undefined) {
   if (!option) return;
-  const row = option.getBoundingClientRect();
-  const bounds = list.getBoundingClientRect();
-  if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
-  else if (row.bottom > bounds.bottom)
-    list.scrollTop += row.bottom - bounds.bottom;
+  // The keyboard may also clip the list itself inside the search body.
+  // Read the new row position after scrolling each inner container.
+  const body = list.parentElement;
+  const remote = list.hasAttribute("data-remote");
+  const detail = remote && option.querySelector("small");
+  if (detail && body) {
+    // WebView text zoom can change the number and height of lines
+    // without changing rem sizes or the visual viewport.
+    const height = Math.ceil(detail.getBoundingClientRect().height);
+    const panel = body.parentElement;
+    if (height > body.clientHeight && panel?.hasAttribute("data-sheet"))
+      panel.setAttribute("data-short", "");
+    if (height > list.clientHeight) {
+      const target =
+        height > body.clientHeight
+          ? (detail.querySelector("[data-handle]") ?? detail)
+          : detail;
+      list.style.setProperty(
+        "--directory-detail-height",
+        `${Math.ceil(target.getBoundingClientRect().height)}px`,
+      );
+    }
+  }
+  const containers = body instanceof HTMLDivElement ? [list, body] : [list];
+  for (const container of containers) {
+    const bounds = container.getBoundingClientRect();
+    const row = remote
+      ? choiceRect(option, bounds.height)
+      : option.getBoundingClientRect();
+    if (row.height > bounds.height || row.bottom > bounds.bottom)
+      container.scrollTop += Math.ceil(row.bottom - bounds.bottom);
+    else if (row.top < bounds.top)
+      container.scrollTop += Math.floor(row.top - bounds.top);
+  }
+}
+
+// An active descendant can outlive a wheel or touch scroll. Both the
+// results and the outer body can clip the disambiguating handle.
+function visibleChoice(
+  list: HTMLDivElement,
+  option: Element,
+  scrolling: boolean,
+) {
+  const inner = list.getBoundingClientRect();
+  const outer = list.parentElement?.getBoundingClientRect() ?? inner;
+  const bottom = Math.min(inner.bottom, outer.bottom);
+  const top = Math.max(inner.top, outer.top);
+  // Fractional scroll positions can round to the nearest CSS pixel.
+  const target = choiceRect(option, bottom - top);
+  // Keep arrow navigation moving past an oversized address. It must
+  // still be fully visible to submit via Enter.
+  if (scrolling && target.height > Math.min(inner.height, outer.height))
+    return target.top < bottom && target.bottom > top;
+  return target.top >= top - 1 && target.bottom <= bottom + 1;
 }
 
 export function WindowSelect<Value extends string>({
@@ -109,6 +176,12 @@ export function WindowSelect<Value extends string>({
     empty: string;
     back: string;
     currentLabel: string;
+    remote?: {
+      query: (term: string) => void;
+      more?: () => void;
+      retry?: { label: string; run: () => void };
+      status?: string;
+    };
     onOpen?: () => void;
   };
   disabled?: boolean;
@@ -143,7 +216,8 @@ export function WindowSelect<Value extends string>({
   const open = showing && !blocked;
   const dialogId = search ? `${id}-dialog` : undefined;
   const listId = `${id}-options`;
-  const term = normalize(query);
+  const remote = search?.remote;
+  const term = remote ? "" : normalize(query);
   const visible = term
     ? options.filter(
         (option) =>
@@ -152,7 +226,7 @@ export function WindowSelect<Value extends string>({
       )
     : options;
   const index = visible.findIndex((option) => option.value === active);
-  const activeIndex = index < 0 && visible.length ? 0 : index;
+  const activeIndex = index < 0 && visible.length && !remote ? 0 : index;
   const descendant =
     open && activeIndex >= 0 ? `${id}-option-${activeIndex}` : undefined;
   const choices =
@@ -242,13 +316,18 @@ export function WindowSelect<Value extends string>({
     if (trigger.current) return onMount?.(trigger.current);
   }, [onMount]);
 
+  const noRemoteRows = Boolean(remote) && !visible.length;
   const searchable = Boolean(search);
   useLayoutEffect(() => {
     if (!open || !list.current || !searchable) return;
+    if (noRemoteRows) {
+      setActive(null);
+      list.current.style.removeProperty("--directory-detail-height");
+    }
     followActive.current = true;
     if (query) list.current.scrollTop = 0;
     reveal(list.current, list.current.querySelector("[data-active]"));
-  }, [open, query, searchable]);
+  }, [open, query, searchable, noRemoteRows]);
 
   function show() {
     if (blocked || open) return;
@@ -256,7 +335,7 @@ export function WindowSelect<Value extends string>({
     search?.onOpen?.();
     setSheet(prefersActionSheet());
     setQuery("");
-    setActive(value);
+    setActive(remote ? null : value);
     setShowing(true);
   }
   function close() {
@@ -267,6 +346,7 @@ export function WindowSelect<Value extends string>({
     if (!option) return;
     followActive.current = true;
     setActive(option.value);
+    if (scroll && index === visible.length - 1) remote?.more?.();
     if (scroll && list.current)
       reveal(list.current, list.current.children[index]);
   }
@@ -276,6 +356,14 @@ export function WindowSelect<Value extends string>({
     if (option.value !== value || commitUnchanged) onChange(option.value);
     close();
   }
+  function clearHiddenChoice(scrolling = false) {
+    const results = list.current;
+    if (!remote || !results || activeIndex < 0) return false;
+    const row = results.children[activeIndex];
+    if (row && visibleChoice(results, row, scrolling)) return false;
+    setActive(null);
+    return true;
+  }
   function move(event: KeyboardEvent<HTMLElement>) {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
       return;
@@ -284,7 +372,7 @@ export function WindowSelect<Value extends string>({
       !["Tab", "ArrowUp", "ArrowDown", "Enter"].includes(event.key)
     )
       return;
-    if (event.key === "Tab" && search && sheet) return;
+    if (event.key === "Tab" && ((search && sheet) || remote?.retry)) return;
     if (event.key === "Enter" || event.target !== input.current) {
       guardButtonActivation(event);
       if (event.defaultPrevented) {
@@ -298,7 +386,8 @@ export function WindowSelect<Value extends string>({
         break;
       case "Enter":
       case " ":
-        choose(activeIndex);
+        // The key event may arrive before the browser delivers scroll.
+        if (!clearHiddenChoice()) choose(activeIndex);
         break;
       case "Home":
         highlight(0, true);
@@ -388,6 +477,7 @@ export function WindowSelect<Value extends string>({
   );
   // Long timelines should only mount a dialog for the open command.
   if (command && !open) return control;
+  const Body = search ? "div" : Fragment;
   return (
     <>
       {command ? (
@@ -411,14 +501,16 @@ export function WindowSelect<Value extends string>({
           presentation={search && sheet ? "screen" : "popover"}
           className={`window-select__panel modal-layout${search ? " window-select--search" : ""}`}
           aria-label={label}
+          data-directory={remote ? "" : undefined}
           ref={panel}
+          onScrollCapture={remote ? () => clearHiddenChoice(true) : undefined}
           onCancel={(event) => {
             event.preventDefault();
             event.stopPropagation();
             close();
           }}
           onKeyDown={(event) => {
-            if (event.key === "Tab" && search && sheet) {
+            if (event.key === "Tab" && search && sheet && !remote?.retry) {
               event.preventDefault();
               event.stopPropagation();
               const toBack =
@@ -438,146 +530,200 @@ export function WindowSelect<Value extends string>({
             close();
           }}
         >
-          {search ? (
-            <>
-              <h3 className="window-select__heading">
-                <button
-                  ref={back}
-                  type="button"
-                  aria-label={search.back}
-                  onClick={close}
-                  onKeyDown={(event) => guardButtonActivation(event)}
-                >
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M14 8H2m5-5L2 8l5 5" />
-                  </svg>
-                </button>
-                {label}
-              </h3>
-              <label className="window-select__search">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <circle cx="7" cy="7" r="5" />
-                  <path d="m11 11 4 4" />
-                </svg>
-                <input
-                  ref={input}
-                  role="combobox"
-                  aria-label={search.placeholder}
-                  placeholder={search.placeholder}
-                  aria-autocomplete="list"
-                  aria-expanded={open}
-                  aria-controls={listId}
-                  aria-activedescendant={descendant}
-                  value={query}
-                  onKeyDown={move}
-                  onChange={(event) => {
-                    setQuery(event.target.value);
-                    setActive(value);
-                  }}
-                />
-              </label>
-              <p
-                className="window-select__empty"
-                role="status"
-                aria-live="polite"
+          {search && (
+            <h3 className="window-select__heading">
+              <button
+                ref={back}
+                onFocus={remote ? () => setActive(null) : undefined}
+                type="button"
+                aria-label={search.back}
+                onClick={close}
+                onKeyDown={(event) => guardButtonActivation(event)}
               >
-                {open && !visible.length && search.empty}
-              </p>
-            </>
-          ) : (
-            <h3
-              className="window-select__heading"
-              data-command={command ? "" : undefined}
-              onPointerDown={(event) => {
-                if (!event.isPrimary || event.button !== 0) return;
-                drag.current = { id: event.pointerId, y: event.clientY };
-                event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerUp={(event) => {
-                const start = drag.current;
-                if (start?.id !== event.pointerId) return;
-                drag.current = null;
-                if (event.clientY - start.y > 40) close();
-              }}
-              onPointerCancel={() => {
-                drag.current = null;
-              }}
-            >
-              {label}
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M14 8H2m5-5L2 8l5 5" />
+                </svg>
+              </button>
+              <span>{label}</span>
             </h3>
           )}
-          <div
-            className="window-select__list"
-            role="listbox"
-            id={listId}
-            ref={list}
-            onScroll={(event) => {
-              const results = event.currentTarget;
-              const row = results
-                .querySelector("[data-active]")
-                ?.getBoundingClientRect();
-              if (!row) return;
-              const bounds = results.getBoundingClientRect();
-              followActive.current =
-                row.bottom > bounds.top && row.top < bounds.bottom;
-            }}
-            tabIndex={-1}
-            aria-label={label}
-            aria-activedescendant={descendant}
-            onKeyDown={move}
-          >
-            {open &&
-              visible.map((option, index) => {
-                const optionId = `${id}-option-${index}`;
-                return (
-                  // biome-ignore lint/a11y/useFocusableInteractive: The listbox owns focus and exposes this row with aria-activedescendant.
-                  // biome-ignore lint/a11y/useKeyWithClickEvents: The listbox handles keyboard selection for its active row.
-                  <div
-                    key={option.value}
-                    className="window-select__option"
-                    id={optionId}
-                    role="option"
-                    aria-labelledby={`${optionId}-label`}
-                    aria-selected={option.value === value}
-                    aria-disabled={Boolean(option.disabledReason) || undefined}
-                    aria-describedby={
-                      option.disabledReason || option.detail
-                        ? `${optionId}-reason${option.suffix ? ` ${optionId}-suffix` : ""}`
-                        : undefined
-                    }
-                    data-active={index === activeIndex ? "" : undefined}
-                    onPointerMove={(event) => {
-                      // WebKit can synthesize a stationary move after keyboard scrolling.
-                      if (event.pointerType !== "mouse") return;
-                      const { clientX: x, clientY: y } = event;
-                      if (pointer.current?.x === x && pointer.current.y === y)
-                        return;
-                      pointer.current = { x, y };
-                      highlight(index, false);
+          <Body>
+            {search ? (
+              <>
+                <label className="window-select__search">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="7" cy="7" r="5" />
+                    <path d="m11 11 4 4" />
+                  </svg>
+                  <input
+                    ref={input}
+                    role="combobox"
+                    aria-label={search.placeholder}
+                    placeholder={search.placeholder}
+                    aria-autocomplete="list"
+                    aria-expanded={open}
+                    aria-controls={listId}
+                    aria-activedescendant={descendant}
+                    value={query}
+                    onKeyDown={move}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      remote?.query(event.target.value);
+                      setActive(remote ? null : value);
                     }}
-                    onClick={() => choose(index)}
+                  />
+                </label>
+                <p
+                  className="window-select__empty"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {open &&
+                    (remote?.status ?? (!visible.length && search.empty))}
+                </p>
+                {remote?.retry && (
+                  <button
+                    className="window-select__retry"
+                    type="button"
+                    onClick={() => {
+                      input.current?.focus();
+                      remote.retry?.run();
+                    }}
                   >
-                    <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="m3 8 3 3 7-7" />
-                    </svg>
-                    <span id={`${optionId}-label`}>{option.label}</span>
-                    {option.suffix && (
-                      <span
-                        id={`${optionId}-suffix`}
-                        className="window-select__suffix"
-                      >
-                        {option.suffix}
-                      </span>
-                    )}
-                    {(option.disabledReason || option.detail) && (
-                      <small id={`${optionId}-reason`}>
-                        {option.disabledReason ?? option.detail}
-                      </small>
-                    )}
-                  </div>
-                );
-              })}
-          </div>
+                    {remote.retry.label}
+                  </button>
+                )}
+              </>
+            ) : (
+              <h3
+                className="window-select__heading"
+                data-command={command ? "" : undefined}
+                onPointerDown={(event) => {
+                  if (!event.isPrimary || event.button !== 0) return;
+                  drag.current = { id: event.pointerId, y: event.clientY };
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }}
+                onPointerUp={(event) => {
+                  const start = drag.current;
+                  if (start?.id !== event.pointerId) return;
+                  drag.current = null;
+                  if (event.clientY - start.y > 40) close();
+                }}
+                onPointerCancel={() => {
+                  drag.current = null;
+                }}
+              >
+                {label}
+              </h3>
+            )}
+            <div
+              className="window-select__list"
+              role="listbox"
+              data-remote={remote ? "" : undefined}
+              id={listId}
+              ref={list}
+              onScroll={(event) => {
+                const results = event.currentTarget;
+                if (
+                  results.scrollHeight -
+                    results.scrollTop -
+                    results.clientHeight <
+                  80
+                )
+                  remote?.more?.();
+                const row = results
+                  .querySelector("[data-active]")
+                  ?.getBoundingClientRect();
+                if (!row) return;
+                const bounds = results.getBoundingClientRect();
+                followActive.current =
+                  row.bottom > bounds.top && row.top < bounds.bottom;
+              }}
+              tabIndex={-1}
+              aria-label={label}
+              aria-activedescendant={descendant}
+              onKeyDown={move}
+            >
+              {open &&
+                visible.map((option, index) => {
+                  const optionId = `${id}-option-${index}`;
+                  const lines = (
+                    <>
+                      <span id={`${optionId}-label`}>{option.label}</span>
+                      {option.suffix && (
+                        <span
+                          id={`${optionId}-suffix`}
+                          className="window-select__suffix"
+                        >
+                          {option.suffix}
+                        </span>
+                      )}
+                      {(option.disabledReason || option.detail) && (
+                        <small id={`${optionId}-reason`}>
+                          {option.detailNote && !option.disabledReason ? (
+                            <>
+                              <span data-handle="">{option.detail}</span>
+                              {option.detailNote}
+                            </>
+                          ) : (
+                            (option.disabledReason ?? option.detail)
+                          )}
+                        </small>
+                      )}
+                    </>
+                  );
+                  return (
+                    // biome-ignore lint/a11y/useFocusableInteractive: The listbox owns focus and exposes this row with aria-activedescendant.
+                    // biome-ignore lint/a11y/useKeyWithClickEvents: The listbox handles keyboard selection for its active row.
+                    <div
+                      key={option.value}
+                      data-mark={option.mark ? "" : undefined}
+                      className="window-select__option"
+                      id={optionId}
+                      role="option"
+                      aria-labelledby={`${optionId}-label`}
+                      aria-selected={option.value === value}
+                      aria-disabled={
+                        Boolean(option.disabledReason) || undefined
+                      }
+                      aria-describedby={
+                        option.disabledReason || option.detail
+                          ? `${optionId}-reason${option.suffix ? ` ${optionId}-suffix` : ""}`
+                          : undefined
+                      }
+                      data-active={index === activeIndex ? "" : undefined}
+                      onPointerMove={(event) => {
+                        // WebKit can synthesize a stationary move after keyboard scrolling.
+                        if (event.pointerType !== "mouse") return;
+                        const { clientX: x, clientY: y } = event;
+                        if (pointer.current?.x === x && pointer.current.y === y)
+                          return;
+                        pointer.current = { x, y };
+                        highlight(index, false);
+                      }}
+                      onClick={() => choose(index)}
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m3 8 3 3 7-7" />
+                      </svg>
+                      {option.mark ? (
+                        <>
+                          <span
+                            className="window-select__mark"
+                            aria-hidden="true"
+                          >
+                            {option.mark}
+                          </span>
+                          <span className="window-select__lines">{lines}</span>
+                        </>
+                      ) : (
+                        lines
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          </Body>
         </WindowDialog>,
         document.body,
       )}

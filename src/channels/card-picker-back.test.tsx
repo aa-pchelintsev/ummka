@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import "../empty-link-inbox.test-utils.ts";
 import { design, fixture, root } from "./navigation-app.test-utils.tsx";
 
@@ -81,6 +81,64 @@ test("the wide workspace owns Back for a channel card selector without a thread"
   expect(screen.getByRole("button", { name: "Stage" })).toBe(
     document.activeElement,
   );
+  expect(executeCardAction).not.toHaveBeenCalled();
+});
+
+test("Back cancels an open directory in the workspace before its first page arrives", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("innerHeight", 700);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
+  const listen = vi.mocked(onBackButtonPress);
+  listen.mockClear();
+  const { account } = fixture({});
+  const executeCardAction = vi.fn();
+  const readCardDirectory = vi.fn().mockReturnValue(new Promise(() => {}));
+  Object.assign(account, { executeCardAction, readCardDirectory });
+  account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
+    posts: [
+      {
+        ...post,
+        channelId,
+        message: "Daily",
+        cards: [
+          {
+            fields: [],
+            actions: [
+              {
+                kind: "users" as const,
+                id: "assign",
+                name: "Assign",
+                disabled: false,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    older: { kind: "end" },
+    newer: { kind: "end" },
+    firstInaccessiblePostTime: 0,
+  }));
+  const trigger = await screen.findByRole("button", { name: "Assign" });
+  fireEvent.click(trigger);
+  await screen.findByRole("combobox", { name: "Name or @username" });
+  expect(readCardDirectory).toHaveBeenCalledOnce();
+  const [, signal] = readCardDirectory.mock.calls[0];
+  if (process.env.TAURI_ENV_PLATFORM === "android")
+    expect(
+      screen.getByRole("listbox").closest("dialog")?.dataset.presentation,
+    ).toBe("screen");
+  if (process.env.TAURI_ENV_PLATFORM === "android") {
+    const [press] = listen.mock.calls.at(-1) ?? [];
+    if (!press) throw new Error("Missing Back listener");
+    await act(async () => press({ canGoBack: false }));
+  } else fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+  await waitFor(() => expect(signal.aborted).toBe(true));
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
   expect(executeCardAction).not.toHaveBeenCalled();
 });
 

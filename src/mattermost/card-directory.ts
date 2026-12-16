@@ -15,7 +15,7 @@ export type CardDirectoryQuery = {
   | { source: "channels" }
 );
 
-type CardDirectoryItem =
+export type CardDirectoryItem =
   | { kind: "user"; id: string; label: string; username: string }
   | {
       kind: "channel";

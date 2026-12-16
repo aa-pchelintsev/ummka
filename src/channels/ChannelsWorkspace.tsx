@@ -7540,6 +7540,14 @@ export function ChannelsWorkspace({
                                         value={{
                                           ...actions,
                                           cardCommands,
+                                          cardDirectory: {
+                                            account: connection,
+                                            teamId: team.id,
+                                            format:
+                                              settings?.nameFormat ??
+                                              "username",
+                                            sessionIssue,
+                                          },
                                           setCardPickerOpen,
                                           quoteDrafts: {
                                             channel: channelQuote,

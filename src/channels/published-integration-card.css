@@ -140,7 +140,7 @@
   flex-basis: calc((256.5px + 2 * var(--half-gap) - 100%) * 1000);
   max-width: calc(100% - 2 * var(--half-gap));
 }
-.published-command[aria-haspopup="listbox"] {
+.published-command[aria-haspopup] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
