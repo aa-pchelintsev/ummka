@@ -915,6 +915,10 @@ export function ChannelsWorkspace({
     position || browser.handoff ? undefined : reactionItems,
     Boolean(drawerOpener),
   );
+  const entryTab = compact ? activity.compactTab : "mentions";
+  const entryPending =
+    (compact && !activity.ready) ||
+    (entryTab === "mentions" && archivePolicy === undefined);
   const activityTabs =
     compact && currentActivity ? (
       <ActivityTabs
@@ -5790,19 +5794,11 @@ export function ChannelsWorkspace({
                 (compact && activity.hasNew ? ", " + reactionLabels.fresh : "")
               }
               data-tooltip={mentionTitle}
-              disabled={
-                compact
-                  ? !activity.ready ||
-                    (activity.compactTab === "mentions" &&
-                      archivePolicy === undefined)
-                  : archivePolicy === undefined
-              }
-              onClick={(event) =>
-                showActivity(
-                  compact ? activity.compactTab : "mentions",
-                  event.currentTarget,
-                )
-              }
+              disabled={!compact && entryPending}
+              aria-disabled={(compact && entryPending) || undefined}
+              onClick={(event) => {
+                if (!entryPending) showActivity(entryTab, event.currentTarget);
+              }}
             >
               <MentionMark />
               {compact && activity.hasNew && <span className="reaction-new" />}

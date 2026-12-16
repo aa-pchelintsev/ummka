@@ -4196,76 +4196,124 @@ test("reactions from the Threads list use the main area even with a retained cha
   ).toBe(true);
 });
 
-test("reaction tabs retain selection and scrolling without stealing keyboard focus when SQLite returns", async () => {
-  const resize = resizeWorkspace(1440);
+test.each(["tab", "search"])(
+  "reaction tabs retain selection and scrolling without stealing focus from %s when SQLite returns",
+  async (target) => {
+    const resize = resizeWorkspace(1440);
+    const { account } = fixture();
+    account.openRecentMentions.mockResolvedValue({
+      readPage: vi.fn().mockResolvedValue({
+        items: [],
+        nextPage: null,
+        firstInaccessiblePostTime: 0,
+      }),
+      filterKey: "mentions",
+    });
+    const page = {
+      membership: "0",
+      items: [{ post: { ...reply, message: "Current reaction" }, at: 100 }],
+      next: null,
+    };
+    account.readReceivedReactions.mockResolvedValue(page);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    const row = () => screen.findByRole("button", { name: /Current reaction/ });
+    fireEvent.click(await row());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Back to reactions" }),
+    );
+    const restored = await row();
+    expect(restored.getAttribute("aria-current")).toBe("true");
+    resize(390);
+    const pane = restored.closest(".collection-rows") as HTMLElement;
+    pane.scrollTop = 39;
+    restored.focus();
+    fireEvent.click(await screen.findByRole("tab", { name: "Mentions" }));
+    const mentions = await screen.findByRole("tab", {
+      name: "Mentions",
+      selected: true,
+    });
+    await waitFor(() => expect(document.activeElement === mentions).toBe(true));
+    let finish!: () => void;
+    account.readReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(page);
+        }),
+    );
+    fireEvent.keyDown(mentions, { key: "ArrowRight" });
+    fireEvent.keyDown(
+      await screen.findByRole("tab", { name: "Reactions", selected: true }),
+      { key: "ArrowLeft" },
+    );
+    await act(async () => finish());
+    account.readReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(page);
+        }),
+    );
+    fireEvent.keyDown(
+      await screen.findByRole("tab", { name: "Mentions", selected: true }),
+      { key: "ArrowRight" },
+    );
+    const tab = await screen.findByRole("tab", {
+      name: "Reactions",
+      selected: true,
+    });
+    await waitFor(() => expect(document.activeElement === tab).toBe(true));
+    const control =
+      target === "tab"
+        ? tab
+        : await screen.findByRole("button", { name: "Search" });
+    control.focus();
+    await act(async () => finish());
+    const current = await row();
+    expect(current.getAttribute("aria-current")).toBe("true");
+    expect(current.closest(".collection-rows")?.scrollTop).toBe(39);
+    expect(document.activeElement === control).toBe(true);
+  },
+);
+
+test("closing reactions returns focus to the compact entry while the initial tab is pending", async () => {
+  const resize = resizeWorkspace(741);
   const { account } = fixture();
-  account.openRecentMentions.mockResolvedValue({
-    readPage: vi.fn().mockResolvedValue({
-      items: [],
-      nextPage: null,
-      firstInaccessiblePostTime: 0,
-    }),
-    filterKey: "mentions",
-  });
-  const page = {
-    membership: "0",
-    items: [{ post: { ...reply, message: "Current reaction" }, at: 100 }],
-    next: null,
-  };
-  account.readReceivedReactions.mockResolvedValue(page);
+  let finish!: () => void;
+  account.readReactionActivity.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            membership: "0",
+            hasNew: false,
+            compactTab: "reactions",
+            seenThrough: 50,
+          });
+      }),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: "Reactions to my messages" }),
   );
-  const row = () => screen.findByRole("button", { name: /Current reaction/ });
-  fireEvent.click(await row());
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Back to reactions" }),
-  );
-  const restored = await row();
-  expect(restored.getAttribute("aria-current")).toBe("true");
-  resize(390);
-  const pane = restored.closest(".collection-rows") as HTMLElement;
-  pane.scrollTop = 39;
-  restored.focus();
-  fireEvent.click(await screen.findByRole("tab", { name: "Mentions" }));
-  const mentions = await screen.findByRole("tab", {
-    name: "Mentions",
-    selected: true,
-  });
-  await waitFor(() => expect(document.activeElement === mentions).toBe(true));
-  let finish!: () => void;
-  account.readReceivedReactions.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve(page);
-      }),
-  );
-  fireEvent.keyDown(mentions, { key: "ArrowRight" });
-  fireEvent.keyDown(
-    await screen.findByRole("tab", { name: "Reactions", selected: true }),
-    { key: "ArrowLeft" },
-  );
-  await act(async () => finish());
-  account.readReceivedReactions.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve(page);
-      }),
-  );
-  fireEvent.keyDown(
-    await screen.findByRole("tab", { name: "Mentions", selected: true }),
-    { key: "ArrowRight" },
-  );
+  resize(740);
   const tab = await screen.findByRole("tab", {
     name: "Reactions",
     selected: true,
   });
-  await waitFor(() => expect(document.activeElement === tab).toBe(true));
+  tab.focus();
+  fireEvent.keyDown(tab, { key: "Escape" });
+  const compact = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
+  expect(document.activeElement === compact).toBe(true);
+  fireEvent.click(compact);
+  expect(screen.queryByRole("tab")).toBeNull();
   await act(async () => finish());
-  const current = await row();
-  expect(current.getAttribute("aria-current")).toBe("true");
-  expect(current.closest(".collection-rows")?.scrollTop).toBe(39);
-  expect(document.activeElement === tab).toBe(true);
+  expect(document.activeElement === compact).toBe(true);
+  fireEvent.click(compact);
+  expect(
+    await screen.findByRole("tab", { name: "Reactions", selected: true }),
+  ).toBeTruthy();
 });
 
 test("closing reactions after both breakpoints restores the remounted desktop trigger", async () => {

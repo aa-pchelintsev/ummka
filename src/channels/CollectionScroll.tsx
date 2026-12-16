@@ -189,9 +189,17 @@ export function useCollectionReading(
   pending = false,
 ) {
   const openingPlace = useRef(reading?.place);
+  const initialFocus = useRef<Element | null>(null);
   useLayoutEffect(() => {
-    if (pending) return;
+    const active = document.activeElement;
+    if (pending) {
+      initialFocus.current ??= active;
+      return;
+    }
     if (
+      (initialFocus.current &&
+        active !== initialFocus.current &&
+        active !== document.body) ||
       pane.current
         ?.closest(".mentions-pane")
         ?.querySelector(".activity-tabs")
