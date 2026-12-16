@@ -1020,7 +1020,7 @@ export async function openAccountRestConnection(
             "member",
             active,
             historyChanges.sourceChanged,
-            channelEvents.revokePersonal,
+            historyChanges.departed,
           );
           if (state === "localPending") throw "history_storage_unavailable";
           if (state === "superseded")
@@ -1549,6 +1549,10 @@ export async function openAccountRestConnection(
     );
   }
   const channelEvents = accountChannelEvents(rid, sendCardAction);
+  historyChanges.subscribeToDepartures(
+    channelEvents.revokePersonal,
+    channelEvents.hasPersonal,
+  );
   function refreshEventAfterDeletion(commit: { eventRoot?: string }) {
     const root = commit.eventRoot;
     if (!root) return;
@@ -2648,16 +2652,21 @@ export async function openAccountRestConnection(
               } else if (notice.kind === "reconcile") {
                 // The ordered departure follows the early audience change. A
                 // buffered reply may have reached the account in between.
-                if (notice.joinedTeams) historyChanges.teamLeft();
+                if (notice.joinedTeams && !notice.replayedDeparture)
+                  historyChanges.teamLeft();
                 historyChanges.reconcileSources(
                   notice.joinedTeams
                     ? { kind: "roster", teams: new Set(notice.joinedTeams) }
                     : { kind: "reconcile" },
                 );
               } else if (notice.kind === "ownChannelMembership") {
-                historyChanges.sourceChanged(notice.channelId, {
-                  kind: notice.change,
-                });
+                historyChanges.sourceChanged(
+                  notice.channelId,
+                  {
+                    kind: notice.change,
+                  },
+                  notice.change === "left" && notice.replayedDeparture,
+                );
               } else if (notice.kind === "posts") {
                 for (const change of notice.changes) {
                   if (
@@ -2703,7 +2712,11 @@ export async function openAccountRestConnection(
                 (change.kind === "teamDeparture" && change.own)
               )
                 desktopUnread.invalidatePolicy();
-              if (change.kind === "teamDeparture" && change.own)
+              if (
+                change.kind === "teamDeparture" &&
+                change.own &&
+                !change.replayedDeparture
+              )
                 historyChanges.teamLeft(change.teamId);
               onAudience?.(change);
             },
@@ -3875,7 +3888,7 @@ export async function openAccountRestConnection(
             expected,
             active,
             historyChanges.sourceChanged,
-            channelEvents.revokePersonal,
+            historyChanges.departed,
           ),
         signal,
       );
@@ -3907,7 +3920,7 @@ export async function openAccountRestConnection(
       withAccountLifetime,
       membershipChanges,
       historyChanges.sourceChanged,
-      channelEvents.revokePersonal,
+      historyChanges.departed,
     ),
     readLinkTeamDestination(teamName: string, signal?: AbortSignal) {
       return readWhileOpen(

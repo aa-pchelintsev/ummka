@@ -700,5 +700,15 @@ export function accountChannelEvents(rid: number, sender?: PersonalSender) {
       rootId: rootId ?? null,
     });
   }
-  return { observeChannelEvents, sendTyping, revokePersonal: personal.revoke };
+  function hasPersonal(channelId: string) {
+    for (const entry of personal.handles.values())
+      if (entry.channelId === channelId) return true;
+    return false;
+  }
+  return {
+    observeChannelEvents,
+    sendTyping,
+    revokePersonal: personal.revoke,
+    hasPersonal,
+  };
 }

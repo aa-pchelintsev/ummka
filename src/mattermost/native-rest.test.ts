@@ -8426,6 +8426,7 @@ test("settled observer attempts detach from the account lifetime on older WebVie
     observeChannelEvents: receive,
     sendTyping: vi.fn(),
     revokePersonal: vi.fn(),
+    hasPersonal: vi.fn(),
   });
   ipc.mockResolvedValueOnce(27);
   const account = await openAccountRestConnection(
@@ -8574,6 +8575,7 @@ test("the signed account observer publishes closed-channel revocations and confi
     observeChannelEvents: receive,
     sendTyping: vi.fn(),
     revokePersonal: vi.fn(),
+    hasPersonal: vi.fn(),
   });
   ipc.mockResolvedValueOnce(27);
   const base = "https://chat.example.test";
