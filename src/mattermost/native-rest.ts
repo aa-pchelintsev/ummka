@@ -2485,6 +2485,21 @@ export async function openAccountRestConnection(
     },
     (address, signal) => historySync.reconcileVisit(address, signal),
   );
+  function reactionActivity(
+    teamId: string,
+    operation:
+      | { kind: "read" | "initialize" }
+      | { kind: "seen"; through: number }
+      | { kind: "select"; tab: "mentions" | "reactions" },
+  ) {
+    return readWhileOpen(() =>
+      invoke<{
+        seenThrough: number | null;
+        hasNew: boolean;
+        compactTab: "mentions" | "reactions";
+      }>("reaction_activity", { rid, teamId, operation }),
+    );
+  }
   const api = {
     ...connection,
     imageSources,
@@ -4749,6 +4764,14 @@ export async function openAccountRestConnection(
           : null;
       }, signal);
     },
+    readReactionActivity: (teamId: string) =>
+      reactionActivity(teamId, { kind: "read" }),
+    initializeReactionActivity: (teamId: string) =>
+      reactionActivity(teamId, { kind: "initialize" }),
+    markReactionActivitySeen: (teamId: string, through: number) =>
+      reactionActivity(teamId, { kind: "seen", through }),
+    setCompactActivityTab: (teamId: string, tab: "mentions" | "reactions") =>
+      reactionActivity(teamId, { kind: "select", tab }),
     readReceivedReactions(
       teamId: string,
       before: { at: number; id: string } | null = null,

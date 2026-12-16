@@ -780,15 +780,15 @@ pub(crate) struct QuoteReference {
     source_team: Option<String>,
 }
 
-pub(super) fn read_permitted_post(
+pub(super) fn post_permitted(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
     member_channel: Option<&str>,
     source_team: Option<&str>,
-) -> rusqlite::Result<Option<StoredPost>> {
+) -> rusqlite::Result<bool> {
     if let Some(name) = source_team {
         let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)? else {
-            return Ok(None);
+            return Ok(false);
         };
         if tx
             .prepare_cached(
@@ -797,15 +797,24 @@ pub(super) fn read_permitted_post(
             )?
             .exists(params![team, id])?
         {
-            return Ok(None);
+            return Ok(false);
         }
     }
     if let Some(channel) = member_channel
         && channel_post_revoked(tx, channel, id, None)?
     {
-        return Ok(None);
+        return Ok(false);
     }
-    if !super::read_access::visible(tx, id)? {
+    super::read_access::visible(tx, id)
+}
+
+fn read_permitted_post(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    member_channel: Option<&str>,
+    source_team: Option<&str>,
+) -> rusqlite::Result<Option<StoredPost>> {
+    if !post_permitted(tx, id, member_channel, source_team)? {
         return Ok(None);
     }
     tx.prepare_cached(READ)?

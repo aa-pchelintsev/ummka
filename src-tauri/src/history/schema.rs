@@ -1451,6 +1451,10 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: RECEIVED_OBJECTS,
     },
+    Migration {
+        statements: &[REACTION_VIEW, RESET_REACTION_VIEW],
+        objects: REACTION_VIEW_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
@@ -1624,6 +1628,10 @@ const POSTS_V99: &str = include_str!("migrations/0099_posts_schema.sql");
 const RECEIVED_TRIGGER: &str = include_str!("migrations/0099_received_reactions.sql");
 const RECEIVED_INDEX: &str = "CREATE INDEX history_received_order ON history_post(last_peer_reaction_at DESC,id DESC) WHERE last_peer_reaction_at IS NOT NULL";
 const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX);
+
+const REACTION_VIEW: &str = include_str!("migrations/0101_reaction_view.sql");
+const RESET_REACTION_VIEW: &str = "CREATE TRIGGER reset_reaction_view AFTER UPDATE OF generation ON history_owner WHEN NEW.generation<>OLD.generation BEGIN DELETE FROM history_reaction_view WHERE owner=OLD.slot; END";
+const REACTION_VIEW_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, REACTION_VIEW, RESET_REACTION_VIEW);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =

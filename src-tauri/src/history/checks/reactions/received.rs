@@ -156,7 +156,7 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     view.read(|tx| {
         let plan = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {CANDIDATES}"))?
-            .query_map(params![TEAM, 81, ""], |r| r.get::<_, String>(3))?
+            .query_map(params![TEAM, 81, "", 0], |r| r.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
         assert!(
@@ -186,5 +186,148 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     }
     assert!(before.is_none());
     assert_eq!(ids, (1..=62).rev().filter(|n| *n != 35).collect::<Vec<_>>());
+    Ok(())
+}
+
+#[test]
+fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryError> {
+    use crate::history::received::{
+        Activity,
+        Operation::{Initialize, Read, Seen, Select},
+        Tab,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    catalog(&mut view)?;
+    let mut other = AccountHistory::open(dir.path(), &identity)?;
+    let tab = Select {
+        tab: Tab::Reactions,
+    };
+    assert_eq!(view.reaction_activity(TEAM, tab)?.seen_through, None);
+    assert_eq!(view.reaction_activity(OTHER, Read)?, Activity::default());
+    let save = |view: &mut AccountHistory,
+                id: &str,
+                time: i64,
+                version: i64,
+                peer: bool|
+     -> Result<(), HistoryError> {
+        let mut row = reaction(id, if peer { BOB } else { ALICE }, "heart", CHANNEL);
+        row["createAt"] = json!(2);
+        row["updateAt"] = json!(time);
+        let load = view.begin_channel_load(CHANNEL)?;
+        view.apply_channel_page(
+            load,
+            &[serde_json::from_value(post(id, version, Some(json!([row])))).unwrap()],
+        )?;
+        Ok(())
+    };
+    save(&mut view, ROOT, 10, 10, true)?;
+    assert!(!view.reaction_activity(TEAM, Read)?.has_new);
+    let baseline = other.reaction_activity(TEAM, Initialize)?;
+    assert_eq!(
+        baseline,
+        Activity {
+            seen_through: Some(10),
+            compact_tab: Tab::Reactions,
+            has_new: false
+        }
+    );
+    save(&mut view, REPLY, 10, 11, true)?;
+    assert_eq!(view.reaction_activity(TEAM, Read)?, baseline);
+    save(&mut view, REPLY, 20, 20, true)?;
+    let shown = view.read_received_reactions(TEAM, None, 30)?.items[0].at;
+    assert_eq!(shown, 20);
+    assert!(other.reaction_activity(TEAM, Initialize)?.has_new);
+    assert!(view.read_post(REPLY)?.is_some());
+    save(&mut other, ROOT, 30, 30, true)?;
+    assert!(
+        view.reaction_activity(TEAM, Seen { through: shown })?
+            .has_new
+    );
+    other.reaction_activity(TEAM, Select { tab: Tab::Mentions })?;
+    assert_eq!(
+        view.reaction_activity(TEAM, Seen { through: 10 })?
+            .seen_through,
+        Some(20)
+    );
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    let latest = view.reaction_activity(TEAM, Read)?;
+    assert_eq!(
+        latest,
+        Activity {
+            seen_through: Some(20),
+            compact_tab: Tab::Mentions,
+            has_new: true
+        }
+    );
+    save(&mut other, ROOT, 40, 40, false)?;
+    assert!(!view.reaction_activity(TEAM, Read)?.has_new);
+    save(&mut other, ROOT, 50, 50, true)?;
+    view.set_permalink_membership(CHANNEL, false)?;
+    assert!(!view.reaction_activity(TEAM, Read)?.has_new);
+    other.reaction_activity(OTHER, Initialize)?;
+    view.remove_departed_team(TEAM)?;
+    assert_eq!(
+        other.reaction_activity(TEAM, Seen { through: 50 })?,
+        Activity::default()
+    );
+    assert_eq!(
+        other.read(
+            |tx| tx.query_row("SELECT team_id FROM history_reaction_view", [], |row| {
+                row.get::<_, String>(0)
+            })
+        )?,
+        OTHER
+    );
+    view.database.new_login(&identity)?;
+    assert!(matches!(
+        other.reaction_activity(OTHER, Seen { through: 50 }),
+        Err(HistoryError::StaleOwner)
+    ));
+    let mut fresh = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(fresh.reaction_activity(OTHER, Read)?, Activity::default());
+    Ok(())
+}
+
+#[test]
+fn shared_direct_messages_follow_the_catalog_and_accepted_origin() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    catalog(&mut view)?;
+    view.write(|tx|{
+        tx.execute("UPDATE sidebar_channel SET kind='D'",[])?;
+        tx.execute("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,delete_at,muted)
+                    VALUES(?1,0,?2,'D','dm','','','',0,0)", [OTHER,CHANNEL])?;
+        Ok(())
+    })?;
+    let change = post(
+        ROOT,
+        10,
+        Some(json!([reaction(ROOT, BOB, "wave", CHANNEL)])),
+    );
+    let load = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(load, &[serde_json::from_value(change).unwrap()])?;
+    for team in [TEAM, OTHER] {
+        assert_eq!(view.read_received_reactions(team, None, 30)?.items.len(), 1);
+    }
+    view.write(|tx| tx.execute("DELETE FROM sidebar_channel WHERE team_id=?1", [OTHER]))?;
+    assert!(
+        view.read_received_reactions(OTHER, None, 30)?
+            .items
+            .is_empty()
+    );
+    assert_eq!(view.read_received_reactions(TEAM, None, 30)?.items.len(), 1);
+    let mut webhook = post(ROOT, 11, None);
+    webhook["fromWebhook"] = json!(true);
+    let load = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(load, &[serde_json::from_value(webhook).unwrap()])?;
+    assert!(
+        view.read_received_reactions(TEAM, None, 30)?
+            .items
+            .is_empty()
+    );
     Ok(())
 }

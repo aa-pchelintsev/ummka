@@ -15,6 +15,8 @@ Ummka saves messages it has fetched from Mattermost. A post body answers “what
 
 **Received reactions** use the signed post snapshot. Format 99 adds a partial index on the latest active reaction from someone other than the owner, ordered by update time and post ID. Format 100 fills it from existing snapshots. Writers attach reactions after saving the body. The same SQLite trigger runs on snapshot replacement and changes of author or origin. [The reader](../src-tauri/src/history/received.rs) verifies current team, channel, root and body access before counting a row toward the page. Only the returned copy omits the owner's reactions.
 
+Format 101 remembers the last viewed reaction time and compact activity tab independently per team. Initialize once after recovery. The indicator probes the same index and access checks without decoding messages. Only leaving a displayed list advances the time to the newest reaction shown. A team departure or new login clears the corresponding preference and time.
+
 The Rust host opens an installation-specific SQLite file and binds access to the current account owner. A Tauri resource ID (RID) identifies an open account connection. The native operation checks the owner before serving data. Opening another connection for the same owner can reuse committed history. [Account history](../src-tauri/src/history.rs) · [Native history commands](../src-tauri/src/rest_ipc/history.rs)
 
 ## Reading a conversation
