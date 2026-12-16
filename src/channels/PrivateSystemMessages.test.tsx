@@ -2,6 +2,7 @@ import { act, render, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { takePersonalActions } from "../mattermost/personal-card-actions.ts";
+import { readThreadPage } from "../mattermost/thread-page.ts";
 import {
   HistoricalPrivateMessage,
   PrivateMessages,
@@ -556,9 +557,11 @@ test("an action-only personal reply without rendered controls can gain text late
   expect(store.read(place)[0]).toMatchObject({ at: 500, text: "Description" });
 });
 
-test.each(["exact", "page"])(
+test.each(["exact", "page", "limited"])(
   "a personal command is retired across views on a committed %s denial without a watched pane",
   async (mode) => {
+    const channelId = "a".repeat(26);
+    const rootId = "r".repeat(26);
     const writer = createChannelHistoryChanges("away");
     const view = createChannelHistoryChanges("away");
     const store = privateMessages();
@@ -597,8 +600,8 @@ test.each(["exact", "page"])(
         kind: "personalPost" as const,
         change: "created" as const,
         postId: "temporary",
-        channelId: "away",
-        rootId: "root",
+        channelId,
+        rootId,
         at: 1,
         username: null,
         userId: null,
@@ -614,13 +617,41 @@ test.each(["exact", "page"])(
       });
       const pending = commands.send({ executeCardAction }, "ship");
       expect(executeCardAction).toHaveBeenCalledOnce();
-      const access = { kind: "unavailable" as const, postId: "root" };
-      if (mode === "exact") writer.notifyAccess("away", undefined, access);
-      else writer.notify("away", undefined, [], undefined, undefined, [access]);
+      const access = { kind: "unavailable" as const, postId: rootId };
+      if (mode === "limited") {
+        const page = await readThreadPage(
+          {
+            getPostThread: vi.fn().mockResolvedValue({
+              order: [],
+              posts: {},
+              firstInaccessiblePostTime: 42,
+            }),
+          },
+          { channelId, rootId, collapsedThreads: true, direction: "up" },
+        );
+        if (page.kind !== "inaccessible")
+          throw Error("Expected a limited thread");
+        const cutoff = {
+          kind: "cutoff" as const,
+          time: page.firstInaccessiblePostTime,
+        };
+        writer.notifyAccess(channelId, undefined, cutoff);
+        writer.notifyAccess(channelId, undefined, {
+          ...cutoff,
+          rootId: "another",
+        });
+        expect(store.read({ channelId, rootId })).toHaveLength(1);
+        writer.notify(channelId, undefined, undefined, undefined, undefined, [
+          { ...cutoff, rootId },
+        ]);
+      } else if (mode === "exact")
+        writer.notifyAccess(channelId, undefined, access);
+      else
+        writer.notify(channelId, undefined, [], undefined, undefined, [access]);
       finish();
       expect(await pending).toEqual({ kind: "unavailable" });
-      expect(store.read({ channelId: "away", rootId: "root" })).toHaveLength(0);
-      expect(store.read({ channelId: "away" })).toHaveLength(1);
+      expect(store.read({ channelId, rootId })).toHaveLength(0);
+      expect(store.read({ channelId })).toHaveLength(1);
       expect(await commands.send({ executeCardAction }, "ship")).toEqual({
         kind: "unavailable",
       });

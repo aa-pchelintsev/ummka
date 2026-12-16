@@ -94,8 +94,11 @@ export function createChannelHistoryChanges(account?: string) {
     const [, posts, , , , restrictions] = args;
     for (const post of posts ?? [])
       if (post.kind === "remove") retireThread(channelId, post.id);
-    for (const access of restrictions ?? [])
-      if (access.kind !== "cutoff") retireThread(channelId, access.postId);
+    for (const access of restrictions ?? []) {
+      // Only a thread-scoped cutoff identifies a root outside the history limit.
+      const id = access.kind === "cutoff" ? access.rootId : access.postId;
+      if (id) retireThread(channelId, id);
+    }
     activityChanged(channelId);
     for (const listener of channels.get(channelId)?.keys() ?? [])
       listener(...args);
