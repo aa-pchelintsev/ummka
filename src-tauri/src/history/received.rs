@@ -146,9 +146,19 @@ pub(crate) enum Tab {
 pub(crate) enum Operation {
     Read,
     Capture,
-    Initialize { through: i64, membership: String },
-    Seen { through: i64, membership: String },
-    Select { tab: Tab, membership: String },
+    Initialize {
+        captured: i64,
+        recovered: i64,
+        membership: String,
+    },
+    Seen {
+        through: i64,
+        membership: String,
+    },
+    Select {
+        tab: Tab,
+        membership: String,
+    },
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -169,7 +179,7 @@ impl AccountHistory {
         operation: Operation,
     ) -> Result<Activity, HistoryError> {
         if !is_mattermost_id(team)
-            || matches!(operation, Operation::Initialize{through,..} if !(0..=MAX_TIME).contains(&through))
+            || matches!(operation, Operation::Initialize{captured,recovered,..} if !(0..=MAX_TIME).contains(&captured) || !(0..=MAX_TIME).contains(&recovered))
             || matches!(operation,Operation::Seen { through,.. } if !(1..=MAX_TIME).contains(&through))
         {
             return Err(HistoryError::InvalidDirectory);
@@ -233,8 +243,9 @@ impl Operation {
                 None
             }
             Self::Capture if state.seen_through.is_none() => {
-                // Capture active peer reactions before recovery starts. A live
-                // read may commit between this snapshot and initialization.
+                // Freeze the local half before recovery. Initialize also needs
+                // the maximum of the signed pages from that recovery, never a
+                // new snapshot of checkpoints that live reads could advance.
                 let checkpoint: i64 = tx.query_row(
                     &format!(
                         "SELECT coalesce(max(max(c.updated,coalesce(m.value,0))),0)
@@ -248,26 +259,39 @@ impl Operation {
                 return Ok(state);
             }
             Self::Initialize {
-                through,
+                captured,
+                recovered,
                 membership,
-            } if membership == state.membership && state.seen_through.is_none() => Some(through),
+            } if membership == state.membership && state.seen_through.is_none() => {
+                Some(captured.max(recovered))
+            }
             Self::Seen {
                 through,
                 membership,
-            } if membership == state.membership
-                && state.seen_through.is_none_or(|old| old < through) =>
-            {
-                Some(through)
-            }
+            } if membership == state.membership => match state.seen_through {
+                None => {
+                    tx.execute(
+                            "INSERT INTO history_reaction_view(team_id,pending_through) VALUES(?1,?2)
+                             ON CONFLICT(owner,team_id) DO UPDATE SET
+                             pending_through=max(coalesce(pending_through,0),excluded.pending_through)",
+                            params![team,through],
+                        )?;
+                    None
+                }
+                Some(old) if old < through => Some(through),
+                _ => None,
+            },
             _ => None,
         };
         if let Some(at) = through {
-            tx.execute(
+            state.seen_through = Some(tx.query_row(
                 "INSERT INTO history_reaction_view(team_id,seen_through) VALUES(?1,?2)
-                ON CONFLICT(owner,team_id) DO UPDATE SET seen_through=excluded.seen_through",
+                ON CONFLICT(owner,team_id) DO UPDATE SET
+                seen_through=max(excluded.seen_through,coalesce(pending_through,0)),
+                pending_through=NULL RETURNING seen_through",
                 params![team, at],
-            )?;
-            state.seen_through = Some(at);
+                |row| row.get(0),
+            )?);
         }
         if let Some(at) = state.seen_through {
             state.has_new = latest(at)?.is_some();

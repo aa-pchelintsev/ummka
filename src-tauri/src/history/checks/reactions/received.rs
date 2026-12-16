@@ -173,7 +173,8 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
             TEAM,
             Operation::Initialize {
                 membership: "0".into(),
-                through
+                recovered: 0,
+                captured: through
             }
         )?
         .seen_through,
@@ -188,9 +189,10 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     // Neither the page nor the dot should open its reaction index range.
     view.reaction_activity(
         OTHER,
-        Operation::Seen {
+        Operation::Initialize {
             membership: "0".into(),
-            through: 1,
+            recovered: 0,
+            captured: 1,
         },
     )?;
     assert!(view.reaction_activity(OTHER, Operation::Read)?.has_new);
@@ -297,7 +299,8 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
         TEAM,
         Initialize {
             membership: "0".into(),
-            through,
+            recovered: 0,
+            captured: through,
         },
     )?;
     assert_eq!(
@@ -321,7 +324,8 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
                 TEAM,
                 Initialize {
                     membership: "0".into(),
-                    through: 100
+                    recovered: 0,
+                    captured: 100
                 }
             )?
             .has_new
@@ -378,7 +382,8 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
         OTHER,
         Initialize {
             membership: "0".into(),
-            through: 0,
+            recovered: 0,
+            captured: 0,
         },
     )?;
     view.remove_departed_team(TEAM)?;
@@ -459,7 +464,8 @@ fn startup_snapshot_separates_later_live_reactions_from_old_thread_history()
             TEAM,
             Initialize {
                 membership: "0".into(),
-                through,
+                recovered: 0,
+                captured: through,
             },
         )?;
         if with_thread {
@@ -470,6 +476,83 @@ fn startup_snapshot_separates_later_live_reactions_from_old_thread_history()
             Some(if with_thread { 100 } else { 10 })
         );
         assert_eq!(view.reaction_activity(TEAM, Read)?.has_new, !with_thread);
+    }
+    Ok(())
+}
+
+#[test]
+fn initial_recovery_merges_early_visits_without_swallowing_later_events() -> Result<(), HistoryError>
+{
+    use crate::history::received::Operation::{Capture, Initialize, Read, Seen};
+    for early in [None, Some(10), Some(80)] {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = account(BASE, ALICE);
+        let mut view = AccountHistory::open(dir.path(), &identity)?;
+        catalog(&mut view)?;
+        let save = |view: &mut AccountHistory, time: i64| -> Result<(), HistoryError> {
+            let mut r = reaction(ROOT, BOB, "heart", CHANNEL);
+            r["createAt"] = json!(2);
+            r["updateAt"] = json!(time);
+            let load = view.begin_channel_load(CHANNEL)?;
+            view.apply_channel_events(
+                load,
+                vec![serde_json::from_value(post(ROOT, time, Some(json!([r])))).unwrap()],
+                vec![],
+                &[],
+            )?;
+            Ok(())
+        };
+        if early.is_some() {
+            save(&mut view, 10)?;
+        }
+        let snapshot = view.reaction_activity(TEAM, Capture)?;
+        let captured = snapshot.baseline.unwrap();
+        assert_eq!(captured, if early.is_some() { 10 } else { 0 });
+        let membership = snapshot.membership;
+        if let Some(at) = early {
+            if at > 10 {
+                save(&mut view, at)?;
+            }
+            for through in [at, 10] {
+                let pending = view.reaction_activity(
+                    TEAM,
+                    Seen {
+                        through,
+                        membership: membership.clone(),
+                    },
+                )?;
+                assert_eq!(pending.seen_through, None);
+                assert!(!pending.has_new);
+            }
+        }
+        save(&mut view, 50)?;
+        let recovered = 51;
+        view.write(|tx| {
+            tx.execute(
+                "INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids)
+                     VALUES(?1,1,?2,'[]')",
+                params![CHANNEL, recovered],
+            )
+        })?;
+        drop(view);
+        let mut view = AccountHistory::open(dir.path(), &identity)?;
+        // Live reconciliation advances SQLite after the last signed page.
+        if early.is_none() {
+            save(&mut view, 100)?;
+            view.write(|tx| tx.execute("UPDATE history_sync_checkpoint SET updated=101", []))?;
+        }
+        let init = view.reaction_activity(
+            TEAM,
+            Initialize {
+                captured,
+                recovered,
+                membership,
+            },
+        )?;
+        assert_eq!(init.seen_through, Some(recovered.max(early.unwrap_or(0))));
+        assert_eq!(init.has_new, early.is_none());
+        save(&mut view, 100)?;
+        assert!(view.reaction_activity(TEAM, Read)?.has_new);
     }
     Ok(())
 }
@@ -489,9 +572,10 @@ fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(
     view.apply_channel_page(load, &[serde_json::from_value(reply).unwrap()])?;
     view.reaction_activity(
         TEAM,
-        Seen {
+        Initialize {
             membership: "0".into(),
-            through: 1,
+            recovered: 0,
+            captured: 1,
         },
     )?;
     let check = |view: &mut AccountHistory, visible: bool| -> Result<(), HistoryError> {
@@ -532,7 +616,8 @@ fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(
     assert_ne!(fresh.membership, old);
     for stale in [
         Initialize {
-            through: 12,
+            recovered: 0,
+            captured: 12,
             membership: old.clone(),
         },
         Seen {
@@ -551,7 +636,8 @@ fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(
     let init = view.reaction_activity(
         TEAM,
         Initialize {
-            through: 52,
+            recovered: 0,
+            captured: 52,
             membership: fresh.membership,
         },
     )?;

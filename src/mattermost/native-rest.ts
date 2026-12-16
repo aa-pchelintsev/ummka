@@ -2489,7 +2489,13 @@ export async function openAccountRestConnection(
     teamId: string,
     operation:
       | { kind: "read" | "capture" }
-      | { kind: "seen" | "initialize"; through: number; membership: string }
+      | { kind: "seen"; through: number; membership: string }
+      | {
+          kind: "initialize";
+          captured: number;
+          recovered: number;
+          membership: string;
+        }
       | { kind: "select"; tab: "mentions" | "reactions"; membership: string },
   ) {
     return readWhileOpen(() =>
@@ -4770,9 +4776,8 @@ export async function openAccountRestConnection(
       reactionActivity(teamId, { kind: capture ? "capture" : "read" }),
     initializeReactionActivity: (
       teamId: string,
-      through: number,
-      membership: string,
-    ) => reactionActivity(teamId, { kind: "initialize", membership, through }),
+      snapshot: { captured: number; recovered: number; membership: string },
+    ) => reactionActivity(teamId, { kind: "initialize", ...snapshot }),
     markReactionActivitySeen: (
       teamId: string,
       through: number,
