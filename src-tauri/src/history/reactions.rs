@@ -19,6 +19,20 @@ pub(crate) struct PostReaction {
     remote_id: Option<String>,
 }
 
+// Match the first appearance of each emoji on the original post, even if
+// the author started a group that other people joined later.
+pub(super) fn retain_peer_badges(rows: &mut Vec<PostReaction>, author: &str) {
+    if !rows.iter().any(|r| r.user_id == author) {
+        return;
+    }
+    let mut order = std::collections::HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        order.entry(row.emoji_name.clone()).or_insert(index);
+    }
+    rows.retain(|r| r.user_id != author);
+    rows.sort_by_key(|r| order[&r.emoji_name]);
+}
+
 // The verified parent supplies the post and channel IDs. All stored reactions are active.
 type StoredReaction = (String, String, i64, i64, bool, Option<String>);
 

@@ -826,9 +826,6 @@ pub(super) fn reaction_root_permitted(
     channel: &str,
     team: &str,
 ) -> rusqlite::Result<bool> {
-    if !post_address_permitted(tx, root, Some(channel), Some(team))? {
-        return Ok(false);
-    }
     let (deleted,cached,denied):(bool,bool,bool)=tx.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM history_post_deletion WHERE channel_id=?2 AND post_id=?1),
                 EXISTS(SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2),
@@ -838,14 +835,24 @@ pub(super) fn reaction_root_permitted(
         return Ok(false);
     }
     if cached {
-        return super::read_access::visible(tx, root);
+        return post_permitted(tx, root, Some(channel), Some(team));
     }
+    if channel_post_revoked(tx, channel, root, None)? {
+        return Ok(false);
+    }
+    let Some(team_id) = super::departure::joined_permalink_team(tx, Some(channel), team)? else {
+        return Ok(false);
+    };
+    let departure: Option<i64> = tx
+        .prepare_cached("SELECT observation FROM permalink_team_departure WHERE team_id=?1")?
+        .query_row([team_id], |row| row.get(0))
+        .optional()?;
     let cutoff = tx
         .prepare_cached(KNOWN_CUTOFF)?
         .query_row([channel], |row| row.get(0))
         .optional()?
         .unwrap_or(0);
-    if !denied && cutoff == 0 {
+    if !denied && cutoff == 0 && departure.is_none() {
         return Ok(true);
     }
     super::read_access::signed_root_is_visible(
@@ -853,7 +860,7 @@ pub(super) fn reaction_root_permitted(
         root,
         channel,
         cutoff,
-        membership_revision(tx, channel)?,
+        membership_revision(tx, channel)?.max(departure),
     )
 }
 

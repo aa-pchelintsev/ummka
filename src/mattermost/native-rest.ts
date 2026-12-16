@@ -2489,11 +2489,12 @@ export async function openAccountRestConnection(
     teamId: string,
     operation:
       | { kind: "read" | "capture" }
-      | { kind: "seen" | "initialize"; through: number }
-      | { kind: "select"; tab: "mentions" | "reactions" },
+      | { kind: "seen" | "initialize"; through: number; membership: string }
+      | { kind: "select"; tab: "mentions" | "reactions"; membership: string },
   ) {
     return readWhileOpen(() =>
       invoke<{
+        membership: string;
         baseline?: number;
         seenThrough: number | null;
         hasNew: boolean;
@@ -4767,12 +4768,21 @@ export async function openAccountRestConnection(
     },
     readReactionActivity: (teamId: string, capture = false) =>
       reactionActivity(teamId, { kind: capture ? "capture" : "read" }),
-    initializeReactionActivity: (teamId: string, through: number) =>
-      reactionActivity(teamId, { kind: "initialize", through }),
-    markReactionActivitySeen: (teamId: string, through: number) =>
-      reactionActivity(teamId, { kind: "seen", through }),
-    setCompactActivityTab: (teamId: string, tab: "mentions" | "reactions") =>
-      reactionActivity(teamId, { kind: "select", tab }),
+    initializeReactionActivity: (
+      teamId: string,
+      through: number,
+      membership: string,
+    ) => reactionActivity(teamId, { kind: "initialize", membership, through }),
+    markReactionActivitySeen: (
+      teamId: string,
+      through: number,
+      membership: string,
+    ) => reactionActivity(teamId, { kind: "seen", membership, through }),
+    setCompactActivityTab: (
+      teamId: string,
+      tab: "mentions" | "reactions",
+      membership: string,
+    ) => reactionActivity(teamId, { kind: "select", membership, tab }),
     readReceivedReactions(
       teamId: string,
       before: { at: number; id: string } | null = null,
@@ -4780,6 +4790,7 @@ export async function openAccountRestConnection(
     ) {
       return readWhileOpen(() =>
         invoke<{
+          membership: string;
           items: { at: number; post: LocalPost }[];
           next: { at: number; id: string } | null;
         }>("read_received_reactions", { rid, teamId, before, limit }),

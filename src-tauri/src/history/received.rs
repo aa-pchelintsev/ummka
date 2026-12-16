@@ -23,6 +23,7 @@ pub(crate) struct Item {
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Page {
+    pub(super) membership: String,
     pub(super) items: Vec<Item>,
     pub(super) next: Option<Cursor>,
 }
@@ -116,14 +117,18 @@ impl AccountHistory {
             for key in keys.into_iter().take(limit) {
                 let mut post = query.query_row([&key.id], StoredPost::from_row)?;
                 if let Some(rows) = &mut post.reactions {
-                    rows.retain(|reaction| reaction.user_id != post.user_id);
+                    super::reactions::retain_peer_badges(rows, &post.user_id);
                 }
                 items.push(Item { at: key.at, post });
                 if more && items.len() == limit {
                     next = Some(key);
                 }
             }
-            Ok(Page { items, next })
+            Ok(Page {
+                items,
+                next,
+                membership: membership(tx, team)?,
+            })
         })
     }
 }
@@ -141,14 +146,15 @@ pub(crate) enum Tab {
 pub(crate) enum Operation {
     Read,
     Capture,
-    Initialize { through: i64 },
-    Seen { through: i64 },
-    Select { tab: Tab },
+    Initialize { through: i64, membership: String },
+    Seen { through: i64, membership: String },
+    Select { tab: Tab, membership: String },
 }
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Activity {
+    pub(super) membership: String,
     pub(super) compact_tab: Tab,
     pub(super) seen_through: Option<i64>,
     pub(super) has_new: bool,
@@ -163,8 +169,8 @@ impl AccountHistory {
         operation: Operation,
     ) -> Result<Activity, HistoryError> {
         if !is_mattermost_id(team)
-            || matches!(operation, Operation::Initialize{through} if !(0..=MAX_TIME).contains(&through))
-            || matches!(operation,Operation::Seen { through } if !(1..=MAX_TIME).contains(&through))
+            || matches!(operation, Operation::Initialize{through,..} if !(0..=MAX_TIME).contains(&through))
+            || matches!(operation,Operation::Seen { through,.. } if !(1..=MAX_TIME).contains(&through))
         {
             return Err(HistoryError::InvalidDirectory);
         }
@@ -178,29 +184,42 @@ impl AccountHistory {
     }
 }
 
+// A team ID survives rejoining. The last departure distinguishes visits
+// and signed recovery snapshots from an earlier membership in this login.
+fn membership(tx: &Transaction<'_>, team: &str) -> rusqlite::Result<String> {
+    tx.prepare_cached(
+        "SELECT CAST(coalesce(d.observation,0) AS TEXT)
+        FROM joined_team t LEFT JOIN permalink_team_departure d USING(team_id)
+        WHERE t.team_id=?1",
+    )?
+    .query_row([team], |row| row.get(0))
+    .optional()
+    .map(Option::unwrap_or_default)
+}
+
 impl Operation {
     fn apply(self, tx: &Transaction<'_>, team: &str) -> rusqlite::Result<Activity> {
-        if !tx
-            .prepare_cached("SELECT 1 FROM joined_team WHERE team_id=?1")?
-            .exists([team])?
-        {
+        let current = membership(tx, team)?;
+        if current.is_empty() {
             return Ok(Activity::default());
         }
         let mut state = tx.prepare_cached(
             "SELECT seen_through, compact_tab='reactions' FROM history_reaction_view WHERE owner=1 AND team_id=?1"
         )?.query_row([team], |row| Ok(Activity {
+            membership: String::new(),
             seen_through: row.get(0)?,
             compact_tab: if row.get(1)? { Tab::Reactions } else { Tab::Mentions },
             has_new: false,
             baseline:None,
         })).optional()?.unwrap_or_default();
+        state.membership = current;
         let latest = |since| -> rusqlite::Result<Option<i64>> {
             Ok(candidates(tx, team, None, 1, since)?
                 .first()
                 .map(|item| item.at))
         };
         let through = match self {
-            Self::Select { tab } => {
+            Self::Select { tab, membership } if membership == state.membership => {
                 let name = match tab {
                     Tab::Mentions => "mentions",
                     Tab::Reactions => "reactions",
@@ -228,8 +247,16 @@ impl Operation {
                 state.baseline = Some(latest(checkpoint)?.unwrap_or(checkpoint));
                 return Ok(state);
             }
-            Self::Initialize { through } if state.seen_through.is_none() => Some(through),
-            Self::Seen { through } if state.seen_through.is_none_or(|old| old < through) => {
+            Self::Initialize {
+                through,
+                membership,
+            } if membership == state.membership && state.seen_through.is_none() => Some(through),
+            Self::Seen {
+                through,
+                membership,
+            } if membership == state.membership
+                && state.seen_through.is_none_or(|old| old < through) =>
+            {
                 Some(through)
             }
             _ => None,

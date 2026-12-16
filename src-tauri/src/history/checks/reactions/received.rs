@@ -44,8 +44,8 @@ fn received_reactions_follow_the_accepted_snapshot_and_access() -> Result<(), Hi
             10,
             Some(json!([
                 reaction(REPLY, ALICE, "wave", CHANNEL),
-                latest,
-                reaction(REPLY, BOB, "heart", "")
+                reaction(REPLY, BOB, "heart", ""),
+                latest
             ])),
         ),
     ]
@@ -65,7 +65,10 @@ fn received_reactions_follow_the_accepted_snapshot_and_access() -> Result<(), Hi
     let page = view.read_received_reactions(TEAM, None, 30)?;
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].at, 1_795_970_051_300);
-    assert_eq!(page.items[0].post.reactions.as_ref().unwrap().len(), 2);
+    let peers = serde_json::to_value(&page.items[0].post.reactions).unwrap();
+    assert_eq!(peers.as_array().unwrap().len(), 2);
+    assert_eq!(peers[0]["emojiName"], "wave");
+    assert_eq!(peers[1]["emojiName"], "heart");
     assert_eq!(view.read_post(REPLY)?.unwrap().reactions.unwrap().len(), 3);
     assert!(
         view.read_received_reactions(OTHER, None, 30)?
@@ -166,8 +169,14 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
         .baseline
         .unwrap();
     assert_eq!(
-        view.reaction_activity(TEAM, Operation::Initialize { through })?
-            .seen_through,
+        view.reaction_activity(
+            TEAM,
+            Operation::Initialize {
+                membership: "0".into(),
+                through
+            }
+        )?
+        .seen_through,
         Some(80)
     );
     assert!(!view.reaction_activity(TEAM, Operation::Read)?.has_new);
@@ -177,7 +186,13 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     );
     // A cached channel with 4,935 rows remains in the sidebar after refusal.
     // Neither the page nor the dot should open its reaction index range.
-    view.reaction_activity(OTHER, Operation::Seen { through: 1 })?;
+    view.reaction_activity(
+        OTHER,
+        Operation::Seen {
+            membership: "0".into(),
+            through: 1,
+        },
+    )?;
     assert!(view.reaction_activity(OTHER, Operation::Read)?.has_new);
     view.set_permalink_membership(OTHER, false)?;
     assert!(!view.read(|tx| tx.prepare(CHANNELS)?.exists([OTHER]))?);
@@ -236,10 +251,17 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     catalog(&mut view)?;
     let mut other = AccountHistory::open(dir.path(), &identity)?;
     let tab = Select {
+        membership: "0".into(),
         tab: Tab::Reactions,
     };
     assert_eq!(view.reaction_activity(TEAM, tab)?.seen_through, None);
-    assert_eq!(view.reaction_activity(OTHER, Read)?, Activity::default());
+    assert_eq!(
+        view.reaction_activity(OTHER, Read)?,
+        Activity {
+            membership: "0".into(),
+            ..Default::default()
+        }
+    );
     let save = |view: &mut AccountHistory,
                 id: &str,
                 time: i64,
@@ -271,10 +293,17 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
         .reaction_activity(TEAM, crate::history::received::Operation::Capture)?
         .baseline
         .unwrap();
-    let baseline = other.reaction_activity(TEAM, Initialize { through })?;
+    let baseline = other.reaction_activity(
+        TEAM,
+        Initialize {
+            membership: "0".into(),
+            through,
+        },
+    )?;
     assert_eq!(
         baseline,
         Activity {
+            membership: "0".into(),
             seen_through: Some(10),
             compact_tab: Tab::Reactions,
             has_new: false,
@@ -288,19 +317,43 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     assert_eq!(shown, 20);
     assert!(
         other
-            .reaction_activity(TEAM, Initialize { through: 100 })?
+            .reaction_activity(
+                TEAM,
+                Initialize {
+                    membership: "0".into(),
+                    through: 100
+                }
+            )?
             .has_new
     );
     assert!(view.read_post(REPLY)?.is_some());
     save(&mut other, ROOT, 30, 30, true)?;
     assert!(
-        view.reaction_activity(TEAM, Seen { through: shown })?
-            .has_new
+        view.reaction_activity(
+            TEAM,
+            Seen {
+                membership: "0".into(),
+                through: shown
+            }
+        )?
+        .has_new
     );
-    other.reaction_activity(TEAM, Select { tab: Tab::Mentions })?;
+    other.reaction_activity(
+        TEAM,
+        Select {
+            membership: "0".into(),
+            tab: Tab::Mentions,
+        },
+    )?;
     assert_eq!(
-        view.reaction_activity(TEAM, Seen { through: 10 })?
-            .seen_through,
+        view.reaction_activity(
+            TEAM,
+            Seen {
+                membership: "0".into(),
+                through: 10
+            }
+        )?
+        .seen_through,
         Some(20)
     );
     drop(view);
@@ -309,6 +362,7 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     assert_eq!(
         latest,
         Activity {
+            membership: "0".into(),
             seen_through: Some(20),
             compact_tab: Tab::Mentions,
             has_new: true,
@@ -320,10 +374,22 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     save(&mut other, ROOT, 50, 50, true)?;
     view.set_permalink_membership(CHANNEL, false)?;
     assert!(!view.reaction_activity(TEAM, Read)?.has_new);
-    other.reaction_activity(OTHER, Initialize { through: 0 })?;
+    other.reaction_activity(
+        OTHER,
+        Initialize {
+            membership: "0".into(),
+            through: 0,
+        },
+    )?;
     view.remove_departed_team(TEAM)?;
     assert_eq!(
-        other.reaction_activity(TEAM, Seen { through: 50 })?,
+        other.reaction_activity(
+            TEAM,
+            Seen {
+                membership: "0".into(),
+                through: 50
+            }
+        )?,
         Activity::default()
     );
     assert_eq!(
@@ -336,11 +402,23 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     );
     view.database.new_login(&identity)?;
     assert!(matches!(
-        other.reaction_activity(OTHER, Seen { through: 50 }),
+        other.reaction_activity(
+            OTHER,
+            Seen {
+                membership: "0".into(),
+                through: 50
+            }
+        ),
         Err(HistoryError::StaleOwner)
     ));
     let mut fresh = AccountHistory::open(dir.path(), &identity)?;
-    assert_eq!(fresh.reaction_activity(OTHER, Read)?, Activity::default());
+    assert_eq!(
+        fresh.reaction_activity(OTHER, Read)?,
+        Activity {
+            membership: "0".into(),
+            ..Default::default()
+        }
+    );
     Ok(())
 }
 
@@ -377,7 +455,13 @@ fn startup_snapshot_separates_later_live_reactions_from_old_thread_history()
             save(&mut view, 50)?;
             view.write(|tx|tx.execute("UPDATE history_sync_checkpoint SET updated=51, thread_marks=json_object(?1,52)",[ROOT]))?;
         }
-        let activity = view.reaction_activity(TEAM, Initialize { through })?;
+        let activity = view.reaction_activity(
+            TEAM,
+            Initialize {
+                membership: "0".into(),
+                through,
+            },
+        )?;
         if with_thread {
             save(&mut view, 50)?;
         }
@@ -403,7 +487,13 @@ fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(
         Some(json!([reaction(REPLY, BOB, "heart", CHANNEL)])),
     );
     view.apply_channel_page(load, &[serde_json::from_value(reply).unwrap()])?;
-    view.reaction_activity(TEAM, Seen { through: 1 })?;
+    view.reaction_activity(
+        TEAM,
+        Seen {
+            membership: "0".into(),
+            through: 1,
+        },
+    )?;
     let check = |view: &mut AccountHistory, visible: bool| -> Result<(), HistoryError> {
         assert!(view.read_post(ROOT)?.is_none());
         assert_eq!(
@@ -416,6 +506,68 @@ fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(
     check(&mut view, true)?;
     let ticket = view.begin_cached_post_observation(ROOT.into())?;
     view.archive_cached_post(ticket)?;
+    check(&mut view, false)?;
+    let ticket = view.begin_cached_post_observation(ROOT.into())?;
+    view.observe_cached_post(
+        ticket,
+        serde_json::from_value(
+            json!({"channelId":CHANNEL,"userId":BOB,"createAt":1,"updateAt":10}),
+        )
+        .unwrap(),
+    )?;
+    check(&mut view, true)?;
+    let old = view.read_received_reactions(TEAM, None, 1)?.membership;
+    view.remove_departed_team(TEAM)?;
+    view.write(|tx| {
+        tx.execute(
+            "INSERT INTO joined_team(position,team_id,name,display_name) VALUES(0,?1,?1,?1)",
+            [TEAM],
+        )
+    })?;
+    use crate::history::received::{
+        Operation::{Capture, Initialize, Select},
+        Tab,
+    };
+    let fresh = view.reaction_activity(TEAM, Capture)?;
+    assert_ne!(fresh.membership, old);
+    for stale in [
+        Initialize {
+            through: 12,
+            membership: old.clone(),
+        },
+        Seen {
+            through: 90,
+            membership: old.clone(),
+        },
+        Select {
+            tab: Tab::Reactions,
+            membership: old,
+        },
+    ] {
+        let ignored = view.reaction_activity(TEAM, stale)?;
+        assert_eq!(ignored.seen_through, None);
+        assert_eq!(ignored.compact_tab, Tab::Mentions);
+    }
+    let init = view.reaction_activity(
+        TEAM,
+        Initialize {
+            through: 52,
+            membership: fresh.membership,
+        },
+    )?;
+    assert_eq!(init.seen_through, Some(52));
+    let load = view.begin_channel_load(CHANNEL)?;
+    let change = post(
+        REPLY,
+        11,
+        Some(json!([reaction(REPLY, BOB, "heart", CHANNEL)])),
+    );
+    view.apply_channel_events(
+        load,
+        vec![serde_json::from_value(change).unwrap()],
+        vec![],
+        &[],
+    )?;
     check(&mut view, false)?;
     let ticket = view.begin_cached_post_observation(ROOT.into())?;
     view.observe_cached_post(
