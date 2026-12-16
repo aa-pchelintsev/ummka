@@ -30,9 +30,17 @@ pub(crate) struct Page {
 
 // A channel can still be in the old sidebar after a team move. Hidden DMs and
 // GMs remain in the catalog even when they are absent from the rendered list.
+// A signed limit can hide every retained post. Seek past it by creation time
+// before opening the channel's (independently ordered) reaction range.
 pub(super) const CHANNELS: &str = "
-    SELECT s.channel_id,t.name FROM sidebar_channel s JOIN joined_team t USING(team_id)
-    WHERE s.team_id=?1 AND s.delete_at=0 AND NOT EXISTS (
+    SELECT s.channel_id,t.name,coalesce(a.cutoff,0)
+    FROM sidebar_channel s JOIN joined_team t USING(team_id)
+    LEFT JOIN history_access a ON a.channel_id=s.channel_id AND a.thread_id=''
+    WHERE s.team_id=?1 AND s.delete_at=0
+    AND (coalesce(a.cutoff,0)=0 OR EXISTS (
+        SELECT 1 FROM history_post b INDEXED BY history_body_time
+        WHERE b.channel_id=s.channel_id AND b.create_at>0 AND b.create_at>a.cutoff
+    )) AND NOT EXISTS (
         SELECT 1 FROM channel_team_observation c WHERE c.channel_id=s.channel_id AND c.team_id<>?1
     ) AND NOT EXISTS (
         SELECT 1 FROM permalink_restriction r WHERE r.channel_id=s.channel_id AND r.post_id=''
@@ -43,6 +51,7 @@ pub(super) const CANDIDATES: &str = "
     SELECT p.id,p.last_peer_reaction_at,p.root_id
     FROM history_post p INDEXED BY history_received_order
     WHERE p.channel_id=?1 AND p.last_peer_reaction_at IS NOT NULL
+      AND (?5=0 OR p.create_at>?5)
       AND p.last_peer_reaction_at>?4 AND (p.last_peer_reaction_at,p.id)<(?2,?3)
     ORDER BY p.last_peer_reaction_at DESC,p.id DESC";
 
@@ -64,7 +73,9 @@ fn candidates(
     while let Some(entry) = eligible.next()? {
         let channel: String = entry.get(0)?;
         let name: String = entry.get(1)?;
-        let mut rows = statement.query(params![channel, before.at, before.id, newer_than])?;
+        let cutoff: i64 = entry.get(2)?;
+        let mut rows =
+            statement.query(params![channel, before.at, before.id, newer_than, cutoff])?;
         while let Some(row) = rows.next()? {
             let key = Cursor {
                 id: row.get(0)?,

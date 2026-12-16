@@ -196,6 +196,42 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
         },
     )?;
     assert!(view.reaction_activity(OTHER, Operation::Read)?.has_new);
+    // A channel-wide signed cutoff leaves the reaction keys intact.
+    let load = view.begin_channel_load(OTHER)?;
+    let mut cut = super::window(json!({"kind":"latest"}), &[], &[]);
+    cut.channel_id = OTHER.into();
+    cut.first_inaccessible_post_time = Some(1);
+    view.apply_channel_window(load, &cut)?;
+    view.read(|tx|{
+        let count:i64=tx.query_row("SELECT count(*) FROM history_post WHERE channel_id=?1 AND last_peer_reaction_at IS NOT NULL",[OTHER],|row|row.get(0))?;
+        assert_eq!(count,4935);
+        let mut query=tx.prepare(CHANNELS)?;
+        assert!(!query.exists([OTHER])?);
+        let steps=query.get_status(rusqlite::StatementStatus::VmStep);
+        assert!(steps<500,"{steps} instructions to reject a hidden channel");
+        Ok(())
+    })?;
+    assert!(!view.reaction_activity(OTHER, Operation::Read)?.has_new);
+    assert!(
+        view.read_received_reactions(OTHER, None, 30)?
+            .items
+            .is_empty()
+    );
+    let load = view.begin_channel_load(OTHER)?;
+    let mut visible = post(ROOT, 201, Some(json!([reaction(ROOT, BOB, "wave", OTHER)])));
+    visible["channelId"] = json!(OTHER);
+    visible["createAt"] = json!(2);
+    view.apply_channel_events(
+        load,
+        vec![serde_json::from_value(visible).unwrap()],
+        vec![],
+        &[],
+    )?;
+    assert_eq!(
+        view.read_received_reactions(OTHER, None, 30)?.items.len(),
+        1
+    );
+    assert!(view.reaction_activity(OTHER, Operation::Read)?.has_new);
     view.set_permalink_membership(OTHER, false)?;
     assert!(!view.read(|tx| tx.prepare(CHANNELS)?.exists([OTHER]))?);
     assert!(!view.reaction_activity(OTHER, Operation::Read)?.has_new);
@@ -207,7 +243,7 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
     view.read(|tx| {
         let plan = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {CANDIDATES}"))?
-            .query_map(params![CHANNEL, 81, "", 0], |r| r.get::<_, String>(3))?
+            .query_map(params![CHANNEL, 81, "", 0, 0], |r| r.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
         assert!(
