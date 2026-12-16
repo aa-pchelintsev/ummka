@@ -4,6 +4,13 @@ import { withAbortSignals } from "../device/abort-signal.ts";
 import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
 
+// The server sorts usernames independently from IDs. Match through a profile.
+type OutsideMentions = {
+  userIds: string[];
+  usernames: string[];
+  restrictedUsernames: string[];
+};
+
 export type IncomingVisitPost = {
   own: boolean;
   type: string;
@@ -145,6 +152,7 @@ export type ChannelEventNotice =
       at: number;
       message: string;
       attachments: Record<string, unknown>[];
+      outsideMentions?: OutsideMentions;
     }
   | {
       kind: "ownPostReminderReceipt";
