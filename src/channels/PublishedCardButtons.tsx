@@ -6,8 +6,8 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { CardDirectorySelect } from "./CardDirectorySelect.tsx";
 import { cardChanged } from "./card-commands.ts";
 import {
-  PublishedInlineLink,
   PublishedLinkNavigation,
+  PublishedPostLink,
 } from "./PublishedPostLink.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import {
@@ -175,13 +175,11 @@ export function usePublishedCardButtons(
       ? displayed.result?.gotoLocation
       : undefined;
   // This is a raw URL from JSON, not Markdown. Preserve literal entity text.
-  const href =
+  const target =
     location && /^(?:https?:\/\/|\/)/iu.test(location)
-      ? publishedLinkHref(
-          publishedLinkTarget(location.replaceAll("&", "&amp;")),
-          navigation?.serverUrl,
-        )
+      ? publishedLinkTarget(location.replaceAll("&", "&amp;"))
       : null;
+  const href = publishedLinkHref(target, navigation?.serverUrl);
   if (href && !message) message = copy.accepted;
   const note = commands && id && (
     <>
@@ -204,12 +202,9 @@ export function usePublishedCardButtons(
         {href && navigation && (
           <>
             {" "}
-            <PublishedInlineLink
-              href={href}
-              onOpen={(anchor) => navigation.open(href, anchor)}
-            >
+            <PublishedPostLink target={target} label={href}>
               {href}
-            </PublishedInlineLink>
+            </PublishedPostLink>
           </>
         )}
       </div>

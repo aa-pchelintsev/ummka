@@ -17,6 +17,10 @@ import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
+import {
+  capturePublishedReadingOrigin,
+  publishedOriginLink,
+} from "./published-reading-history.ts";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
@@ -1878,7 +1882,7 @@ test("an integration failure remains uncertain even after a successful read retr
   expect(account.readPermalinkPost).toHaveBeenCalledTimes(2);
 });
 
-test.each(["missing", "aborted"])(
+test.each(["missing", "no cards", "aborted"])(
   "drops the result link when the source is %s",
   async (reason) => {
     const fixture = setup();
@@ -1890,7 +1894,11 @@ test.each(["missing", "aborted"])(
     });
     account.readPermalinkPost.mockImplementation(async () => {
       if (reason === "aborted") owner.abort();
-      return reason === "missing" ? null : bot;
+      return reason === "missing"
+        ? null
+        : reason === "no cards"
+          ? { ...bot, cards: undefined }
+          : bot;
     });
     render(
       <PublishedLinkNavigation
@@ -1905,3 +1913,59 @@ test.each(["missing", "aborted"])(
     expect(open).not.toHaveBeenCalled();
   },
 );
+
+test("returning after the confirming read retains the result and its reading origin", async () => {
+  const geometry = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, 320, 480));
+  onTestFinished(() => {
+    geometry.mockRestore();
+  });
+  const fixture = setup();
+  const open = vi.fn();
+  const href = "https://chat.example.test/team/pl/" + "j".repeat(26);
+  const source = () =>
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+  fixture.account.executeCardAction.mockResolvedValue({
+    kind: "accepted",
+    gotoLocation: href,
+  });
+  let finish!: (post: LocalPost) => void;
+  fixture.account.readPermalinkPost.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const first = source();
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  await waitFor(() =>
+    expect(fixture.account.readPermalinkPost).toHaveBeenCalledOnce(),
+  );
+  first.unmount();
+  await act(async () => finish(bot));
+  const second = source();
+  const link = screen.getByRole<HTMLAnchorElement>("link", { name: href });
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledWith(href, link);
+  const origin = capturePublishedReadingOrigin(link, {
+    teamId: "team",
+    channelId: bot.channelId,
+    threadRootId: null,
+  });
+  if (!origin) throw Error("Missing command result origin");
+  second.unmount();
+  source();
+  const returned = screen.getByRole<HTMLAnchorElement>("link", { name: href });
+  const row = returned.closest<HTMLElement>("[data-post-id]");
+  if (!row) throw Error("Missing source");
+  expect(publishedOriginLink(row, origin.link)).toEqual({ link: returned });
+  expect(fixture.account.executeCardAction).toHaveBeenCalledOnce();
+});

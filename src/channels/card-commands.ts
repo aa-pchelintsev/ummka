@@ -86,7 +86,10 @@ function pending(state?: State) {
 }
 
 function retain(state?: State) {
-  return pending(state) || Boolean(state?.unresolved?.size);
+  return (
+    pending(state) ||
+    Boolean(state?.unresolved?.size || state?.result?.gotoLocation)
+  );
 }
 
 // One owner per account connection. The thread and channel can show the same
@@ -225,9 +228,10 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         phase,
         before,
         unresolved,
-        result: current
-          ? result
-          : { outcome, integrationError: result.integrationError },
+        result:
+          current?.cards?.length && verified.get(id)?.content
+            ? result
+            : { outcome, integrationError: result.integrationError },
       });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
@@ -268,7 +272,16 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           : undefined,
     });
     const state = states.get(post.id);
-    publish(post.id, state && { ...state });
+    publish(
+      post.id,
+      state && {
+        ...state,
+        result:
+          !next.content && state.phase === "accepted"
+            ? undefined
+            : state.result,
+      },
+    );
   }
   // A point read can commit just the card. Its REST body timestamp
   // says nothing about the body stored in SQLite. Until a full row is
@@ -342,7 +355,13 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
             selections: undefined,
           });
           const state = states.get(change.id);
-          publish(change.id, state && { ...state });
+          publish(
+            change.id,
+            state && {
+              ...state,
+              result: state.phase === "accepted" ? undefined : state.result,
+            },
+          );
         } else if (change.cardRevision || change.cards) observe(change);
       }
     });
