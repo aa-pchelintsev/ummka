@@ -1,6 +1,8 @@
 use super::{ServerEvent, is_mattermost_id};
-use serde::Serialize;
+use crate::post_reminder_target::valid_username;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 
 #[derive(Serialize)]
 #[serde(
@@ -25,6 +27,53 @@ pub struct PersonalBody {
     at: u64,
     message: String,
     attachments: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outside_mentions: Option<Box<OutsideMentions>>,
+}
+
+// UserSlice.Usernames sorts independently of UserSlice.IDs. The client must
+// resolve names through profiles, never zip these two lists. The legacy
+// user_ids field also contains people excluded by a channel's group policy.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
+struct OutsideMentions {
+    #[serde(rename(deserialize = "not_in_channel_user_ids"))]
+    user_ids: Vec<String>,
+    #[serde(rename(deserialize = "not_in_channel_usernames"))]
+    usernames: Vec<String>,
+    #[serde(rename(deserialize = "not_in_groups_usernames"))]
+    restricted_usernames: Vec<String>,
+    #[serde(rename(deserialize = "not_in_groups_user_ids"), skip_serializing)]
+    restricted_ids: Vec<String>,
+}
+
+fn outside_mentions(post: &Value, account_user: &str) -> Option<Box<OutsideMentions>> {
+    let props = &post["props"];
+    let data = props.get("add_channel_member")?;
+    if data["post_id"] != post["id"] || post["user_id"] != "" || props.get("from_webhook").is_some()
+    {
+        return None;
+    }
+    let members = OutsideMentions::deserialize(data).ok()?;
+    let mut ids = HashSet::new();
+    let mut names = HashSet::new();
+    if members.user_ids.len() != members.usernames.len()
+        || members.restricted_ids.len() != members.restricted_usernames.len()
+        || (members.user_ids.is_empty() && members.restricted_ids.is_empty())
+        || members
+            .user_ids
+            .iter()
+            .chain(&members.restricted_ids)
+            .any(|id| !is_mattermost_id(id) || id == account_user || !ids.insert(id))
+        || members
+            .usernames
+            .iter()
+            .chain(&members.restricted_usernames)
+            .any(|name| !valid_username(name) || !names.insert(name))
+    {
+        return None;
+    }
+    Some(Box::new(members))
 }
 
 // Project only display data. In particular, do not forward raw props, actions,
@@ -140,6 +189,7 @@ impl ServerEvent {
                 .filter(|v| is_mattermost_id(v) && *v != account_user)
                 .map(str::to_owned),
             username,
+            outside_mentions: outside_mentions(&post, account_user),
             at,
             message: post["message"].as_str().unwrap_or_default().to_owned(),
             attachments: props["attachments"]
@@ -236,6 +286,79 @@ mod tests {
         p["props"]["from_webhook"] = json!("false");
         assert!(wire(&frame("ephemeral_message", &p, CHANNEL))["username"].is_null());
     }
+    fn mention() -> Value {
+        let mut p = post();
+        p["user_id"] = json!("");
+        p["props"] = json!({"add_channel_member": {
+            "post_id": POST,
+            "user_ids": [OTHER, CHANNEL, ROOT],
+            "usernames": ["anna", "bob", "restricted"],
+            "not_in_channel_user_ids": [OTHER, CHANNEL],
+            "not_in_channel_usernames": ["anna", "bob"],
+            "not_in_groups_user_ids": [ROOT],
+            "not_in_groups_usernames": ["restricted"]
+        }});
+        p
+    }
+
+    #[test]
+    fn only_eligible_ids_cross_the_bridge_without_assuming_username_order() {
+        let mut p = mention();
+        let event = frame("ephemeral_message", &p, CHANNEL);
+        assert!(event.personal_post(OTHER).is_none());
+        let data = wire(&event);
+        assert_eq!(data["rootId"], ROOT);
+        assert_eq!(
+            data["outsideMentions"],
+            json!({
+                "userIds":[OTHER, CHANNEL], "usernames":["anna","bob"], "restrictedUsernames":["restricted"]
+            })
+        );
+        p["root_id"] = json!("");
+        let props = &mut p["props"]["add_channel_member"];
+        props["not_in_channel_user_ids"] = json!([]);
+        props["not_in_channel_usernames"] = json!([]);
+        let data = wire(&frame("ephemeral_message", &p, CHANNEL));
+        assert_eq!(data["outsideMentions"]["userIds"], json!([]));
+        assert!(data["rootId"].is_null());
+    }
+
+    #[test]
+    fn invalid_or_misattributed_invitations_leave_only_the_original_reply() {
+        for (field, invalid) in [
+            ("post_id", json!(ROOT)),
+            ("not_in_channel_user_ids", json!([OTHER])),
+            ("not_in_channel_user_ids", json!([OTHER, "invalid"])),
+            ("not_in_channel_user_ids", json!([OTHER, USER])),
+            ("not_in_channel_user_ids", json!([OTHER, OTHER])),
+            ("not_in_channel_usernames", json!(["bob", "bob"])),
+            ("not_in_channel_usernames", json!(["bob", "@anna"])),
+            ("not_in_groups_usernames", json!(["bob"])),
+            ("not_in_groups_user_ids", json!([OTHER])),
+            ("not_in_groups_user_ids", Value::Null),
+        ] {
+            let mut p = mention();
+            p["props"]["add_channel_member"][field] = invalid;
+            let data = wire(&frame("ephemeral_message", &p, CHANNEL));
+            assert!(data.get("outsideMentions").is_none(), "{field}");
+            assert_eq!(data["message"], "Only you");
+        }
+        let mut p = mention();
+        p["user_id"] = json!(OTHER);
+        assert!(
+            wire(&frame("ephemeral_message", &p, CHANNEL))
+                .get("outsideMentions")
+                .is_none()
+        );
+        p["user_id"] = json!("");
+        p["props"]["from_webhook"] = json!("true");
+        assert!(
+            wire(&frame("ephemeral_message", &p, CHANNEL))
+                .get("outsideMentions")
+                .is_none()
+        );
+    }
+
     #[test]
     fn no_fallback_for_reminders_and_wrong_routes() {
         for (key, value) in [

@@ -9,12 +9,13 @@ import { mutationFailure, readMutationRefusal } from "./mutation-error.ts";
 type Address = { channelId: string; userId: string };
 const missingMember = "app.channel.get_member.missing.app_error";
 export type ChannelMemberAction =
-  | { kind: "add" | "remove" }
+  | { kind: "add"; postRootId?: string }
+  | { kind: "remove" }
   | { kind: "role"; admin: boolean };
 
 export async function confirmedChannelMembership(
   channels: ChannelsApi,
-  { channelId, userId }: Address,
+  { channelId, userId, postRootId }: Address & { postRootId?: string },
   adding: boolean,
   signal?: AbortSignal,
 ) {
@@ -22,7 +23,7 @@ export async function confirmedChannelMembership(
     const reply = await channels.addChannelMemberRaw(
       {
         channelId,
-        addChannelMemberRequest: { userId },
+        addChannelMemberRequest: { userId, postRootId },
       },
       { signal },
     );
@@ -126,13 +127,15 @@ export async function changeChannelMember(
   action: ChannelMemberAction,
   signal?: AbortSignal,
 ) {
+  const postRootId = action.kind === "add" ? action.postRootId : undefined;
   if (
     !isMattermostId(accountId) ||
     !isMattermostId(channelId) ||
     !isMattermostId(userId) ||
     userId === accountId ||
     !(
-      action.kind === "add" ||
+      (action.kind === "add" &&
+        (postRootId === undefined || isMattermostId(postRootId))) ||
       action.kind === "remove" ||
       (action.kind === "role" && typeof action.admin === "boolean")
     )
@@ -140,7 +143,7 @@ export async function changeChannelMember(
     throw new TypeError("Invalid Mattermost channel member change.");
   }
   signal?.throwIfAborted();
-  const address = { channelId, userId };
+  const address = { channelId, userId, postRootId };
   try {
     const applied =
       action.kind === "role"
