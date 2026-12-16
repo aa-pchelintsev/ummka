@@ -249,7 +249,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         before,
         unresolved,
         result:
-          current?.cards?.length && verified.get(id)?.content
+          snapshot?.cards?.length && verified.get(id)?.content
             ? result
             : { outcome, integrationError: result.integrationError },
       });

@@ -2188,3 +2188,42 @@ test("shows the returned address when a newer commit restores the source before 
   expect(document.querySelector(".published-command-note a")).toBeTruthy();
   expect(account.readPermalinkPost).toHaveBeenCalledOnce();
 });
+
+test("keeps the returned address when a newer edit still has cards before snapshot delivery", async () => {
+  const fixture = setup();
+  const { account, commands, changes } = fixture;
+  let finish!: (post: LocalPost) => void;
+  const version = (dispatch: number) => ({
+    ...bot,
+    cards: [{ title: String(dispatch), fields: [], actions: [button] }],
+    cardRevision: { updateAt: bot.updateAt, dispatch },
+  });
+  account.executeCardAction.mockResolvedValueOnce({
+    kind: "accepted",
+    gotoLocation: "https://ci.example.org/log",
+  });
+  account.readPermalinkPost.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const show = (dispatch: number) => (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+    >
+      <Timeline fixture={fixture} post={version(dispatch)} />
+    </PublishedLinkNavigation>
+  );
+  const view = render(show(1));
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  await waitFor(() => expect(account.readPermalinkPost).toHaveBeenCalledOnce());
+  act(() =>
+    changes.notify(bot.channelId, undefined, [{ ...version(2), kind: "save" }]),
+  );
+  view.rerender(show(2));
+  await act(async () => finish(version(1)));
+  expect(document.querySelector(".published-command-note a")).toBeTruthy();
+  expect(commands.blocked(version(1))).toBe(true);
+  expect(commands.blocked(version(2))).toBe(false);
+});
