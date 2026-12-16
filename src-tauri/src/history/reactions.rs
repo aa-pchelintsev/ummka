@@ -223,7 +223,15 @@ impl AccountHistory {
     ) -> Result<Vec<PostReactionAddress>, HistoryError> {
         self.database
             .access(&self.owner, TransactionBehavior::Immediate, |tx| {
-                let mut existing = tx.prepare_cached(EXISTS)?;
+                let mut existing = tx.prepare_cached(
+                    "SELECT user_id=(SELECT user_id FROM history_owner WHERE slot=1) FROM history_post WHERE id=?1 AND channel_id=?2"
+                )?;
+                let mut queue = tx.prepare_cached(
+                    "INSERT INTO history_reaction_work(channel_id,post_id,revision) VALUES(?2,?1,?3)
+                     ON CONFLICT(channel_id,post_id) DO UPDATE SET revision=excluded.revision"
+                )?;
+                let mut invalidate = tx.prepare_cached(INVALIDATE)?;
+                let order = reserve_observation(tx)?;
                 let mut marked = Vec::new();
                 let mut seen = HashSet::new();
                 for address in changes {
@@ -232,16 +240,15 @@ impl AccountHistory {
                     {
                         continue;
                     }
-                    if existing.exists(params![address.post_id, address.channel_id])? {
-                        marked.push(address);
+                    let own: Option<bool> = existing.query_row(params![address.post_id,address.channel_id],|row|row.get(0)).optional()?;
+                    let args = params![address.post_id, address.channel_id, order];
+                    if own.is_some() {
+                        invalidate.execute(args)?;
                     }
-                }
-                if !marked.is_empty() {
-                    let order = reserve_observation(tx)?;
-                    let mut write = tx.prepare_cached(INVALIDATE)?;
-                    for address in &marked {
-                        write.execute(params![address.post_id, address.channel_id, order])?;
+                    if own != Some(false) {
+                        queue.execute(args)?;
                     }
+                    marked.push(address);
                 }
                 Ok(marked)
             })

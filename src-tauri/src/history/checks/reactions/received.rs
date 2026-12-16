@@ -1093,3 +1093,75 @@ fn signed_search_uses_dispatch_order_and_never_opens_a_channel_window() -> Resul
     assert!(view.store_reaction_search(late, vec![own()])?.is_empty());
     Ok(())
 }
+
+#[test]
+fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(), HistoryError> {
+    use crate::{
+        history::sync::{Operation, PENDING_REACTIONS},
+        realtime::PostReactionAddress,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    catalog(&mut view)?;
+    let address = |id: &str| PostReactionAddress {
+        channel_id: CHANNEL.into(),
+        post_id: id.into(),
+    };
+    let mut foreign = post(OTHER, 10, None);
+    foreign["userId"] = json!(BOB);
+    let load = view.begin_channel_load(CHANNEL)?;
+    let changes = [post(ROOT, 10, None), foreign].map(|p| serde_json::from_value(p).unwrap());
+    view.apply_channel_page(load, &changes)?;
+    view.invalidate_post_reactions(vec![
+        address(OTHER),
+        address(ROOT),
+        address(ROOT),
+        address(REPLY),
+    ])?;
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    let pending = |view: &mut AccountHistory| -> Result<serde_json::Value, HistoryError> {
+        Ok(
+            serde_json::to_value(Operation::PendingReactions { except: vec![] }.apply(view)?)
+                .unwrap(),
+        )
+    };
+    let work = pending(&mut view)?;
+    assert_eq!(work.as_array().unwrap().len(), 2);
+    assert_eq!(work[0]["action"], "body");
+    assert_eq!(work[1]["action"], "dirty");
+    view.invalidate_post_reactions(vec![address(ROOT)])?;
+    Operation::Finish {
+        channel_id: CHANNEL.into(),
+        post_id: ROOT.into(),
+        revision: work[1]["revision"].as_str().unwrap().into(),
+    }
+    .apply(&mut view)?;
+    let next = pending(&mut view)?;
+    assert_ne!(work[1]["revision"], next[1]["revision"]);
+    let load = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(
+        load,
+        &[serde_json::from_value(post(REPLY, 30, Some(json!([])))).unwrap()],
+    )?;
+    assert_eq!(pending(&mut view)?[0]["action"], "done");
+    view.read(|tx| {
+        let plan = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {PENDING_REACTIONS}"))?
+            .query_map(["[]"], |r| r.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?
+            .join(" ");
+        assert!(
+            plan.contains("SEARCH p USING PRIMARY KEY") && !plan.contains("TEMP B-TREE"),
+            "{plan}"
+        );
+        Ok(())
+    })?;
+    Operation::Forget {
+        channel_id: CHANNEL.into(),
+    }
+    .apply(&mut view)?;
+    assert_eq!(pending(&mut view)?, json!([]));
+    Ok(())
+}

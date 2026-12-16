@@ -57,7 +57,7 @@ type Job = {
     address: PostReactionAddress;
     scope: AbortSignal;
     exact: boolean;
-    settled: ((published: boolean) => void)[];
+    settled: ((published: boolean, error?: unknown) => void)[];
   };
 };
 
@@ -78,6 +78,7 @@ export function queueLiveReactionReads(
     window.setTimeout(() => {
       const next = job.next;
       job.next = undefined;
+      let failure: unknown;
       void (async () => {
         if (
           !next ||
@@ -91,13 +92,16 @@ export function queueLiveReactionReads(
           Boolean(await read(next.address, signal, next.exact)),
         );
       })()
-        .catch(() => {
+        .catch((error: unknown) => {
+          failure = error;
           // A failed confirmation leaves the durable marker for the next
           // event or ordinary signed history read.
         })
         .then((published) => {
           for (const resolve of next?.settled ?? [])
-            resolve(published === true);
+            failure === undefined
+              ? resolve(published === true)
+              : resolve(false, failure);
           if (job.next && !lifetime.aborted) start(key, job);
           else {
             for (const resolve of job.next?.settled ?? []) resolve(false);
@@ -112,6 +116,7 @@ export function queueLiveReactionReads(
     scope: AbortSignal,
     exact = false,
     settled?: (published: boolean) => void,
+    failed?: (error: unknown) => void,
   ) => {
     if (scope.aborted || lifetime.aborted) {
       settled?.(false);
@@ -121,7 +126,10 @@ export function queueLiveReactionReads(
       const key = address.channelId + address.postId;
       const queued = jobs.get(key);
       const callbacks = queued?.next?.settled ?? [];
-      if (settled) callbacks.push(settled);
+      if (settled)
+        callbacks.push((ok, error) =>
+          error !== undefined && failed ? failed(error) : settled(ok),
+        );
       const next = { address, scope, exact, settled: callbacks };
       if (queued) {
         if (exact || !queued.next?.exact) queued.next = next;

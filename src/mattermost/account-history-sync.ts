@@ -48,7 +48,12 @@ export type QueuedHistory = {
   revision: string;
   deletions: Record<string, PostEventWrite>;
 };
+export type ReactionWork = Pick<Work, "channelId" | "postId" | "revision"> & {
+  action: "done" | "dirty" | "exact" | "body";
+};
 type Store = {
+  pendingReactions(except: string[]): Promise<ReactionWork[]>;
+  finishReaction(row: ReactionWork): Promise<unknown>;
   queue(changes: HistoryPostAddress[]): Promise<QueuedHistory>;
   pending(except: string[]): Promise<Work[]>;
   finish(row: Work): Promise<unknown>;
@@ -75,6 +80,8 @@ type Store = {
   ): Promise<string[]>;
 };
 type Owner = {
+  reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
+  initializeActivity(teamId: string): Promise<void>;
   catalog(signal: AbortSignal): Promise<Catalog>;
   isMember(
     teamId: string,
@@ -607,6 +614,53 @@ export function accountHistorySync(
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
       }
+      async function drainReactions() {
+        const checked = new Set<string>();
+        for (;;) {
+          signal.throwIfAborted();
+          const rows = await store.pendingReactions([...deferredChannels]);
+          if (!rows.length) return;
+          for (const row of rows) {
+            signal.throwIfAborted();
+            const { channelId, action } = row;
+            if (deferredChannels.has(channelId)) continue;
+            try {
+              if (state.channels.has(channelId) && action !== "done") {
+                if (action === "body" && !checked.has(channelId)) {
+                  checked.add(channelId);
+                  const last = await store.checkpoint(
+                    channelId,
+                    state.collapsed,
+                  );
+                  if (last?.updated) {
+                    // This probe does not establish a new channel boundary. Read
+                    // the journal again to see which addresses the delta covered.
+                    await owner.page(
+                      {
+                        kind: "since",
+                        channelId,
+                        collapsedThreads: false,
+                        skipFetchThreads: true,
+                        since: Math.max(1, last.updated - 1),
+                      },
+                      signal,
+                    );
+                    break;
+                  }
+                }
+                await owner.reaction(row, signal);
+              }
+              signal.throwIfAborted();
+              await store.finishReaction(row);
+            } catch (error) {
+              signal.throwIfAborted();
+              if (rateLimitedResponse(error)) throw error;
+              deferredChannels.add(channelId);
+              failure ??= { cause: error };
+            }
+          }
+        }
+      }
       async function drainJournal(
         state: Catalog,
         signal: AbortSignal,
@@ -738,6 +792,7 @@ export function accountHistorySync(
             }
           }
         }
+        if (!probe) await drainReactions();
       }
       // Preserve catalog order within each group. Live receipts are drained
       // before both, and unread continuations still rotate one page at a time.
@@ -824,6 +879,12 @@ export function accountHistorySync(
         }
       }
       if (failure) throw failure.cause;
+      if (checking && !recover) {
+        for (const teamId of new Set(state.channels.values())) {
+          signal.throwIfAborted();
+          await owner.initializeActivity(teamId);
+        }
+      }
     }
   }
   function later(error?: unknown) {
@@ -946,7 +1007,10 @@ export function accountHistorySync(
       wake();
     },
     async notice(notice: ChannelEventNotice) {
-      if (notice.kind === "posts") {
+      if (notice.kind === "reactions") {
+        // The native observer has already journaled this frame.
+        journalQueued = true;
+      } else if (notice.kind === "posts") {
         const changes = notice.changes.map(
           ({ kind, rootId, postId, channelId }) => ({
             kind,

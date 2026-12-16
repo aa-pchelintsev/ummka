@@ -41,6 +41,7 @@ export type QuoteSourceRead = {
   guard(post: Pick<LocalPost, "id" | "rootId">): () => boolean;
   finish(): void;
 };
+type ActivityListener = (channelId?: string) => void;
 type Departure = (channelId?: string) => void;
 type Audience = {
   left: Set<string>;
@@ -48,6 +49,8 @@ type Audience = {
   sidebars: Map<string, Set<string>>;
   departures: Map<Departure, (channelId: string) => boolean>;
   teams?: Set<string>;
+
+  activity: Set<ActivityListener>;
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
   quoteSources: Map<string, QuoteSource>;
@@ -60,6 +63,7 @@ export function createChannelHistoryChanges(account?: string) {
   const key: AccountKey = account ?? Symbol();
   const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
+    activity: new Set<ActivityListener>(),
     handles: 0,
     left: new Set<string>(),
     missing: new Map<string, symbol>(),
@@ -77,7 +81,11 @@ export function createChannelHistoryChanges(account?: string) {
     if (channelId) audience.left.add(channelId);
     for (const listener of audience.departures.keys()) listener(channelId);
   }
+  function activityChanged(channelId?: string) {
+    for (const listener of audience.activity) listener(channelId);
+  }
   function emit(channelId: string, args: Parameters<Listener>) {
+    activityChanged(channelId);
     for (const listener of channels.get(channelId)?.keys() ?? [])
       listener(...args);
   }
@@ -135,6 +143,18 @@ export function createChannelHistoryChanges(account?: string) {
         if (publications.get(key) === finished) publications.delete(key);
       }
     },
+    activityChanged,
+    subscribeActivity(listener: ActivityListener) {
+      if (closed) return () => {};
+      const receive: ActivityListener = (id) => listener(id);
+      audience.activity.add(receive);
+      function unsubscribe() {
+        audience.activity.delete(receive);
+        subscriptions.delete(unsubscribe);
+      }
+      subscriptions.add(unsubscribe);
+      return unsubscribe;
+    },
     subscribe(
       channelId: string,
       listener: Listener,
@@ -185,6 +205,7 @@ export function createChannelHistoryChanges(account?: string) {
       if (change.kind === "left" && !replayedMembership) departed(channelId);
       if (change.kind === "joined" && !replayedMembership)
         audience.left.delete(channelId);
+      activityChanged(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
@@ -254,6 +275,7 @@ export function createChannelHistoryChanges(account?: string) {
       departed();
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
+      activityChanged();
       audience.quoteSources.clear();
       for (const listeners of channels.values())
         for (const listener of listeners.values())

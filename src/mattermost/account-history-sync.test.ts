@@ -4,6 +4,7 @@ import { ChannelsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import {
   accountHistorySync,
   type QueuedHistory,
+  type ReactionWork,
 } from "./account-history-sync.ts";
 import type {
   ChannelRefreshRequest,
@@ -36,6 +37,10 @@ function fixture(initial: number | null = null) {
   let version = 0,
     mark = initial === null ? null : { updated: initial, ids: [] as string[] };
   const store = {
+    pendingReactions: vi.fn(
+      async (_except: string[]): Promise<ReactionWork[]> => [],
+    ),
+    finishReaction: vi.fn(async () => {}),
     queue: vi.fn(
       async (changes: HistoryPostAddress[]): Promise<QueuedHistory> => {
         version++;
@@ -99,6 +104,8 @@ function fixture(initial: number | null = null) {
     ),
   };
   const owner = {
+    reaction: vi.fn(async () => {}),
+    initializeActivity: vi.fn(async () => {}),
     isMember: vi.fn(
       async (_team: string, _channel: string, _signal: AbortSignal) => true,
     ),
@@ -2258,5 +2265,59 @@ test("a live post is projected between two exact reads of an unrelated capped ch
   held.resolve();
   await vi.waitFor(() => expect(calls).toEqual([ids[0], "live", ids[1]]));
   expect(store.finish).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
+
+test("resumes durable reactions and checks missing bodies once per channel before falling back to individual posts", async () => {
+  const { sync, owner, store, channelId, rootId, teamId, lifetime } =
+    fixture(200);
+  const known: ReactionWork = {
+    channelId,
+    postId: rootId,
+    revision: "1",
+    action: "dirty",
+  };
+  const missing: ReactionWork = {
+    ...known,
+    postId: "m".repeat(26),
+    action: "body",
+  };
+  const other = { ...missing, postId: "o".repeat(26) };
+  store.pendingReactions
+    .mockResolvedValueOnce([missing, other, known])
+    .mockResolvedValueOnce([{ ...missing, action: "done" }, other, known]);
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId),
+  );
+  expect(store.finishReaction).toHaveBeenCalledTimes(3);
+  expect(owner.reaction).toHaveBeenCalledTimes(2);
+  expect(owner.reaction).toHaveBeenNthCalledWith(
+    1,
+    other,
+    expect.any(AbortSignal),
+  );
+  expect(owner.reaction).toHaveBeenNthCalledWith(
+    2,
+    known,
+    expect.any(AbortSignal),
+  );
+  expect(owner.page.mock.calls[0][0]).toMatchObject({
+    kind: "since",
+    since: 199,
+    collapsedThreads: false,
+    skipFetchThreads: true,
+  });
+  const next = { ...known, revision: "2" };
+  store.pendingReactions.mockResolvedValueOnce([next]);
+  await sync.notice({
+    kind: "reactions",
+    addresses: [{ channelId, postId: rootId }],
+  });
+  await vi.waitFor(() =>
+    expect(store.finishReaction).toHaveBeenCalledWith(next),
+  );
+  expect(owner.reaction).toHaveBeenCalledTimes(3);
+  expect(store.queue).not.toHaveBeenCalled();
   lifetime.abort();
 });

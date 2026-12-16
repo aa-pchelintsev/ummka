@@ -979,7 +979,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                         changes.push(reaction);
                     }
                     // Hold the cursor until the invalidation is durable. Network
-                    // refreshes are scheduled by the visible window after delivery.
+                    // refreshes are shared by account history and visible windows.
                     let addresses = self
                         .owner
                         .with_history(&self.sessions, move |view| {

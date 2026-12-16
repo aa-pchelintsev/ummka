@@ -93,6 +93,9 @@ pub(crate) enum Operation {
     Queue {
         changes: Vec<Address>,
     },
+    PendingReactions {
+        except: Vec<String>,
+    },
     Pending {
         #[serde(default)]
         except: Vec<String>,
@@ -141,6 +144,7 @@ pub(crate) enum Operation {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(crate) enum State {
+    Reactions(Vec<ReactionWork>),
     Work(Vec<Work>),
     Members(Vec<String>),
     Continuation(Option<Continuation>),
@@ -173,6 +177,27 @@ pub(super) const THREAD_BODIES: &str =
      CROSS JOIN history_visible_post v ON v.id=r.id
      WHERE r.root_id=?3 AND r.channel_id=?1 AND r.id>?2 AND r.id<>?3
      ORDER BY 1 LIMIT 60";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReactionWork {
+    channel_id: String,
+    post_id: String,
+    revision: String,
+    action: String,
+}
+
+// The address alone proves neither ownership nor visibility. A signed
+// observation that overtook this event can retire work without another GET.
+pub(super) const PENDING_REACTIONS: &str = "SELECT w.channel_id,w.post_id,w.revision,
+    CASE WHEN p.id IS NULL THEN 'body'
+         WHEN p.user_id<>(SELECT user_id FROM history_owner WHERE slot=1)
+           OR p.reaction_observation>=w.revision THEN 'done'
+         WHEN p.reaction_event_observation>=w.revision THEN 'dirty'
+         ELSE 'exact' END
+    FROM history_reaction_work w LEFT JOIN history_post p ON p.id=w.post_id AND p.channel_id=w.channel_id
+    WHERE w.channel_id NOT IN (SELECT value FROM json_each(?1))
+    ORDER BY w.channel_id,w.post_id LIMIT 32";
 
 impl Operation {
     pub(crate) fn apply(self, history: &mut AccountHistory) -> Result<State, HistoryError> {
@@ -320,6 +345,27 @@ impl Operation {
                     Ok(State::Members(ids))
                 })
             }
+            Self::PendingReactions { except } => {
+                for channel in &except {
+                    validate(channel)?;
+                }
+                let excluded =
+                    serde_json::to_string(&except).map_err(|_| HistoryError::InvalidPost)?;
+                history.read(|tx| {
+                    let rows = tx
+                        .prepare_cached(PENDING_REACTIONS)?
+                        .query_map([excluded], |row| {
+                            Ok(ReactionWork {
+                                channel_id: row.get(0)?,
+                                post_id: row.get(1)?,
+                                revision: row.get::<_, i64>(2)?.to_string(),
+                                action: row.get(3)?,
+                            })
+                        })?
+                        .collect::<rusqlite::Result<_>>()?;
+                    Ok(State::Reactions(rows))
+                })
+            }
             Self::Pending { except } => {
                 for channel in &except {
                     validate(channel)?;
@@ -367,7 +413,12 @@ impl Operation {
                     .ok()
                     .filter(|r| *r > 0)
                     .ok_or(HistoryError::InvalidPost)?;
-                history.write(|tx| Ok(State::Changed(tx.execute("DELETE FROM history_sync_work WHERE channel_id=?1 AND post_id=?2 AND revision=?3", params![channel_id,post_id,rev])?>0)))
+                history.write(|tx| {
+                    let args=params![channel_id,post_id,rev];
+                    // Revisions come from the same owner-wide sequence.
+                    Ok(State::Changed(tx.execute("DELETE FROM history_sync_work WHERE channel_id=?1 AND post_id=?2 AND revision=?3",args)?>0 ||
+                        tx.execute("DELETE FROM history_reaction_work WHERE channel_id=?1 AND post_id=?2 AND revision=?3",args)?>0))
+                })
             }
             Self::Retain { channels } => {
                 for channel in &channels {
@@ -376,6 +427,7 @@ impl Operation {
                 let joined =
                     serde_json::to_string(&channels).map_err(|_| HistoryError::InvalidPost)?;
                 history.write(|tx| {
+                    tx.execute("DELETE FROM history_reaction_work WHERE channel_id NOT IN (SELECT value FROM json_each(?1))", [&joined])?;
                     tx.execute("DELETE FROM history_sync_work WHERE channel_id NOT IN (SELECT value FROM json_each(?1))", [&joined])?;
                     tx.execute("DELETE FROM history_sync_checkpoint WHERE channel_id NOT IN (SELECT value FROM json_each(?1))", [&joined])?;
                     Ok(State::Changed(true))
@@ -384,6 +436,10 @@ impl Operation {
             Self::Forget { channel_id } => {
                 validate(&channel_id)?;
                 history.write(|tx| {
+                    tx.execute(
+                        "DELETE FROM history_reaction_work WHERE channel_id=?1",
+                        [&channel_id],
+                    )?;
                     tx.execute(
                         "DELETE FROM history_sync_work WHERE channel_id=?1",
                         [&channel_id],

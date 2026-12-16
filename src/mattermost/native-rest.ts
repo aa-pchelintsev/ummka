@@ -1693,15 +1693,26 @@ export async function openAccountRestConnection(
     postId: string,
     active: AbortSignal,
     requestedFile?: string,
+    reactionProbe = false,
   ) {
     const load = await historyWriter.begin(channelId);
     const changes: ReturnType<typeof channelPostChange>[] = [];
     let denied = false;
     try {
       const post = await posts.getPost({ postId }, { signal: active });
+      if (
+        reactionProbe &&
+        post.userId !== userId &&
+        post.id === postId &&
+        post.channelId === channelId
+      ) {
+        await historyWriter.cancel(load);
+        return true;
+      }
       changes.push(
         channelPostChange(channelId, postId, post, {
           embeds: "complete",
+          reactionCoverage: reactionProbe ? "complete" : "partial",
           acknowledgementCoverage: "complete",
           reminderCoverage: "complete",
         }),
@@ -1759,6 +1770,13 @@ export async function openAccountRestConnection(
           undefined,
           undefined,
           withheldBodies(committed.archived),
+        );
+      }
+      if (reactionProbe) {
+        if (committed.kind === "superseded")
+          throw new PostObservationSuperseded();
+        return (
+          denied || change?.kind !== "save" || change.reactions !== undefined
         );
       }
       // An older denial can lose to a newer signed observation. Only a
@@ -4826,6 +4844,7 @@ export async function openAccountRestConnection(
       );
       historyChanges.notify(channelId);
     },
+    subscribeToReactionActivity: historyChanges.subscribeActivity,
     subscribeToChannelHistory: historyChanges.subscribe,
     subscribeToDepartures: historyChanges.subscribeToDepartures,
     notifyChannelHistoryChanged(channelId: string) {
@@ -5025,6 +5044,10 @@ export async function openAccountRestConnection(
               );
           return queued;
         }),
+      pendingReactions: (except) =>
+        syncState({ kind: "pendingReactions", except }),
+      finishReaction: ({ channelId, postId, revision }) =>
+        syncState({ kind: "finish", channelId, postId, revision }),
       pending: (except) => syncState({ kind: "pending", except }),
       finish: ({ channelId, postId, revision }) =>
         syncState({ kind: "finish", channelId, postId, revision }),
@@ -5180,6 +5203,41 @@ export async function openAccountRestConnection(
           limit: 1,
         });
         return page?.posts[0]?.id;
+      },
+      async initializeActivity(teamId) {
+        await api.initializeReactionActivity(teamId);
+        historyChanges.activityChanged();
+      },
+      async reaction({ channelId, postId, action }, signal) {
+        const probe = () =>
+          backgroundPage(signal, () =>
+            refreshStoredPost(channelId, postId, signal, undefined, true),
+          );
+        if (action === "body" && (await probe())) return;
+        signal.throwIfAborted();
+        const address = { channelId, postId };
+        try {
+          const published = await new Promise<boolean>((resolve, reject) => {
+            queueReactionReads(
+              [address],
+              signal,
+              action !== "dirty",
+              resolve,
+              reject,
+            );
+          });
+          signal.throwIfAborted();
+          if (
+            !published &&
+            (document.visibilityState === "hidden" || !navigator.onLine)
+          )
+            throw new PostObservationSuperseded();
+        } catch (error) {
+          if (!(error instanceof ResponseError) || !deniesPost(error))
+            throw error;
+          await releaseErrorBody(error);
+          await probe();
+        }
       },
       async verifyPost(channelId, postId, signal) {
         await backgroundPage(signal, () =>
