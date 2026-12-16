@@ -17,6 +17,7 @@ type Answer = Awaited<ReturnType<Connection["submitDraftCommand"]>>;
 export async function checkClosedThreadReply(
   account: {
     accountConnection: Connection;
+    notifySourceChanged(channel: string, change: { kind: "left" }): void;
     readDraft: Mock<Connection["readDraft"]>;
     deliverAccountNotice(notice: ChannelEventNotice): Promise<void>;
   },
@@ -108,4 +109,10 @@ export async function checkClosedThreadReply(
     ).toBeNull();
   }
   expect(execute).toHaveBeenCalledTimes(1);
+  act(() => account.notifySourceChanged(general, { kind: "left" }));
+  expect(
+    personal
+      .read({ channelId: general, rootId: root.id })
+      .some((row) => row.personal),
+  ).toBe(false);
 }

@@ -80,7 +80,18 @@ export function privateMessages() {
       } else if (places.get(postId) !== room) return;
       const previous = rows.find((row) => row.personal?.postId === postId);
       if (previous?.personal && event.at < previous.personal.updatedAt) return;
-      const cards = receivedAttachmentCards(event.attachments);
+      // Transient cards have no persisted source for the protected image reader.
+      const cards = receivedAttachmentCards(event.attachments).filter(
+        (card) =>
+          card.authorName?.trim() ||
+          card.title?.trim() ||
+          card.text?.trim() ||
+          card.pretext?.trim() ||
+          card.footer?.trim() ||
+          card.fields.length ||
+          card.actions?.length,
+      );
+
       if (!event.message.trim() && !cards.length) return dismiss(postId);
       const row: PrivateNotice = {
         id: previous?.id ?? ++id,
@@ -197,14 +208,16 @@ export function usePrivateMessageWindow(
   const latest = messages.at(-1);
   const room = place && key(place);
   const store = useContext(PrivateMessages);
-  const initialSeen =
-    (room ? store?.seenThrough(room) : undefined) ?? latest?.id ?? 0;
-  const seen = useRef({ room, id: initialSeen });
+  const saved = room ? store?.seenThrough(room) : undefined;
+  // A server event can reach an unopened room. Local messages predating
+  // the first visit keep their existing behavior.
+  const baseline = { room, id: saved ?? latest?.id ?? 0, personal: saved ?? 0 };
+  const seen = useRef(baseline);
+  const threshold = seen.current.room === room ? seen.current : baseline;
   const [atEnd, setAtEnd] = useState(true);
   useLayoutEffect(() => {
     if (!room || !store) return;
-    if (seen.current.room !== room)
-      seen.current = { room, id: store.seenThrough(room) ?? latest?.id ?? 0 };
+    seen.current = threshold;
     store.markSeen(room, seen.current.id);
     if (!latest) return;
     const pane = liveFeed?.current?.getScrollPane();
@@ -212,6 +225,7 @@ export function usePrivateMessageWindow(
       const end = Boolean(pane && isTimelineAtEnd(pane));
       if (end) {
         seen.current.id = latest.id;
+        seen.current.personal = latest.id;
         store.markSeen(room, latest.id);
       }
       setAtEnd(end);
@@ -219,23 +233,18 @@ export function usePrivateMessageWindow(
     update();
     pane?.addEventListener("scroll", update, { passive: true });
     return () => pane?.removeEventListener("scroll", update);
-  }, [latest, room, liveFeed, store]);
+  }, [latest, room, liveFeed, store, threshold]);
   const receipt = messages
     .filter((notice) => notice.text !== "" && notice.controls == null)
     .at(-1);
-  const fresh =
-    receipt && seen.current.room === room && receipt.id > seen.current.id
-      ? receipt
-      : undefined;
+  const fresh = receipt && receipt.id > threshold.id ? receipt : undefined;
   const active = messages.find((notice) => notice.controls != null);
   const nearby =
     liveFeed && atEnd
       ? empty
       : messages.filter(
           (notice) =>
-            (notice.personal &&
-              seen.current.room === room &&
-              notice.id > seen.current.id) ||
+            (notice.personal && notice.id > threshold.personal) ||
             notice === fresh ||
             notice === active ||
             (notice.group !== undefined &&

@@ -271,3 +271,62 @@ test("personal integration events edit in place and cannot revive a dismissed or
   expect(page.queryByText("First")).toBeNull();
   expect(page.getByText("Local error")).toBeTruthy();
 });
+
+test("personal integration replies delivered before the first historical visit remain ordered at the live end", () => {
+  const store = privateMessages();
+  const place = { channelId: "room", rootId: "thread" };
+  const event = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    postId: "later",
+    username: null,
+    userId: null,
+    message: "Later",
+    at: 500,
+    attachments: [],
+  };
+  store.add(place, "Old local response");
+  store.receive(event);
+  store.receive({ ...event, postId: "early", message: "Earlier", at: 300 });
+  store.receive({
+    ...event,
+    postId: "early",
+    change: "edited",
+    message: "Edited",
+    at: 700,
+  });
+  store.receive({
+    ...event,
+    postId: "picture",
+    message: "",
+    attachments: [{ image_url: "https://example.test/a.png" }],
+  });
+  const show = (mode: "old" | "live" | "closed") => (
+    <PrivateMessages value={store}>
+      {mode === "old" ? (
+        <History place={place} />
+      ) : mode === "live" ? (
+        <Days place={place} />
+      ) : null}
+    </PrivateMessages>
+  );
+  const view = render(show("old"));
+  const rows = () =>
+    within(view.container)
+      .queryAllByRole("article")
+      .map((row) => row.textContent);
+  expect(rows()).toEqual([
+    expect.stringContaining("Later"),
+    expect.stringContaining("Edited"),
+  ]);
+  view.rerender(show("closed"));
+  view.rerender(show("old"));
+  expect(rows()).toEqual([]);
+  view.rerender(show("live"));
+  expect(rows()).toEqual([
+    expect.stringContaining("Edited"),
+    expect.stringContaining("Later"),
+    expect.stringContaining("Old local response"),
+  ]);
+});

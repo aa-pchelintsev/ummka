@@ -200,7 +200,7 @@ function continues(
 
 export function TimelineDays({
   messages,
-  notices = [],
+  notices: deliveries = [],
   surface = "channel",
   locale,
   timeZone: zone,
@@ -295,6 +295,8 @@ export function TimelineDays({
     }
     return { day, calendar, valid };
   }
+  // Keep the store in delivery order for historical alerts.
+  const notices = [...deliveries].sort((a, b) => a.at - b.at || a.id - b.id);
   let pending = 0;
   function insertNotices(before: number) {
     while (pending < notices.length && notices[pending].at < before) {
