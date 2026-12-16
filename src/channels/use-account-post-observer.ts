@@ -29,6 +29,7 @@ import {
 import type { ChannelMemberObservation } from "../mattermost/team-sidebar.ts";
 import { channelVisitsFor } from "./channel-visit.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
+import type { privateMessages } from "./PrivateSystemMessages.tsx";
 import {
   publishAvatarRevision,
   reconcileMountedProfiles,
@@ -93,6 +94,7 @@ export function useAccountPostObserver(
     check: ReadStateCheck;
     report: (error: unknown) => void;
   },
+  personal?: ReturnType<typeof privateMessages> | null,
 ) {
   const active = useRef<OpenEventTarget | null>(null);
   const catalog = useRef<CatalogTarget | null>(null);
@@ -185,9 +187,16 @@ export function useAccountPostObserver(
         });
     }
 
+    const stopDepartures = personal
+      ? current.subscribeToDepartures(
+          personal.discardPersonal,
+          personal.hasPersonal,
+        )
+      : undefined;
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
+      if (notice.kind === "personalPost") return personal?.receive(notice);
       if (notice.kind === "posts" || notice.kind === "postActivity") {
         if (notice.kind === "postActivity" || !notice.activityDelivered) {
           const activity =
@@ -253,6 +262,8 @@ export function useAccountPostObserver(
       if (notice.kind === "ownDraftChange" || notice.kind === "reconcile")
         workingDrafts.invalidate(current, notice.kind === "reconcile");
       if (notice.kind === "ownChannelMembership") {
+        if (notice.change === "left")
+          personal?.discardPersonal(notice.channelId);
         workingDrafts.membership(
           current,
           notice.channelId,
@@ -326,9 +337,14 @@ export function useAccountPostObserver(
           (change) => {
             switch (change.kind) {
               case "membership":
+                if (change.own === "left")
+                  personal?.discardPersonal(change.channelId);
                 audience.membership(change.channelId, change.own);
                 break;
               case "teamDeparture":
+                // Personal events have no team ID. Do not retain rows across
+                // a loss of team access when ownership cannot be established.
+                if (change.own) personal?.discardPersonal();
                 audience.teamDeparture(change.teamId, change.own);
                 break;
               case "activeMembersChanged":
@@ -341,6 +357,7 @@ export function useAccountPostObserver(
                 if (change.policyGeneration <= policyGeneration) break;
                 policyGeneration = change.policyGeneration;
                 if (change.freshQueue) {
+                  personal?.discardPersonal();
                   audience.freshQueue();
                   const target = active.current;
                   void target?.recheckRemoteUnread?.().catch((error) => {
@@ -376,7 +393,8 @@ export function useAccountPostObserver(
       window.removeEventListener("online", retry);
       resume.current = null;
       owner.abort();
+      stopDepartures?.();
     };
-  }, [account, sessionIssue, retry, scheduledPosts, workingDrafts]);
+  }, [account, sessionIssue, retry, scheduledPosts, workingDrafts, personal]);
   return { active, catalog, retry, scheduledPosts, workingDrafts };
 }

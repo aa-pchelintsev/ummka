@@ -3494,6 +3494,7 @@ test("opens a native account by installation and user ID", async () => {
     "submitOwnChannelJoinRequest",
     "subscribeDesktopReads",
     "subscribeToChannelHistory",
+    "subscribeToDepartures",
     "subscribeToDraftChanges",
     "subscribeToPostActivity",
     "subscribeToSavedPostState",
@@ -5453,6 +5454,239 @@ test("a visit stores only its signed membership while departure and an absent ca
     await account.close();
   }
 });
+
+test.each(["abort", "fail"])(
+  "interrupted sidebar baseline (%s) releases the reservation",
+  async (mode) => {
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "b".repeat(26),
+    );
+    const teamId = "z".repeat(26),
+      controller = new AbortController(),
+      reason = new Error("interrupted");
+    const stop = account.subscribeToDepartures(vi.fn());
+    const read = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockResolvedValue({ teamId, channels: [], categories: [] });
+    try {
+      ipc.mockImplementation(async (command) => {
+        if (command === "begin_sidebar_load") return 11;
+        if (command === "read_team_sidebar") {
+          if (mode === "fail") throw reason;
+          controller.abort(reason);
+          return null;
+        }
+      });
+      await expect(
+        account.refreshTeamSidebar(teamId, controller.signal),
+      ).rejects.toBe(reason);
+      expect(ipc).toHaveBeenLastCalledWith("cancel_sidebar_load", {
+        rid: 7,
+        load: 11,
+      });
+    } finally {
+      stop();
+      read.mockRestore();
+      await account.close();
+    }
+  },
+);
+test.each([
+  "source",
+  "destination",
+  "unrelated",
+  "outage",
+  "offlineThenLeft",
+  "staleSource",
+  "cancel",
+])("a signed move follows current channel membership (%s)", async (first) => {
+  const userId = "j".repeat(26),
+    source = "s".repeat(26),
+    destination = "d".repeat(26),
+    id = "m".repeat(26);
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    userId,
+  );
+  const removed = vi.fn(),
+    stop = account.subscribeToDepartures(removed, () => first !== "unrelated");
+  const channel = {
+    channel: {
+      id,
+      type: "P" as const,
+      name: "room",
+      displayName: "Room",
+      deleteAt: 0,
+    },
+    membership: { channelId: id, userId },
+  };
+  let owner = source;
+  const membership = vi
+    .spyOn(ChannelsApi.prototype, "getChannelMember")
+    .mockResolvedValue({ channelId: id, userId });
+  const read = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockImplementation(async (_config, _user, teamId) => ({
+      teamId,
+      channels: teamId === owner ? [channel] : [],
+      categories: [],
+    }));
+  try {
+    ipc.mockImplementation(async (command) => {
+      switch (command) {
+        case "begin_sidebar_load":
+          return 4;
+        case "read_team_sidebar":
+          return null;
+        case "store_team_sidebar":
+          return true;
+      }
+    });
+    const refresh = async (teamId: string) =>
+      expect(await account.refreshTeamSidebar(teamId)).toBe(true);
+    await refresh(source);
+    await refresh(destination);
+    owner = destination;
+    if (first === "cancel") {
+      const controller = new AbortController(),
+        reason = new Error("left team");
+      let cancelled = false;
+      membership.mockImplementationOnce(async (_address, options) => {
+        controller.abort(reason);
+        cancelled =
+          typeof options === "object" && Boolean(options.signal?.aborted);
+        throw reason;
+      });
+      await expect(
+        account.refreshTeamSidebar(source, controller.signal),
+      ).rejects.toBe(reason);
+      expect(cancelled).toBe(true);
+      expect(removed).not.toHaveBeenCalled();
+      await refresh(source);
+      expect(membership).toHaveBeenCalledTimes(2);
+      return;
+    }
+    if (first === "outage")
+      membership.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 503 })),
+      );
+    if (first === "offlineThenLeft") {
+      membership.mockRejectedValueOnce(new TypeError("offline"));
+      await refresh(source);
+      expect(removed).not.toHaveBeenCalled();
+      membership.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await refresh(source);
+      expect(removed).toHaveBeenCalledExactlyOnceWith(id);
+      return;
+    }
+    if (first === "staleSource") {
+      await refresh(destination);
+      owner = "";
+      membership.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+      await refresh(destination);
+      owner = destination;
+      await refresh(destination);
+      expect(removed).toHaveBeenCalledExactlyOnceWith(id);
+      expect(membership).toHaveBeenCalledOnce();
+      return;
+    }
+    if (first === "destination") await refresh(destination);
+    await refresh(source);
+    if (first !== "destination") await refresh(destination);
+    expect(removed).not.toHaveBeenCalled();
+    expect(membership).toHaveBeenCalledTimes(first === "unrelated" ? 0 : 1);
+    if (first !== "unrelated") {
+      owner = "";
+      membership.mockRejectedValue(
+        new ResponseError(new Response(null, { status: 404 })),
+      );
+      await refresh(destination);
+      expect(removed).toHaveBeenCalledExactlyOnceWith(id);
+    }
+  } finally {
+    stop();
+    read.mockRestore();
+    membership.mockRestore();
+    await account.close();
+  }
+});
+
+test.each([true, false])(
+  "only an accepted sidebar loss clears cached channel memberships (read first: %s)",
+  async (readFirst) => {
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "h".repeat(26),
+    );
+    const teamId = "t".repeat(26),
+      id = "c".repeat(26);
+    const membership = vi
+      .spyOn(ChannelsApi.prototype, "getChannelMember")
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
+    const removed = vi.fn();
+    const stop = account.subscribeToDepartures(removed);
+    const read = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockResolvedValue({ teamId, channels: [], categories: [] });
+    try {
+      let stored = false,
+        accept = false;
+      ipc.mockImplementation(async (command) => {
+        switch (command) {
+          case "begin_sidebar_load":
+            return 11;
+          case "read_team_sidebar":
+            return {
+              data: {
+                channels: stored ? [] : [{ id }, { id: "x".repeat(26) }],
+              },
+            };
+          case "store_team_sidebar":
+            stored = accept;
+            return accept;
+        }
+      });
+      if (readFirst) await account.readTeamSidebar(teamId);
+      expect(await account.refreshTeamSidebar(teamId)).toBe(false);
+      expect(removed).not.toHaveBeenCalled();
+      accept = true;
+      const archived = "x".repeat(26);
+      read.mockResolvedValue({
+        teamId,
+        categories: [],
+        channels: [
+          {
+            channel: {
+              id: archived,
+              type: "P",
+              name: "closed",
+              displayName: "Closed",
+              deleteAt: 123,
+            },
+            membership: { channelId: archived, userId: "h".repeat(26) },
+          },
+        ],
+      });
+      expect(await account.refreshTeamSidebar(teamId)).toBe(true);
+      expect(removed).toHaveBeenCalledExactlyOnceWith(id);
+    } finally {
+      stop();
+      read.mockRestore();
+      membership.mockRestore();
+      await account.close();
+    }
+  },
+);
 
 test("aborting an active channel directory releases the native ticket and skips publication", async () => {
   ipc.mockResolvedValueOnce(7);
@@ -8410,10 +8644,15 @@ test("the signed account observer publishes closed-channel revocations and confi
     );
     expect(sourceChanged).toHaveBeenCalledTimes(3);
     expect(otherChanged).not.toHaveBeenCalled();
+    const removed = vi.fn();
+    const stop = account.subscribeToDepartures(removed);
     await listener({ kind: "reconcile" }, account.lifetime);
+    expect(removed).not.toHaveBeenCalled();
     expect(sourceChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
     expect(otherChanged).toHaveBeenLastCalledWith({ kind: "reconcile" });
     await listener({ kind: "reconcile", joinedTeams: [] }, account.lifetime);
+    expect(removed).toHaveBeenCalledOnce();
+    stop();
     expect(sourceChanged).toHaveBeenLastCalledWith({
       kind: "roster",
       teams: new Set(),

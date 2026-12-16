@@ -24,7 +24,6 @@ import {
   type Reaction,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
-import { CommandResponseFromJSON } from "../../vendor/mattermost/models/CommandResponse.js";
 import * as buildPlatform from "../build-platform";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
 import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
@@ -115,6 +114,7 @@ import {
   mockedProfileRefresh,
   workspaceCommandModifier,
 } from "./workspace-dom.test-utils.ts";
+import { checkClosedThreadReply } from "./workspace-private-reply.test-utils.ts";
 import {
   design,
   foreign,
@@ -193,7 +193,13 @@ const teamVerifications = emptyTeamSettingsVerifications();
 
 type DraftFileOwner = Awaited<ReturnType<Connection["openDraftFileWorkspace"]>>;
 
-function ObservedWorkspace({ workspace }: { workspace: TeamWorkspace }) {
+function ObservedWorkspace({
+  workspace,
+  responses,
+}: {
+  workspace: TeamWorkspace;
+  responses?: ReturnType<typeof privateSystem.privateMessages>;
+}) {
   const events = useAccountPostObserver(
     workspace.connection,
     workspace.sessionIssue,
@@ -203,6 +209,7 @@ function ObservedWorkspace({ workspace }: { workspace: TeamWorkspace }) {
       check: workspace.checkPersonalRead,
       report: vi.fn(),
     },
+    responses,
   );
   return (
     <ChannelEventTargetContext.Provider value={events}>
@@ -442,8 +449,10 @@ function mount(
     }),
     presence: options.presence,
     subscribeToChannelHistory: changes.subscribe,
+    subscribeToDepartures: changes.subscribeToDepartures,
     notifyChannelHistoryChanged: changes.notify,
     notifySourceChanged: changes.sourceChanged,
+    roster: changes.roster,
     getSavedPostPresentation: saved.getPresentation,
     getSavedPostState: saved.get,
     isSavedPostPending: saved.isPending,
@@ -896,9 +905,12 @@ function mount(
     workingDrafts: createWorkingDraftList(vi.fn()),
   };
   const renderWorkspace = (online: boolean) => {
-    if (options.accountEvents)
-      return <ObservedWorkspace workspace={{ ...workspace, online }} />;
-    const content = (
+    const content = options.accountEvents ? (
+      <ObservedWorkspace
+        workspace={{ ...workspace, online }}
+        responses={options.privateReplies}
+      />
+    ) : (
       <ChannelsWorkspace
         teamVerifications={teamVerifications}
         workspace={{ ...workspace, online }}
@@ -911,7 +923,8 @@ function mount(
           {content}
         </privateSystem.PrivateMessages>
       );
-    return options.eventSlot || options.workingDrafts ? (
+    return !options.accountEvents &&
+      (options.eventSlot || options.workingDrafts) ? (
       <ChannelEventTargetContext.Provider value={context}>
         {content}
       </ChannelEventTargetContext.Provider>
@@ -26556,68 +26569,13 @@ test.each(["saved", "storageUnavailable"] as const)(
   "a dispatched command delivers its private reply after the thread closes (%s)",
   async (settlement) => {
     const personal = privateSystem.privateMessages();
-    const account = mount(true, true, { privateReplies: personal });
+    const account = mount(true, true, {
+      privateReplies: personal,
+      accountEvents: true,
+    });
     const response =
       deferred<Awaited<ReturnType<Connection["submitDraftCommand"]>>>();
-    const execute = vi
-      .fn<Connection["submitDraftCommand"]>()
-      .mockReturnValue(response.promise);
-    account.accountConnection.submitDraftCommand = execute;
-    const open = () =>
-      fireEvent.click(
-        screen.getByRole("button", { name: /Open thread, 1 reply/ }),
-      );
-    await screen.findByRole("button", { name: /Open thread, 1 reply/ });
-    open();
-    const thread = within(
-      await screen.findByRole("complementary", { name: "Thread" }),
-    );
-    const field = await thread.findByRole("textbox", {
-      name: "Reply in thread…",
-    });
-    fireEvent.change(field, { target: { value: "/deploy" } });
-    fireEvent.click(thread.getByRole("button", { name: "Run command" }));
-    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
-    fireEvent.click(thread.getByRole("button", { name: "Close thread" }));
-    expect(field.isConnected).toBe(false);
-    if (settlement === "storageUnavailable")
-      account.readDraft.mockResolvedValue({
-        message: "/deploy",
-        revision: "sent",
-        commandPending: true,
-      });
-    await act(async () =>
-      response.resolve({
-        kind: "answered",
-        attemptRevision: "sent",
-        ...(settlement === "saved"
-          ? { settlement, draft: { message: "", revision: "cleared" } }
-          : { settlement }),
-        result: {
-          kind: "executed",
-          response: CommandResponseFromJSON({
-            response_type: "ephemeral",
-            text: "Deployment receipt",
-          }),
-        },
-      }),
-    );
-    expect(personal.read({ channelId: general })).toHaveLength(0);
-    open();
-    expect(
-      await within(
-        await screen.findByRole("complementary", { name: "Thread" }),
-      ).findByText("Deployment receipt"),
-    ).toBeTruthy();
-    if (settlement === "storageUnavailable") {
-      await screen.findByText(
-        "The server responded. Your saved draft could not be updated.",
-      );
-      expect(
-        screen.queryByText(/No response was saved before the app closed/),
-      ).toBeNull();
-    }
-    expect(execute).toHaveBeenCalledTimes(1);
+    await checkClosedThreadReply(account, personal, settlement, response);
   },
 );
 

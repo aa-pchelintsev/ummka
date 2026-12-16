@@ -79,3 +79,68 @@ test("a reply's root is checked against changes committed before SQLite returned
   expect(kept()).toBe(false);
   history.close();
 });
+
+test("team departures compare IDs across cached, signed and destination reads", () => {
+  const history = createChannelHistoryChanges();
+  const lost = vi.fn();
+  history.subscribeToDepartures(lost);
+  history.roster([{ id: "a" }, { id: "b" }], true);
+  history.roster([{ id: "b" }]);
+  expect(lost).toHaveBeenCalledOnce();
+  history.roster([{ id: "a" }, { id: "b" }], true);
+  history.roster([{ id: "b" }, { id: "c" }]);
+  history.teamLeft("c");
+  history.reconcileSources({ kind: "roster", teams: new Set(["renamed"]) });
+  history.roster([{ id: "b" }]);
+  expect(lost).toHaveBeenCalledTimes(2);
+  history.close();
+});
+
+test("a signed move preserves replies until the last confirmed membership disappears", async () => {
+  const changes = createChannelHistoryChanges(),
+    removed = vi.fn();
+  const channel = { id: "moved" };
+  changes.subscribeToDepartures(removed);
+  await changes.sidebar("source", [channel]);
+  await changes.sidebar("destination", []);
+  await changes.sidebar("destination", [channel]);
+  await changes.sidebar("source", [], false, async () => true);
+  expect(removed).not.toHaveBeenCalled();
+  await changes.sidebar("old-cache", [channel], true);
+  await changes.sidebar("destination", []);
+  expect(removed).toHaveBeenCalledExactlyOnceWith(channel.id);
+  changes.close();
+});
+
+test("a signed move supersedes an old denial before awaiting other pending checks", async () => {
+  const changes = createChannelHistoryChanges(),
+    lost = vi.fn();
+  changes.subscribeToDepartures(lost);
+  const first = { id: "first" },
+    second = { id: "second" };
+  await changes.sidebar("source", [first, second]);
+  let deny!: () => void, finish!: () => void;
+  const earlier = changes.sidebar("source", [], false, async (id) =>
+    id === first.id
+      ? undefined
+      : new Promise<boolean>((resolve) => {
+          deny = () => resolve(false);
+        }),
+  );
+  await vi.waitFor(() => expect(deny).toBeDefined());
+  const later = changes.sidebar(
+    "dest",
+    [second],
+    false,
+    async () =>
+      new Promise<boolean>((resolve) => {
+        finish = () => resolve(true);
+      }),
+  );
+  deny();
+  await earlier;
+  finish();
+  await later;
+  expect(lost).not.toHaveBeenCalled();
+  changes.close();
+});

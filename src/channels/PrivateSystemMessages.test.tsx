@@ -195,3 +195,335 @@ test("dismissing a receipt beside a read-only draft returns focus to the convers
     result.getByRole("heading", { name: "Channel" }),
   );
 });
+
+test("personal integration events edit in place and cannot revive a dismissed or removed row", async () => {
+  const store = privateMessages();
+  const place = { channelId: "room" };
+  const created = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    postId: "one",
+    ...place,
+    rootId: null,
+    username: "Builder",
+    userId: null,
+    message: "First",
+    at: Date.now(),
+    attachments: [{ title: "Build" }],
+  };
+  const view = render(
+    <PrivateMessages value={store}>
+      <div className="channels-conversation">
+        <Days place={place} />
+        <div className="draft-box">
+          <textarea />
+        </div>
+      </div>
+    </PrivateMessages>,
+  );
+  const page = within(view.container);
+  act(() => {
+    store.receive(created);
+    store.receive(created);
+  });
+  expect(page.getAllByText("First")).toHaveLength(1);
+  expect(page.getByText("Builder")).toBeTruthy();
+  expect(page.getByText("Build")).toBeTruthy();
+  const id = store.read(place)[0].id;
+  act(() => {
+    store.receive({
+      ...created,
+      change: "edited",
+      message: "New",
+      at: created.at + 5,
+    });
+    store.receive({ ...created, change: "edited", message: "Stale" });
+  });
+  expect(page.getByText("New")).toBeTruthy();
+  expect(store.read(place)[0].id).toBe(id);
+  act(() => {
+    store.read(place)[0].dismiss?.();
+    store.receive(created);
+    store.receive({ ...created, change: "edited" });
+  });
+  expect(store.read(place)).toHaveLength(0);
+  act(() => {
+    store.receive({ ...created, postId: "two", username: null });
+    store.add(place, "Local error", true);
+  });
+  const reply = page.getByText("First").closest("article");
+  if (!reply) throw new Error("Missing personal reply");
+  expect(reply.textContent).toContain("System");
+  within(reply)
+    .getByRole("button", { name: "Dismiss private response" })
+    .focus();
+  act(() => {
+    store.receive({ kind: "personalPost", change: "deleted", postId: "two" });
+    store.receive({ ...created, postId: "two" });
+  });
+  await Promise.resolve();
+  expect(document.activeElement).toBe(page.getByRole("textbox"));
+  expect(page.queryByText("First")).toBeNull();
+  act(() => {
+    store.receive({ ...created, postId: "three" });
+    store.discardPersonal("room");
+  });
+  expect(page.queryByText("First")).toBeNull();
+  expect(page.getByText("Local error")).toBeTruthy();
+});
+
+test("personal integration replies delivered before the first historical visit remain ordered at the live end", () => {
+  const store = privateMessages();
+  const place = { channelId: "room", rootId: "thread" };
+  const event = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    postId: "later",
+    username: null,
+    userId: null,
+    message: "Later",
+    at: 500,
+    attachments: [],
+  };
+  store.add(place, "Old local response");
+  store.receive(event);
+  store.receive({ ...event, postId: "early", message: "Earlier", at: 300 });
+  store.receive({
+    ...event,
+    postId: "early",
+    change: "edited",
+    message: "Edited",
+    at: 700,
+  });
+  store.receive({
+    ...event,
+    postId: "picture",
+    message: "",
+    attachments: [{ image_url: "https://example.test/a.png" }],
+  });
+  const show = (mode: "old" | "live" | "closed") => (
+    <PrivateMessages value={store}>
+      {mode === "old" ? (
+        <History place={place} />
+      ) : mode === "live" ? (
+        <Days place={place} />
+      ) : null}
+    </PrivateMessages>
+  );
+  const view = render(show("old"));
+  const rows = () =>
+    within(view.container)
+      .queryAllByRole("article")
+      .map((row) => row.textContent);
+  expect(rows()).toEqual([
+    expect.stringContaining("Later"),
+    expect.stringContaining("Edited"),
+  ]);
+  view.rerender(show("closed"));
+  view.rerender(show("old"));
+  expect(rows()).toEqual([]);
+  view.rerender(show("live"));
+  expect(rows()).toEqual([
+    expect.stringContaining("Edited"),
+    expect.stringContaining("Later"),
+    expect.stringContaining("Old local response"),
+  ]);
+});
+
+test("personal integration replies may gain supported text until dismissed or withdrawn", () => {
+  const store = privateMessages();
+  const place = { channelId: "room" };
+  const hidden = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "picture",
+    username: null,
+    userId: null,
+    message: "",
+    at: 500,
+    attachments: [
+      {
+        pretext: "[unused]: https://example.test",
+        image_url: "https://site.test/a.png",
+        fields: [{ value: "  " }, { value: "[unused]: https://example.test" }],
+      },
+    ],
+  };
+  store.receive(hidden);
+  expect(store.read(place)).toHaveLength(0);
+  const show = {
+    ...hidden,
+    change: "edited" as const,
+    at: 600,
+    message: "Caption",
+  };
+  store.receive(show);
+  expect(store.read(place)[0]).toMatchObject({ at: 500, text: "Caption" });
+  store.receive({ ...hidden, change: "edited", at: 700 });
+  store.receive(show);
+  expect(store.read(place)).toHaveLength(0);
+  store.receive({ ...show, at: 800 });
+  expect(store.read(place)[0]).toMatchObject({ at: 500, text: "Caption" });
+  store.receive({ ...hidden, change: "edited", at: 900 });
+  store.discardPersonal("room");
+  store.receive({ ...show, at: 1000 });
+  expect(store.read(place)).toHaveLength(0);
+});
+
+test("personal integration replies never hide a local refusal in history", () => {
+  const store = privateMessages(),
+    place = { channelId: "room" };
+  const view = render(
+    <PrivateMessages value={store}>
+      <History place={place} />
+    </PrivateMessages>,
+  );
+  const page = within(view.container);
+  act(() => {
+    store.add(place, "Refused");
+  });
+  const event = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "other",
+    username: null,
+    userId: null,
+    message: "Status",
+    at: 500,
+    attachments: [],
+  };
+  act(() => store.receive(event));
+  expect(page.getByText("Status")).toBeTruthy();
+  expect(page.getByText("Refused")).toBeTruthy();
+});
+
+test("personal integration replies keep their order through hidden edits", () => {
+  const store = privateMessages();
+  const place = { channelId: "room" };
+  const first = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "first",
+    username: null,
+    userId: null,
+    message: "First",
+    at: 500,
+    attachments: [],
+  };
+  store.receive(first);
+  store.receive({ ...first, postId: "second", message: "Second" });
+  const view = render(
+    <PrivateMessages value={store}>
+      <Days place={place} />
+    </PrivateMessages>,
+  );
+  const rows = () =>
+    within(view.container)
+      .queryAllByRole("article")
+      .map((row) => row.textContent);
+  const original = rows();
+  expect(original).toHaveLength(2);
+  act(() =>
+    store.receive({
+      ...first,
+      change: "edited",
+      at: 600,
+      message: "",
+      attachments: [{ image_url: "https://site.test/a.png" }],
+    }),
+  );
+  expect(rows()).toEqual([original[1]]);
+  act(() => store.receive({ ...first, change: "edited", at: 700 }));
+  expect(rows()).toEqual(original);
+});
+
+test("personal integration replies with an invalid date leave the timeline readable", () => {
+  const store = privateMessages();
+  const place = { channelId: "room" };
+  store.receive({
+    kind: "personalPost",
+    change: "created",
+    ...place,
+    rootId: null,
+    postId: "bad-clock",
+    username: null,
+    userId: null,
+    message: "Readable",
+    at: 8640000000000001,
+    attachments: [],
+  });
+  const view = render(
+    <PrivateMessages value={store}>
+      <Days place={place} />
+    </PrivateMessages>,
+  );
+  expect(within(view.container).getByText("Readable")).toBeTruthy();
+  expect(view.container.querySelector("time[datetime]")).toBeNull();
+});
+test.each(["message", "text", "pretext", "field"])(
+  "personal integration replies omit an undescribed Markdown image in %s",
+  (kind) => {
+    const store = privateMessages(),
+      place = { channelId: "room" },
+      image = "![](https://example.test/only.png)";
+    const hidden = {
+      kind: "personalPost" as const,
+      change: "created" as const,
+      ...place,
+      rootId: null,
+      postId: "md",
+      username: null,
+      userId: null,
+      message: kind === "message" ? image : "",
+      at: 500,
+      attachments:
+        kind === "message"
+          ? []
+          : [
+              kind === "field"
+                ? { fields: [{ value: image }] }
+                : { [kind]: image },
+            ],
+    };
+    store.receive(hidden);
+    expect(store.read(place)).toHaveLength(0);
+    store.receive({
+      ...hidden,
+      change: "edited",
+      message: "Description",
+      at: 600,
+    });
+    expect(store.read(place)[0]).toMatchObject({
+      at: 500,
+      text: "Description",
+    });
+  },
+);
+
+test("personal integration edits use server edit time even when the supplied creation date is later", () => {
+  const store = privateMessages(),
+    place = { channelId: "room" };
+  const first = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "future",
+    username: null,
+    userId: null,
+    message: "Future",
+    at: 900,
+    attachments: [],
+  };
+  store.receive(first);
+  store.receive({ ...first, change: "edited", at: 600, message: "Corrected" });
+  store.receive({ ...first, change: "edited", at: 500, message: "Stale" });
+  expect(store.read(place)[0]).toMatchObject({ text: "Corrected", at: 900 });
+});

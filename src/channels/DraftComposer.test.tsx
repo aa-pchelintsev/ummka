@@ -45,9 +45,13 @@ import "./workspace-dom.test-utils.ts";
 afterEach(cleanup);
 function DraftComposer({
   historical,
+  responses,
   ...props
-}: ComponentProps<typeof ComposerField> & { historical?: boolean }) {
-  const [personal] = useState(privateMessages);
+}: ComponentProps<typeof ComposerField> & {
+  historical?: boolean;
+  responses?: ReturnType<typeof privateMessages>;
+}) {
+  const [personal] = useState(responses ?? privateMessages);
   return (
     <PrivateMessages value={personal}>
       {historical ? (
@@ -2175,6 +2179,7 @@ test.each(["saved", "storageUnavailable"] as const)(
   "a new attempt from another window cannot inherit an earlier %s reply",
   async (settlement) => {
     const { connection, rows } = storage();
+    const responses = privateMessages();
     const props = {
       ...inputs(connection),
       language: "en" as const,
@@ -2185,6 +2190,18 @@ test.each(["saved", "storageUnavailable"] as const)(
     rows.set(place, { message, revision: "draft-before-first-attempt" });
     props.sendContext.route.mockResolvedValue({ kind: "command" });
     props.sendContext.performOther.mockImplementationOnce(async () => {
+      responses.receive({
+        kind: "personalPost",
+        change: "created",
+        postId: "personal",
+        channelId: "A",
+        rootId: null,
+        userId: null,
+        username: null,
+        at: Date.now(),
+        message: "Response from the first attempt",
+        attachments: [],
+      });
       const stored: ComposerDraft =
         settlement === "saved"
           ? { message: "", revision: "finished", clearedBySubmission: true }
@@ -2207,7 +2224,7 @@ test.each(["saved", "storageUnavailable"] as const)(
         },
       };
     });
-    render(<DraftComposer {...props} />);
+    render(<DraftComposer {...props} responses={responses} />);
     const input = await field();
     expect(input.value).toBe(message);
     fireEvent.click(await screen.findByRole("button", { name: "Run command" }));
@@ -2215,19 +2232,27 @@ test.each(["saved", "storageUnavailable"] as const)(
       screen.getByRole("region", { name: "Conversation messages" }),
     );
     await timeline.findByText("Response from the first attempt");
+    if (settlement === "saved")
+      await waitFor(() => expect(input.value).toBe(""));
+    else
+      await screen.findByText(
+        /The server responded. Your saved draft could not be updated/,
+      );
     rows.set(place, {
       message,
       revision: "second-attempt",
       commandPending: true,
     });
     fireEvent(window, new Event("focus"));
-    await waitFor(() =>
-      expect(screen.queryByText(/server answered/i)).toBeNull(),
-    );
+    await screen.findByText(/It’s unclear whether the command ran/);
+    await screen.findByRole("button", { name: "Run again" });
     expect(input.value).toBe(message);
     expect(input.readOnly).toBe(true);
-    expect(screen.getByRole("button", { name: "Run again" })).toBeTruthy();
-    expect(screen.queryByText(/server answered/i)).toBeNull();
+    expect(
+      screen.queryByText(
+        /The server responded. Your saved draft could not be updated/,
+      ),
+    ).toBeNull();
   },
 );
 
@@ -2717,6 +2742,7 @@ test("quick reactions get classified before the post limit", async () => {
 test.each([
   { responseType: "", text: "" },
   { responseType: "ephemeral", text: "  " },
+  { responseType: "ephemeral", text: "A real reply comes from the socket" },
   { responseType: "in_channel", text: "Done 👍" },
 ])(
   "successful $responseType command leaves the conversation free of synthetic acknowledgements",
@@ -2794,6 +2820,7 @@ test.each([true, false])(
   "an acknowledged private reply survives draft recovery in anchored history (read failure: %s)",
   async (readFails) => {
     const { connection, rows } = storage();
+    const responses = privateMessages();
     const props = {
       ...inputs(connection),
       language: "en" as const,
@@ -2801,6 +2828,18 @@ test.each([true, false])(
     };
     props.sendContext.route.mockResolvedValue({ kind: "command" });
     props.sendContext.performOther.mockImplementationOnce(async () => {
+      responses.receive({
+        kind: "personalPost",
+        change: "created",
+        postId: "personal",
+        channelId: "A",
+        rootId: null,
+        userId: null,
+        username: null,
+        at: Date.now(),
+        message: "Deployment receipt",
+        attachments: [],
+      });
       rows.set("A/", {
         message: "/deployer",
         revision: "attempt",
@@ -2823,7 +2862,7 @@ test.each([true, false])(
         },
       };
     });
-    render(<DraftComposer {...props} historical />);
+    render(<DraftComposer {...props} responses={responses} historical />);
     const input = await field();
     fireEvent.change(input, { target: { value: "/deployer" } });
     fireEvent.click(await screen.findByRole("button", { name: "Run command" }));

@@ -41,7 +41,12 @@ export type QuoteSourceRead = {
   guard(post: Pick<LocalPost, "id" | "rootId">): () => boolean;
   finish(): void;
 };
+type Departure = (channelId?: string) => void;
 type Audience = {
+  missing: Map<string, symbol>;
+  sidebars: Map<string, Set<string>>;
+  departures: Map<Departure, (channelId: string) => boolean>;
+  teams?: Set<string>;
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
   quoteSources: Map<string, QuoteSource>;
@@ -52,9 +57,12 @@ const publications = new Map<AccountKey, Promise<void>>();
 /** One local commit and its publication per account. Network reads are scheduled by the caller. */
 export function createChannelHistoryChanges(account?: string) {
   const key: AccountKey = account ?? Symbol();
-  const audience = (account && audiences.get(account)) || {
+  const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
+    missing: new Map<string, symbol>(),
+    sidebars: new Map<string, Set<string>>(),
+    departures: new Map<Departure, (channelId: string) => boolean>(),
     quoteSources: new Map<string, QuoteSource>(),
   };
   audience.handles++;
@@ -141,11 +149,90 @@ export function createChannelHistoryChanges(account?: string) {
       subscriptions.add(unsubscribe);
       return unsubscribe;
     },
+    subscribeToDepartures(
+      receive: Departure,
+      hasReply: (channelId: string) => boolean = () => true,
+    ) {
+      if (closed) return () => {};
+      const listener: Departure = (channelId) => receive(channelId);
+      audience.departures.set(listener, hasReply);
+      function unsubscribe() {
+        audience.departures.delete(listener);
+        subscriptions.delete(unsubscribe);
+      }
+      subscriptions.add(unsubscribe);
+      return unsubscribe;
+    },
     sourceChanged(channelId: string, change: SourceChange) {
+      if (change.kind === "left" || change.kind === "joined")
+        audience.missing.delete(channelId);
+      if (change.kind === "left")
+        for (const listener of audience.departures.keys()) listener(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
         listener.sourceChanged?.(change);
+    },
+    // Link previews use team names. Membership comparisons need stable IDs.
+    roster(teams: readonly { id: string }[], seed = false) {
+      if (closed || (seed && audience.teams)) return;
+      const previous = audience.teams;
+      const ids = new Set(teams.map((team) => team.id));
+      audience.teams = ids;
+      for (const teamId of audience.sidebars.keys())
+        if (!ids.has(teamId)) audience.sidebars.delete(teamId);
+      if (previous && [...previous].some((team) => !ids.has(team)))
+        for (const listener of audience.departures.keys()) listener();
+    },
+    needsSidebarSeed(teamId: string) {
+      return (
+        !closed &&
+        audience.departures.size > 0 &&
+        !audience.sidebars.has(teamId)
+      );
+    },
+    async sidebar(
+      teamId: string,
+      channels: readonly { id: string }[],
+      seed = false,
+      stillMember?: (channelId: string) => Promise<boolean | undefined>,
+    ) {
+      const previous = audience.sidebars.get(teamId);
+      if (closed || (seed && previous)) return;
+      const ids = new Set(channels.map((row) => row.id));
+      audience.sidebars.set(teamId, ids);
+      if (seed) return;
+      // Older rosters may still include a moved channel. Retry inconclusive reads
+      // at the next signed refresh and ignore results superseded in between.
+      const { missing } = audience;
+      // Publish every confirmation before awaiting even the first lookup.
+      for (const id of ids) missing.delete(id);
+      if (previous)
+        for (const id of previous) if (!ids.has(id)) missing.set(id, Symbol());
+      for (const id of [...missing.keys()]) {
+        if (!missing.has(id)) continue;
+        if (![...audience.departures.values()].some((has) => has(id))) {
+          missing.delete(id);
+          continue;
+        }
+        const ticket = Symbol();
+        missing.set(id, ticket);
+        const member = stillMember ? await stillMember(id) : false;
+        if (closed || member === undefined || missing.get(id) !== ticket)
+          continue;
+        missing.delete(id);
+        if (!member)
+          for (const listener of audience.departures.keys()) listener(id);
+      }
+    },
+    teamLeft(teamId?: string) {
+      if (closed) return;
+      audience.missing.clear();
+      if (teamId) {
+        audience.teams?.delete(teamId);
+        audience.sidebars.delete(teamId);
+      }
+      for (const listener of audience.departures.keys()) listener();
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
       audience.quoteSources.clear();

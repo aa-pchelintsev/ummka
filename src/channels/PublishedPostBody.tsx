@@ -65,10 +65,10 @@ import {
 } from "./published-post-document.ts";
 import { compactPostText } from "./published-post-excerpt.ts";
 import {
-  hasVisibleParagraph,
   integrationCardBody,
   integrationCardFields,
   integrationCardHeading,
+  visibleMessageBlocks,
 } from "./published-post-summary.ts";
 import { registerPublishedCard } from "./published-reading-history.ts";
 import {
@@ -666,13 +666,8 @@ function PublishedIntegrationCard({
 }) {
   const navigation = useContext(PublishedLinkNavigation);
   const inlineMath = useContext(MarkdownMath) === "inline";
-  const pretext = card.pretext?.trim()
-    ? publishedPostDocument({ message: card.pretext }, "channels", inlineMath)
-    : [];
-  const hasIntroduction = pretext.some(
-    (block) =>
-      block.kind !== "paragraph" || hasVisibleParagraph(block.children),
-  );
+  const pretext = visibleMessageBlocks(card.pretext, inlineMath);
+  const hasIntroduction = pretext.length > 0;
   const author = card.authorName?.trim();
   const heading = integrationCardHeading(card);
   const body = integrationCardBody(card, inlineMath);

@@ -159,10 +159,9 @@ function commandText(answer: Command, lang: EntryLanguage): string {
     case "answered":
       switch (answer.result.kind) {
         case "executed":
-          return answer.result.response.responseType === "ephemeral" &&
-            answer.result.response.text?.trim()
-            ? answer.result.response.text
-            : "";
+          // A personal event owns both the text and cards, including extra
+          // responses. The HTTP answer has no post ID for deduplication.
+          return "";
         case "unknownCommand":
           return draftCopy[lang].unknownCommand;
         case "unauthorized":

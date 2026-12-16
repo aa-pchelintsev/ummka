@@ -73,6 +73,7 @@ async function fixture() {
       formattingBarHidden: { post: null, comment: null, edit: null },
     }),
     refreshWorkspaceServerPolicy: async () => true,
+    subscribeToDepartures: () => () => {},
     observeChannelEvents: async () => {},
     close: async () => {},
   } as unknown as TeamWorkspace["connection"];

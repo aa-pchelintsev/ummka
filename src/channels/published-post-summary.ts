@@ -29,11 +29,22 @@ function hasInlineStructure(node: Inline): boolean {
   );
 }
 
-export function hasVisibleParagraph(children: readonly Inline[]) {
+function hasVisibleParagraph(children: readonly Inline[]) {
   return (
     children.some(hasInlineStructure) ||
     Boolean(publishedInlineText(children).trim())
   );
+}
+
+export function visibleMessageBlocks(message?: string, inlineMath = false) {
+  if (!message?.trim()) return [];
+  const blocks = publishedPostDocument({ message }, "channels", inlineMath);
+  return blocks.some(
+    (block) =>
+      block.kind !== "paragraph" || hasVisibleParagraph(block.children),
+  )
+    ? blocks
+    : [];
 }
 
 function hasNonTextContent(block: Document[number]): boolean {
@@ -57,19 +68,13 @@ export function integrationCardFields(
   inlineMath = false,
 ) {
   const fields = card.fields
-    .filter((field) => field.title?.trim() || field.value?.trim())
     .map((field) => ({
       title: field.title ?? "",
-      blocks: field.value
-        ? publishedPostDocument(
-            { message: field.value },
-            "channels",
-            inlineMath,
-          )
-        : [],
+      blocks: visibleMessageBlocks(field.value, inlineMath),
       short: field.short,
       paired: false,
-    }));
+    }))
+    .filter((field) => field.title.trim() || field.blocks.length);
   for (let i = 0; i + 1 < fields.length; i++) {
     if (fields[i].short && fields[i + 1].short) {
       fields[i].paired = true;

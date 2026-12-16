@@ -316,6 +316,7 @@ function AccountWindow({
           report: reportRead,
         }
       : undefined,
+    responses.current,
   );
   const { active: activeReading, scheduledPosts } = events;
   useLayoutEffect(() => {

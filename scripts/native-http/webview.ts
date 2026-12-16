@@ -2899,6 +2899,8 @@ export function webviewServers(
       },
     );
     if (workspace) {
+      if (workspace === "live-window-command-repeat")
+        eventWindow.commandReply();
       if (workspace === "live-roles" && reconnectingDesignRoles) {
         const reads = visits.filter(
           (visit) => visit === "design-reconnect-profile",

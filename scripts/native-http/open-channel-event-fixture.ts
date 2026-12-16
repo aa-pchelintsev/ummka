@@ -113,6 +113,7 @@ export function openChannelEventFixture(
   const heldHellos = new Set<() => void>();
   let channel = liveChannel;
   let socket: Duplex | undefined;
+  let browserSocket: Duplex | undefined;
   let queue = "e".repeat(26);
   let lostTypingQueue: string | undefined;
   let typingReplay: { through: number; pong?: () => void } | undefined;
@@ -266,6 +267,33 @@ export function openChannelEventFixture(
     };
   }
   return {
+    commandReply() {
+      assert(
+        browserSocket && !browserSocket.destroyed,
+        "Missing signed browser channel socket",
+      );
+      const user_id = "f".repeat(26),
+        channel_id = "c".repeat(26);
+      const post = {
+        type: "system_ephemeral",
+        id: "repeat".padEnd(26, "0"),
+        channel_id,
+        user_id,
+        create_at: Date.now(),
+        message: "The fixture received the confirmed repeat.",
+        props: {},
+      };
+      browserSocket.write(
+        eventTextFrame(
+          JSON.stringify({
+            event: "ephemeral_message",
+            seq: 1,
+            broadcast: { channel_id, user_id },
+            data: { post: JSON.stringify(post) },
+          }),
+        ),
+      );
+    },
     upgrade(req: IncomingMessage, peerSocket: Duplex) {
       const url = new URL(req.url ?? "/", "https://fixture.test");
       const { pathname } = url;
@@ -274,6 +302,7 @@ export function openChannelEventFixture(
           req.headers.authorization,
           "Bearer fixture-browser-action",
         );
+        browserSocket = peerSocket;
         assert.equal(req.headers.cookie, undefined);
         upgradeEventSocket(req, peerSocket);
         peerSocket.write(

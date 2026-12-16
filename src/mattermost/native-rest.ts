@@ -977,8 +977,13 @@ export async function openAccountRestConnection(
     if (![userId, teamId, channelId].every(isMattermostId))
       throw new TypeError("Invalid Mattermost conversation identity.");
   }
-  const readJoinedTeams = () =>
-    invoke<JoinedTeams | null>("read_joined_teams", { rid });
+  const readJoinedTeams = async () => {
+    const cached = await invoke<JoinedTeams | null>("read_joined_teams", {
+      rid,
+    });
+    if (cached) historyChanges.roster(cached.teams, true);
+    return cached;
+  };
   const readStateTeams = (
     preferred: string,
     channels: readonly string[] | null,
@@ -988,8 +993,15 @@ export async function openAccountRestConnection(
       preferred,
       channels,
     });
-  const readTeamSidebar = (teamId: string) =>
-    invoke<StoredTeamSidebar | null>("read_team_sidebar", { rid, teamId });
+  const readTeamSidebar = async (teamId: string) => {
+    const cached = await invoke<StoredTeamSidebar | null>("read_team_sidebar", {
+      rid,
+      teamId,
+    });
+    if (cached)
+      await historyChanges.sidebar(teamId, cached.data.channels, true);
+    return cached;
+  };
   function refreshTeamSidebar(
     teamId: string,
     signal?: AbortSignal,
@@ -1027,6 +1039,10 @@ export async function openAccountRestConnection(
             await loadTeamDirectory(config, userId, teamId, active, expected),
           );
           checks.validate(data.channels);
+          // A background refresh may be the first visit to this team.
+          // Read before publication so a failed read releases the load.
+          if (historyChanges.needsSidebarSeed(teamId))
+            await readTeamSidebar(teamId);
           return data;
         },
         async (load, data) => {
@@ -1035,6 +1051,36 @@ export async function openAccountRestConnection(
             load,
             data,
           });
+          if (stored)
+            await historyChanges.sidebar(
+              teamId,
+              data.channels,
+              false,
+              async (channelId) => {
+                if (active.aborted) return undefined;
+                try {
+                  const member = await channels.getChannelMember(
+                    { channelId, userId },
+                    { signal: active },
+                  );
+                  return member.channelId === channelId &&
+                    member.userId === userId
+                    ? true
+                    : undefined;
+                } catch (error) {
+                  if (error instanceof ResponseError) {
+                    await releaseErrorBody(error);
+                    if (active.aborted) return undefined;
+                    if (
+                      error.response.status === 403 ||
+                      error.response.status === 404
+                    )
+                      return false;
+                  }
+                  return undefined;
+                }
+              },
+            );
           if (stored && !active.aborted) {
             let snapshot: ReturnType<typeof readTeamSidebar> | undefined;
             const readStored = () => (snapshot ??= readTeamSidebar(teamId));
@@ -2138,7 +2184,7 @@ export async function openAccountRestConnection(
       disclosureScope(canonicalServerUrl(serverUrl), userId),
     );
     let ticket: number | undefined;
-    let sourceTeams = new Set<string>();
+    let sourceTeams: JoinedTeams["teams"] = [];
     let membership: SavedPostMembership | undefined;
     try {
       const accepted = await readWhileOpen(() =>
@@ -2168,7 +2214,7 @@ export async function openAccountRestConnection(
                   directory.preferences,
                 );
                 const teams = projectJoinedTeams(directory);
-                sourceTeams = new Set(teams.map((team) => team.name));
+                sourceTeams = teams;
                 return {
                   teams,
                   ...(recoveryCheck !== undefined && { recoveryCheck }),
@@ -2199,9 +2245,10 @@ export async function openAccountRestConnection(
         ),
       );
       if (accepted) {
+        historyChanges.roster(sourceTeams);
         historyChanges.reconcileSources({
           kind: "roster",
-          teams: sourceTeams,
+          teams: new Set(sourceTeams.map((team) => team.name)),
         });
         if (ticket !== undefined && membership && !active.aborted)
           savedPosts.publish(ticket, membership);
@@ -2588,6 +2635,9 @@ export async function openAccountRestConnection(
                   notice.collapsed,
                 );
               } else if (notice.kind === "reconcile") {
+                // The ordered departure follows the early audience change. A
+                // buffered reply may have reached the account in between.
+                if (notice.joinedTeams) historyChanges.teamLeft();
                 historyChanges.reconcileSources(
                   notice.joinedTeams
                     ? { kind: "roster", teams: new Set(notice.joinedTeams) }
@@ -2642,6 +2692,8 @@ export async function openAccountRestConnection(
                 (change.kind === "teamDeparture" && change.own)
               )
                 desktopUnread.invalidatePolicy();
+              if (change.kind === "teamDeparture" && change.own)
+                historyChanges.teamLeft(change.teamId);
               onAudience?.(change);
             },
             (active) => {
@@ -3928,11 +3980,12 @@ export async function openAccountRestConnection(
         if (left) {
           historyChanges.sourceChanged(channel.id, { kind: "left" });
           if (team && !team.joined) {
+            historyChanges.teamLeft(team.id);
             const roster = await readJoinedTeams();
             if (roster)
               historyChanges.reconcileSources({
                 kind: "roster",
-                teams: new Set(roster.teams.map((t) => t.id)),
+                teams: new Set(roster.teams.map((t) => t.name)),
               });
           }
         }
@@ -4697,6 +4750,7 @@ export async function openAccountRestConnection(
       historyChanges.notify(channelId);
     },
     subscribeToChannelHistory: historyChanges.subscribe,
+    subscribeToDepartures: historyChanges.subscribeToDepartures,
     notifyChannelHistoryChanged(channelId: string) {
       if (!retired) historyChanges.notify(channelId);
     },
