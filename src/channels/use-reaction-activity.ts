@@ -4,7 +4,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { hasOpenScreenDialog, watchDialogs } from "../controls/open-dialog.ts";
 import type { openAccountRestConnection } from "../mattermost/native-rest.ts";
 import type { ReceivedPost } from "./reaction-list.ts";
 
@@ -17,6 +19,7 @@ type Account = Pick<
 >;
 type Activity = Awaited<ReturnType<Account["readReactionActivity"]>>;
 export type ActivityTab = Activity["compactTab"];
+const ignoreDialogs = () => () => {};
 const initial: Activity = {
   membership: "",
   compactTab: "mentions",
@@ -87,8 +90,12 @@ export function useReactionActivity(
     undefined,
   );
   const visible = shown !== undefined;
+  const dialogCoversList = useSyncExternalStore(
+    visible ? watchDialogs : ignoreDialogs,
+    hasOpenScreenDialog,
+  );
   useEffect(() => {
-    if (covered || !shown?.length) return;
+    if (covered || dialogCoversList || !shown?.length) return;
     function record() {
       if (document.visibilityState === "hidden" || !document.hasFocus()) return;
       for (const item of shown ?? []) {
@@ -110,7 +117,7 @@ export function useReactionActivity(
       window.removeEventListener("focus", record);
       document.removeEventListener("visibilitychange", record);
     };
-  }, [shown, covered]);
+  }, [shown, covered, dialogCoversList]);
   useLayoutEffect(() => {
     if (!visible) return;
     return () => {

@@ -78,7 +78,7 @@ export function openReactionList(account: Account, teamId: string) {
         hasResponse: false,
         edge: "idle",
       });
-    } else publish(more ? { edge: "storage" } : { status, edge: "idle" });
+    } else publish(more ? { edge: "storage" } : { status });
   }
   function publish(patch: Partial<State>) {
     state = { ...state, ...patch };

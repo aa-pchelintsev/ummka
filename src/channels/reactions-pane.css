@@ -58,6 +58,7 @@
   font-size: 0.87rem;
   font-weight: 620;
 }
+.received-row[aria-current="true"] > strong,
 .received-row[data-new] > strong {
   font-weight: 710;
 }

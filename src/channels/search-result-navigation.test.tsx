@@ -4089,6 +4089,52 @@ test("a slow reaction refresh shows progress above usable rows after the collect
   expect(document.activeElement).toBe(row);
 });
 
+test("reaction paging keeps focus when the queued refresh fails", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const first = {
+    membership: "0",
+    items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
+    next: { at: 70, id: root.id },
+  };
+  let fail!: (error: Error) => void;
+  let finish!: () => void;
+  account.refreshReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  account.readReceivedReactions
+    .mockResolvedValueOnce(first)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              membership: "0",
+              items: [
+                { post: { ...reply, message: "Final reaction" }, at: 20 },
+              ],
+              next: null,
+            });
+        }),
+    );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const load = await screen.findByRole("button", { name: "Load more" });
+  load.focus();
+  fireEvent.click(load);
+  await act(async () => fail(new Error("network")));
+  await waitFor(() => expect(finish).toBeDefined());
+  await act(async () => finish());
+  const appended = await screen.findByRole("button", {
+    name: /Final reaction/,
+  });
+  expect(document.activeElement === appended).toBe(true);
+});
+
 test("reaction paging returns focus to retry and then the first appended post", async () => {
   resizeWorkspace(1440);
   const { account } = fixture();
@@ -4162,9 +4208,12 @@ test("received reactions keep the focused post through a resize and restore focu
   await waitFor(() => expect(document.activeElement).toBe(compact));
 });
 
-test.skipIf(!isAndroid)(
-  "the channel drawer only acknowledges reactions visible before it opened",
-  async () => {
+test.each(
+  isAndroid ? ["channel drawer", "full-screen search"] : ["full-screen search"],
+)(
+  "the %s only acknowledges reactions visible before it opened",
+  async (cover) => {
+    vi.stubGlobal("innerWidth", 390);
     resizeWorkspace(390);
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const { account } = fixture();
@@ -4185,16 +4234,33 @@ test.skipIf(!isAndroid)(
       await screen.findByRole("button", { name: "Mentions and reactions" }),
     );
     await screen.findByRole("button", { name: /Covered reaction 70/ });
+    const drawer = cover === "channel drawer";
     fireEvent.click(
-      await screen.findByRole("button", { name: "Open channels" }),
+      await screen.findByRole("button", {
+        name: drawer ? "Open channels" : "Search",
+      }),
     );
+    if (!drawer)
+      await waitFor(() =>
+        expect(
+          document.querySelector("dialog[open][data-covers-viewport]"),
+        ).toBeTruthy(),
+      );
     show(80);
     await act(async () => {
       for (const [notify] of account.subscribeToReactionActivity.mock.calls)
         notify();
     });
     expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole("button", { name: "Home" }));
+    if (drawer)
+      fireEvent.click(await screen.findByRole("button", { name: "Home" }));
+    else {
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.change(dialog.getByRole("combobox"), {
+        target: { value: "window" },
+      });
+      fireEvent.click(dialog.getByRole("button", { name: "Search" }));
+    }
     await waitFor(() =>
       expect(account.markReactionActivitySeen).toHaveBeenCalledExactlyOnceWith(
         winter,
