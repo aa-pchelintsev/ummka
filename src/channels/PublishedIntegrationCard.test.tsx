@@ -1130,18 +1130,18 @@ test("narrowing a footer transfers focus from the clipped link and expansion res
     new DOMRect(10, 20, 100, 18),
   );
   // The anchor box includes the ellipsis but its text fits up to x=97.
-  vi.spyOn(start, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(10, 20, 99, 18),
+  vi.spyOn(start, "getBoundingClientRect").mockImplementation(
+    () =>
+      new DOMRect(
+        10,
+        20,
+        foot.hasAttribute("data-measuring-links") ? 86.5 : 99,
+        18,
+      ),
   );
-  const makeRange = document.createRange.bind(document);
-  vi.spyOn(document, "createRange").mockImplementation(() => {
-    const range = makeRange();
-    range.getBoundingClientRect = () =>
-      range.startContainer === start
-        ? new DOMRect(10, 20, 86.5, 18)
-        : new DOMRect(96.5, 20, 50, 18);
-    return range;
-  });
+  vi.spyOn(end, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(96.5, 20, 50, 18),
+  );
   end.focus();
   act(() => {
     for (const watch of [...watches]) watch();

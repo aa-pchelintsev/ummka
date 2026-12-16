@@ -159,41 +159,46 @@ async function checkFooterLinks(
   host: HTMLElement,
   view: ReturnType<typeof createRoot>,
 ) {
-  flushSync(() =>
-    view.render(
-      <IntegrationCardDisclosure
-        locale="en"
-        label="Status"
-        footer={
-          <>
-            <a href="/report">Report</a>{" "}
-            <a href="/details">Deployment details</a>
-          </>
-        }
-      />,
-    ),
-  );
-  const footer = host.querySelector<HTMLElement>(".published-card-footer");
-  if (!footer) throw Error("Missing footer");
-  const [report, details] = footer.querySelectorAll("a");
-  await document.fonts.ready;
-  const text = document.createRange();
-  text.selectNodeContents(report);
-  const end =
-    text.getBoundingClientRect().right - footer.getBoundingClientRect().left;
-  const em = parseFloat(getComputedStyle(footer).fontSize);
-  for (const [width, clipped] of [
-    [end + em + 0.75, false],
-    [end + em / 2, true],
-  ] as const) {
-    footer.style.width = `${width}px`;
-    await waitFor(() => {
-      if (
-        report.hasAttribute("inert") !== clipped ||
-        !details.hasAttribute("inert")
-      )
-        throw Error("Unexpected footer link visibility");
-    });
+  for (const formatted of [false, true]) {
+    flushSync(() =>
+      view.render(
+        <IntegrationCardDisclosure
+          key={String(formatted)}
+          locale="en"
+          label="Status"
+          footer={
+            <>
+              <a href="/report">
+                {formatted ? <strong>Report</strong> : "Report"}
+              </a>{" "}
+              <a href="/details">Deployment details</a>
+            </>
+          }
+        />,
+      ),
+    );
+    const footer = host.querySelector<HTMLElement>(".published-card-footer");
+    if (!footer) throw Error("Missing footer");
+    const [report, details] = footer.querySelectorAll("a");
+    await document.fonts.ready;
+    const text = document.createRange();
+    text.selectNodeContents(report.querySelector("strong") ?? report);
+    const end =
+      text.getBoundingClientRect().right - footer.getBoundingClientRect().left;
+    const em = parseFloat(getComputedStyle(footer).fontSize);
+    for (const [width, clipped] of [
+      [end + em + 0.75, false],
+      [end + em / 2, true],
+    ] as const) {
+      footer.style.width = `${width}px`;
+      await waitFor(() => {
+        if (
+          report.hasAttribute("inert") !== clipped ||
+          !details.hasAttribute("inert")
+        )
+          throw Error("Unexpected footer link visibility");
+      });
+    }
   }
 }
 
@@ -215,13 +220,13 @@ export async function checkPublishedCardImages(port: string) {
     );
   }
   async function nativeBack() {
-    await checkFooterLinks(host, view);
     const response = await account.fetchApi(
       `${base}/api/v4/system/ping?action=viewer-back`,
     );
     if (response.status !== 204) throw Error("Physical Back was not driven");
   }
   try {
+    await checkFooterLinks(host, view);
     const response = await account.fetchApi(`${base}/api/v4/posts/${postId}`);
     const raw = PostFromJSON(await response.json());
     const post: LocalPost = {

@@ -247,20 +247,24 @@ export function IntegrationCardDisclosure({
           // Reserve the last em for the ellipsis.
           const edge =
             bounds.right - parseFloat(getComputedStyle(footerNode).fontSize);
-          for (const control of footerNode.querySelectorAll(
-            disclosureControls,
-          )) {
-            // Chromium includes the adjacent ellipsis in the link box.
-            // Only the link contents need to fit before it.
-            const range = document.createRange();
-            range.selectNodeContents(control);
-            const rect = range.getBoundingClientRect();
-            if (rect.left >= bounds.left && rect.right <= edge) continue;
-            markClipped(control);
-            if (control.contains(active)) {
-              if (button.current) button.current.focus({ preventScroll: true });
-              else focusAfterTrim.current = true;
+          // Chromium includes the adjacent ellipsis in link and descendant
+          // boxes. Measure without it, keeping formatting and inline media.
+          footerNode.setAttribute("data-measuring-links", "");
+          try {
+            for (const control of footerNode.querySelectorAll(
+              disclosureControls,
+            )) {
+              const rect = control.getBoundingClientRect();
+              if (rect.left >= bounds.left && rect.right <= edge) continue;
+              markClipped(control);
+              if (control.contains(active)) {
+                if (button.current)
+                  button.current.focus({ preventScroll: true });
+                else focusAfterTrim.current = true;
+              }
             }
+          } finally {
+            footerNode.removeAttribute("data-measuring-links");
           }
         }
       }

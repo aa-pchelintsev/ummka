@@ -125,6 +125,8 @@
 .published-card-footer:not([data-expanded]) {
   overflow: hidden;
   white-space: nowrap;
+}
+.published-card-footer:not([data-expanded]):not([data-measuring-links]) {
   text-overflow: ellipsis;
 }
 

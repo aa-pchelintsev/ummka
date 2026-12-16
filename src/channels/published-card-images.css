@@ -52,6 +52,9 @@
 }
 .published-card-footer:not([data-expanded]) .published-card-footer-label {
   overflow: hidden;
+}
+.published-card-footer:not([data-expanded])
+  .published-card-footer-label:not([data-measuring-links]) {
   text-overflow: ellipsis;
 }
 .published-card-image {
