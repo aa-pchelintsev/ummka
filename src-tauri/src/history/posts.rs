@@ -781,6 +781,16 @@ pub(crate) struct QuoteReference {
 }
 
 pub(super) fn post_permitted(
+    tx: &Transaction<'_>,
+    id: &str,
+    member_channel: Option<&str>,
+    source_team: Option<&str>,
+) -> rusqlite::Result<bool> {
+    Ok(post_address_permitted(tx, id, member_channel, source_team)?
+        && super::read_access::visible(tx, id)?)
+}
+
+fn post_address_permitted(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
     member_channel: Option<&str>,
@@ -805,7 +815,46 @@ pub(super) fn post_permitted(
     {
         return Ok(false);
     }
-    super::read_access::visible(tx, id)
+    Ok(true)
+}
+
+// A signed reply can arrive without a cached root. A newer point observation
+// can lift a body denial without ever inserting the root in the timeline.
+pub(super) fn reaction_root_permitted(
+    tx: &Transaction<'_>,
+    root: &str,
+    channel: &str,
+    team: &str,
+) -> rusqlite::Result<bool> {
+    if !post_address_permitted(tx, root, Some(channel), Some(team))? {
+        return Ok(false);
+    }
+    let (deleted,cached,denied):(bool,bool,bool)=tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM history_post_deletion WHERE channel_id=?2 AND post_id=?1),
+                EXISTS(SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2),
+                EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)"
+    )?.query_row(params![root,channel],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+    if deleted {
+        return Ok(false);
+    }
+    if cached {
+        return super::read_access::visible(tx, root);
+    }
+    let cutoff = tx
+        .prepare_cached(KNOWN_CUTOFF)?
+        .query_row([channel], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0);
+    if !denied && cutoff == 0 {
+        return Ok(true);
+    }
+    super::read_access::signed_root_is_visible(
+        tx,
+        root,
+        channel,
+        cutoff,
+        membership_revision(tx, channel)?,
+    )
 }
 
 fn read_permitted_post(

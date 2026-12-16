@@ -58,11 +58,6 @@ fn candidates(
     });
     let mut channels = tx.prepare_cached(CHANNELS)?;
     let mut statement = tx.prepare_cached(CANDIDATES)?;
-    let mut known_root = tx.prepare_cached(
-        "SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2
-        UNION ALL SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL
-        UNION ALL SELECT 1 FROM history_post_deletion WHERE channel_id=?2 AND post_id=?1",
-    )?;
     let mut items: Vec<Cursor> = Vec::with_capacity(limit + 1);
     let mut eligible = channels.query([team])?;
     while let Some(entry) = eligible.next()? {
@@ -86,8 +81,7 @@ fn candidates(
             // A signed reply need not include its root. A known restriction
             // still applies even when the reply itself is visible.
             if let Some(root) = row.get::<_, Option<String>>(2)?
-                && known_root.exists(params![root, channel])?
-                && !post_permitted(tx, &root, Some(&channel), Some(&name))?
+                && !super::posts::reaction_root_permitted(tx, &root, &channel, &name)?
             {
                 continue;
             }
@@ -222,10 +216,6 @@ impl Operation {
             Self::Capture if state.seen_through.is_none() => {
                 // Capture active peer reactions before recovery starts. A live
                 // read may commit between this snapshot and initialization.
-                state.baseline = Some(latest(0)?.unwrap_or(0));
-                return Ok(state);
-            }
-            Self::Initialize { through } if state.seen_through.is_none() => {
                 let checkpoint: i64 = tx.query_row(
                     &format!(
                         "SELECT coalesce(max(max(c.updated,coalesce(m.value,0))),0)
@@ -235,8 +225,10 @@ impl Operation {
                     [team],
                     |row| row.get(0),
                 )?;
-                Some(through.max(checkpoint))
+                state.baseline = Some(latest(checkpoint)?.unwrap_or(checkpoint));
+                return Ok(state);
             }
+            Self::Initialize { through } if state.seen_through.is_none() => Some(through),
             Self::Seen { through } if state.seen_through.is_none_or(|old| old < through) => {
                 Some(through)
             }

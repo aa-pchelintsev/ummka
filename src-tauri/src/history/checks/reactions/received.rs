@@ -364,8 +364,6 @@ fn startup_snapshot_separates_later_live_reactions_from_old_thread_history()
             Ok(())
         };
         save(&mut view, 10)?;
-        let through = view.reaction_activity(TEAM, Capture)?.baseline.unwrap();
-        assert_eq!(through, 10);
         let marks = if with_thread {
             json!({ROOT:100})
         } else {
@@ -373,8 +371,11 @@ fn startup_snapshot_separates_later_live_reactions_from_old_thread_history()
         };
         view.write(|tx|tx.execute("INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids,thread_marks)
                      VALUES(?1,1,10,'[]',?2)",params![CHANNEL, marks.to_string()]))?;
+        let through = view.reaction_activity(TEAM, Capture)?.baseline.unwrap();
+        assert_eq!(through, if with_thread { 100 } else { 10 });
         if !with_thread {
             save(&mut view, 50)?;
+            view.write(|tx|tx.execute("UPDATE history_sync_checkpoint SET updated=51, thread_marks=json_object(?1,52)",[ROOT]))?;
         }
         let activity = view.reaction_activity(TEAM, Initialize { through })?;
         if with_thread {
@@ -386,6 +387,47 @@ fn startup_snapshot_separates_later_live_reactions_from_old_thread_history()
         );
         assert_eq!(view.reaction_activity(TEAM, Read)?.has_new, !with_thread);
     }
+    Ok(())
+}
+
+#[test]
+fn signed_root_access_can_restore_a_reply_without_caching_its_root() -> Result<(), HistoryError> {
+    use crate::history::received::Operation::{Read, Seen};
+    let dir = tempfile::tempdir().unwrap();
+    let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
+    catalog(&mut view)?;
+    let load = view.begin_channel_load(CHANNEL)?;
+    let reply = post(
+        REPLY,
+        10,
+        Some(json!([reaction(REPLY, BOB, "heart", CHANNEL)])),
+    );
+    view.apply_channel_page(load, &[serde_json::from_value(reply).unwrap()])?;
+    view.reaction_activity(TEAM, Seen { through: 1 })?;
+    let check = |view: &mut AccountHistory, visible: bool| -> Result<(), HistoryError> {
+        assert!(view.read_post(ROOT)?.is_none());
+        assert_eq!(
+            view.read_received_reactions(TEAM, None, 1)?.items.len(),
+            usize::from(visible)
+        );
+        assert_eq!(view.reaction_activity(TEAM, Read)?.has_new, visible);
+        Ok(())
+    };
+    check(&mut view, true)?;
+    let ticket = view.begin_cached_post_observation(ROOT.into())?;
+    view.archive_cached_post(ticket)?;
+    check(&mut view, false)?;
+    let ticket = view.begin_cached_post_observation(ROOT.into())?;
+    view.observe_cached_post(
+        ticket,
+        serde_json::from_value(
+            json!({"channelId":CHANNEL,"userId":BOB,"createAt":1,"updateAt":10}),
+        )
+        .unwrap(),
+    )?;
+    check(&mut view, true)?;
+    view.set_permalink_membership(CHANNEL, false)?;
+    check(&mut view, false)?;
     Ok(())
 }
 
