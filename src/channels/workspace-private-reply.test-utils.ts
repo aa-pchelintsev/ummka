@@ -132,6 +132,10 @@ export const mentionedPerson = channelProfile({
   id: "x".repeat(26),
   username: "maria",
 });
+export const secondPerson = channelProfile({
+  id: "y".repeat(26),
+  username: "ilya",
+});
 export async function checkOutsideMention(
   account: {
     accountConnection: Connection;
@@ -156,6 +160,7 @@ export async function checkOutsideMention(
       .mockResolvedValue({ kind: "absent" }),
   });
   async function deliver(rootId: string | null) {
+    const people = rootId ? [person] : [person, secondPerson];
     await act(async () => {
       await account.deliverAccountNotice({
         kind: "personalPost",
@@ -169,8 +174,8 @@ export async function checkOutsideMention(
         message: "Warning",
         attachments: [],
         outsideMentions: {
-          userIds: [person.id],
-          usernames: [person.username],
+          userIds: people.map((p) => p.id),
+          usernames: people.map((p) => p.username),
           restrictedUsernames: [],
         },
       });
@@ -189,7 +194,7 @@ export async function checkOutsideMention(
     fireEvent.click(
       await thread.findByRole("button", { name: "Add to channel" }),
     );
-    await thread.findByText(/original reply is available in the thread/);
+    await thread.findByText(/now in the channel/);
     expect(changeChannelMember).toHaveBeenCalledExactlyOnceWith(
       { channelId: general, userId: person.id },
       { kind: "add", postRootId: root.id },
@@ -227,12 +232,25 @@ export async function checkOutsideMention(
   await roster.findByText("other99");
   account.readChannelMemberCount.mockResolvedValue(102);
   await deliver(null);
-
-  fireEvent.click(await screen.findByText("Add to channel"));
+  let refuse!: () => void;
+  changeChannelMember
+    .mockResolvedValueOnce({ kind: "applied" })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuse = () => resolve({ kind: "ineligible" });
+        }),
+    );
+  fireEvent.click(await screen.findByText("Choose people"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByText("Add"));
   await roster.findByText("maria");
   await screen.findByRole("button", { name: "Members · 102" });
   fireEvent.click(roster.getByRole("button", { name: "Show more members" }));
   await roster.findByText("other100");
+  expect(changeChannelMember).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Applying…")).toBeTruthy();
+  await act(async () => refuse());
+  await screen.findByText("Try again");
   expect(
     readChannelMemberDirectory.mock.calls.map(([, query]) => query),
   ).toEqual([0, 0, 1].map((page) => ({ kind: "page", page })));

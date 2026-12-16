@@ -52,12 +52,13 @@ async function setup({
   multiple = false,
   restricted = false,
   governed = false,
+  converted = false,
 } = {}) {
   const store = privateMessages();
   const account = {
     lifetime: new AbortController().signal,
     readChannelIdentity: vi.fn().mockResolvedValue({
-      kind: closed ? "P" : "O",
+      kind: closed || converted ? "P" : "O",
       deleteAt: 0,
       ...(governed && { membershipGoverned: true }),
     }),
@@ -143,7 +144,7 @@ test("a private warning in the channel updates in place and survives a revisit",
   ).toBe(true);
   add().focus();
   fireEvent.click(add());
-  await screen.findByText(/without a separate notification/);
+  await screen.findByText(/now in the channel/);
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Dismiss private response" }),
   );
@@ -202,7 +203,7 @@ test("a private channel requires an explicit confirmation with Cancel focused", 
   expect(account.changeChannelMember).not.toHaveBeenCalled();
   fireEvent.click(add());
   fireEvent.click(within(screen.getByRole("dialog")).getByText("Add"));
-  await screen.findByText(/without a separate notification/);
+  await screen.findByText(/now in the channel/);
   expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
 });
 
@@ -240,7 +241,7 @@ test("a partial refusal only retries the outstanding person", async () => {
   fireEvent.click(screen.getByText("Choose people"));
   fireEvent.click(screen.getByText("Add"));
   fireEvent.click(await screen.findByText("Try again"));
-  await screen.findByText(/original reply is available/);
+  await screen.findByText(/now in the channel/);
   expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
     [ilya.id, maria.id, maria.id],
   );
@@ -274,7 +275,7 @@ test("a lost response triggers a membership read before another write", async ()
   scope.person = person;
   refresh();
   fireEvent.click(screen.getByText("Check"));
-  await screen.findByText(/without a separate notification/);
+  await screen.findByText(/now in the channel/);
   expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
   expect(account.readChannelMemberState).toHaveBeenCalledTimes(2);
 });
@@ -306,7 +307,7 @@ test("two thread warnings check the current membership and never claim an unread
     .mockResolvedValueOnce({ kind: "absent" })
     .mockResolvedValue({ kind: "member", admin: false });
   fireEvent.click(add());
-  await screen.findByText(/original reply is available/);
+  await screen.findByText(/now in the channel/);
   cleanup();
   render(
     <PrivateMessages value={store}>
@@ -316,7 +317,7 @@ test("two thread warnings check the current membership and never claim an unread
     </PrivateMessages>,
   );
   fireEvent.click(await screen.findByText("Add to channel"));
-  await screen.findByText(/original reply is available/);
+  await screen.findByText(/now in the channel/);
   expect(screen.queryByText(/unread/)).toBeNull();
   expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
 });
@@ -337,4 +338,31 @@ test("membership policy suppresses the invitation in a private channel", async (
   expect(screen.getByText(/managed by server policy/)).toBeTruthy();
   expect(screen.queryByText("Add to channel")).toBeNull();
   expect(account.changeChannelMember).not.toHaveBeenCalled();
+});
+
+test("a conversion arriving before the sidebar requires private channel consent", async () => {
+  const { account, room, refresh } = await setup({ converted: true });
+  expect(screen.queryByText("Add to channel")).toBeNull();
+  room.private = true;
+  refresh();
+  fireEvent.click(await screen.findByText("Add to channel"));
+  expect(screen.getByRole("dialog").textContent).toContain(
+    "read the channel history",
+  );
+  expect(account.changeChannelMember).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Add"));
+  await screen.findByText(/now in the channel/);
+  expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
+});
+
+test("a signed conversion during the membership check invalidates a public invitation", async () => {
+  const { account, room, refresh } = await setup();
+  account.readChannelIdentity.mockResolvedValue({ kind: "P", deleteAt: 0 });
+  await act(async () => fireEvent.click(add()));
+  expect(account.changeChannelMember).not.toHaveBeenCalled();
+  expect(screen.queryByText("Add to channel")).toBeNull();
+  room.private = true;
+  refresh();
+  fireEvent.click(await screen.findByText("Add to channel"));
+  expect(screen.getByRole("dialog")).toBeTruthy();
 });

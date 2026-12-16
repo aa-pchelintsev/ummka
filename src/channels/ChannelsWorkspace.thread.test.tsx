@@ -117,6 +117,7 @@ import {
   checkClosedThreadReply,
   checkOutsideMention,
   mentionedPerson,
+  secondPerson,
 } from "./workspace-private-reply.test-utils.ts";
 import {
   design,
@@ -4116,7 +4117,7 @@ function outsideMentionWorkspace() {
       "read_channel_content",
       "manage_public_channel_members",
     ],
-    additionalProfiles: [mentionedPerson],
+    additionalProfiles: [mentionedPerson, secondPerson],
   });
 }
 

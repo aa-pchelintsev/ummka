@@ -91,17 +91,20 @@ export function OutsideMention({
   const actionButton = useRef<HTMLButtonElement>(null);
   const held = checking.size > 0;
   const manageable = room?.permission === "allowed" && remaining.length > 0;
+  async function eligibility(signal: AbortSignal) {
+    if (!scope || !room) return;
+    const identity = await scope.account.readChannelIdentity(channelId, signal);
+    if (identity.deleteAt || identity.kind !== (room.private ? "P" : "O"))
+      return;
+    return "membershipGoverned" in identity ? "governed" : "allowed";
+  }
   const policy = useInfoRead(
     manageable ? channelId : null,
     Boolean(scope?.online),
-    async (signal, id) => {
-      if (!scope) return;
-      const identity = await scope.account.readChannelIdentity(id, signal);
-      if (identity.deleteAt || identity.kind !== (room?.private ? "P" : "O"))
-        return;
-      return "membershipGoverned" in identity ? "governed" : "allowed";
-    },
+    eligibility,
     (issue) => scope?.destination.sessionIssue(issue),
+    undefined,
+    room?.private ? 1 : 0,
   );
   const decision =
     policy.value.status === "ready" ? policy.value.value : undefined;
@@ -169,7 +172,13 @@ export function OutsideMention({
       account: scope.account,
       channelId,
       postRootId: rootId,
-      checkExisting: true,
+      // A conversion keeps the ID. Never reuse consent for the previous channel kind.
+      checkInvitation: async (signal) => {
+        if ((await eligibility(signal)) === "allowed") return true;
+        policy.retry();
+        return false;
+      },
+      onMember: room.changed,
       language: locale,
       targets: selected.map((p) => p.id),
       checking,
@@ -179,7 +188,6 @@ export function OutsideMention({
     });
     if (!result) return;
     const { confirmed, unresolved, stopped } = result;
-    if (confirmed.size) room.changed();
     const success = candidates
       .filter((p) => confirmed.has(p.id))
       .map((p) => p.username);
@@ -209,14 +217,7 @@ export function OutsideMention({
         {complete ? (
           <>
             {names(usernames, locale)}
-            {ru ? " теперь в канале. " : " now in the channel. "}
-            {rootId
-              ? ru
-                ? "Исходный ответ доступен в треде."
-                : "The original reply is available in the thread."
-              : ru
-                ? "Сообщение доступно в «Упоминаниях» без отдельного уведомления."
-                : "The message is in Mentions without a separate notification."}
+            {ru ? " теперь в канале." : " now in the channel."}
           </>
         ) : (
           <>

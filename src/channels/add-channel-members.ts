@@ -8,7 +8,8 @@ export async function addChannelMembers({
   account,
   channelId,
   postRootId,
-  checkExisting = false,
+  checkInvitation,
+  onMember,
   targets,
   checking,
   language,
@@ -22,7 +23,8 @@ export async function addChannelMembers({
   >;
   channelId: string;
   postRootId?: string;
-  checkExisting?: boolean;
+  checkInvitation?: (signal: AbortSignal) => Promise<boolean>;
+  onMember?: () => void;
   targets: string[];
   checking: ReadonlySet<string>;
   language: EntryLanguage;
@@ -39,10 +41,11 @@ export async function addChannelMembers({
     for (const userId of held ? checking : targets) {
       if (signal.aborted || !available(userId)) break;
       const address = { channelId, userId };
-      if (held || checkExisting) {
+      if (held || checkInvitation) {
         const state = await account.readChannelMemberState(address, signal);
         if (state.kind === "member") {
           confirmed.add(userId);
+          onMember?.();
           unresolved.delete(userId);
           continue;
         }
@@ -52,14 +55,18 @@ export async function addChannelMembers({
           continue;
         }
         if (signal.aborted || !available(userId)) break;
+        if (checkInvitation && !(await checkInvitation(signal))) break;
+        if (signal.aborted || !available(userId)) break;
       }
       const result = await account.changeChannelMember(
         address,
         postRootId ? { kind: "add", postRootId } : { kind: "add" },
         signal,
       );
-      if (result.kind === "applied") confirmed.add(userId);
-      else if (result.kind === "unconfirmed") {
+      if (result.kind === "applied") {
+        confirmed.add(userId);
+        onMember?.();
+      } else if (result.kind === "unconfirmed") {
         unresolved.add(userId);
         stopped = t.unconfirmed;
         break;
