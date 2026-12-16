@@ -262,6 +262,7 @@ export function createChannelHistoryChanges(account?: string) {
         active: unchanged ? previous.active : active,
       });
       if (seed) return;
+      if (!unchanged) activityChanged();
       // Older rosters may still include a moved channel. Retry inconclusive reads
       // at the next signed refresh and ignore results superseded in between.
       const { missing } = audience;

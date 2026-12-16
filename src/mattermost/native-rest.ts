@@ -1479,9 +1479,16 @@ export async function openAccountRestConnection(
     signal: AbortSignal,
     exact: boolean,
   ) {
-    const covered = await new Promise<boolean>((done, failed) => {
-      queueReactionReads([address], signal, exact, undefined, { done, failed });
-    });
+    const covered = await backgroundPage.concurrent(
+      signal,
+      () =>
+        new Promise<boolean>((done, failed) => {
+          queueReactionReads([address], signal, exact, undefined, {
+            done,
+            failed,
+          });
+        }),
+    );
     signal.throwIfAborted();
     if (!covered) throw new PostObservationSuperseded();
   }
@@ -5067,8 +5074,8 @@ export async function openAccountRestConnection(
               );
           return queued;
         }),
-      pendingReactions: (except) =>
-        syncState({ kind: "pendingReactions", except }),
+      pendingReactions: (except, exceptPosts) =>
+        syncState({ kind: "pendingReactions", except, exceptPosts }),
       finishReaction: ({ channelId, postId, revision }) =>
         syncState({ kind: "finish", channelId, postId, revision }),
       pending: (except) => syncState({ kind: "pending", except }),

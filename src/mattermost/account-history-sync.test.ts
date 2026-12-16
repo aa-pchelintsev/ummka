@@ -38,9 +38,12 @@ function fixture(initial: number | null = null) {
     mark = initial === null ? null : { updated: initial, ids: [] as string[] };
   const store = {
     pendingReactions: vi.fn(
-      async (_except: string[]): Promise<ReactionWork[]> => [],
+      async (
+        _except: string[],
+        _exceptPosts: string[],
+      ): Promise<ReactionWork[]> => [],
     ),
-    finishReaction: vi.fn(async () => {}),
+    finishReaction: vi.fn(async (_work: ReactionWork) => {}),
     queue: vi.fn(
       async (changes: HistoryPostAddress[]): Promise<QueuedHistory> => {
         version++;
@@ -2705,3 +2708,70 @@ test.each([502, 403])(
     }
   },
 );
+
+test("failed reaction work skips only that post across multiple batches", async () => {
+  const { sync, owner, store, channelId, lifetime } = fixture(200);
+  const rows = Array.from(
+    { length: 34 },
+    (_, i): ReactionWork => ({
+      channelId,
+      postId: String(i).padStart(26, "0"),
+      revision: "1",
+      action: "dirty",
+    }),
+  );
+  const pending = new Set(rows);
+  store.pendingReactions.mockImplementation(async (except, posts) =>
+    [...pending]
+      .filter(
+        (row) => !except.includes(row.channelId) && !posts.includes(row.postId),
+      )
+      .slice(0, 32),
+  );
+  store.finishReaction.mockImplementation(async (row: ReactionWork) => {
+    pending.delete(row);
+  });
+  owner.reaction.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 502 })),
+  );
+  try {
+    sync.online(true);
+    await vi.waitFor(() =>
+      expect(store.finishReaction).toHaveBeenCalledTimes(33),
+    );
+    expect([...pending]).toEqual([rows[0]]);
+  } finally {
+    lifetime.abort();
+  }
+});
+
+test("shared reaction reads leave the page slot free but apply their rate limit across connections", async () => {
+  const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+  const account = accountBackgroundPages("https://chat.test", "shared");
+  const peer = accountBackgroundPages("https://chat.test", "shared");
+  const signal = new AbortController().signal;
+  vi.useFakeTimers();
+  try {
+    const held = pending<void>();
+    const reaction = account.concurrent(signal, async () => {
+      await held.promise;
+      throw new ResponseError(
+        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      );
+    });
+    expect(await peer(signal, async () => 42)).toBe(42);
+    held.resolve();
+    await expect(reaction).rejects.toBeInstanceOf(ResponseError);
+    const read = vi.fn(async () => 43);
+    const pages = Promise.all([
+      peer(signal, read),
+      peer.concurrent(signal, read),
+    ]);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(read).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pages).toEqual([43, 43]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

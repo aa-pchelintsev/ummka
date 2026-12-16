@@ -1159,14 +1159,24 @@ fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(
     drop(view);
     let mut view = AccountHistory::open(dir.path(), &identity)?;
     let pending = |view: &mut AccountHistory| -> Result<serde_json::Value, HistoryError> {
-        Ok(
-            serde_json::to_value(Operation::PendingReactions { except: vec![] }.apply(view)?)
-                .unwrap(),
+        Ok(serde_json::to_value(
+            Operation::PendingReactions {
+                except: vec![],
+                except_posts: vec![],
+            }
+            .apply(view)?,
         )
+        .unwrap())
     };
     let work = pending(&mut view)?;
     assert_eq!(work.as_array().unwrap().len(), 2);
     assert_eq!(work[0]["action"], "body");
+    let other = Operation::PendingReactions {
+        except: vec![],
+        except_posts: vec![REPLY.into()],
+    }
+    .apply(&mut view)?;
+    assert_eq!(serde_json::to_value(other).unwrap(), json!([work[1]]));
     assert_eq!(work[1]["action"], "dirty");
     view.invalidate_post_reactions(vec![address(ROOT)])?;
     Operation::Finish {
@@ -1201,7 +1211,7 @@ fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(
     view.read(|tx| {
         let plan = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {PENDING_REACTIONS}"))?
-            .query_map(["[]"], |r| r.get::<_, String>(3))?
+            .query_map(["[]", "[]"], |r| r.get::<_, String>(3))?
             .collect::<Result<Vec<_>, _>>()?
             .join(" ");
         assert!(

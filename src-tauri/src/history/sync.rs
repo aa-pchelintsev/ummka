@@ -95,6 +95,7 @@ pub(crate) enum Operation {
     },
     PendingReactions {
         except: Vec<String>,
+        except_posts: Vec<String>,
     },
     Pending {
         #[serde(default)]
@@ -197,6 +198,7 @@ pub(super) const PENDING_REACTIONS: &str = "SELECT w.channel_id,w.post_id,w.revi
          ELSE 'exact' END
     FROM history_reaction_work w LEFT JOIN history_post p ON p.id=w.post_id AND p.channel_id=w.channel_id
     WHERE w.channel_id NOT IN (SELECT value FROM json_each(?1))
+    AND w.post_id NOT IN (SELECT value FROM json_each(?2))
     ORDER BY w.channel_id,w.post_id LIMIT 32";
 
 impl Operation {
@@ -345,16 +347,21 @@ impl Operation {
                     Ok(State::Members(ids))
                 })
             }
-            Self::PendingReactions { except } => {
-                for channel in &except {
-                    validate(channel)?;
+            Self::PendingReactions {
+                except,
+                except_posts,
+            } => {
+                for id in except.iter().chain(&except_posts) {
+                    validate(id)?;
                 }
+                let posts =
+                    serde_json::to_string(&except_posts).map_err(|_| HistoryError::InvalidPost)?;
                 let excluded =
                     serde_json::to_string(&except).map_err(|_| HistoryError::InvalidPost)?;
                 history.read(|tx| {
                     let rows = tx
                         .prepare_cached(PENDING_REACTIONS)?
-                        .query_map([excluded], |row| {
+                        .query_map([excluded, posts], |row| {
                             Ok(ReactionWork {
                                 channel_id: row.get(0)?,
                                 post_id: row.get(1)?,

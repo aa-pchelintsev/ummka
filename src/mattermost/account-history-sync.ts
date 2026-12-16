@@ -63,7 +63,10 @@ type ReactionBaseline = {
   membership: string;
 };
 type Store = {
-  pendingReactions(except: string[]): Promise<ReactionWork[]>;
+  pendingReactions(
+    except: string[],
+    exceptPosts: string[],
+  ): Promise<ReactionWork[]>;
   finishReaction(row: ReactionWork): Promise<unknown>;
   queue(changes: HistoryPostAddress[]): Promise<QueuedHistory>;
   pending(except: string[]): Promise<Work[]>;
@@ -704,14 +707,16 @@ export function accountHistorySync(
       }
       async function drainReactions(active: AbortSignal) {
         const skipped = new Set<string>();
+        const failedPosts = new Set<string>();
+        const unfinished = new Set<string>();
         const checked = new Set<string>();
         for (;;) {
           active.throwIfAborted();
-          const rows = await store.pendingReactions([...skipped]);
-          if (!rows.length)
-            return new Set(
-              [...skipped].flatMap((id) => activityTeams(state, id)),
-            );
+          const rows = await store.pendingReactions(
+            [...skipped],
+            [...failedPosts],
+          );
+          if (!rows.length) return unfinished;
           for (const row of rows) {
             active.throwIfAborted();
             const { channelId, action } = row;
@@ -766,7 +771,9 @@ export function accountHistorySync(
             } catch (error) {
               if (rateLimitedResponse(error)) throw error;
               active.throwIfAborted();
-              skipped.add(channelId);
+              failedPosts.add(row.postId);
+              for (const team of activityTeams(state, channelId))
+                unfinished.add(team);
               if (error instanceof ResponseError) void releaseErrorBody(error);
             }
           }

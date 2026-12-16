@@ -144,3 +144,24 @@ test("a signed move supersedes an old denial before awaiting other pending check
   expect(lost).not.toHaveBeenCalled();
   changes.close();
 });
+
+test("a signed sidebar change notifies another window even when the last eligible channel disappears", async () => {
+  const first = createChannelHistoryChanges("archive");
+  const second = createChannelHistoryChanges("archive");
+  const notify = vi.fn();
+  try {
+    await first.sidebar("team", [{ id: "only" }]);
+    second.subscribeActivity(notify);
+    first.invalidateChannelEligibility("only");
+    expect(notify).not.toHaveBeenCalled();
+    await first.sidebar("team", [{ id: "only", deleteAt: 2 }]);
+    expect(notify).toHaveBeenCalledOnce();
+    await first.sidebar("team", [{ id: "only", deleteAt: 2 }]);
+    expect(notify).toHaveBeenCalledOnce();
+    await first.sidebar("team", [{ id: "only", deleteAt: 0 }]);
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    first.close();
+    second.close();
+  }
+});
