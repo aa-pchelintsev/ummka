@@ -1,0 +1,142 @@
+import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import { openReactionList, reactionAuthors } from "./reaction-list.ts";
+import { root } from "./workspace-thread.test-utils.ts";
+
+const item = (id: string, at: number, channelId = "room") => ({
+  at,
+  post: { ...root, id, channelId, rootId: null, messageSource: null },
+});
+const page = (items: ReturnType<typeof item>[], more = false) => ({
+  items,
+  next: more
+    ? { at: items.at(-1)?.at ?? 0, id: items.at(-1)?.post.id ?? "" }
+    : null,
+});
+function fixture() {
+  type Account = Parameters<typeof openReactionList>[0];
+  const account = {
+    readReceivedReactions: vi
+      .fn<Account["readReceivedReactions"]>()
+      .mockResolvedValue(page([])),
+    refreshReceivedReactions: vi
+      .fn<Account["refreshReceivedReactions"]>()
+      .mockResolvedValue("updated"),
+    subscribeToReactionActivity: vi.fn<Account["subscribeToReactionActivity"]>(
+      () => vi.fn(),
+    ),
+  };
+  const model = openReactionList(account, "team");
+  const notify = () =>
+    account.subscribeToReactionActivity.mock.calls.at(-1)?.[0]();
+  return {
+    account,
+    model,
+    notify,
+    order: () => model.getSnapshot().items.map((post) => post.id),
+  };
+}
+
+test("appends older pages, keeps the open order during changes and restores latest order on a fresh visit", async () => {
+  const { account, model, notify, order } = fixture();
+  const read = account.readReceivedReactions;
+  const first = page([item("a", 30), item("b", 20)], true);
+  read
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(page([item("c", 10)]));
+  await model.revalidate(false);
+  expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
+  await model.load();
+  expect(read).toHaveBeenLastCalledWith("team", first.next);
+  expect(order()).toEqual(["a", "b", "c"]);
+  read
+    .mockResolvedValueOnce(page([item("c", 40), item("a", 30)], true))
+    .mockResolvedValueOnce(page([item("b", 20)]));
+  notify();
+  await vi.waitFor(() =>
+    expect(model.getSnapshot().items.at(-1)?.receivedAt).toBe(40),
+  );
+  expect(order()).toEqual(["a", "b", "c"]);
+  model.suspend();
+  model.beginVisit();
+  expect(order()).toEqual([]);
+  read
+    .mockResolvedValueOnce(page([item("c", 40), item("a", 30)], true))
+    .mockResolvedValueOnce(page([item("b", 20)]));
+  await model.revalidate(false);
+  expect(order()).toEqual(["c", "a", "b"]);
+  model.close();
+});
+
+test("a denied channel disappears even if a pending page still includes it", async () => {
+  const { account, model, order } = fixture();
+  const read = account.readReceivedReactions;
+  read
+    .mockResolvedValueOnce(page([item("a", 30), item("b", 20, "other")], true))
+    .mockResolvedValueOnce(page([item("c", 10)]));
+  await model.revalidate(false);
+  const pending = model.load();
+  model.setChannelDenied("room", true);
+  await pending;
+  expect(order()).toEqual(["b"]);
+  read.mockRejectedValueOnce(
+    new ResponseError(new Response(null, { status: 403 })),
+  );
+  await model.revalidate(false);
+  expect(order()).toEqual([]);
+  expect(model.getSnapshot().status).toBe("forbidden");
+});
+
+test("the list keeps a local result on search failure and ignores a retired search", async () => {
+  const { model, account, order } = fixture();
+  account.readReceivedReactions.mockResolvedValue(page([item("a", 1)]));
+  account.refreshReceivedReactions.mockRejectedValueOnce(new Error("network"));
+  await model.revalidate(true);
+  expect(model.getSnapshot().status).toBe("network");
+  expect(order()).toEqual(["a"]);
+  let resolve!: () => void;
+  account.refreshReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = () => done("updated");
+      }),
+  );
+  const pending = model.revalidate(true);
+  await vi.waitFor(() =>
+    expect(account.refreshReceivedReactions).toHaveBeenCalledTimes(2),
+  );
+  model.suspend();
+  account.readReceivedReactions.mockResolvedValue(page([]));
+  resolve();
+  await pending;
+  expect(order()).toEqual(["a"]);
+  await model.revalidate(true);
+  expect(order()).toEqual([]);
+  expect(model.getSnapshot().status).toBe("ready");
+});
+
+test("one author contributes at most one name ordered by newest active reaction then id", () => {
+  const { post } = item("a", 1);
+  const row = (userId: string, updateAt: number) => ({
+    postId: post.id,
+    channelId: post.channelId,
+    createAt: 1,
+    updateAt,
+    deleteAt: 0,
+    emojiName: "wave",
+    userId,
+    remoteId: "",
+  });
+  expect(
+    reactionAuthors({
+      ...post,
+      receivedAt: 4,
+      reactions: [
+        row("b", 1),
+        row("a", 3),
+        row("c", 3),
+        { ...row("b", 4), emojiName: "star" },
+      ],
+    }),
+  ).toEqual(["b", "a", "c"]);
+});

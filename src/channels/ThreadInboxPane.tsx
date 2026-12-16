@@ -1,7 +1,6 @@
 import {
   Component,
   type MouseEvent,
-  memo,
   type ReactNode,
   type RefObject,
   useContext,
@@ -17,17 +16,11 @@ import { ConversationPaneVisible } from "./ChannelsFrame.tsx";
 import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
-import {
-  useAccountHourCycle,
-  useAccountTimeZone,
-} from "./display-preferences.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
+import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
-import { PublishedCompactText } from "./PublishedCompactText.tsx";
-import { attachmentExcerpt } from "./post-attachment-cards.ts";
-import { publishedPostPreview } from "./published-post-summary.ts";
 import { ThreadActions, type ThreadReadCommands } from "./ThreadActions.tsx";
 import { formatReplyCount, type TimelineAuthor } from "./TimelinePost.tsx";
 import { hasThreadReadPreview, type ThreadInboxPlace } from "./thread-inbox.ts";
@@ -178,36 +171,6 @@ class ThreadInboxPosition extends Component<
   }
 }
 const tabs = ["followed", "unread"] as const;
-const Summary = memo(function Summary({
-  post,
-  locale,
-}: {
-  post: NonNullable<ThreadInboxRow["post"]>;
-  locale: EntryLanguage;
-}) {
-  const value = useMemo(
-    () =>
-      publishedPostPreview(
-        {
-          message: post.message,
-          cards: post.cards ?? post.excerptCards,
-        },
-        { boldHeadings: true },
-      ),
-    [post],
-  );
-  return (
-    <span className="inbox-excerpt panel-text--body">
-      {value?.text ? (
-        <PublishedCompactText content={value} resolveMentions />
-      ) : (
-        (value === undefined && attachmentExcerpt(post.attachments, locale)) ||
-        threadInboxCopy[locale].post
-      )}
-    </span>
-  );
-});
-
 export function ThreadInboxPane({
   model,
   state,
@@ -267,28 +230,7 @@ export function ThreadInboxPane({
     refreshing?: boolean;
   } | null>(null);
   const [notice, setNotice] = useState("");
-  const hourCycle = useAccountHourCycle();
-  const timeZone = useAccountTimeZone();
-  const dates = useMemo(
-    () => ({
-      day: new Intl.DateTimeFormat(locale, {
-        month: "short",
-        day: "numeric",
-        timeZone,
-      }),
-      time: new Intl.DateTimeFormat(locale, {
-        hour: "numeric",
-        minute: "2-digit",
-        hourCycle,
-        timeZone,
-      }),
-      dayKey: new Intl.DateTimeFormat("sv-SE", {
-        timeZone,
-        dateStyle: "short",
-      }),
-    }),
-    [hourCycle, locale, timeZone],
-  );
+  const dates = useSummaryDates(locale);
   const today = dates.dayKey.format(Date.now());
   const rows = useMemo(
     () => (page.rows ?? []).filter((row) => row.post || row.removedRoot),
@@ -824,7 +766,7 @@ export function ThreadInboxPane({
                               </time>
                             )}
                         </span>
-                        <Summary post={post} locale={locale} />
+                        <PostSummary post={post} locale={locale} />
                         <span className="inbox-replies panel-text--secondary">
                           <span
                             className="timeline-participants"

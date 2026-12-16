@@ -450,6 +450,34 @@ export function fixture({
     readChannelIdentity: vi
       .fn<Account["readChannelIdentity"]>()
       .mockRejectedValue(new TypeError("Unknown channel")),
+    readReactionActivity: vi
+      .fn<Account["readReactionActivity"]>()
+      .mockResolvedValue({
+        seenThrough: 50,
+        compactTab: "mentions",
+        hasNew: false,
+      }),
+    markReactionActivitySeen: vi
+      .fn<Account["markReactionActivitySeen"]>()
+      .mockResolvedValue({
+        seenThrough: 100,
+        compactTab: "mentions",
+        hasNew: false,
+      }),
+    setCompactActivityTab: vi
+      .fn<Account["setCompactActivityTab"]>()
+      .mockImplementation(async (_team, tab) => ({
+        compactTab: tab,
+        seenThrough: 50,
+        hasNew: false,
+      })),
+    readReceivedReactions: vi
+      .fn<Account["readReceivedReactions"]>()
+      .mockResolvedValue({ items: [], next: null }),
+    refreshReceivedReactions: vi
+      .fn<Account["refreshReceivedReactions"]>()
+      .mockResolvedValue("updated"),
+    subscribeToReactionActivity: vi.fn(() => vi.fn()),
     openRecentMentions: vi.fn<Account["openRecentMentions"]>(),
     readSavedPosts: vi.fn<Account["readSavedPosts"]>().mockResolvedValue({
       items: [

@@ -16,7 +16,7 @@ export function CollectionReadNotice({
   heading,
   refresh,
 }: {
-  kind: "all" | "pins" | "mentions";
+  kind: "all" | "pins" | "mentions" | "reactions";
   status: string;
   hasResponse: boolean;
   showRefresh: boolean;
@@ -32,7 +32,11 @@ export function CollectionReadNotice({
       ? text.saved
       : kind === "pins"
         ? text.pinsName
-        : text.mentions;
+        : kind === "reactions"
+          ? language === "ru"
+            ? "Реакции"
+            : "Reactions"
+          : text.mentions;
   const loading = status === "loading" || (status === "idle" && online);
   const refreshing = status === "refreshing";
   const failed =
@@ -47,13 +51,19 @@ export function CollectionReadNotice({
         ? ""
         : text.readNetwork;
   const coldFailure =
-    kind !== "mentions" && !hasResponse && failed && status !== "storage";
+    kind !== "mentions" &&
+    kind !== "reactions" &&
+    !hasResponse &&
+    failed &&
+    status !== "storage";
   const pendingText = refreshing
     ? text.updatingList
     : {
         all: text.loadingSaved,
         pins: text.loading,
         mentions: text.loadingMentions,
+        reactions:
+          language === "ru" ? "Загружаем реакции…" : "Loading reactions…",
       }[kind];
   const failureText = hasResponse
     ? text.updateFailed(reason)
@@ -116,7 +126,13 @@ export function CollectionReadNotice({
           variant="error"
           role="alert"
           titleRef={deniedTitle}
-          title={kind === "all" ? text.savedDenied : text.mentionsDenied}
+          title={
+            kind === "all"
+              ? text.savedDenied
+              : kind === "reactions"
+                ? text.unavailable
+                : text.mentionsDenied
+          }
         />
       )}
       {(loading || refreshing || failed) && (

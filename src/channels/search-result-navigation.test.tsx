@@ -3666,7 +3666,7 @@ test("archived channels show the pinned messages and keep the shared action hidd
   expect(account.setPostPinned).not.toHaveBeenCalled();
 });
 
-test.each(["Saved messages", "Pinned messages", "Mentions"])(
+test.each(["Saved messages", "Pinned messages", "Mentions and reactions"])(
   "the compact %s header places Back before its heading and the scroll target after it",
   async (name) => {
     fixture();
@@ -3686,7 +3686,7 @@ test.each(["Saved messages", "Pinned messages", "Mentions"])(
     const heading = pane.getByRole("heading", { name });
     const back = pane.getByRole("button", {
       name:
-        name === "Mentions"
+        name === "Mentions and reactions"
           ? "Close panel"
           : name === "Pinned messages"
             ? "Back to conversation"
@@ -3958,6 +3958,131 @@ test.each(
   },
 );
 
+test("received reactions show all badges, open a reply and restore the row and toolbar", async () => {
+  resizeWorkspace(1440);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account } = fixture();
+  account.readReactionActivity.mockResolvedValue({
+    seenThrough: 50,
+    compactTab: "mentions",
+    hasNew: true,
+  });
+  const reactions = Array.from({ length: 20 }, (_, i) => ({
+    postId: reply.id,
+    channelId: reply.channelId,
+    userId: other,
+    emojiName: i === 0 ? "heart" : "party" + i,
+    createAt: 100,
+    updateAt: 100,
+    deleteAt: 0,
+    remoteId: "",
+  }));
+  account.readReceivedReactions.mockResolvedValue({
+    items: [
+      {
+        at: 100,
+        post: { ...reply, message: "## Release **ready**", reactions },
+      },
+    ],
+    next: null,
+  });
+  const trigger = await screen.findByRole("button", {
+    name: /^Reactions to my messages, New/,
+  });
+  fireEvent.click(trigger);
+  const row = await screen.findByRole("button", { name: /Release ready/ });
+  expect(row.querySelectorAll(".post-reaction")).toHaveLength(20);
+  expect(row.querySelector(".inbox-excerpt")?.textContent).toBe(
+    "Release ready",
+  );
+  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
+  const list = row.closest(".collection-rows") as HTMLElement;
+  list.scrollTop = 19;
+  fireEvent.click(row.querySelector(".post-reaction") as HTMLElement);
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  expect(await within(thread).findByText(reply.message)).toBeTruthy();
+  expect(account.markReactionActivitySeen).toHaveBeenCalledWith(winter, 100);
+  fireEvent.click(screen.getByRole("button", { name: "Back to reactions" }));
+  const restored = await screen.findByRole("button", { name: /Release ready/ });
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(restored.getAttribute("aria-current")).toBe("true");
+  expect(restored.closest(".collection-rows")?.scrollTop).toBe(19);
+  fireEvent.keyDown(restored, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+test("received reactions keep the focused post through a resize and restore focus to the visible trigger", async () => {
+  const resize = resizeWorkspace(741);
+  const { account } = fixture();
+  account.readReceivedReactions.mockResolvedValue({
+    items: [{ post: { ...root, message: "One reaction" }, at: 70 }],
+    next: null,
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const row = await screen.findByRole("button", { name: /One reaction/ });
+  row.focus();
+  resize(740);
+  expect(
+    await screen.findByRole("tab", { name: "Reactions", selected: true }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(row);
+  resize(741);
+  expect(screen.queryByRole("tab", { name: "Reactions" })).toBeNull();
+  expect(document.activeElement).toBe(row);
+  resize(740);
+  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
+  expect(account.setCompactActivityTab).not.toHaveBeenCalled();
+  fireEvent.keyDown(row, { key: "Escape" });
+  const compact = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(compact));
+});
+
+test("received reactions remember the compact tab across visits and a fresh workspace", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
+  const { account, view } = fixture();
+  account.openRecentMentions.mockResolvedValue({
+    readPage: vi.fn().mockResolvedValue({
+      items: [],
+      nextPage: null,
+      firstInaccessiblePostTime: 0,
+    }),
+    filterKey: "mentions",
+  });
+  const open = async () =>
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Mentions and reactions/ }),
+    );
+  await open();
+  expect(screen.queryByRole("button", { name: /^Reactions to my/ })).toBeNull();
+  fireEvent.keyDown(
+    await screen.findByRole("tab", { name: "Mentions", selected: true }),
+    { key: "End" },
+  );
+  const selected = () =>
+    screen.findByRole("tab", { name: /^Reactions/, selected: true });
+  fireEvent.keyDown(await selected(), { key: "Escape" });
+  expect(account.setCompactActivityTab).toHaveBeenCalledWith(
+    winter,
+    "reactions",
+  );
+  await open();
+  await selected();
+  view.unmount();
+  const fresh = fixture().account;
+  fresh.readReactionActivity.mockResolvedValue({
+    seenThrough: 50,
+    compactTab: "reactions",
+    hasNew: false,
+  });
+  await open();
+  await selected();
+  expect(fresh.openRecentMentions).not.toHaveBeenCalled();
+});
+
 test("opens a mentioned reply and returns to its row, scroll position and toolbar opener", async () => {
   const { account } = fixture();
   const readPage = vi.fn().mockResolvedValue({
@@ -3969,7 +4094,9 @@ test("opens a mentioned reply and returns to its row, scroll position and toolba
     readPage,
     filterKey: "mentions",
   });
-  const trigger = await screen.findByRole("button", { name: "Mentions" });
+  const trigger = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
   await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
   fireEvent.click(trigger);
   const row = await screen.findByRole("button", {
@@ -4012,11 +4139,15 @@ test("a temporary mention read failure is distinct from empty and retries the sa
     readPage,
     filterKey: "mentions",
   });
-  const trigger = await screen.findByRole("button", { name: "Mentions" });
+  const trigger = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
   await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
   fireEvent.click(trigger);
   const pane = within(
-    await screen.findByRole("complementary", { name: "Mentions" }),
+    await screen.findByRole("complementary", {
+      name: "Mentions and reactions",
+    }),
   );
   await pane.findByRole("alert");
   expect(pane.queryByText("No mentions yet")).toBeNull();
@@ -4025,7 +4156,7 @@ test("a temporary mention read failure is distinct from empty and retries the sa
   fireEvent.click(retry);
   await pane.findByText("No mentions yet");
   expect(document.activeElement).toBe(
-    pane.getByRole("heading", { name: "Mentions" }),
+    pane.getByRole("heading", { name: "Mentions and reactions" }),
   );
   expect(account.openRecentMentions).toHaveBeenCalledTimes(1);
   expect(readPage.mock.calls.map((call) => call[0])).toEqual([0, 0]);
@@ -4054,11 +4185,15 @@ test("keyboard pagination returns to retry after a refusal and focuses the first
     readPage,
     filterKey: "mentions",
   });
-  const trigger = await screen.findByRole("button", { name: "Mentions" });
+  const trigger = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
   await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
   fireEvent.click(trigger);
   const pane = within(
-    await screen.findByRole("complementary", { name: "Mentions" }),
+    await screen.findByRole("complementary", {
+      name: "Mentions and reactions",
+    }),
   );
   const next = await pane.findByRole("button", {
     name: "Load earlier mentions",
@@ -4103,7 +4238,9 @@ test("mentions paint immediately, resolve a repeated outside channel once and fo
       firstInaccessiblePostTime: 0,
     }),
   });
-  const open = await screen.findByRole("button", { name: "Mentions" });
+  const open = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
   await waitFor(() => expect(open.hasAttribute("disabled")).toBe(false));
   fireEvent.click(open);
   await screen.findByText(root.message);
@@ -4118,7 +4255,9 @@ test("mentions paint immediately, resolve a repeated outside channel once and fo
   });
   fireEvent.click(open);
   const pane = within(
-    await screen.findByRole("complementary", { name: "Mentions" }),
+    await screen.findByRole("complementary", {
+      name: "Mentions and reactions",
+    }),
   );
   await waitFor(() => expect(pane.getAllByText(/# New team/)).toHaveLength(2));
   await act(async () => finish(identity));
@@ -4433,7 +4572,7 @@ test.each(["saved", "mentions"] as const)(
   "the account handles one rejected %s refresh while reading its result",
   async (kind) => {
     const { account } = fixture();
-    const name = kind === "saved" ? "Saved messages" : "Mentions";
+    const name = kind === "saved" ? "Saved messages" : "Mentions and reactions";
     const row = {
       name: kind === "saved" ? /Saved reply preview/ : /Mentioned reply/,
     };
@@ -6040,7 +6179,9 @@ test.skipIf(!isAndroid)(
       }),
       filterKey: "mentions",
     });
-    const trigger = await screen.findByRole("button", { name: "Mentions" });
+    const trigger = await screen.findByRole("button", {
+      name: "Mentions and reactions",
+    });
     await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
     fireEvent.click(trigger);
     for (const [message, role, directionTarget] of [
@@ -6061,7 +6202,7 @@ test.skipIf(!isAndroid)(
       motion.mockClear();
       fireEvent.click(screen.getByRole("button", { name: "Back to mentions" }));
       const mentions = await screen.findByRole("complementary", {
-        name: "Mentions",
+        name: "Mentions and reactions",
       });
       expect(motion.mock.calls).toEqual([[mentions, "back"]]);
     }
@@ -6187,7 +6328,9 @@ test
         }),
         filterKey: "mentions",
       });
-      fireEvent.click(await screen.findByRole("button", { name: "Mentions" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Mentions and reactions" }),
+      );
       trigger = await screen.findByRole("button", { name: /Recent mention/ });
     } else if (source === "channel file") {
       fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
@@ -6570,7 +6713,7 @@ test.each([
   },
 );
 
-test.each(["Saved messages", "Mentions"] as const)(
+test.each(["Saved messages", "Mentions and reactions"] as const)(
   "an ordinary %s reopen never paints the previous team's window or late response",
   async (name) => {
     const { account } = fixture();
@@ -6648,7 +6791,7 @@ test.each(["Saved messages", "Mentions"] as const)(
   },
 );
 
-test.each(["Saved messages", "Mentions"] as const)(
+test.each(["Saved messages", "Mentions and reactions"] as const)(
   "reconnect revalidates the currently visible row in an open %s pane",
   async (name) => {
     const { account } = fixture();

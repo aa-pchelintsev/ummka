@@ -240,7 +240,7 @@ function useReactionParticipants(
   };
 }
 
-function ReactionIcon({ add = false }: { add?: boolean }) {
+export function ReactionIcon({ add = false }: { add?: boolean }) {
   return (
     <svg
       aria-hidden="true"
@@ -625,12 +625,7 @@ function Badge({
       }
     },
   };
-  const inside = (
-    <>
-      <ReactionFace scope={scope} name={name} badge />
-      <span>{count}</span>
-    </>
-  );
+  const inside = <BadgeContent scope={scope} name={name} count={count} />;
   return interactive ? (
     <button
       {...handlers}
@@ -672,6 +667,46 @@ function Badge({
   );
 }
 
+function BadgeContent({
+  scope,
+  name,
+  count,
+}: {
+  scope: Reactions;
+  name: string;
+  count: number;
+}) {
+  return (
+    <>
+      <ReactionFace scope={scope} name={name} badge />
+      <span>{count}</span>
+    </>
+  );
+}
+export function ReceivedReactionBadges({ post }: { post: Post }) {
+  const scope = useContext(PublishedReactions);
+  const badges = postReactionBadges(
+    post.id,
+    scope?.userId ?? "",
+    post.reactions ?? empty,
+  );
+  return (
+    <span className="post-reactions">
+      {Array.from(badges, ([name, { count }]) => (
+        <span className="post-reaction" data-reaction-name={name} key={name}>
+          <span className={scope ? "collection-announcement" : undefined}>
+            :{name}:{" "}
+          </span>
+          {scope ? (
+            <BadgeContent scope={scope} name={name} count={count} />
+          ) : (
+            <span>{count}</span>
+          )}
+        </span>
+      ))}
+    </span>
+  );
+}
 export function PublishedPostReactions({ post, surface }: Source) {
   const scope = useReactionScope(post);
   if (!scope) return null;

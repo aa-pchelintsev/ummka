@@ -1,5 +1,6 @@
 import {
   memo,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -92,6 +93,8 @@ const MentionExcerpt = memo(function MentionExcerpt({
 
 export function MentionsPane({
   compact,
+  tabs,
+  activityTitle,
   state,
   model,
   language,
@@ -107,6 +110,8 @@ export function MentionsPane({
   close,
 }: {
   compact: boolean;
+  tabs?: ReactNode;
+  activityTitle?: string;
   state: Snapshot;
   model: Model;
   language: EntryLanguage;
@@ -207,15 +212,16 @@ export function MentionsPane({
     >
       <CollectionHeader
         compact={compact}
-        icon={<MentionMark />}
+        icon={tabs ? null : <MentionMark />}
         caption={team}
         closeLabel={text.close}
         close={close}
       >
         <h2 ref={heading} tabIndex={-1} id={id}>
-          {text.title}
+          {activityTitle ?? text.title}
         </h2>
       </CollectionHeader>
+      {tabs}
       <CollectionScroll
         pane={list}
         label={collectionCopy[language].content}

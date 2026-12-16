@@ -1,0 +1,379 @@
+import { type ReactNode, useEffect, useId, useRef } from "react";
+import type { EntryLanguage } from "../entry/language.ts";
+import { CollectionHeader } from "./CollectionHeader.tsx";
+import {
+  CollectionReadNotice,
+  useCollectionRefreshVisibility,
+} from "./CollectionReadNotice.tsx";
+import {
+  type CollectionReading,
+  CollectionScroll,
+  useCollectionReading,
+} from "./CollectionScroll.tsx";
+import { collectionCopy } from "./collection-copy.ts";
+import { mentionCopy } from "./MentionsPane.tsx";
+import { PageEdge } from "./PageEdge.tsx";
+import { PanelState } from "./PanelState.tsx";
+import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
+import { ProfileAvatar } from "./ProfileAvatar.tsx";
+import {
+  ReactionIcon,
+  ReceivedReactionBadges,
+} from "./PublishedPostReactions.tsx";
+import { cardFiles } from "./post-attachment-cards.ts";
+import { type openReactionList, reactionAuthors } from "./reaction-list.ts";
+import type { TimelineAuthor } from "./TimelinePost.tsx";
+import type { ActivityTab } from "./use-reaction-activity.ts";
+import "./reactions-pane.css";
+
+export const reactionCopy = {
+  ru: {
+    title: "Реакции",
+    button: "Реакции на мои сообщения",
+    both: "Упоминания и реакции",
+    back: "К реакциям",
+    fresh: "Есть новые реакции",
+    members: "Участники",
+    and: "и",
+    more: "и ещё",
+    reply: "ответ",
+    dm: "Личная беседа",
+    files: "Вложений",
+    load: "Загрузить ещё",
+    empty: "Реакций пока нет",
+    offline: "Без сети. Показаны реакции с этого устройства.",
+    device: "На устройстве пока нет реакций",
+    detail:
+      "Здесь появятся реакции других участников на ваши сообщения и ответы.",
+  },
+  en: {
+    title: "Reactions",
+    button: "Reactions to my messages",
+    both: "Mentions and reactions",
+    back: "Back to reactions",
+    fresh: "New reactions",
+    members: "Members",
+    and: "and",
+    more: "and",
+    reply: "reply",
+    dm: "Direct message",
+    files: "Attachments",
+    load: "Load more",
+    empty: "No reactions yet",
+    offline: "Offline. Showing reactions saved on this device.",
+    device: "No reactions on this device yet",
+    detail:
+      "Reactions from other members to your messages and replies will appear here.",
+  },
+};
+export function ActivityTabs({
+  selected,
+  language,
+  fresh,
+  onSelect,
+}: {
+  selected: ActivityTab;
+  language: EntryLanguage;
+  fresh: boolean;
+  onSelect: (tab: ActivityTab) => void;
+}) {
+  const text = reactionCopy[language];
+  function change(tab: ActivityTab) {
+    if (tab === selected) return;
+    onSelect(tab);
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLButtonElement>(".activity-tabs [aria-selected=true]")
+        ?.focus(),
+    );
+  }
+  return (
+    <div
+      role="tablist"
+      aria-label={text.both}
+      className="activity-tabs inbox-tabs panel-tabs"
+    >
+      {(["mentions", "reactions"] as const).map((tab) => (
+        <button
+          key={tab}
+          type="button"
+          className="panel-tabs__tab"
+          role="tab"
+          aria-selected={selected === tab}
+          tabIndex={selected === tab ? 0 : -1}
+          onClick={() => change(tab)}
+          onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key))
+              return;
+            event.preventDefault();
+            change(
+              event.key === "Home"
+                ? "mentions"
+                : event.key === "End"
+                  ? "reactions"
+                  : tab === "mentions"
+                    ? "reactions"
+                    : "mentions",
+            );
+          }}
+        >
+          <span className="panel-tabs__label">
+            {tab === "mentions" ? mentionCopy[language].title : text.title}
+          </span>
+          {tab === "reactions" && fresh && (
+            <span className="reaction-new">
+              <span className="collection-announcement">{text.fresh}</span>
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+type Model = ReturnType<typeof openReactionList>;
+export function ReactionsPane({
+  model,
+  state,
+  language,
+  compact,
+  team,
+  online,
+  standalone,
+  author,
+  channelName,
+  seenThrough,
+  tabs,
+  reading,
+  restore,
+  openRow,
+  close,
+}: {
+  model: Model;
+  state: ReturnType<Model["getSnapshot"]>;
+  language: EntryLanguage;
+  compact: boolean;
+  team: string;
+  online: boolean;
+  standalone: boolean;
+  author: TimelineAuthor;
+  channelName: (id: string) => string | undefined;
+  seenThrough: number | null;
+  tabs: ReactNode;
+  reading?: CollectionReading;
+  restore: { id: string; scroll: number } | null;
+  openRow: (id: string, button: HTMLButtonElement, scroll: number) => void;
+  close: () => void;
+}) {
+  const list = useRef<HTMLElement>(null),
+    heading = useRef<HTMLHeadingElement>(null),
+    edge = useRef<HTMLButtonElement>(null);
+  const initial = useRef(restore);
+  useCollectionReading(
+    list,
+    heading,
+    initial,
+    reading,
+    !!reading?.place &&
+      !state.hasResponse &&
+      (state.status === "idle" || state.status === "loading"),
+  );
+  const label = useId();
+  const text = reactionCopy[language],
+    common = collectionCopy[language];
+  const dates = useSummaryDates(language);
+  const today = dates.dayKey.format(Date.now());
+  const refreshing = useCollectionRefreshVisibility(
+    state.status === "refreshing",
+  );
+  useEffect(() => {
+    if (
+      !edge.current ||
+      !state.next ||
+      state.edge !== "idle" ||
+      state.status !== "ready"
+    )
+      return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (
+          entries.some(
+            (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
+          )
+        )
+          void model.load();
+      },
+      { root: list.current },
+    );
+    observer.observe(edge.current);
+    return () => observer.disconnect();
+  }, [model, state.next, state.status, state.edge]);
+  return (
+    <aside
+      className="mentions-pane reactions-pane"
+      data-standalone={standalone || undefined}
+      aria-labelledby={label}
+    >
+      <CollectionHeader
+        compact={compact}
+        icon={compact ? null : <ReactionIcon />}
+        caption={team}
+        closeLabel={mentionCopy[language].close}
+        close={close}
+      >
+        <h2 id={label} tabIndex={-1} ref={heading}>
+          {compact ? text.both : text.title}
+        </h2>
+      </CollectionHeader>
+      {tabs}
+      <CollectionScroll pane={list} label={text.button} preserveLeading>
+        {!online && state.items.length > 0 && (
+          <PanelState variant="stale" role="status" message={text.offline} />
+        )}
+        <CollectionReadNotice
+          kind="reactions"
+          status={state.status}
+          hasResponse={state.items.length > 0}
+          showRefresh={refreshing}
+          online={online}
+          language={language}
+          list={list}
+          heading={heading}
+          refresh={() => void model.revalidate(online)}
+        />
+        {state.items.map((post) => {
+          const ids = reactionAuthors(post);
+          const named = ids
+            .flatMap((id) => {
+              const value = author(id);
+              return value ? [{ id, ...value }] : [];
+            })
+            .slice(0, 2);
+          const rest = ids.length - named.length;
+          const names = named.map((person) => person.name);
+          const title = names.length
+            ? names.join(rest ? ", " : " " + text.and + " ") +
+              (rest
+                ? " " +
+                  text.more +
+                  " " +
+                  rest +
+                  (language === "en" ? " more" : "")
+                : "")
+            : text.members;
+          const at = post.receivedAt;
+          const fresh = seenThrough !== null && at > seenThrough;
+          const room =
+            channelName(post.channelId) ??
+            (language === "ru" ? "Канал" : "Channel");
+          const files =
+            post.message.trim() && post.attachments
+              ? cardFiles(post.attachments).length
+              : 0;
+          return (
+            <button
+              key={post.id}
+              type="button"
+              data-collection-post={post.id}
+              className="received-row"
+              data-new={fresh || undefined}
+              aria-current={restore?.id === post.id || undefined}
+              aria-disabled={!online}
+              onClick={(event) => {
+                if (online)
+                  openRow(
+                    post.id,
+                    event.currentTarget,
+                    list.current?.scrollTop ?? 0,
+                  );
+              }}
+            >
+              <span className="timeline-participants" aria-hidden="true">
+                {named.map((person) => (
+                  <span className="timeline-avatar" key={person.id}>
+                    <ProfileAvatar profile={person.profile}>
+                      {Array.from(person.name)[0]}
+                    </ProfileAvatar>
+                  </span>
+                ))}
+              </span>
+              <strong>{title}</strong>
+              <time
+                data-post-timestamp=""
+                dateTime={new Date(at).toISOString()}
+                title={dates.day.format(at) + ", " + dates.time.format(at)}
+              >
+                {dates.dayKey.format(at) === today
+                  ? dates.time.format(at)
+                  : dates.day.format(at)}
+                {fresh && (
+                  <span className="reaction-new">
+                    <span className="collection-announcement">
+                      {text.fresh}
+                    </span>
+                  </span>
+                )}
+              </time>
+              <span className="received-place">
+                <span title={room}>{room}</span>
+                {post.rootId && <span>· {text.reply}</span>}
+                {!!files && (
+                  <span>
+                    ·{" "}
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      role="img"
+                      aria-label={text.files}
+                    >
+                      <path d="M20 11 11 20a6 6 0 0 1-8-8L13 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3l9-9" />
+                    </svg>{" "}
+                    {files}
+                  </span>
+                )}
+              </span>
+              <PostSummary post={post} locale={language} />
+              <ReceivedReactionBadges post={post} />
+            </button>
+          );
+        })}
+        {state.status === "ready" && !state.items.length && !state.next && (
+          <PanelState
+            variant="empty"
+            title={online ? text.empty : text.device}
+            message={text.detail}
+          />
+        )}
+        {state.next && (
+          <PageEdge
+            surface="list"
+            loading={state.edge === "loading"}
+            failed={state.edge === "storage"}
+            description={
+              state.edge === "storage"
+                ? common.storage
+                : state.edge === "loading"
+                  ? common.next
+                  : undefined
+            }
+          >
+            {state.edge !== "loading" && (
+              <button
+                type="button"
+                ref={edge}
+                className="page-edge__action text-action"
+                onClick={() => void model.load()}
+              >
+                {state.edge === "storage" ? common.retry : text.load}
+              </button>
+            )}
+          </PageEdge>
+        )}
+      </CollectionScroll>
+    </aside>
+  );
+}

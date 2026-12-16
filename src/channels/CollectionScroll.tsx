@@ -146,9 +146,11 @@ export function useCollectionReading(
   heading: RefObject<HTMLHeadingElement | null>,
   restore: RefObject<Parameters<typeof restoreCollectionRow>[1]>,
   reading: CollectionReading | undefined,
+  pending = false,
 ) {
   const openingPlace = useRef(reading?.place);
   useLayoutEffect(() => {
+    if (pending) return;
     if (restoreCollectionRow(pane.current, restore.current))
       restore.current = null;
     else if (
@@ -156,7 +158,7 @@ export function useCollectionReading(
       !restoreCollectionReadingPlace(pane.current, openingPlace.current)
     )
       heading.current?.focus();
-  }, [pane, heading, restore]);
+  }, [pane, heading, restore, pending]);
   useLayoutEffect(() => {
     if (pane.current && reading) return reading.attach(pane.current);
   }, [pane, reading]);
@@ -178,7 +180,7 @@ export class CollectionScroll extends Component<Props> {
     const id =
       focused?.dataset.collectionPost ?? focused?.dataset.collectionRemove;
     const index =
-      this.props.pins && id && rows
+      id && rows
         ? Array.from(rows).findIndex((row) => row.dataset.collectionPost === id)
         : -1;
     if (!pane?.clientHeight || (pane.scrollTop <= 1 && !old.keepTop))

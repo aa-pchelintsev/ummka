@@ -14,10 +14,12 @@ import {
 } from "./CollectionScroll.tsx";
 import { openMentionList } from "./mention-list.ts";
 import { openPostCollection, returnedPostRemoved } from "./post-collection.ts";
+import { openReactionList } from "./reaction-list.ts";
 import type { measureTimeline } from "./timeline-viewport.ts";
 
 type CollectionsAccount = Parameters<typeof openPostCollection>[0] &
-  Parameters<typeof openMentionList>[0];
+  Parameters<typeof openMentionList>[0] &
+  Parameters<typeof openReactionList>[0];
 type Collection = ReturnType<typeof openPostCollection>;
 type Remembered<Model> = { model: Model; place?: CollectionReadingPlace };
 type RestoredRow = {
@@ -35,8 +37,10 @@ type Mentions = {
   archivedChannels: boolean;
   standalone: boolean;
 };
+type Reactions = { kind: "reactions"; standalone: boolean; teamId: string };
 type View = { key: number; opener: HTMLButtonElement } & (
   | (Source & { model: ReturnType<typeof openPostCollection> })
+  | (Reactions & { model: ReturnType<typeof openReactionList> })
   | (Mentions & { model: ReturnType<typeof openMentionList> })
 );
 export type RowOrigin = RestoredRow & {
@@ -60,6 +64,10 @@ export function useWorkspaceCollections(
   const owned = useRef(view);
   const saved = useRef<Remembered<Collection> | null>(null);
   const pins = useRef(new Map<string, Remembered<Collection>>());
+  const previousReactions = useRef<
+    | (Remembered<ReturnType<typeof openReactionList>> & { teamId: string })
+    | null
+  >(null);
   const previousMentions = useRef<
     | (Remembered<ReturnType<typeof openMentionList>> & {
         archivedChannels: boolean;
@@ -72,13 +80,16 @@ export function useWorkspaceCollections(
     const button = returnFocus.current;
     returnFocus.current = null;
     if (button.isConnected) button.focus();
+    else if (button.matches(".reactions-trigger"))
+      document.querySelector<HTMLButtonElement>(".mentions-trigger")?.focus();
   }, [view]);
   const activation = useRef<{ id: string; controller: AbortController } | null>(
     null,
   );
   const origin = useRef<RowOrigin | null>(null);
   const [restore, setRestore] = useState<RestoredRow | null>(null);
-  const collection = view?.kind === "mentions" ? null : view;
+  const collection =
+    view?.kind === "mentions" || view?.kind === "reactions" ? null : view;
   const deniedChannels = useRef(new Set<string>());
   const remembered = !view
     ? null
@@ -86,7 +97,9 @@ export function useWorkspaceCollections(
       ? saved.current
       : view.kind === "mentions"
         ? previousMentions.current
-        : pins.current.get(view.channelId);
+        : view.kind === "reactions"
+          ? previousReactions.current
+          : pins.current.get(view.channelId);
   const reading = useMemo<CollectionReading | undefined>(() => {
     if (!remembered || !view) return;
     let viewport: HTMLElement | null = null;
@@ -109,7 +122,11 @@ export function useWorkspaceCollections(
           )
             ? collectionReadingPlace(pane)
             : undefined;
-          if (view.kind !== "pins" && owned.current !== view)
+          if (
+            "retainReading" in remembered.model &&
+            view.kind !== "pins" &&
+            owned.current !== view
+          )
             remembered.model.retainReading(remembered.place?.anchor?.id);
         };
       },
@@ -124,7 +141,13 @@ export function useWorkspaceCollections(
     mentions?.model.subscribe ?? subscribeToNothing,
     mentions?.model.getSnapshot ?? empty,
   );
-  const failure = state?.status ?? mentionState?.status;
+  const reactions = view?.kind === "reactions" ? view : null;
+  const reactionState = useSyncExternalStore(
+    reactions?.model.subscribe ?? subscribeToNothing,
+    reactions?.model.getSnapshot ?? empty,
+  );
+  const failure =
+    state?.status ?? mentionState?.status ?? reactionState?.status;
   useLayoutEffect(() => {
     if (
       remembered &&
@@ -154,6 +177,10 @@ export function useWorkspaceCollections(
     }
   }, [online]);
   useEffect(() => {
+    if (view?.kind === "reactions") {
+      void view.model.revalidate(online);
+      return;
+    }
     if (!view || !online) return;
     if (view.kind === "pins") {
       void view.model.refresh();
@@ -188,6 +215,8 @@ export function useWorkspaceCollections(
       for (const { model } of pins.current.values()) model.close();
       pins.current.clear();
       saved.current?.model.close();
+      previousReactions.current?.model.close();
+      previousReactions.current = null;
       previousMentions.current?.model.close();
       saved.current = null;
       previousMentions.current = null;
@@ -241,12 +270,25 @@ export function useWorkspaceCollections(
     remembered.model.close();
     previousMentions.current = null;
   });
-  function show(source: Source | Mentions, opener: HTMLButtonElement) {
+  function show(
+    source: Source | Mentions | Reactions,
+    opener: HTMLButtonElement,
+  ) {
     close(false);
     returnFocus.current = null;
     const owner = { key: ++generation.current, opener };
     let next: View;
-    if (source.kind === "mentions") {
+    if (source.kind === "reactions") {
+      if (previousReactions.current?.teamId !== source.teamId) {
+        previousReactions.current?.model.close();
+        previousReactions.current = {
+          model: openReactionList(account, source.teamId),
+          teamId: source.teamId,
+        };
+      }
+      previousReactions.current.model.beginVisit();
+      next = { ...owner, ...source, model: previousReactions.current.model };
+    } else if (source.kind === "mentions") {
       previousMentions.current ??= {
         archivedChannels: source.archivedChannels,
         model: openMentionList(account, source.archivedChannels),
@@ -275,6 +317,7 @@ export function useWorkspaceCollections(
     if (denied) deniedChannels.current.add(id);
     else if (!deniedChannels.current.delete(id)) return;
     saved.current?.model.setChannelDenied(id, denied);
+    previousReactions.current?.model.setChannelDenied(id, denied);
     previousMentions.current?.model.setChannelDenied(id, denied);
   }, []);
   async function activate(
@@ -307,6 +350,7 @@ export function useWorkspaceCollections(
     view,
     state,
     mentionState,
+    reactionState,
     reading,
     retainPins,
     setChannelDenied,

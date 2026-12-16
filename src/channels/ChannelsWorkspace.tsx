@@ -178,6 +178,7 @@ import {
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { ReactionIcon } from "./PublishedPostReactions.tsx";
 import {
   PublishedReaderWindow,
   PublishedTableScreen,
@@ -203,6 +204,7 @@ import {
   type PublishedReadingOrigin,
   publishedOriginLink,
 } from "./published-reading-history.ts";
+import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
 import { SearchMark } from "./SearchMark.tsx";
@@ -279,6 +281,10 @@ import {
   PublishedReactions,
   usePublishedReactions,
 } from "./use-published-reactions.ts";
+import {
+  type ActivityTab,
+  useReactionActivity,
+} from "./use-reaction-activity.ts";
 import { useRenderedMentions } from "./use-rendered-mentions.ts";
 import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
@@ -639,6 +645,9 @@ export function ChannelsWorkspace({
     closeWorkspaceSaved,
   );
   const mentionLabels = mentionCopy[language];
+  const reactionLabels = reactionCopy[language];
+  const mentionOpener = useRef<HTMLButtonElement>(null);
+  const reactionItems = collections.reactionState?.items;
   const allowChannelFiles = policy.server.value?.search?.files === true;
   const collectionLabels = collectionCopy[language];
   const channelMenuButton = useRef<HTMLButtonElement>(null);
@@ -773,6 +782,28 @@ export function ChannelsWorkspace({
   const [widthClass, setWidthClass] =
     useState<ReturnType<typeof workspaceWidthClass>>("compact");
   const compact = widthClass === "compact";
+  const currentActivity =
+    collections.view?.kind === "reactions" ||
+    collections.view?.kind === "mentions"
+      ? collections.view
+      : null;
+  function showActivity(tab: ActivityTab, opener: HTMLButtonElement) {
+    if (tab === "reactions")
+      showCollection(
+        { kind: "reactions", teamId: team.id, standalone: !chosen },
+        opener,
+      );
+    else if (archivePolicy !== undefined)
+      showCollection(
+        {
+          kind: "mentions",
+          archivedChannels: archivePolicy,
+          standalone: !chosen,
+        },
+        opener,
+      );
+  }
+  const mentionTitle = compact ? reactionLabels.both : mentionLabels.title;
   const hasQuickActions = compact || isMobile;
   const quickMenuReturn = hasQuickActions
     ? quickActionsButton
@@ -875,6 +906,24 @@ export function ChannelsWorkspace({
   const position = requestedPosition?.choosingChannel
     ? null
     : requestedPosition;
+  const activity = useReactionActivity(
+    connection,
+    team.id,
+    position || browser.handoff ? undefined : reactionItems,
+  );
+  const activityTabs =
+    compact && currentActivity ? (
+      <ActivityTabs
+        language={language}
+        selected={currentActivity.kind}
+        fresh={activity.hasNew}
+        onSelect={(tab) => {
+          if (tab === "mentions" && archivePolicy === undefined) return;
+          activity.select(tab);
+          showActivity(tab, mentionOpener.current ?? currentActivity.opener);
+        }}
+      />
+    ) : null;
   const savedRevoked = position?.savedRevoked;
   const [readRevocation, setReadRevocation] = useState<typeof savedRevoked>();
   const revocationActive = savedRevoked && savedRevoked !== readRevocation;
@@ -1622,7 +1671,7 @@ export function ChannelsWorkspace({
     },
   );
   const mentionItems = collections.mentionState?.items;
-  const collectionItems = savedItems ?? mentionItems;
+  const collectionItems = savedItems ?? mentionItems ?? reactionItems;
   const resultItems = useMemo(
     () =>
       collectionItems && search.rows
@@ -1696,6 +1745,8 @@ export function ChannelsWorkspace({
       if (isMattermostId(post.userId)) ids.add(post.userId);
     for (const post of collections.mentionState?.items ?? [])
       if (isMattermostId(post.userId)) ids.add(post.userId);
+    for (const post of reactionItems ?? [])
+      for (const reaction of post.reactions ?? []) ids.add(reaction.userId);
     const usernames = new Set(query.usernames);
     for (const id of missingRooms) {
       const room = extraRooms.get(id);
@@ -1722,6 +1773,7 @@ export function ChannelsWorkspace({
     inbox.state?.page.rows,
     collections.state?.value,
     collections.mentionState?.items,
+    reactionItems,
     resultChannelIds,
     resultItems,
     missingRooms,
@@ -2638,7 +2690,17 @@ export function ChannelsWorkspace({
       ? measureTimeline(pane, timeline.latest)
       : null;
   }
-  const collectionOrigin = collections.origin.current;
+  const originalSelection = collections.origin.current;
+  const collectionOrigin = useMemo(() => {
+    if (!originalSelection || !reactionItems) return originalSelection;
+    const available = new Set(reactionItems.map((post) => post.id));
+    return {
+      ...originalSelection,
+      ids: originalSelection.ids.filter(
+        (id) => id === focusRequest?.post.id || available.has(id),
+      ),
+    };
+  }, [originalSelection, reactionItems, focusRequest?.post.id]);
   const browsingCollection = Boolean(
     browser.source &&
       browser.source.kind !== "search" &&
@@ -2649,7 +2711,7 @@ export function ChannelsWorkspace({
     focusRequest && position && !position.system && collectionOrigin
       ? liveCollection
         ? liveCollection.number - 1
-        : collections.view?.kind === "mentions" || position.readingReturn
+        : currentActivity || position.readingReturn
           ? collectionOrigin.ids.indexOf(focusRequest.post.id)
           : -1
       : -1;
@@ -3397,8 +3459,10 @@ export function ChannelsWorkspace({
     const view = collections.view;
     if (!view) return;
     const ids =
-      view.kind === "mentions"
-        ? (collections.mentionState?.items.map((row) => row.id) ?? [])
+      view.kind === "mentions" || view.kind === "reactions"
+        ? ((collections.mentionState?.items ?? reactionItems)?.map(
+            (row) => row.id,
+          ) ?? [])
         : view.kind === "all"
           ? newestCollectionItems(collections.state?.value?.items ?? []).map(
               (row) => row.id,
@@ -3411,16 +3475,18 @@ export function ChannelsWorkspace({
       offset: view.kind === "all" ? offset : undefined,
       ids,
       partial:
-        view.kind === "mentions"
-          ? collections.mentionState?.nextPage != null
-          : view.kind === "all" && collections.state?.continuation !== "none",
+        view.kind === "reactions"
+          ? Boolean(collections.reactionState?.next)
+          : view.kind === "mentions"
+            ? collections.mentionState?.nextPage != null
+            : view.kind === "all" && collections.state?.continuation !== "none",
       reading:
         view.kind === "pins"
           ? null
           : (readChannelPlace() ?? collectionReading.current),
     };
     collections.origin.current = from;
-    if (view.kind === "mentions") {
+    if (view.kind === "mentions" || view.kind === "reactions") {
       openCollectionPost(id, origin);
       return;
     }
@@ -4455,11 +4521,13 @@ export function ChannelsWorkspace({
       return { label: traversalLabel, run: returnToResults };
     if (collectionDestination) {
       const label =
-        collectionDestination.kind === "mentions"
-          ? mentionLabels.back
-          : collectionDestination.kind === "pins"
-            ? collectionLabels.pinsBack
-            : collectionLabels.savedBack;
+        collectionDestination.kind === "reactions"
+          ? reactionLabels.back
+          : collectionDestination.kind === "mentions"
+            ? mentionLabels.back
+            : collectionDestination.kind === "pins"
+              ? collectionLabels.pinsBack
+              : collectionLabels.savedBack;
       return { label, run: returnToCollection };
     }
     if (collections.view && !position) return () => collections.close();
@@ -5287,11 +5355,17 @@ export function ChannelsWorkspace({
                 ? { kind: "all" }
                 : source.kind === "pins"
                   ? { kind: "pins", channelId: source.channelId }
-                  : {
-                      kind: "mentions",
-                      archivedChannels: source.archivedChannels,
-                      standalone: source.standalone,
-                    },
+                  : source.kind === "reactions"
+                    ? {
+                        kind: "reactions",
+                        standalone: source.standalone,
+                        teamId: team.id,
+                      }
+                    : {
+                        kind: "mentions",
+                        archivedChannels: source.archivedChannels,
+                        standalone: source.standalone,
+                      },
           };
         }
         const origin = scene?.contains(anchor)
@@ -5685,12 +5759,9 @@ export function ChannelsWorkspace({
         onConversationVisibilityChange={setConversationVisible}
         saveDrafts={saveUpdateDrafts}
         language={language}
-        standalonePanel={
-          collections.view?.kind === "mentions" &&
-          collections.mentionState !== null &&
-          !mentionPolicyChanged &&
-          collections.view.standalone
-        }
+        standalonePanel={Boolean(
+          currentActivity?.standalone && !mentionPolicyChanged,
+        )}
         labels={{
           navigation: text.nav,
           account: text.account,
@@ -5707,24 +5778,47 @@ export function ChannelsWorkspace({
           <>
             <button
               type="button"
+              ref={mentionOpener}
               className="channels-icon-action mentions-trigger"
-              aria-label={mentionLabels.title}
-              data-tooltip={mentionLabels.title}
-              disabled={archivePolicy === undefined}
-              onClick={(event) => {
-                if (archivePolicy !== undefined)
-                  showCollection(
-                    {
-                      kind: "mentions",
-                      archivedChannels: archivePolicy,
-                      standalone: !chosen,
-                    },
-                    event.currentTarget,
-                  );
-              }}
+              aria-label={
+                mentionTitle +
+                (compact && activity.hasNew ? ", " + reactionLabels.fresh : "")
+              }
+              data-tooltip={mentionTitle}
+              disabled={
+                compact
+                  ? !activity.ready ||
+                    (activity.compactTab === "mentions" &&
+                      archivePolicy === undefined)
+                  : archivePolicy === undefined
+              }
+              onClick={(event) =>
+                showActivity(
+                  compact ? activity.compactTab : "mentions",
+                  event.currentTarget,
+                )
+              }
             >
               <MentionMark />
+              {compact && activity.hasNew && <span className="reaction-new" />}
             </button>
+            {!compact && (
+              <button
+                type="button"
+                className="channels-icon-action reactions-trigger"
+                aria-label={
+                  reactionLabels.button +
+                  (activity.hasNew ? ", " + reactionLabels.fresh : "")
+                }
+                data-tooltip={reactionLabels.button}
+                onClick={(event) =>
+                  showActivity("reactions", event.currentTarget)
+                }
+              >
+                <ReactionIcon />
+                {activity.hasNew && <span className="reaction-new" />}
+              </button>
+            )}
             <button
               type="button"
               className="channels-icon-action collection-saved-trigger"
@@ -6203,12 +6297,41 @@ export function ChannelsWorkspace({
             />
           ) : browser.handoff ||
             (position &&
-              (!pinsFromInfo ||
-                collectionDestination)) ? null : collections.view &&
+              (!pinsFromInfo || collectionDestination)) ? null : collections
+              .view?.kind === "reactions" && collections.reactionState ? (
+            <ReactionsPane
+              key={collections.view.key}
+              compact={compact}
+              state={collections.reactionState}
+              model={collections.view.model}
+              team={team.displayName || team.name}
+              standalone={collections.view.standalone}
+              language={language}
+              online={online}
+              author={author}
+              channelName={(id) => {
+                const room = resultRooms.get(id);
+                if (!room) return undefined;
+                return room.kind === "D"
+                  ? reactionLabels.dm
+                  : room.kind === "G"
+                    ? room.title
+                    : "# " + room.title;
+              }}
+              seenThrough={activity.seenThrough}
+              tabs={activityTabs}
+              reading={collections.reading}
+              restore={collections.restore}
+              openRow={openCollectionRow}
+              close={() => collections.close()}
+            />
+          ) : collections.view &&
             collections.mentionState &&
             !mentionPolicyChanged &&
             collections.view.kind === "mentions" ? (
             <MentionsPane
+              tabs={activityTabs}
+              activityTitle={mentionTitle}
               compact={compact}
               key={collections.view.key}
               state={collections.mentionState}
@@ -6233,6 +6356,7 @@ export function ChannelsWorkspace({
             />
           ) : collections.view &&
             collections.view.kind !== "mentions" &&
+            collections.view.kind !== "reactions" &&
             collections.state &&
             pinsAvailable ? (
             <PostCollectionPane
@@ -6365,21 +6489,27 @@ export function ChannelsWorkspace({
                   ) : (
                     <CollectionResultSteps
                       name={
-                        collectionDestination.kind === "mentions"
-                          ? mentionLabels.title
-                          : collectionLabels.saved
+                        collectionDestination.kind === "reactions"
+                          ? reactionLabels.title
+                          : collectionDestination.kind === "mentions"
+                            ? mentionLabels.title
+                            : collectionLabels.saved
                       }
                       icon={
-                        collectionDestination.kind === "mentions" ? (
+                        collectionDestination.kind === "reactions" ? (
+                          <ReactionIcon />
+                        ) : collectionDestination.kind === "mentions" ? (
                           <MentionMark />
                         ) : (
                           <CollectionMark kind="all" />
                         )
                       }
                       backLabel={
-                        collectionDestination.kind === "mentions"
-                          ? mentionLabels.back
-                          : collectionLabels.savedBack
+                        collectionDestination.kind === "reactions"
+                          ? reactionLabels.back
+                          : collectionDestination.kind === "mentions"
+                            ? mentionLabels.back
+                            : collectionLabels.savedBack
                       }
                       language={language}
                       steps={{
