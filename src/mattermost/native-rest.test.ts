@@ -8966,6 +8966,11 @@ test("the first reaction search retries superseded writes and failed exact snaps
     ipc
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(null);
+    await expect(account.refreshReceivedReactions(team)).rejects.toThrow();
+    ipc
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(1)
       .mockResolvedValueOnce({ [channelId]: { kind: "superseded" } });
     await expect(account.refreshReceivedReactions(team)).rejects.toThrow();
     ipc
@@ -8987,7 +8992,7 @@ test("the first reaction search retries superseded writes and failed exact snaps
       "updated",
     );
     await account.refreshReceivedReactions(team);
-    expect(search).toHaveBeenCalledTimes(3);
+    expect(search).toHaveBeenCalledTimes(4);
     expect(get).toHaveBeenCalledTimes(2);
     expect(ipc).toHaveBeenCalledWith("store_live_reactions", {
       rid: 41,

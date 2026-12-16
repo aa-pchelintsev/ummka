@@ -173,6 +173,7 @@ import {
 } from "./channel-permissions.ts";
 import {
   applyPostEventHistory,
+  coversReactionRevision,
   isArchivedPostResponse,
   type PostEventWrite,
 } from "./channel-post-event-history.ts";
@@ -1705,7 +1706,7 @@ export async function openAccountRestConnection(
     postId: string,
     active: AbortSignal,
     requestedFile?: string,
-    reactionProbe = false,
+    reactionRevision?: string,
   ) {
     const load = await historyWriter.begin(channelId);
     const changes: ReturnType<typeof channelPostChange>[] = [];
@@ -1713,7 +1714,7 @@ export async function openAccountRestConnection(
     try {
       const post = await posts.getPost({ postId }, { signal: active });
       if (
-        reactionProbe &&
+        reactionRevision !== undefined &&
         post.userId !== userId &&
         post.id === postId &&
         post.channelId === channelId
@@ -1724,7 +1725,8 @@ export async function openAccountRestConnection(
       changes.push(
         channelPostChange(channelId, postId, post, {
           embeds: "complete",
-          reactionCoverage: reactionProbe ? "complete" : "partial",
+          reactionCoverage:
+            reactionRevision !== undefined ? "complete" : "partial",
           acknowledgementCoverage: "complete",
           reminderCoverage: "complete",
         }),
@@ -1784,12 +1786,10 @@ export async function openAccountRestConnection(
           withheldBodies(committed.archived),
         );
       }
-      if (reactionProbe) {
+      if (reactionRevision !== undefined) {
         if (committed.kind === "superseded")
           throw new PostObservationSuperseded();
-        return (
-          denied || change?.kind !== "save" || change.reactions !== undefined
-        );
+        return coversReactionRevision(committed, postId, reactionRevision);
       }
       // An older denial can lose to a newer signed observation. Only a
       // membership-checked permalink read may use the winning stored body.
@@ -2292,6 +2292,7 @@ export async function openAccountRestConnection(
       );
       if (accepted) {
         historyChanges.roster(sourceTeams);
+        discovery.retain(new Set(sourceTeams.map((team) => team.id)));
         historyChanges.reconcileSources({
           kind: "roster",
           teams: new Set(sourceTeams.map((team) => team.name)),
@@ -2608,6 +2609,63 @@ export async function openAccountRestConnection(
       }>("reaction_activity", { rid, teamId, operation }),
     );
   }
+  const discovery = receivedReactionSearch(
+    {
+      userId,
+      profile: (signal) => readSearchProfile(config, userId, signal),
+      archived: async () =>
+        (await readWorkspaceSettings()).server?.search?.archivedChannels ??
+        false,
+      search: search.readPostSearchPage,
+      begin: (teamId) =>
+        invoke<number>("begin_reaction_search", { rid, teamId }),
+      cancel: historyWriter.cancel,
+      async store(load, changes) {
+        const scope = accountLifetime.signal;
+        const missing: PostReactionAddress[] = [];
+        let superseded = false;
+        await historyChanges.publishAfterCommit(async () => {
+          if (scope.aborted) {
+            await historyWriter.cancel(load);
+            scope.throwIfAborted();
+          }
+          const results = await invoke<Record<string, PostEventWrite> | null>(
+            "store_reaction_search",
+            { rid, load, changes },
+          );
+          if (results === null) throw new PostObservationSuperseded();
+          for (const [channelId, result] of Object.entries(results)) {
+            if (result.kind !== "applied") {
+              superseded = true;
+              continue;
+            }
+            historyChanges.notify(
+              channelId,
+              scope,
+              result.changes,
+              undefined,
+              undefined,
+              withheldBodies(result.archived),
+            );
+            const incomplete = changes.filter(
+              (c) =>
+                c.kind === "save" &&
+                c.channelId === channelId &&
+                c.reactions === undefined &&
+                result.confirmed.includes(c.id),
+            );
+            for (const c of incomplete)
+              missing.push({ channelId, postId: c.id });
+          }
+        });
+        // These reads publish through the same serial queue as the search.
+        for (const address of missing)
+          await confirmAccountReaction(address, scope, true);
+        if (superseded) throw new PostObservationSuperseded();
+      },
+    },
+    accountLifetime.signal,
+  );
   const api = {
     ...connection,
     imageSources,
@@ -2755,8 +2813,10 @@ export async function openAccountRestConnection(
                 change.kind === "teamDeparture" &&
                 change.own &&
                 !change.replayedMembership
-              )
+              ) {
                 historyChanges.teamLeft(change.teamId);
+                discovery.depart(change.teamId);
+              }
               onAudience?.(change);
             },
             (active) => {
@@ -3121,62 +3181,7 @@ export async function openAccountRestConnection(
       }, signal);
     },
     ...search,
-    refreshReceivedReactions: receivedReactionSearch(
-      {
-        userId,
-        profile: (signal) => readSearchProfile(config, userId, signal),
-        archived: async () =>
-          (await readWorkspaceSettings()).server?.search?.archivedChannels ??
-          false,
-        search: search.readPostSearchPage,
-        begin: (teamId) =>
-          invoke<number>("begin_reaction_search", { rid, teamId }),
-        cancel: historyWriter.cancel,
-        async store(load, changes) {
-          const scope = accountLifetime.signal;
-          const missing: PostReactionAddress[] = [];
-          let superseded = false;
-          await historyChanges.publishAfterCommit(async () => {
-            if (scope.aborted) {
-              await historyWriter.cancel(load);
-              scope.throwIfAborted();
-            }
-            const results = await invoke<Record<string, PostEventWrite>>(
-              "store_reaction_search",
-              { rid, load, changes },
-            );
-            for (const [channelId, result] of Object.entries(results)) {
-              if (result.kind !== "applied") {
-                superseded = true;
-                continue;
-              }
-              historyChanges.notify(
-                channelId,
-                scope,
-                result.changes,
-                undefined,
-                undefined,
-                withheldBodies(result.archived),
-              );
-              const incomplete = changes.filter(
-                (c) =>
-                  c.kind === "save" &&
-                  c.channelId === channelId &&
-                  c.reactions === undefined &&
-                  result.confirmed.includes(c.id),
-              );
-              for (const c of incomplete)
-                missing.push({ channelId, postId: c.id });
-            }
-          });
-          // These reads publish through the same serial queue as the search.
-          for (const address of missing)
-            await confirmAccountReaction(address, scope, true);
-          if (superseded) throw new PostObservationSuperseded();
-        },
-      },
-      accountLifetime.signal,
-    ),
+    refreshReceivedReactions: discovery.refreshReceivedReactions,
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {
       return readWhileOpen(
         () =>
@@ -4102,6 +4107,7 @@ export async function openAccountRestConnection(
           historyChanges.sourceChanged(channel.id, { kind: "left" });
           if (team && !team.joined) {
             historyChanges.teamLeft(team.id);
+            discovery.depart(team.id);
             const roster = await readJoinedTeams();
             if (roster)
               historyChanges.reconcileSources({
@@ -5229,9 +5235,9 @@ export async function openAccountRestConnection(
         await api.initializeReactionActivity(teamId, through);
         historyChanges.activityChanged();
       },
-      probeReaction({ channelId, postId }, signal) {
+      probeReaction({ channelId, postId, revision }, signal) {
         return backgroundPage(signal, () =>
-          refreshStoredPost(channelId, postId, signal, undefined, true),
+          refreshStoredPost(channelId, postId, signal, undefined, revision),
         );
       },
       reaction({ channelId, postId, action }, signal) {

@@ -148,6 +148,8 @@ export function accountHistorySync(
   let queueGeneration: number | undefined;
   let requested = false;
   let recover = false;
+  // Keep the first snapshot across interruptions of this account sweep.
+  const baseline = new Map<string, number>();
   const interruptedVisits = new Map<string, ThreadHistoryAddress>();
   const refreshRoots = new Set<string>();
   const verifyRoots = new Set<string>();
@@ -302,6 +304,11 @@ export function accountHistorySync(
       signal.throwIfAborted();
       if (!(await store.advance(channelId, collapsedThreads, boundary, next)))
         throw new PostObservationSuperseded();
+      // Include only pages from this recovery, never a later live checkpoint.
+      const team = state.channels.get(channelId);
+      const initial = team && baseline.get(team);
+      if (team && typeof initial === "number")
+        baseline.set(team, Math.max(initial, receipt.updated));
       return next;
     };
     let cutHead: HistoryPageReceipt | undefined;
@@ -547,8 +554,6 @@ export function accountHistorySync(
   }
   // A catalog sweep refreshes heads; a signed live head only needs its unread continuation.
   const work = new Map<string, UnreadContinuation | null | undefined>();
-  // Keep the first snapshot across interruptions of this account sweep.
-  const baseline = new Map<string, number>();
   async function drain(signal: AbortSignal) {
     while (requested) {
       signal.throwIfAborted();

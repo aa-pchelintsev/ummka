@@ -633,7 +633,7 @@ pub(crate) async fn store_reaction_search<R: Runtime>(
     rid: ResourceId,
     load: ResourceId,
     changes: serde_json::Value,
-) -> Result<std::collections::BTreeMap<String, PostEventWrite>, ExchangeError> {
+) -> Result<Option<std::collections::BTreeMap<String, PostEventWrite>>, ExchangeError> {
     let owner = super::session(&webview, rid)?;
     let PendingLoad::Search(ticket) =
         owner.take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)?

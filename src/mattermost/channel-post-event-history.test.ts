@@ -1,7 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { type Post, ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelPostChange } from "./account-channel-events.ts";
-import { applyPostEventHistory } from "./channel-post-event-history.ts";
+import {
+  applyPostEventHistory,
+  coversReactionRevision,
+} from "./channel-post-event-history.ts";
+import { channelPostChange } from "./channel-post-records.ts";
 
 const channelId = "c".repeat(26),
   postId = "p".repeat(26),
@@ -174,4 +178,27 @@ test("an abort during GET releases the ticket even when the transport returns a 
   await expect(run([edited])).rejects.toMatchObject({ name: "AbortError" });
   expect(writer.cancel).toHaveBeenCalledWith(13);
   expect(writer.store).not.toHaveBeenCalled();
+});
+
+test("a successful body write with an older stored reaction snapshot cannot retire the event", () => {
+  const change = channelPostChange(channelId, postId, wire);
+  if (change.kind !== "save") throw new Error();
+  const receipt = {
+    kind: "applied" as const,
+    confirmed: [postId],
+    changes: [{ ...change, reactions: [], reactionObservation: "9" }],
+  };
+  expect(coversReactionRevision(receipt, postId, "10")).toBe(false);
+  receipt.changes[0].reactionObservation = "11";
+  expect(coversReactionRevision(receipt, postId, "10")).toBe(true);
+  expect(
+    coversReactionRevision(
+      { ...receipt, changes: [], archived: [postId] },
+      postId,
+      "10",
+    ),
+  ).toBe(true);
+  expect(
+    coversReactionRevision({ ...receipt, changes: [] }, postId, "10"),
+  ).toBe(false);
 });

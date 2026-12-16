@@ -50,7 +50,7 @@ impl AccountHistory {
         &mut self,
         ticket: ReactionSearch,
         changes: Vec<PostChange>,
-    ) -> Result<BTreeMap<String, PostEventWrite>, HistoryError> {
+    ) -> Result<Option<BTreeMap<String, PostEventWrite>>, HistoryError> {
         if self.owner != ticket.owner {
             return Err(HistoryError::StaleOwner);
         }
@@ -66,7 +66,7 @@ impl ReactionSearch {
         self,
         tx: &rusqlite::Transaction<'_>,
         changes: Vec<PostChange>,
-    ) -> Result<BTreeMap<String, PostEventWrite>, HistoryError> {
+    ) -> Result<Option<BTreeMap<String, PostEventWrite>>, HistoryError> {
         let mut by_channel: BTreeMap<String, Vec<PostChange>> = BTreeMap::new();
         if tx
             .prepare_cached(
@@ -74,7 +74,7 @@ impl ReactionSearch {
             )?
             .exists(params![self.team, self.order])?
         {
-            return Ok(BTreeMap::new());
+            return Ok(None);
         }
         let mut present = tx.prepare_cached("SELECT 1 FROM sidebar_channel s JOIN joined_team USING(team_id)
             WHERE s.team_id=?1 AND s.channel_id=?2 AND s.delete_at=0
@@ -113,6 +113,7 @@ impl ReactionSearch {
                 };
                 Ok((channel_id, load.commit_events(tx, changes, vec![], &[])?))
             })
-            .collect()
+            .collect::<Result<_, _>>()
+            .map(Some)
     }
 }

@@ -1068,7 +1068,7 @@ fn signed_search_uses_dispatch_order_and_never_opens_a_channel_window() -> Resul
     })?;
     let skipped = view.store_reaction_search(before_join, vec![own()])?;
     assert!(matches!(
-        skipped.get(CHANNEL),
+        skipped.unwrap().get(CHANNEL),
         Some(crate::history::posts::PostEventWrite::Superseded)
     ));
     assert!(view.read_post(REPLY)?.is_none());
@@ -1109,7 +1109,7 @@ fn signed_search_uses_dispatch_order_and_never_opens_a_channel_window() -> Resul
     );
     let late = view.begin_reaction_search(TEAM.into())?;
     view.remove_departed_team(TEAM)?;
-    assert!(view.store_reaction_search(late, vec![own()])?.is_empty());
+    assert!(view.store_reaction_search(late, vec![own()])?.is_none());
     Ok(())
 }
 
@@ -1157,7 +1157,21 @@ fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(
         revision: work[1]["revision"].as_str().unwrap().into(),
     }
     .apply(&mut view)?;
+    let probe = view.begin_channel_load(CHANNEL)?;
+    let reservation = view.begin_live_reaction_load(address(ROOT), true)?;
+    assert!(matches!(reservation, ReactionRead::Needed { .. }));
+    let receipt = view.apply_channel_events(
+        probe,
+        vec![serde_json::from_value(post(ROOT, 10, Some(json!([])))).unwrap()],
+        vec![],
+        &[],
+    )?;
+    let receipt = serde_json::to_value(receipt).unwrap();
+    assert_eq!(receipt["kind"], "applied");
+    assert_eq!(receipt["changes"][0]["id"], ROOT);
+    assert!(receipt["changes"][0]["reactionObservation"].is_null());
     let next = pending(&mut view)?;
+    assert_eq!(next[1]["action"], "dirty");
     assert_ne!(work[1]["revision"], next[1]["revision"]);
     let load = view.begin_channel_load(CHANNEL)?;
     view.apply_channel_page(

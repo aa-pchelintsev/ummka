@@ -85,7 +85,7 @@ export function receivedReactionSearch(source: Source, lifetime: AbortSignal) {
       if (!submitted) await source.cancel(load);
     }
   }
-  return async function refreshReceivedReactions(
+  async function refreshReceivedReactions(
     teamId: string,
     signal?: AbortSignal,
   ): Promise<Outcome> {
@@ -96,11 +96,20 @@ export function receivedReactionSearch(source: Source, lifetime: AbortSignal) {
     let work = reads.get(teamId);
     if (!work) {
       work = refresh(teamId).catch((error: unknown) => {
-        reads.delete(teamId);
+        if (reads.get(teamId) === work) reads.delete(teamId);
         throw error;
       });
       reads.set(teamId, work);
     }
     return signal ? waitForActiveRead(signal, work) : work;
+  }
+  return {
+    refreshReceivedReactions,
+    depart(teamId: string) {
+      reads.delete(teamId);
+    },
+    retain(joined: Set<string>) {
+      for (const id of reads.keys()) if (!joined.has(id)) reads.delete(id);
+    },
   };
 }

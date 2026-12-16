@@ -60,11 +60,13 @@ function setup() {
     store: vi.fn(async () => {}),
     cancel: vi.fn(async () => {}),
   };
+  const discovery = receivedReactionSearch(source, lifetime.signal);
   return {
+    discovery,
     source,
     post,
     lifetime,
-    refresh: receivedReactionSearch(source, lifetime.signal),
+    refresh: discovery.refreshReceivedReactions,
   };
 }
 
@@ -124,4 +126,24 @@ test("a retired account cannot apply an in-flight response", async () => {
   await expect(refresh(team)).rejects.toMatchObject({ name: "AbortError" });
   expect(source.cancel).toHaveBeenCalledWith(5);
   expect(source.store).not.toHaveBeenCalled();
+});
+
+test("team departures invalidate successful searches without evicting a newer flight", async () => {
+  const { discovery, refresh, source } = setup();
+  await refresh(team);
+  discovery.retain(new Set([team]));
+  await refresh(team);
+  expect(source.search).toHaveBeenCalledOnce();
+  discovery.retain(new Set());
+  source.store.mockImplementationOnce(async () => {
+    discovery.depart(team);
+    await refresh(team);
+    throw new Error("superseded");
+  });
+  await expect(refresh(team)).rejects.toThrow("superseded");
+  await refresh(team);
+  expect(source.search).toHaveBeenCalledTimes(3);
+  discovery.depart(team);
+  await refresh(team);
+  expect(source.search).toHaveBeenCalledTimes(4);
 });

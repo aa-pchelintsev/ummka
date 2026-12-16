@@ -2360,3 +2360,13 @@ test.each([403, 404])(
     lifetime.abort();
   },
 );
+
+test("a cold team starts at its first signed page instead of an empty cache", async () => {
+  const { sync, owner, teamId, lifetime } = fixture();
+  sync.online(true);
+  await vi.waitFor(() =>
+    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, 100),
+  );
+  expect(owner.captureActivity).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
