@@ -1,0 +1,361 @@
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, type Mock, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import { design, team } from "./workspace-thread.test-utils.ts";
+
+type Connection = TeamWorkspace["connection"];
+type Account = {
+  [K in
+    | "readFollowedThreadState"
+    | "readFollowedThreadTotals"
+    | "readFollowedThreads"
+    | "readThreadPage"]: Mock<Connection[K]>;
+} & {
+  markFollowedThreadRead: Mock<
+    (
+      team: string,
+      root: string,
+      through?: number,
+      signal?: AbortSignal,
+      sent?: () => void,
+    ) => ReturnType<Connection["markFollowedThreadRead"]>
+  >;
+  setOnline: (online: boolean) => void;
+};
+
+export function testThreadReadRecovery(
+  setup: (direct?: boolean) => {
+    account: Account;
+    initial: Awaited<ReturnType<Connection["readFollowedThreadState"]>>;
+  },
+  handleEscape: () => void,
+) {
+  test.each([
+    "read",
+    "unchanged",
+    "manual",
+    "new reply",
+    "scrolled up",
+    "lost twice",
+    "background",
+  ] as const)(
+    "recovers a lost automatic thread receipt on reconnect: %s",
+    async (scenario) => {
+      const { account, initial } = setup();
+      const accepted = { ...initial, lastViewedAt: 203, unreadReplies: 0 };
+      const observed =
+        scenario === "read"
+          ? accepted
+          : scenario === "manual"
+            ? { ...initial, lastViewedAt: 201 }
+            : scenario === "new reply"
+              ? { ...initial, lastReplyAt: 250, unreadReplies: 2 }
+              : initial;
+      account.readFollowedThreadState.mockResolvedValue(observed);
+      account.markFollowedThreadRead.mockImplementation(
+        async (_team, _root, _at, _signal, sent) => {
+          sent?.();
+          if (
+            account.markFollowedThreadRead.mock.calls.length === 1 ||
+            scenario === "lost twice"
+          )
+            throw new TypeError("Lost response");
+          return accepted;
+        },
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+      const pane = await screen.findByRole("complementary", { name: "Thread" });
+      const check = await within(pane).findByRole("button", {
+        name: "Check read status",
+      });
+      account.setOnline(false);
+      const field = within(pane).getByRole<HTMLTextAreaElement>("textbox", {
+        name: "Reply in thread…",
+      });
+      fireEvent.change(field, { target: { value: "Draft stays" } });
+      const feed = pane.querySelector<HTMLElement>(".thread-feed");
+      if (!feed) throw Error("Missing thread feed");
+      Object.defineProperties(feed, {
+        clientHeight: { value: 300 },
+        scrollHeight: { value: scenario === "scrolled up" ? 800 : 300 },
+      });
+      const active = vi
+        .spyOn(document, "hasFocus")
+        .mockReturnValue(scenario !== "background");
+      account.setOnline(true);
+      if (scenario === "background") {
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+        active.mockReturnValue(true);
+        fireEvent.focus(window);
+      }
+      await waitFor(() =>
+        expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+      );
+      const retry = ["unchanged", "lost twice", "background"].includes(
+        scenario,
+      );
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(
+          retry ? 2 : 1,
+        ),
+      );
+      if (retry)
+        expect(account.markFollowedThreadRead.mock.calls[1][2]).toBe(203);
+      if (scenario === "lost twice") {
+        account.setOnline(false);
+        account.setOnline(true);
+        await waitFor(() =>
+          expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2),
+        );
+        expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2);
+      }
+      if (["read", "unchanged", "manual", "background"].includes(scenario))
+        await waitFor(() => expect(check.isConnected).toBe(false));
+      expect(field.value).toBe("Draft stays");
+      if (scenario === "manual") {
+        expect(
+          within(pane).getByRole("separator", { name: "Unread replies" }),
+        ).toBeTruthy();
+        fireEvent.focus(window);
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
+  test("a temporary failure without an offline event rechecks before writing", async () => {
+    const { account, initial } = setup();
+    account.markFollowedThreadRead.mockImplementationOnce(
+      async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        throw new TypeError("Lost receipt");
+      },
+    );
+    account.readFollowedThreadState
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 503 })),
+      )
+      .mockResolvedValue({ ...initial, lastViewedAt: 203, unreadReplies: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Check read status",
+    });
+    await waitFor(() => expect(button.isConnected).toBe(false), {
+      timeout: 5500,
+    });
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
+  }, 8000);
+
+  test("leaving the thread while reconnecting cancels the observation", async () => {
+    const { account } = setup();
+    account.markFollowedThreadRead.mockImplementationOnce(
+      async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        throw new TypeError("Lost receipt");
+      },
+    );
+    account.readFollowedThreadState.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Check read status",
+    });
+    account.setOnline(false);
+    account.setOnline(true);
+    await screen.findByText("Checking read status…");
+    const signal = account.readFollowedThreadState.mock.lastCall?.[1];
+    handleEscape();
+    expect(button.isConnected).toBe(false);
+    expect(signal?.aborted).toBe(true);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+  });
+
+  test("an unconfirmed view can be checked explicitly without another write", async () => {
+    const { account, initial } = setup(true);
+    let loseReceipt!: (error: unknown) => void;
+    const receipt = new Promise<never>((_, reject) => {
+      loseReceipt = reject;
+    });
+    account.markFollowedThreadRead.mockImplementation(
+      (_team, _id, _timestamp, _signal, onNativeSend) => {
+        onNativeSend?.();
+        return receipt;
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    async function openRow() {
+      const row = await screen.findByRole("button", {
+        name: /Review this build/,
+      });
+      row.focus();
+      fireEvent.click(row);
+      const pane = await screen.findByRole("complementary", { name: "Thread" });
+      await within(pane).findByRole("separator", { name: "Unread replies" });
+      return pane;
+    }
+    const pane = await openRow();
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+    );
+    await act(async () => loseReceipt(new TypeError("Lost response")));
+    const check = await within(pane).findByRole("button", {
+      name: "Check read status",
+    });
+    await within(pane).findByText("Couldn’t confirm the read status");
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    expect(account.readFollowedThreadState).not.toHaveBeenCalled();
+    expect(check.isConnected).toBe(true);
+
+    handleEscape();
+    expect(pane.isConnected).toBe(false);
+    const reopened = await openRow();
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    expect(account.readFollowedThreadState).not.toHaveBeenCalled();
+    expect(account.readThreadPage).toHaveBeenCalledTimes(3);
+    expect(account.readThreadPage.mock.lastCall?.[0]).toMatchObject({
+      direction: "down",
+      cursor: undefined,
+    });
+
+    const button = await within(reopened).findByRole("button", {
+      name: "Check read status",
+    });
+    const draft = await within(reopened).findByRole<HTMLTextAreaElement>(
+      "textbox",
+      { name: "Reply in thread…" },
+    );
+    fireEvent.change(draft, { target: { value: "Draft stays" } });
+    const event = userEvent.setup();
+    let reject!: (error: unknown) => void;
+    const first = new Promise<never>((_, fail) => {
+      reject = fail;
+    });
+    const countsAtCheck = account.readFollowedThreadTotals.mock.calls.length;
+    const listAtCheck = account.readFollowedThreads.mock.calls.length;
+    account.readFollowedThreadState.mockImplementationOnce(async () => first);
+    button.focus();
+    await event.keyboard("{Enter}");
+    await within(reopened).findByText("Checking read status…");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    fireEvent.click(button);
+    expect(account.readFollowedThreadState.mock.calls).toEqual([
+      [
+        { teamId: team.id, channelId: design, rootId: initial.id },
+        expect.any(AbortSignal),
+      ],
+    ]);
+    // A 404 can mean the followed membership disappeared while the post is still readable.
+    await act(async () =>
+      reject(
+        new ResponseError(
+          new Response(null, { status: 404 }),
+          "Missing membership",
+        ),
+      ),
+    );
+    await within(reopened).findByText("Couldn’t confirm the read status");
+    expect(button.getAttribute("aria-busy")).toBe("false");
+    expect(document.activeElement).toBe(button);
+    expect(
+      within(reopened).getByRole("separator", { name: "Unread replies" }),
+    ).toBeTruthy();
+    expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(
+      countsAtCheck,
+    );
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(listAtCheck);
+
+    const observed = {
+      id: initial.id,
+      lastViewedAt: 220,
+      unreadReplies: 0,
+      unreadMentions: 0,
+      following: true as const,
+    };
+    const listed = (await account.readFollowedThreads.mock.results[0].value)
+      .items[0];
+    account.readFollowedThreads.mockResolvedValue({
+      items: [{ ...listed, ...observed }],
+      nextBefore: null,
+    });
+    account.readFollowedThreadTotals.mockResolvedValue({
+      total: 1,
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    });
+    account.readFollowedThreadState.mockResolvedValue(observed);
+    await event.keyboard("{Enter}");
+    await waitFor(() => expect(button.isConnected).toBe(false));
+    expect(
+      within(reopened).queryByRole("separator", { name: "Unread replies" }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(
+      within(reopened).getByRole("heading", { name: "Thread" }),
+    );
+    expect(draft.value).toBe("Draft stays");
+    expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(
+      countsAtCheck + 1,
+    );
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(listAtCheck);
+
+    expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+  });
+
+  test("a forbidden read check revokes the thread and restores heading focus", async () => {
+    const { account } = setup(true);
+    account.markFollowedThreadRead.mockImplementationOnce(
+      async (_team, _id, _timestamp, _signal, sent) => {
+        sent?.();
+        throw new TypeError("Lost response");
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    await screen.findByRole("button", { name: "Check read status" });
+    handleEscape();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const openedRead = await screen.findByRole("complementary", {
+      name: "Thread",
+    });
+    const event = userEvent.setup();
+    account.readFollowedThreadState.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 403 }), "Forbidden"),
+    );
+    const revoked = await within(openedRead).findByRole("button", {
+      name: "Check read status",
+    });
+    revoked.focus();
+    await event.keyboard("{Enter}");
+    await within(openedRead).findByText(
+      "You don’t have access to this discussion",
+    );
+    expect(within(openedRead).queryByRole("textbox")).toBeNull();
+    expect(within(openedRead).queryByText("Unread proof")).toBeNull();
+    expect(document.activeElement).toBe(
+      within(openedRead).getByRole("heading", { name: "Thread" }),
+    );
+    expect(account.readFollowedThreadState).toHaveBeenCalledTimes(1);
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+  });
+}

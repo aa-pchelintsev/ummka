@@ -24,10 +24,16 @@ export type ThreadReadWindow = {
   rows: readonly ThreadReadReply[];
   through: number;
   readAt?: number;
+  previousViewedAt?: number;
 };
 type Action = "auto" | "read" | "unread";
 export type ThreadMarkPost = ThreadPost & { createAt: number };
-type Unknown = Readonly<{ action: Action; post?: ThreadMarkPost }>;
+type Unknown = Readonly<{
+  action: Action;
+  post?: ThreadMarkPost;
+  previousViewedAt?: number;
+  through?: number;
+}>;
 type Manual =
   | { kind: "read" }
   | {
@@ -228,6 +234,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   reply?: ThreadReadReply;
                   prepareWindow?: () => ThreadReadWindow;
                   checkBeforeRead?: CheckBeforeRead;
+                  recovery?: Unknown;
                 }
               | Manual,
             observer?: AbortSignal,
@@ -327,6 +334,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               signal.throwIfAborted();
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
               if (mark && command.kind === "auto") {
+                if (command.recovery) setUncertainty();
                 entryConfirmed = true;
                 if (command.reply) covered.add(command.reply.id);
                 for (const row of dispatchedWindow?.rows ?? [])
@@ -359,7 +367,18 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               ) {
                 outcome = { kind: "refused", error };
               } else {
-                const attempt = { action: command.kind, post: markedPost };
+                const attempt: Unknown = {
+                  action: command.kind,
+                  post: markedPost,
+                  ...(command.kind === "auto" &&
+                    dispatchedWindow && {
+                      previousViewedAt: dispatchedWindow.previousViewedAt,
+                      // A second lost receipt may be checked, never replayed again.
+                      through: command.recovery
+                        ? undefined
+                        : dispatchedWindow.through,
+                    }),
+                };
                 setUncertainty(attempt);
                 outcome = { kind: "unknown", attempt, error };
               }
@@ -455,11 +474,34 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               }
               return state;
             },
+            resolveAuto(attempt: Unknown, mark: ReadState) {
+              if (
+                !available() ||
+                root.active ||
+                root.waiting ||
+                manual ||
+                root.unknown !== attempt ||
+                root.checked !== attempt ||
+                attempt.action !== "auto"
+              )
+                return false;
+              // A different unread boundary can be a manual mark on another device.
+              if (
+                mark.unreadReplies &&
+                mark.lastViewedAt === attempt.previousViewedAt
+              )
+                return false;
+              manual = mark.unreadReplies > 0;
+              entryConfirmed = true;
+              setUncertainty();
+              return true;
+            },
             async auto(
               observer: AbortSignal,
               reply?: ThreadReadReply,
               prepareWindow?: () => ThreadReadWindow,
               checkBeforeRead?: CheckBeforeRead,
+              recovery?: Unknown,
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
@@ -473,15 +515,29 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 }
               }
               if (!available() || observer.aborted) return notSent("cancelled");
-              if (root.unknown) return blocked();
+              if (
+                root.unknown !== recovery ||
+                (recovery &&
+                  (root.checked !== recovery ||
+                    recovery.action !== "auto" ||
+                    !recovery.through))
+              )
+                return blocked();
               if (
                 manual ||
-                (reply ? covered.has(reply.id) : entryConfirmed) ||
+                (!recovery &&
+                  (reply ? covered.has(reply.id) : entryConfirmed)) ||
                 root.active
               )
                 return notSent("busy");
               const pending = write(
-                { kind: "auto", reply, prepareWindow, checkBeforeRead },
+                {
+                  kind: "auto",
+                  reply,
+                  prepareWindow,
+                  checkBeforeRead,
+                  recovery,
+                },
                 observer,
               );
               root.autoWrite = pending;

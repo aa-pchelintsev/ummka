@@ -18,9 +18,32 @@ import type {
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
 import type { ThreadOpeningMark as Mark } from "./thread-inbox.ts";
 import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
-import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
+import {
+  mayKeepCache,
+  temporaryHistoryFailure,
+  workspaceFailure,
+} from "./workspace-data.ts";
 
 type Following = ReturnType<typeof openThreadFollowControl>;
+
+type Attempt = NonNullable<ReturnType<ThreadReadVisit["getUncertainty"]>>;
+type VisibleWindow = ThreadReadWindow & { atEnd: boolean };
+
+function canRepeatView(
+  attempt: Attempt,
+  mark: Mark | undefined,
+  window: VisibleWindow,
+) {
+  return Boolean(
+    mark?.unreadReplies &&
+      mark.lastViewedAt === attempt.previousViewedAt &&
+      attempt.through &&
+      window.atEnd &&
+      window.through >= attempt.through &&
+      window.through > mark.lastViewedAt &&
+      (mark.lastReplyAt ?? 0) <= window.through,
+  );
+}
 
 export function useThreadActionState(
   reads: AccountThreadReads | undefined,
@@ -191,8 +214,9 @@ export function useThreadPaneRead(
 
   async function confirmView(
     signal: AbortSignal,
-    readWindow: () => ThreadReadWindow & { atEnd: boolean },
+    readWindow: () => VisibleWindow,
     reply?: ThreadReadReply,
+    recovery?: Attempt,
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     let through: number | undefined;
@@ -221,10 +245,17 @@ export function useThreadPaneRead(
           : undefined;
         previous?.();
       }
+      const previousViewedAt = membership?.lastViewedAt;
+      if (recovery) {
+        // The account queue may have waited for a bulk read or a different view.
+        if (!canRepeatView(recovery, membership, window))
+          throw new DOMException("Thread recovery superseded", "AbortError");
+        return { ...window, previousViewedAt, readAt: next + 1 };
+      }
       const latest = membership?.lastReplyAt;
       return !window.atEnd || (latest !== undefined && latest > next)
-        ? { ...window, readAt: next }
-        : window;
+        ? { ...window, previousViewedAt, readAt: next }
+        : { ...window, previousViewedAt };
     };
     const checkBeforeRead = async (active: AbortSignal) => {
       // The account runs this check after any earlier thread or team write.
@@ -260,6 +291,7 @@ export function useThreadPaneRead(
         reply,
         prepareWindow,
         checkBeforeRead,
+        recovery,
       );
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         if (finishPreview) finishPreview(outcome.mark, through);
@@ -344,7 +376,11 @@ export function useThreadPaneRead(
     }
   }
 
-  async function checkView(signal: AbortSignal, onRevoked: () => void) {
+  async function checkView(
+    signal: AbortSignal,
+    onRevoked: () => void,
+    visibleWindow: () => VisibleWindow,
+  ) {
     if (
       !visit ||
       (!visit.getUncertainty() && !visit.getAutoReview()) ||
@@ -353,6 +389,7 @@ export function useThreadPaneRead(
     )
       return;
     try {
+      const attempt = visit.getUncertainty();
       const accept = inbox.beginMembershipRead();
       const answer = await visit.observe(signal);
       if (!signal.aborted && !inbox.isRootUnavailable(rootId)) {
@@ -368,9 +405,28 @@ export function useThreadPaneRead(
         )
           setManual({ status: "checked", mark });
         setCommandMark(mark);
+        if (
+          attempt?.action !== "auto" ||
+          attempt !== visit.getUncertainty() ||
+          manualPending.current
+        )
+          return;
+        // A later list request won the inbox race. Resolve contradictory
+        // snapshots with another point read before considering a write.
+        if (mark.lastViewedAt !== answer.lastViewedAt) return { retry: true };
+        if (visit.resolveAuto(attempt, mark)) {
+          setObservation(mark);
+          return;
+        }
+        if (canRepeatView(attempt, mark, visibleWindow())) {
+          await confirmView(signal, visibleWindow, undefined, attempt);
+        }
       }
     } catch (error) {
-      if (!signal.aborted) handleError(error, visit, onRevoked);
+      if (!signal.aborted) {
+        handleError(error, visit, onRevoked);
+        if (temporaryHistoryFailure(error)) return { retry: error };
+      }
     }
   }
   const missing = manual?.status === "checked" && !manual.mark;
@@ -378,8 +434,8 @@ export function useThreadPaneRead(
   const mark = missing
     ? undefined
     : (manual?.mark ??
-      listed ??
       (typeof observation === "object" ? observation : undefined) ??
+      listed ??
       (!online || visit?.getAutoReview() ? cached : undefined));
   const membership = useSyncExternalStore(
     useCallback(

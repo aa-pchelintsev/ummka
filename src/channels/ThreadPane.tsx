@@ -59,6 +59,7 @@ import {
   type ThreadOpeningResult,
   threadHistoryAccount,
 } from "./read-saved-thread.ts";
+import { retryDelay } from "./read-state-checks.ts";
 import {
   restoreDisclosurePosition,
   type TimelineLayoutScroll,
@@ -801,7 +802,7 @@ function ThreadContent({
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
   confirmView?: ReturnType<typeof useThreadPaneRead>["confirmView"];
   readVisit?: ThreadReadVisit;
-  checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
+  checkView?: ReturnType<typeof useThreadPaneRead>["checkView"];
   reader: Reader;
   following?: Following;
   retained?: ThreadVisitPlace;
@@ -941,36 +942,70 @@ function ThreadContent({
     controller: AbortController;
   } | null>(null);
   const readAction = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    if (!online) {
+      setCheckingVisit(undefined);
+      return;
+    }
+    return () => {
       const pending = checkRequest.current;
       if (pending && pending.visit === readVisit) {
         pending.controller.abort();
         checkRequest.current = null;
       }
-    },
-    [readVisit],
-  );
-  function focusHeading() {
+    };
+  }, [readVisit, online]);
+  const focusHeading = useCallback(() => {
     readAction.current
       ?.closest("aside")
       ?.querySelector<HTMLElement>(".thread-heading h2")
       ?.focus({ preventScroll: true });
-  }
+  }, []);
+  const recoveryWindow = useEffectEvent(() => {
+    const window = reader.readReceiptWindow();
+    return {
+      ...window,
+      atEnd: Boolean(
+        window.atEnd &&
+          online &&
+          reading?.visible &&
+          opened === reader &&
+          !state.unavailable &&
+          state.isFollowing !== false &&
+          !reader.pendingTailCursor() &&
+          document.hasFocus() &&
+          feedRef.current?.isReadingAtEnd(),
+      ),
+    };
+  });
+  const attachReadAction = useCallback(
+    (button: HTMLButtonElement | null) => {
+      readAction.current = button;
+      return () => {
+        if (button && button === document.activeElement) focusHeading();
+        readAction.current = null;
+      };
+    },
+    [focusHeading],
+  );
   async function verifyView() {
-    if (!checkView || !readVisit || checkRequest.current) return;
+    if (!online || !checkView || !readVisit || checkRequest.current) return;
     const request = { visit: readVisit, controller: new AbortController() };
     checkRequest.current = request;
     setCheckingVisit(readVisit);
     try {
-      await checkView(request.controller.signal, () => {
-        if (
-          readAction.current
-            ?.closest(".thread-window")
-            ?.contains(document.activeElement)
-        )
-          focusHeading();
-      });
+      return await checkView(
+        request.controller.signal,
+        () => {
+          if (
+            readAction.current
+              ?.closest(".thread-window")
+              ?.contains(document.activeElement)
+          )
+            focusHeading();
+        },
+        recoveryWindow,
+      );
     } finally {
       if (checkRequest.current === request) {
         checkRequest.current = null;
@@ -978,6 +1013,44 @@ function ThreadContent({
       }
     }
   }
+  const recover = useEffectEvent(verifyView);
+  const uncertainty = review && readVisit?.getUncertainty();
+  const wasOffline = useRef(!online);
+  const visible = reading?.visible && opened === reader && !state.unavailable;
+  const endId = reachedEnd?.id;
+  useEffect(() => {
+    const reconnect = wasOffline.current;
+    wasOffline.current = !online;
+    if (!online || !visible || uncertainty?.action !== "auto" || !readVisit)
+      return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    let delay = 2000;
+    async function check() {
+      clearTimeout(timer);
+      if (
+        document.visibilityState !== "visible" ||
+        !document.hasFocus() ||
+        readVisit?.getUncertainty() !== uncertainty
+      )
+        return;
+      const result = await recover();
+      if (result && !stopped) {
+        timer = setTimeout(check, retryDelay(result.retry, delay));
+        delay = Math.min(30000, delay * 2);
+      }
+    }
+    // Let the reconnect refresh reserve its inbox order before the point read.
+    timer = setTimeout(check, reconnect || endId ? 0 : 1500);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [online, visible, uncertainty, readVisit, endId]);
   const retryRead = useRef<(() => void) | null>(null);
   const marked = useRef<string>(undefined);
   const readTarget = replyToRead?.id ?? "entry";
@@ -1619,14 +1692,14 @@ function ThreadContent({
               <span>{statusText}</span>
               {review?.kind === "observed" &&
                 readVisit?.getUncertainty()?.action === "auto" && (
-                  <small>{text.personalLate}</small>
+                  <small> {text.personalLate}</small>
                 )}
             </span>
             {(needsCheck || readFailed) && (
               <button
                 aria-busy={checking}
                 aria-disabled={checking}
-                ref={readAction}
+                ref={attachReadAction}
                 type="button"
                 onClick={() => {
                   if (needsCheck) void verifyView();
