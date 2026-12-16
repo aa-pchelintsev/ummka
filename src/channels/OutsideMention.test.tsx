@@ -483,3 +483,72 @@ test("withdrawal moves focus only if the action owned it", async () => {
   refresh();
   expect(document.activeElement).toBe(profile);
 });
+
+test.each(["applied", "unconfirmed"] as const)(
+  "overlapping thread invitations share the first %s response",
+  async (kind) => {
+    const { account, store, event, scope, hide } = await setup({
+      thread: true,
+    });
+    let finish!: () => void;
+    account.changeChannelMember.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ kind });
+        }),
+    );
+    await act(async () => fireEvent.click(add()));
+    expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
+    hide();
+    act(() =>
+      store.receive({
+        ...event,
+        postId: "s".repeat(26),
+        rootId: "t".repeat(26),
+      }),
+    );
+    render(
+      <PrivateMessages value={store}>
+        <PublishedMentionProfiles value={scope}>
+          <Feed thread root={"t".repeat(26)} />
+        </PublishedMentionProfiles>
+      </PrivateMessages>,
+    );
+    const again = await screen.findByText("Add to channel");
+    await act(async () => fireEvent.click(again));
+    expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
+    expect(account.readChannelMemberState).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    if (kind === "unconfirmed") {
+      account.readChannelMemberState.mockResolvedValue({
+        kind: "member",
+        admin: false,
+      });
+      fireEvent.click(await screen.findByText("Check"));
+    }
+    await screen.findByText(/now in the channel/);
+    expect(account.changeChannelMember).toHaveBeenCalledExactlyOnceWith(
+      { channelId, userId: maria.id },
+      { kind: "add", postRootId: rootId },
+      account.lifetime,
+    );
+  },
+);
+
+test("a later warning only checks an uncertain add until absence is confirmed", async () => {
+  const { account, store, event } = await setup();
+  account.changeChannelMember.mockResolvedValueOnce({ kind: "unconfirmed" });
+  fireEvent.click(add());
+  await screen.findByText("Check");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Dismiss private response" }),
+  );
+  await act(async () => store.receive({ ...event, postId: "s".repeat(26) }));
+  fireEvent.click(add());
+  const again = await screen.findByText("Try again");
+  expect(account.readChannelMemberState).toHaveBeenCalledTimes(2);
+  expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
+  fireEvent.click(again);
+  await screen.findByText(/now in the channel/);
+  expect(account.changeChannelMember).toHaveBeenCalledTimes(2);
+});

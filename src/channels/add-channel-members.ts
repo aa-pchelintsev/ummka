@@ -3,6 +3,21 @@ import { channelMemberManagementCopy } from "./channel-member-management-copy.ts
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
+type Account = Pick<
+  WorkspaceConnection,
+  "changeChannelMember" | "readChannelMemberState"
+>;
+type Outcome =
+  | Awaited<ReturnType<Account["changeChannelMember"]>>
+  | { kind: "absent" | "withdrawn" };
+
+// The first warning owns the write (and its thread root). A concurrent
+// warning shares the result, even if the original row has been unmounted.
+const invitations = new WeakMap<
+  Account,
+  Map<string, Promise<Outcome> | "check">
+>();
+
 // A lost response must be reconciled with a read before another write.
 export async function addChannelMembers({
   account,
@@ -17,10 +32,7 @@ export async function addChannelMembers({
   sessionIssue,
   signal,
 }: {
-  account: Pick<
-    WorkspaceConnection,
-    "changeChannelMember" | "readChannelMemberState"
-  >;
+  account: Account;
   channelId: string;
   postRootId?: string;
   checkInvitation?: (signal: AbortSignal) => Promise<boolean>;
@@ -37,32 +49,62 @@ export async function addChannelMembers({
   const confirmed = new Set<string>();
   const unresolved = new Set(checking);
   let stopped = "";
+  const pending =
+    invitations.get(account) ?? new Map<string, Promise<Outcome> | "check">();
+  invitations.set(account, pending);
+
+  async function apply(userId: string, readOnly: boolean): Promise<Outcome> {
+    const address = { channelId, userId };
+    if (readOnly || checkInvitation) {
+      const state = await account.readChannelMemberState(address, signal);
+      if (state.kind === "member") return { kind: "applied" };
+      if (readOnly) return { kind: "absent" };
+      if (
+        signal.aborted ||
+        !available(userId) ||
+        !(await checkInvitation?.(signal))
+      )
+        return { kind: "withdrawn" };
+    }
+    if (signal.aborted || !available(userId)) return { kind: "withdrawn" };
+    return account.changeChannelMember(
+      address,
+      postRootId ? { kind: "add", postRootId } : { kind: "add" },
+      signal,
+    );
+  }
+
+  async function invite(userId: string) {
+    const key = `${channelId}/${userId}`;
+    const previous = pending.get(key);
+    if (previous && previous !== "check") return previous;
+    const readOnly = held || previous === "check";
+    const request = apply(userId, readOnly);
+    pending.set(key, request);
+    let result: Outcome | undefined;
+    try {
+      result = await request;
+      return result;
+    } finally {
+      if (
+        result?.kind === "unconfirmed" ||
+        (result === undefined && (readOnly || signal.aborted))
+      )
+        pending.set(key, "check");
+      else pending.delete(key);
+    }
+  }
+
   try {
     for (const userId of held ? checking : targets) {
       if (signal.aborted || !available(userId)) break;
-      const address = { channelId, userId };
-      if (held || checkInvitation) {
-        const state = await account.readChannelMemberState(address, signal);
-        if (state.kind === "member") {
-          confirmed.add(userId);
-          onMember?.();
-          unresolved.delete(userId);
-          continue;
-        }
-        if (held) {
-          stopped = t.notApplied;
-          unresolved.delete(userId);
-          continue;
-        }
-        if (signal.aborted || !available(userId)) break;
-        if (checkInvitation && !(await checkInvitation(signal))) break;
-        if (signal.aborted || !available(userId)) break;
+      const result = await invite(userId);
+      if (signal.aborted || result.kind === "withdrawn") break;
+      unresolved.delete(userId);
+      if (result.kind === "absent") {
+        stopped = t.notApplied;
+        continue;
       }
-      const result = await account.changeChannelMember(
-        address,
-        postRootId ? { kind: "add", postRootId } : { kind: "add" },
-        signal,
-      );
       if (result.kind === "applied") {
         confirmed.add(userId);
         onMember?.();
