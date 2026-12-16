@@ -49,6 +49,7 @@ fn record_team_departure(
     team: &str,
     order: i64,
 ) -> rusqlite::Result<()> {
+    tx.execute("DELETE FROM history_reaction_view WHERE team_id=?1", [team])?;
     // A sidebar started before departure must not publish after the account rejoins.
     tx.execute(
         "UPDATE sidebar_team SET pending=NULL WHERE team_id=?1",
