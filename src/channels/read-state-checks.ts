@@ -7,7 +7,7 @@ import type { ReadStateCheck } from "../mattermost/native-rest.ts";
 import { waitForActiveRead } from "../mattermost/read-reconciliation.ts";
 import { temporaryHistoryFailure } from "./workspace-data.ts";
 
-function retryDelay(error: unknown, delay: number) {
+export function retryDelay(error: unknown, delay: number) {
   const after =
     error instanceof ResponseError && error.response.headers.get("Retry-After");
   if (!after) return delay;

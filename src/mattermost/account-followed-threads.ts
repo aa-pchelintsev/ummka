@@ -119,9 +119,10 @@ export function accountFollowedThreads(
 ) {
   const api = new ThreadsApi(config);
   const writes = new Map<Promise<void>, string | null>();
+  let writeRevision = 0;
   function write<T>(
     threadId: string | null,
-    send: (options: NativeRequestInit) => Promise<T>,
+    send: (options: NativeRequestInit, queued: boolean) => Promise<T>,
     caller?: AbortSignal,
     onNativeSend?: () => void,
   ) {
@@ -141,7 +142,7 @@ export function accountFollowedThreads(
     });
     function release() {
       caller?.removeEventListener("abort", ownerClosed);
-      writes.delete(done);
+      if (writes.delete(done) && sent) writeRevision++;
       finish();
     }
     writes.set(done, threadId);
@@ -181,7 +182,7 @@ export function accountFollowedThreads(
     const start = () =>
       whileOpen(async () => {
         signal.throwIfAborted();
-        return send(options);
+        return send(options, waiting.length > 0);
       }, signal);
     const request = waiting.length ? Promise.all(waiting).then(start) : start();
     void request.then(() => {
@@ -195,6 +196,7 @@ export function accountFollowedThreads(
   }
   return {
     publishFollowedThreads,
+    threadWriteRevision: () => writeRevision,
     setThreadFollowing(
       teamId: string,
       post: ThreadPost,
@@ -250,13 +252,14 @@ export function accountFollowedThreads(
       onNativeSend?: () => void,
       checkBeforeRead?: (
         signal: AbortSignal,
+        queued: boolean,
       ) => Promise<ReturnType<typeof threadReadState> | undefined>,
     ) {
       return write(
         threadId,
-        async (options) => {
+        async (options, queued) => {
           if (checkBeforeRead && options.signal) {
-            const observed = await checkBeforeRead(options.signal);
+            const observed = await checkBeforeRead(options.signal, queued);
             options.signal.throwIfAborted();
             if (observed) return observed;
           }

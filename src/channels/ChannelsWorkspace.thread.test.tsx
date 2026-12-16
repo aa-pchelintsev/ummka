@@ -94,6 +94,7 @@ import {
   threadHistoryFixture,
 } from "./thread-history.test-utils.ts";
 import * as threadInbox from "./thread-inbox.ts";
+import { testThreadReadRecovery } from "./thread-read-recovery.test-utils.ts";
 import * as threadReplies from "./thread-reply-window.ts";
 import * as threadSelectionMotion from "./thread-selection-motion.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
@@ -219,6 +220,7 @@ function mount(
   online = true,
   options: {
     displayTimezone?: TeamWorkspace["displayTimezone"];
+    queuedRecovery?: boolean;
     accountEvents?: boolean;
     updateReady?: boolean;
     archived?: boolean;
@@ -504,13 +506,17 @@ function mount(
         new ResponseError(new Response(null, { status: 404 })),
       ),
     markThreadUnreadFromPost: vi.fn<Connection["markThreadUnreadFromPost"]>(),
+    threadWriteRevision: () => 0,
     async markFollowedThreadRead(
       ...[team, root, at, signal, sent, checkBeforeRead]: Parameters<
         Connection["markFollowedThreadRead"]
       >
     ) {
       if (checkBeforeRead && signal) {
-        const mark = await checkBeforeRead(signal);
+        const mark = await checkBeforeRead(
+          signal,
+          Boolean(options.queuedRecovery && writeThreadRead.mock.calls.length),
+        );
         if (mark) return mark;
       }
       return writeThreadRead(
@@ -8195,176 +8201,11 @@ test("thread selection motion belongs to the confirmed new window, with a static
   expect(feed().dataset.selectionMotion).toBeUndefined();
 });
 
-test("an unconfirmed view can be checked explicitly without another write", async () => {
-  const account = mount(true);
-  const source = unreadInbox(account, true);
-  let loseReceipt!: (error: unknown) => void;
-  const receipt = new Promise<never>((_, reject) => {
-    loseReceipt = reject;
-  });
-  account.markFollowedThreadRead.mockImplementation(
-    (_team, _id, _timestamp, _signal, onNativeSend) => {
-      onNativeSend?.();
-      return receipt;
-    },
-  );
-  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-  async function openRow() {
-    const row = await screen.findByRole("button", {
-      name: /Review this build/,
-    });
-    row.focus();
-    fireEvent.click(row);
-    const pane = await screen.findByRole("complementary", { name: "Thread" });
-    await within(pane).findByRole("separator", { name: "Unread replies" });
-    return pane;
-  }
-  const pane = await openRow();
-  await waitFor(() =>
-    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-  );
-  await act(async () => loseReceipt(new TypeError("Lost response")));
-  const check = await within(pane).findByRole("button", {
-    name: "Check read status",
-  });
-  await within(pane).findByText("Couldn’t confirm the read status");
-  await act(async () => {
-    window.dispatchEvent(new Event("focus"));
-    document.dispatchEvent(new Event("visibilitychange"));
-  });
-  account.setOnline(false);
-  account.setOnline(true);
-  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
-  expect(account.readFollowedThreadState).not.toHaveBeenCalled();
-  expect(check.isConnected).toBe(true);
-
-  handleEscape();
-  expect(pane.isConnected).toBe(false);
-  const reopened = await openRow();
-  await act(async () => window.dispatchEvent(new Event("focus")));
-  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
-  expect(account.readFollowedThreadState).not.toHaveBeenCalled();
-  expect(account.readThreadPage).toHaveBeenCalledTimes(3);
-  expect(account.readThreadPage.mock.lastCall?.[0]).toMatchObject({
-    direction: "down",
-    cursor: undefined,
-  });
-
-  const button = await within(reopened).findByRole("button", {
-    name: "Check read status",
-  });
-  const draft = await within(reopened).findByRole<HTMLTextAreaElement>(
-    "textbox",
-    { name: "Reply in thread…" },
-  );
-  fireEvent.change(draft, { target: { value: "Draft stays" } });
-  const event = userEvent.setup();
-  const first = deferred<never>();
-  const countsAtCheck = account.readFollowedThreadTotals.mock.calls.length;
-  const listAtCheck = account.readFollowedThreads.mock.calls.length;
-  account.readFollowedThreadState.mockImplementationOnce(
-    async () => first.promise,
-  );
-  button.focus();
-  await event.keyboard("{Enter}");
-  await within(reopened).findByText("Checking read status…");
-  expect(button.getAttribute("aria-busy")).toBe("true");
-  fireEvent.click(button);
-  expect(account.readFollowedThreadState.mock.calls).toEqual([
-    [
-      { teamId: team.id, channelId: design, rootId: source.id },
-      expect.any(AbortSignal),
-    ],
-  ]);
-  // A 404 can mean the followed membership disappeared while the post is still readable.
-  await act(async () =>
-    first.reject(
-      new ResponseError(
-        new Response(null, { status: 404 }),
-        "Missing membership",
-      ),
-    ),
-  );
-  await within(reopened).findByText("Couldn’t confirm the read status");
-  expect(button.getAttribute("aria-busy")).toBe("false");
-  expect(document.activeElement).toBe(button);
-  expect(
-    within(reopened).getByRole("separator", { name: "Unread replies" }),
-  ).toBeTruthy();
-  expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(countsAtCheck);
-  expect(account.readFollowedThreads).toHaveBeenCalledTimes(listAtCheck);
-
-  const observed = {
-    id: source.id,
-    lastViewedAt: 220,
-    unreadReplies: 0,
-    unreadMentions: 0,
-    following: true as const,
-  };
-  const listed = (await account.readFollowedThreads.mock.results[0].value)
-    .items[0];
-  account.readFollowedThreads.mockResolvedValue({
-    items: [{ ...listed, ...observed }],
-    nextBefore: null,
-  });
-  account.readFollowedThreadTotals.mockResolvedValue({
-    total: 1,
-    totalUnreadThreads: 0,
-    totalUnreadMentions: 0,
-    totalUnreadUrgentMentions: 0,
-  });
-  account.readFollowedThreadState.mockResolvedValue(observed);
-  await event.keyboard("{Enter}");
-  await within(reopened).findByText("Checked: the thread isn’t marked unread");
-  expect(
-    within(reopened).queryByRole("separator", { name: "Unread replies" }),
-  ).toBeNull();
-  expect(document.activeElement).toBe(button);
-  expect(draft.value).toBe("Draft stays");
-  expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(
-    countsAtCheck + 1,
-  );
-  expect(account.readFollowedThreads).toHaveBeenCalledTimes(listAtCheck);
-
-  await event.keyboard("{Enter}");
-  await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("false"));
-  expect(account.readFollowedThreadState).toHaveBeenCalledTimes(3);
-  expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(
-    countsAtCheck + 1,
-  );
-  expect(account.readFollowedThreads).toHaveBeenCalledTimes(listAtCheck);
-  handleEscape();
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Review this build/ }),
-  );
-  const openedRead = await screen.findByRole("complementary", {
-    name: "Thread",
-  });
-  await within(openedRead).findByText(
-    "Checked: the thread isn’t marked unread",
-  );
-  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
-  expect(account.readFollowedThreadState).toHaveBeenCalledTimes(3);
-
-  account.readFollowedThreadState.mockRejectedValueOnce(
-    new ResponseError(new Response(null, { status: 403 }), "Forbidden"),
-  );
-  const revoked = within(openedRead).getByRole("button", {
-    name: "Check read status",
-  });
-  revoked.focus();
-  await event.keyboard("{Enter}");
-  await within(openedRead).findByText(
-    "You don’t have access to this discussion",
-  );
-  expect(within(openedRead).queryByRole("textbox")).toBeNull();
-  expect(within(openedRead).queryByText("Unread proof")).toBeNull();
-  expect(document.activeElement).toBe(
-    within(openedRead).getByRole("heading", { name: "Thread" }),
-  );
-  expect(account.readFollowedThreadState).toHaveBeenCalledTimes(4);
-  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
-});
+testThreadReadRecovery((direct, queuedRecovery) => {
+  const account = mount(true, true, { queuedRecovery });
+  const source = unreadInbox(account, direct);
+  return { account, initial: { ...inboxItem(source), following: true } };
+}, handleEscape);
 
 test("shows the cold root and returns to retained replies while the inbox revalidates", async () => {
   const { account, deliver } = liveWorkspace();
@@ -22359,6 +22200,52 @@ test("retrying a failed opening page confirms the visible thread once", async ()
   await waitFor(() =>
     expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
   );
+});
+
+test("recovering a read from a channel refreshes the badge without loading Threads", async () => {
+  const account = mount(true);
+  await screen.findByRole("button", {
+    name: /^Threads, unread discussions: 1/,
+  });
+  account.readFollowedThreadTotals.mockResolvedValue({
+    total: 2,
+    totalUnreadThreads: 0,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  });
+  const initial = {
+    id: root.id,
+    lastViewedAt: 150,
+    unreadReplies: 1,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.readFollowedThreadState
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValue({ ...initial, lastViewedAt: 250, unreadReplies: 0 });
+  account.readThreadPage.mockImplementation(async ({ direction }) => ({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: direction === "down" ? [{ ...reply, userId: foreign }] : [],
+  }));
+  account.markFollowedThreadRead.mockImplementationOnce(
+    async (_team, _root, _at, _signal, sent) => {
+      sent?.();
+      throw new TypeError("Lost receipt");
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const check = await screen.findByRole("button", {
+    name: "Check read status",
+  });
+  fireEvent.focus(window);
+  await waitFor(() => expect(check.isConnected).toBe(false));
+  await screen.findByRole("button", { name: "Threads" });
+  expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(2);
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
 });
 
 test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
