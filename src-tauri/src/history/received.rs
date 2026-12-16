@@ -29,10 +29,14 @@ pub(crate) struct Page {
 
 // A channel can still be in the old sidebar after a team move. Hidden DMs and
 // GMs remain in the catalog even when they are absent from the rendered list.
-const CHANNELS: &str = "
+pub(super) const CHANNELS: &str = "
     SELECT s.channel_id,t.name FROM sidebar_channel s JOIN joined_team t USING(team_id)
     WHERE s.team_id=?1 AND s.delete_at=0 AND NOT EXISTS (
         SELECT 1 FROM channel_team_observation c WHERE c.channel_id=s.channel_id AND c.team_id<>?1
+    ) AND NOT EXISTS (
+        SELECT 1 FROM permalink_restriction r WHERE r.channel_id=s.channel_id AND r.post_id=''
+    ) AND NOT EXISTS (
+        SELECT 1 FROM channel_membership_change m WHERE m.channel_id=s.channel_id AND m.departed=1
     )";
 pub(super) const CANDIDATES: &str = "
     SELECT p.id,p.last_peer_reaction_at,p.root_id
@@ -211,9 +215,14 @@ impl Operation {
                 None
             }
             Self::Initialize if state.seen_through.is_none() => {
-                let checkpoint: i64 = tx.query_row("SELECT coalesce(max(c.updated),0) FROM sidebar_channel s
-                    JOIN history_sync_checkpoint c ON c.channel_id=s.channel_id WHERE s.team_id=?1 AND s.delete_at=0",
-                    [team],|row|row.get(0))?;
+                let checkpoint: i64 = tx.query_row(
+                    &format!(
+                        "SELECT coalesce(max(c.updated),0) FROM ({CHANNELS}) s
+                        JOIN history_sync_checkpoint c USING(channel_id)"
+                    ),
+                    [team],
+                    |row| row.get(0),
+                )?;
                 Some(latest(checkpoint)?.unwrap_or(checkpoint))
             }
             Self::Seen { through } if state.seen_through.is_none_or(|old| old < through) => {

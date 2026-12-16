@@ -1,7 +1,7 @@
 use super::{ALICE, BASE, BOB, CHANNEL, REPLY, ROOT, account, post, reaction};
 use crate::history::{
     AccountHistory, HistoryDatabase, HistoryError, ReactionRead,
-    received::CANDIDATES,
+    received::{CANDIDATES, CHANNELS},
     schema::{MIGRATIONS, Migration},
 };
 use rusqlite::params;
@@ -171,6 +171,18 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
         view.read_received_reactions(OTHER, None, 1)?.items[0].at,
         200
     );
+    // A cached channel with 4,935 rows remains in the sidebar after refusal.
+    // Neither the page nor the dot should open its reaction index range.
+    view.reaction_activity(OTHER, Operation::Seen { through: 1 })?;
+    assert!(view.reaction_activity(OTHER, Operation::Read)?.has_new);
+    view.set_permalink_membership(OTHER, false)?;
+    assert!(!view.read(|tx| tx.prepare(CHANNELS)?.exists([OTHER]))?);
+    assert!(!view.reaction_activity(OTHER, Operation::Read)?.has_new);
+    assert!(
+        view.read_received_reactions(OTHER, None, 30)?
+            .items
+            .is_empty()
+    );
     view.read(|tx| {
         let plan = tx
             .prepare(&format!("EXPLAIN QUERY PLAN {CANDIDATES}"))?
@@ -242,6 +254,15 @@ fn reaction_activity_is_local_to_a_visit_team_and_login() -> Result<(), HistoryE
     };
     save(&mut view, ROOT, 10, 10, true)?;
     assert!(!view.reaction_activity(TEAM, Read)?.has_new);
+    // The old sidebar still lists a channel already observed in another team.
+    view.write(|tx| {
+        tx.execute("INSERT INTO sidebar_channel(team_id,position,channel_id,kind,name,display_name,header,purpose,delete_at,muted)
+                    VALUES(?1,1,?2,'P','moved','Moved','','',0,0)", [TEAM,OTHER])?;
+        tx.execute("INSERT INTO channel_team_observation(channel_id,team_id,observation) VALUES(?1,?1,99)",[OTHER])?;
+        tx.execute("INSERT INTO history_sync_checkpoint(channel_id,collapsed,updated,boundary_ids)
+                    VALUES(?1,1,100,'[]'),(?2,1,10,'[]')",[OTHER,CHANNEL])?;
+        Ok(())
+    })?;
     let baseline = other.reaction_activity(TEAM, Initialize)?;
     assert_eq!(
         baseline,
