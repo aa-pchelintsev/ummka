@@ -267,6 +267,17 @@ function personalCommands() {
   // The reader announces an early invalidation while the ordered receipt
   // may still be behind buffered posts. Apply each phase once per event.
   const seen = new Set<string>();
+  const pending = new Map<string, string | undefined>();
+  function blocked(channelId: string) {
+    for (const channel of pending.values())
+      if (!channel || channel === channelId) return true;
+    return false;
+  }
+  function freshQueue() {
+    pending.clear();
+    seen.clear();
+    revoke();
+  }
   function departure(
     id: string | undefined,
     phase: "early" | "ordered",
@@ -276,11 +287,13 @@ function personalCommands() {
       const key = phase + id;
       if (seen.has(key)) return false;
       remember(seen, key);
+      if (phase === "early") pending.set(id, channelId);
+      else pending.delete(id);
     }
     revoke(channelId);
     return true;
   }
-  return { handles, revoke, departure };
+  return { handles, revoke, departure, blocked, freshQueue };
 }
 
 function available() {
@@ -295,7 +308,13 @@ async function observe(
   apply: Apply,
   signal: AbortSignal,
   recentReceipts: Set<string>,
-  { handles, revoke, departure }: ReturnType<typeof personalCommands>,
+  {
+    handles,
+    revoke,
+    departure,
+    blocked,
+    freshQueue,
+  }: ReturnType<typeof personalCommands>,
   sender: PersonalSender | undefined,
   onSocket?: (socket: string | null) => void,
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
@@ -421,7 +440,7 @@ async function observe(
         )
           packet.change.replayedDeparture = true;
         if (packet.change.kind === "policyChanged") {
-          if (packet.change.freshQueue) revoke();
+          if (packet.change.freshQueue) freshQueue();
           if (packet.policyGeneration === undefined)
             throw new Error("Missing workspace policy generation");
           onAudience?.(
@@ -442,6 +461,7 @@ async function observe(
     const wire = packet.notice;
     // A resumed queue can replay several same-time edits, even after
     // dismissal. Remember completed deliveries separately from live handles.
+    let presented = false;
     let personalRevision: string | undefined;
     if (
       wire.kind === "reconcile" &&
@@ -461,8 +481,10 @@ async function observe(
         personalRevision = hash(
           new TextEncoder().encode(JSON.stringify(wire)),
         ).join(".");
+        const revision = personalRevision;
         const replace =
-          !recentReceipts.has(personalRevision) &&
+          !blocked(channelId) &&
+          !recentReceipts.has(revision) &&
           (!previous ||
             (wire.change === "edited" &&
               previous.channelId === channelId &&
@@ -474,13 +496,15 @@ async function observe(
           wire.attachments,
           replace ? sender : undefined,
           () => handles.delete(postId),
+          {
+            signal: attempt.signal,
+            accept: () => {
+              if (presented) remember(recentReceipts, revision);
+            },
+          },
         );
         if (commands) {
           wire.commands = commands;
-          // Before delivery starts, cancellation must allow a clean replay.
-          attempt.signal.addEventListener("abort", commands.retire, {
-            once: true,
-          });
           handles.set(postId, {
             channelId,
             rootId,
@@ -541,19 +565,7 @@ async function observe(
             ) &&
             (receiptId === undefined || !recentReceipts.has(receiptId))
           ) {
-            if (
-              notice.kind === "personalPost" &&
-              notice.change !== "deleted" &&
-              notice.commands
-            )
-              attempt.signal.removeEventListener(
-                "abort",
-                notice.commands.retire,
-              );
-            // The view can consume and dismiss the post synchronously even
-            // when the native receipt is cancelled while apply is pending.
-            if (personalRevision !== undefined)
-              remember(recentReceipts, personalRevision);
+            presented = true;
             await apply(
               notice.kind === "typing"
                 ? {
@@ -566,8 +578,11 @@ async function observe(
                   : notice,
               delivery,
             );
-            if (!delivery.aborted && notice.kind === "ownPostReminderReceipt")
-              remember(recentReceipts, notice.receiptId);
+            if (!delivery.aborted && receiptId !== undefined) {
+              if (notice.kind === "personalPost" && notice.change !== "deleted")
+                notice.commands?.accept();
+              remember(recentReceipts, receiptId);
+            }
           }
           if (!delivery.aborted) {
             await invoke<boolean>("acknowledge_channel_notice", {

@@ -23,6 +23,7 @@ import {
 import { accountEventConnections } from "./account-event-connections.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import * as directory from "./navigation-data.ts";
+import * as ownMembership from "./own-channel-membership.ts";
 import * as membership from "./own-membership.ts";
 import { sidebarReadsFor } from "./sidebar-read-queue.ts";
 import * as workspace from "./workspace-server.ts";
@@ -2333,7 +2334,7 @@ test("a replayed departure keeps a later command active", async () => {
   }
 });
 
-test.each(["signOut", "leave"])(
+test.each(["signOut", "leave", "reconcile", "pending", "team"])(
   "the signed connection retires a personal command after %s",
   async (kind) => {
     const native = fixture(),
@@ -2363,12 +2364,38 @@ test.each(["signOut", "leave"])(
       if (kind === "signOut") {
         ipc.mockResolvedValueOnce({ status: "signed_out" });
         await account.signOut();
-      } else {
-        ipc.mockResolvedValueOnce(null);
+      } else if (kind === "team") {
         await account.changeOwnMembership(
+          { kind: "team", id: "t".repeat(26) },
+          "leave",
+        );
+      } else if (kind === "reconcile") {
+        vi.spyOn(ownMembership, "readOwnChannelMembership").mockResolvedValue(
+          "absent",
+        );
+        ipc.mockResolvedValueOnce(null);
+        expect(
+          await account.reconcileChannelMembership(
+            "t".repeat(26),
+            personal.channelId,
+            "absent",
+          ),
+        ).toBe(true);
+      } else {
+        if (kind === "pending")
+          ipc
+            .mockResolvedValueOnce(13)
+            .mockRejectedValueOnce("history_storage_unavailable");
+        else ipc.mockResolvedValueOnce(null);
+        const change = await account.changeOwnMembership(
           { kind: "channel", id: personal.channelId, teamId: "t".repeat(26) },
           "leave",
         );
+        if (kind === "pending") {
+          expect(change.kind).toBe("localPending");
+          ipc.mockResolvedValueOnce(undefined);
+          if (change.kind === "localPending") await change.release();
+        }
       }
       result.resolve({ status: "OK", triggerId: "r".repeat(26) });
       await expect(pending).resolves.toEqual({ kind: "unavailable" });
@@ -2377,10 +2404,123 @@ test.each(["signOut", "leave"])(
     } finally {
       stop.abort();
       await observing.catch(() => undefined);
-      if (kind === "leave") {
+      if (kind !== "signOut") {
         ipc.mockResolvedValueOnce(undefined);
         await account.close();
       }
+    }
+  },
+);
+
+test("a cancelled application permits replay until the view consumes a command", async () => {
+  const native = fixture(),
+    stop = new AbortController(),
+    held = deferred<void>();
+  const owner = {
+    executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
+  };
+  const received = vi.fn();
+  const apply = vi.fn(async (notice, signal) => {
+    await held.promise;
+    if (!signal.aborted) received(notice.commands);
+  });
+  const observing = accountChannelEvents(
+    1,
+    owner.executeCardAction,
+  ).observeChannelEvents(apply, stop.signal);
+  try {
+    await native.send("1", "initial", personalButton());
+    await vi.waitFor(() => expect(apply).toHaveBeenCalledOnce());
+    native.packet({ kind: "cancel", receipt: "initial" });
+    held.resolve();
+    await native.send("1", "again", personalButton());
+    await vi.waitFor(() => expect(native.acknowledgements).toContain("again"));
+    expect(received).toHaveBeenCalledOnce();
+    expect((await received.mock.calls[0][0].send(owner, "go")).kind).toBe(
+      "accepted",
+    );
+    expect((await apply.mock.calls[0][0].commands.send(owner, "go")).kind).toBe(
+      "unavailable",
+    );
+  } finally {
+    held.resolve();
+    stop.abort();
+    await observing;
+  }
+});
+
+test.each(["channel", "team"])(
+  "a buffered command is suppressed until the ordered %s departure",
+  async (kind) => {
+    const native = fixture(),
+      stop = new AbortController();
+    const owner = {
+        executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
+      },
+      apply = vi.fn();
+    const observing = accountChannelEvents(
+      1,
+      owner.executeCardAction,
+    ).observeChannelEvents(apply, stop.signal);
+    const channelId = personal.channelId;
+    try {
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith(
+          "run_channel_observer",
+          expect.anything(),
+        ),
+      );
+      native.packet({
+        kind: "audience",
+        generation: 0,
+        socket: null,
+        revision: 0,
+        departureId: "queue:5",
+        change:
+          kind === "team"
+            ? { kind: "teamDeparture", teamId: "t".repeat(26), own: true }
+            : { kind: "membership", channelId, own: "left" },
+      });
+      await native.send("1", "buffered", personalButton());
+      await vi.waitFor(() =>
+        expect(native.acknowledgements).toContain("buffered"),
+      );
+      await apply.mock.calls.at(-1)?.[0].commands?.send(owner, "go");
+      expect(owner.executeCardAction).not.toHaveBeenCalled();
+      await native.send("1", "other", {
+        ...personalButton(),
+        postId: "o".repeat(26),
+        channelId: "x".repeat(26),
+      });
+      await vi.waitFor(() =>
+        expect(native.acknowledgements).toContain("other"),
+      );
+      const peer = apply.mock.calls.find(
+        ([row]) => row.channelId === "x".repeat(26),
+      );
+      expect(Boolean(peer?.[0].commands)).toBe(kind === "channel");
+      native.packet({
+        kind: "notice",
+        generation: 0,
+        receipt: "left",
+        departureId: "queue:5",
+        notice:
+          kind === "team"
+            ? { kind: "reconcile", joinedTeams: [] }
+            : { kind: "ownChannelMembership", channelId, change: "left" },
+      });
+      await vi.waitFor(() => expect(native.acknowledgements).toContain("left"));
+      await native.send("1", "next", {
+        ...personalButton(),
+        postId: "n".repeat(26),
+      });
+      await vi.waitFor(() => expect(native.acknowledgements).toContain("next"));
+      expect(
+        (await apply.mock.calls.at(-1)?.[0].commands.send(owner, "go"))?.kind,
+      ).toBe("accepted");
+    } finally {
+      stop.abort();
+      await observing;
     }
   },
 );

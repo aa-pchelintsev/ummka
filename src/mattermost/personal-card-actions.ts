@@ -17,6 +17,7 @@ export function takePersonalActions(
   attachments: Record<string, unknown>[],
   sender: PersonalSender | undefined,
   release?: () => void,
+  delivery?: { signal: AbortSignal; accept: () => void },
 ) {
   const tokens = new Map<string, string>();
   const seen = new Set<string>();
@@ -43,13 +44,24 @@ export function takePersonalActions(
   }
   if (!tokens.size || !sender) return;
   let view: AbortSignal | undefined;
+  // An abandoned delivery can replay. Once the view accepted the post or
+  // used its commands, native receipt cancellation must leave it alone.
+  function accept() {
+    if (!delivery || !tokens.size) return;
+    delivery.signal.removeEventListener("abort", retire);
+    if (!delivery.signal.aborted) delivery.accept();
+    delivery = undefined;
+  }
   function retire() {
     if (!tokens.size) return;
+    accept();
     view?.removeEventListener("abort", retire);
     tokens.clear();
     release?.();
   }
+  delivery?.signal.addEventListener("abort", retire, { once: true });
   return {
+    accept,
     retire,
     attach(signal: AbortSignal) {
       if (signal.aborted) return retire();
@@ -61,6 +73,7 @@ export function takePersonalActions(
       const cookie = tokens.get(actionId);
       if (!cookie || sender !== connection.executeCardAction)
         return { kind: "unavailable" } as const;
+      accept();
       try {
         const receipt = await sender(postId, actionId, selection, cookie);
         if (tokens.has(actionId)) return receipt;

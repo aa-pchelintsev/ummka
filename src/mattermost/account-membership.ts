@@ -97,6 +97,7 @@ export async function observeChannelMembership(
   expected: "member" | "absent",
   signal: AbortSignal,
   notify?: SourceMembership,
+  onDeparture?: (channelId?: string) => void,
 ) {
   signal.throwIfAborted();
   const receipt = await invoke<number | null>(
@@ -125,6 +126,7 @@ export async function observeChannelMembership(
       channelId,
       signal,
     );
+    if (state === "absent" && !signal.aborted) onDeparture?.(channelId);
     if (state !== expected || !local) return state;
     const result = await local.retryLocal();
     return result.kind === "applied" ? state : result.kind;
@@ -170,6 +172,7 @@ export async function reconcileChannelMembership(
   expected: "member" | "absent",
   signal: AbortSignal,
   notify?: SourceMembership,
+  onDeparture?: (channelId?: string) => void,
 ) {
   const observed = await observeChannelMembership(
     config,
@@ -180,6 +183,7 @@ export async function reconcileChannelMembership(
     expected,
     signal,
     notify,
+    onDeparture,
   );
   return observed === expected;
 }
@@ -194,6 +198,7 @@ export function accountMembership(
   ) => Promise<T>,
   changes: ReturnType<typeof createChannelMembershipChanges>,
   notify?: SourceMembership,
+  onDeparture?: (channelId?: string) => void,
 ) {
   return (
     target: AccountMembershipTarget,
@@ -203,8 +208,18 @@ export function accountMembership(
   ) =>
     whileOpen(async (active) => {
       active.throwIfAborted();
-      if (target.kind === "team")
-        return changeOwnMembership(config, userId, target, change, active);
+      if (target.kind === "team") {
+        const result = await changeOwnMembership(
+          config,
+          userId,
+          target,
+          change,
+          active,
+        );
+        if (!active.aborted && change === "leave" && result.kind === "applied")
+          onDeparture?.();
+        return result;
+      }
       if (
         target.kind !== "channel" ||
         !isMattermostId(target.teamId) ||
@@ -252,6 +267,8 @@ export function accountMembership(
             write.requireJoinCheck();
           return result;
         }
+        // The server already applied the leave even if SQLite needs a retry.
+        if (change === "leave") onDeparture?.(channel.id);
         if (!local) {
           appliedJoin?.();
           notify?.(channel.id, { kind: change === "join" ? "joined" : "left" });
