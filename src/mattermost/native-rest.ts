@@ -998,7 +998,8 @@ export async function openAccountRestConnection(
       rid,
       teamId,
     });
-    if (cached) historyChanges.sidebar(teamId, cached.data.channels, true);
+    if (cached)
+      await historyChanges.sidebar(teamId, cached.data.channels, true);
     return cached;
   };
   function refreshTeamSidebar(
@@ -1050,7 +1051,29 @@ export async function openAccountRestConnection(
             load,
             data,
           });
-          if (stored) historyChanges.sidebar(teamId, data.channels);
+          if (stored)
+            await historyChanges.sidebar(
+              teamId,
+              data.channels,
+              false,
+              async (channelId) => {
+                try {
+                  const member = await channels.getChannelMember(
+                    { channelId, userId },
+                    { signal: accountLifetime.signal },
+                  );
+                  return (
+                    member.channelId === channelId && member.userId === userId
+                  );
+                } catch (error) {
+                  if (error instanceof ResponseError)
+                    await releaseErrorBody(error);
+                  // An accepted removal remains in effect without positive
+                  // confirmation of membership in the moved channel.
+                  return false;
+                }
+              },
+            );
           if (stored && !active.aborted) {
             let snapshot: ReturnType<typeof readTeamSidebar> | undefined;
             const readStored = () => (snapshot ??= readTeamSidebar(teamId));

@@ -5487,6 +5487,82 @@ test.each(["abort", "fail"])(
     }
   },
 );
+test.each(["source", "destination", "unrelated"])(
+  "a signed move keeps the same channel when %s refreshes first",
+  async (first) => {
+    const userId = "j".repeat(26),
+      source = "s".repeat(26),
+      destination = "d".repeat(26),
+      id = "m".repeat(26);
+    ipc.mockResolvedValueOnce(7);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      userId,
+    );
+    const removed = vi.fn(),
+      stop = account.subscribeToDepartures(
+        removed,
+        () => first !== "unrelated",
+      );
+    const channel = {
+      channel: {
+        id,
+        type: "P" as const,
+        name: "room",
+        displayName: "Room",
+        deleteAt: 0,
+      },
+      membership: { channelId: id, userId },
+    };
+    let owner = source;
+    const membership = vi
+      .spyOn(ChannelsApi.prototype, "getChannelMember")
+      .mockResolvedValue({ channelId: id, userId });
+    const read = vi
+      .spyOn(directory, "loadTeamDirectory")
+      .mockImplementation(async (_config, _user, teamId) => ({
+        teamId,
+        channels: teamId === owner ? [channel] : [],
+        categories: [],
+      }));
+    try {
+      ipc.mockImplementation(async (command) => {
+        switch (command) {
+          case "begin_sidebar_load":
+            return 4;
+          case "read_team_sidebar":
+            return null;
+          case "store_team_sidebar":
+            return true;
+        }
+      });
+      const refresh = async (teamId: string) =>
+        expect(await account.refreshTeamSidebar(teamId)).toBe(true);
+      await refresh(source);
+      await refresh(destination);
+      owner = destination;
+      if (first === "destination") await refresh(destination);
+      await refresh(source);
+      if (first !== "destination") await refresh(destination);
+      expect(removed).not.toHaveBeenCalled();
+      expect(membership).toHaveBeenCalledTimes(first === "source" ? 1 : 0);
+      if (first !== "unrelated") {
+        owner = "";
+        membership.mockRejectedValue(
+          new ResponseError(new Response(null, { status: 404 })),
+        );
+        await refresh(destination);
+        expect(removed).toHaveBeenCalledExactlyOnceWith(id);
+      }
+    } finally {
+      stop();
+      read.mockRestore();
+      membership.mockRestore();
+      await account.close();
+    }
+  },
+);
+
 test.each([true, false])(
   "only an accepted sidebar loss clears cached channel memberships (read first: %s)",
   async (readFirst) => {
@@ -5497,6 +5573,11 @@ test.each([true, false])(
     );
     const teamId = "t".repeat(26),
       id = "c".repeat(26);
+    const membership = vi
+      .spyOn(ChannelsApi.prototype, "getChannelMember")
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      );
     const removed = vi.fn();
     const stop = account.subscribeToDepartures(removed);
     const read = vi
@@ -5546,6 +5627,7 @@ test.each([true, false])(
     } finally {
       stop();
       read.mockRestore();
+      membership.mockRestore();
       await account.close();
     }
   },

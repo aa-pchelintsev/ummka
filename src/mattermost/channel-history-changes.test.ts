@@ -96,18 +96,18 @@ test("team departures compare IDs across cached, signed and destination reads", 
   history.close();
 });
 
-test("a signed move preserves replies until the last confirmed membership disappears", () => {
+test("a signed move preserves replies until the last confirmed membership disappears", async () => {
   const changes = createChannelHistoryChanges(),
     removed = vi.fn();
   const channel = { id: "moved" };
   changes.subscribeToDepartures(removed);
-  changes.sidebar("source", [channel]);
-  changes.sidebar("destination", []);
-  changes.sidebar("destination", [channel]);
-  changes.sidebar("source", []);
+  await changes.sidebar("source", [channel]);
+  await changes.sidebar("destination", []);
+  await changes.sidebar("destination", [channel]);
+  await changes.sidebar("source", []);
   expect(removed).not.toHaveBeenCalled();
-  changes.sidebar("old-cache", [channel], true);
-  changes.sidebar("destination", []);
+  await changes.sidebar("old-cache", [channel], true);
+  await changes.sidebar("destination", []);
   expect(removed).toHaveBeenCalledExactlyOnceWith(channel.id);
   changes.close();
 });
