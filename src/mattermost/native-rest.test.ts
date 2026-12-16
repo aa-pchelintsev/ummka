@@ -3494,6 +3494,7 @@ test("opens a native account by installation and user ID", async () => {
     "subscribeToSavedPostState",
     "subscribeToSavedPostWrites",
     "subscribeToWorkspacePreferences",
+    "threadWriteRevision",
     "transitionDraftCommand",
     "updateAccountDisplayLanguage",
     "updateAccountDisplaySetting",

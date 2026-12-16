@@ -119,6 +119,7 @@ export function accountFollowedThreads(
 ) {
   const api = new ThreadsApi(config);
   const writes = new Map<Promise<void>, string | null>();
+  let writeRevision = 0;
   function write<T>(
     threadId: string | null,
     send: (options: NativeRequestInit, queued: boolean) => Promise<T>,
@@ -141,7 +142,7 @@ export function accountFollowedThreads(
     });
     function release() {
       caller?.removeEventListener("abort", ownerClosed);
-      writes.delete(done);
+      if (writes.delete(done) && sent) writeRevision++;
       finish();
     }
     writes.set(done, threadId);
@@ -195,6 +196,7 @@ export function accountFollowedThreads(
   }
   return {
     publishFollowedThreads,
+    threadWriteRevision: () => writeRevision,
     setThreadFollowing(
       teamId: string,
       post: ThreadPost,

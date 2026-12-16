@@ -506,6 +506,7 @@ function mount(
         new ResponseError(new Response(null, { status: 404 })),
       ),
     markThreadUnreadFromPost: vi.fn<Connection["markThreadUnreadFromPost"]>(),
+    threadWriteRevision: () => 0,
     async markFollowedThreadRead(
       ...[team, root, at, signal, sent, checkBeforeRead]: Parameters<
         Connection["markFollowedThreadRead"]

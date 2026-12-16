@@ -11,6 +11,7 @@ type Transport = Pick<
   | "markFollowedThreadRead"
   | "markThreadUnreadFromPost"
   | "readFollowedThreadState"
+  | "threadWriteRevision"
 >;
 type Membership = Awaited<ReturnType<Transport["readFollowedThreadState"]>>;
 type CheckBeforeRead = Parameters<Transport["markFollowedThreadRead"]>[5];
@@ -76,6 +77,7 @@ type Root = {
   autoWrite?: Promise<Outcome>;
   unknown?: Unknown;
   checked?: Unknown;
+  checkedRevision?: number;
   autoReview?: AutoReadReview;
 };
 const cancelled = Symbol("Thread read operation cancelled");
@@ -433,6 +435,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             },
             async observe(signal?: AbortSignal) {
               const revision = root.revision;
+              const writes = connection.threadWriteRevision();
               const unknown = root.unknown;
               const active = signal
                 ? AbortSignal.any([lifetime.signal, signal])
@@ -476,6 +479,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 publishAutoReview({ kind: "observed", mark: state });
               if (unknown && unknown === root.unknown) {
                 root.checked = unknown;
+                root.checkedRevision = writes;
                 if (unknown.action !== "auto") {
                   const post = unknown.post;
                   const selected =
@@ -554,7 +558,17 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   kind: "auto",
                   reply,
                   prepareWindow,
-                  checkBeforeRead,
+                  // A write can leave the queue while the GET is in flight.
+                  checkBeforeRead:
+                    retryOf && checkBeforeRead
+                      ? (signal, queued) =>
+                          checkBeforeRead(
+                            signal,
+                            queued ||
+                              root.checkedRevision !==
+                                connection.threadWriteRevision(),
+                          )
+                      : checkBeforeRead,
                   retryOf,
                 },
                 observer,

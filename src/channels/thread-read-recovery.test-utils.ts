@@ -224,37 +224,96 @@ export function testThreadReadRecovery(
     },
   );
 
-  test("returning to the same verified end rechecks a lost receipt", async () => {
+  test.each(["before", "during"])(
+    "returning to the same verified end after scrolling away %s the check",
+    async (timing) => {
+      const { account, initial } = setup();
+      let lose!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        lose = resolve;
+      });
+      account.markFollowedThreadRead
+        .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+          sent?.();
+          await pending;
+          throw new TypeError("Lost receipt");
+        })
+        .mockResolvedValue({ ...initial, lastViewedAt: 203, unreadReplies: 0 });
+      let observe!: () => void;
+      const held = new Promise<void>((resolve) => {
+        observe = resolve;
+      });
+      account.readFollowedThreadState
+        .mockImplementationOnce(async () => {
+          await held;
+          return initial;
+        })
+        .mockResolvedValue(initial);
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Review this build/ }),
+      );
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+      );
+      const feed = screen.getByRole("region", { name: "Replies" });
+      Object.defineProperties(feed, {
+        clientHeight: { value: 300 },
+        scrollHeight: { value: 800 },
+      });
+      feed.scrollTop = 500;
+      fireEvent.scroll(feed);
+      function scrollUp() {
+        feed.scrollTop = 100;
+        fireEvent.scroll(feed);
+      }
+      if (timing === "before") scrollUp();
+      await act(async () => lose());
+      const button = await screen.findByRole("button", {
+        name: "Check read status",
+      });
+      if (timing === "before") {
+        account.setOnline(false);
+        account.setOnline(true);
+      }
+      await waitFor(() =>
+        expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+      );
+      if (timing === "during") scrollUp();
+      await act(async () => observe());
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+      feed.scrollTop = 500;
+      fireEvent.scroll(feed);
+      await waitFor(() =>
+        expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+      );
+      expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
+      expect(button.isConnected).toBe(false);
+    },
+  );
+
+  test("closing search during a check preserves the next automatic observation", async () => {
     const { account, initial } = setup();
-    let lose!: () => void;
-    const pending = new Promise<void>((resolve) => {
-      lose = resolve;
-    });
-    account.markFollowedThreadRead
-      .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+    account.markFollowedThreadRead.mockImplementationOnce(
+      async (_team, _root, _at, _signal, sent) => {
         sent?.();
-        await pending;
         throw new TypeError("Lost receipt");
+      },
+    );
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    account.readFollowedThreadState
+      .mockImplementationOnce(async () => {
+        await held;
+        throw new ResponseError(new Response(null, { status: 503 }));
       })
       .mockResolvedValue({ ...initial, lastViewedAt: 203, unreadReplies: 0 });
-    account.readFollowedThreadState.mockResolvedValue(initial);
     fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
     fireEvent.click(
       await screen.findByRole("button", { name: /Review this build/ }),
     );
-    await waitFor(() =>
-      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-    );
-    const feed = screen.getByRole("region", { name: "Replies" });
-    Object.defineProperties(feed, {
-      clientHeight: { value: 300 },
-      scrollHeight: { value: 800 },
-    });
-    feed.scrollTop = 500;
-    fireEvent.scroll(feed);
-    feed.scrollTop = 100;
-    fireEvent.scroll(feed);
-    await act(async () => lose());
     const button = await screen.findByRole("button", {
       name: "Check read status",
     });
@@ -263,14 +322,23 @@ export function testThreadReadRecovery(
     await waitFor(() =>
       expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
     );
-    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
-    feed.scrollTop = 500;
-    fireEvent.scroll(feed);
-    await waitFor(() =>
-      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
-    );
-    expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
-    expect(button.isConnected).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("combobox");
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      handleEscape();
+      await act(async () => vi.advanceTimersByTimeAsync(1600));
+      expect(dialog.isConnected).toBe(false);
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce();
+      await act(async () => finish());
+      await act(async () => vi.advanceTimersByTimeAsync(30000));
+      expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
+      expect(button.isConnected).toBe(false);
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("focus and reconnect respect Retry-After on an automatic status check", async () => {

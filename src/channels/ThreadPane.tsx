@@ -939,6 +939,7 @@ function ThreadContent({
   const checkRequest = useRef<{
     visit: ThreadReadVisit;
     controller: AbortController;
+    result: ReturnType<NonNullable<typeof checkView>>;
   } | null>(null);
   const readAction = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -988,23 +989,26 @@ function ThreadContent({
     [focusHeading],
   );
   async function verifyView() {
-    if (!online || !checkView || !readVisit || checkRequest.current) return;
-    const request = { visit: readVisit, controller: new AbortController() };
+    if (!online || !checkView || !readVisit) return;
+    if (checkRequest.current) return checkRequest.current.result;
+    const controller = new AbortController();
+    const result = checkView(
+      controller.signal,
+      () => {
+        if (
+          readAction.current
+            ?.closest(".thread-window")
+            ?.contains(document.activeElement)
+        )
+          focusHeading();
+      },
+      recoveryWindow,
+    );
+    const request = { visit: readVisit, controller, result };
     checkRequest.current = request;
     setCheckingVisit(readVisit);
     try {
-      return await checkView(
-        request.controller.signal,
-        () => {
-          if (
-            readAction.current
-              ?.closest(".thread-window")
-              ?.contains(document.activeElement)
-          )
-            focusHeading();
-        },
-        recoveryWindow,
-      );
+      return await result;
     } finally {
       if (checkRequest.current === request) {
         checkRequest.current = null;
@@ -1040,6 +1044,7 @@ function ThreadContent({
         return;
       }
       if ((await recover()) && !stopped) {
+        clearTimeout(timer);
         timer = setTimeout(check, delay);
         delay = Math.min(30000, delay * 2);
       }
@@ -1525,7 +1530,10 @@ function ThreadContent({
           online={online}
           locale={locale}
           onEnd={
-            lastViewedAt !== undefined && confirmView ? setReached : undefined
+            (lastViewedAt !== undefined && confirmView) ||
+            uncertainty?.action === "auto"
+              ? setReached
+              : undefined
           }
           openingPreview={openingPreview}
           membershipAt={lastReplyAt}

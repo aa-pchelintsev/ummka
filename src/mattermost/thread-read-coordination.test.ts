@@ -665,42 +665,64 @@ test.each(["bulk", "manual"] as const)(
   },
 );
 
-test("the preflight knows a late PUT completed after the recovery observation", async () => {
-  const proof = fixture();
-  const visit = createThreadReadCoordination(20)
-    .bind(server, user, proof.connection)
-    .visit(target);
-  const held = deferred<Response>();
-  proof.request.mockReturnValueOnce(held.promise);
-  const window = (readAt: number) => () => ({
-    rows: [],
-    through: 40,
-    previousViewedAt: 20,
-    readAt,
-  });
-  expect(
-    (await visit.auto(observer().signal, undefined, window(100))).kind,
-  ).toBe("unknown");
-  expect((await visit.observe())?.lastViewedAt).toBe(20);
-  const preflight = vi.fn(async (signal: AbortSignal, queued = false) =>
-    queued ? ((await visit.observe(signal)) ?? undefined) : undefined,
-  );
-  const retry = visit.auto(
-    observer().signal,
-    undefined,
-    window(41),
-    preflight,
-    visit.getUncertainty(),
-  );
-  expect(preflight).not.toHaveBeenCalled();
-  held.resolve(proof.applyRead(100));
-  expect(await retry).toMatchObject({
-    kind: "confirmed",
-    mark: { lastViewedAt: 100 },
-  });
-  expect(visit.getUncertainty()).toBeUndefined();
-  expect(proof.writes).toHaveLength(1);
-});
+test.each(["during", "after"])(
+  "the preflight knows a late PUT completed %s the recovery observation",
+  async (timing) => {
+    const proof = fixture();
+    const visit = createThreadReadCoordination(20)
+      .bind(server, user, proof.connection)
+      .visit(target);
+    const held = deferred<Response>();
+    proof.request.mockReturnValueOnce(held.promise);
+    const window = (readAt: number) => () => ({
+      rows: [],
+      through: 40,
+      previousViewedAt: 20,
+      readAt,
+    });
+    expect(
+      (await visit.auto(observer().signal, undefined, window(100))).kind,
+    ).toBe("unknown");
+    const stale = deferred<void>();
+    if (timing === "during") {
+      const original = proof.request.getMockImplementation();
+      if (!original) throw Error("Missing transport");
+      proof.request.mockImplementationOnce(async (method, path) => {
+        const earlier = await original(method, path);
+        await stale.promise;
+        return earlier;
+      });
+    }
+    const observation = visit.observe();
+    if (timing === "during") {
+      await vi.waitFor(() => expect(proof.request).toHaveBeenCalledTimes(2));
+      held.resolve(proof.applyRead(100));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      stale.resolve();
+    }
+    expect((await observation)?.lastViewedAt).toBe(20);
+    const preflight = vi.fn(async (signal: AbortSignal, queued = false) =>
+      queued ? ((await visit.observe(signal)) ?? undefined) : undefined,
+    );
+    const retry = visit.auto(
+      observer().signal,
+      undefined,
+      window(41),
+      preflight,
+      visit.getUncertainty(),
+    );
+    if (timing === "after") {
+      expect(preflight).not.toHaveBeenCalled();
+      held.resolve(proof.applyRead(100));
+    }
+    expect(await retry).toMatchObject({
+      kind: "confirmed",
+      mark: { lastViewedAt: 100 },
+    });
+    expect(visit.getUncertainty()).toBeUndefined();
+    expect(proof.writes).toHaveLength(1);
+  },
+);
 
 test("a dispatched exchange has a deadline even when the transport never resolves", async () => {
   const proof = fixture();
