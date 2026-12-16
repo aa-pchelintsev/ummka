@@ -1705,3 +1705,36 @@ test("Enter requires the entire wrapped channel address when only its prefix dif
   );
   await screen.findByRole("button", { name: /Notify.*~bw+/ });
 });
+
+test("scrolling through a fully overlapping page loads the next distinct account", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  const last = { ...people[0], id: "z".repeat(26), username: "last" };
+  account.readCardDirectory
+    .mockResolvedValueOnce({ items: people, nextPage: 1 })
+    .mockResolvedValueOnce({ items: people, nextPage: 2 })
+    .mockResolvedValueOnce({ items: [last], nextPage: null });
+  render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+  await screen.findByText("@orlova");
+  fireEvent.scroll(screen.getByRole("listbox"));
+  await screen.findByText("@last");
+  expect(account.readCardDirectory.mock.calls.map(([q]) => q.page)).toEqual([
+    0, 1, 2,
+  ]);
+  expect(screen.getAllByRole("option")).toHaveLength(3);
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+});
+
+test("a server ignoring the page offset cannot start an unbounded directory read", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.readCardDirectory.mockResolvedValue({ items: people, nextPage: 1 });
+  render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+  await screen.findByText("@orlova");
+  fireEvent.scroll(screen.getByRole("listbox"));
+  await screen.findByRole("button", { name: "Retry" });
+  expect(account.readCardDirectory).toHaveBeenCalledTimes(3);
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+});

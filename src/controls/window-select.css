@@ -293,10 +293,15 @@
 .window-select--search[data-sheet] {
   border: 0;
   border-radius: 0;
-  padding: var(--window-dialog-safe-top)
-    max(8px, var(--window-dialog-safe-right))
-    max(8px, var(--window-dialog-safe-bottom))
-    max(8px, var(--window-dialog-safe-left));
+  padding-top: var(--android-navigation-top, 0px);
+}
+@supports (padding: max(8px, 1px)) {
+  .window-select--search[data-sheet] {
+    padding: var(--window-dialog-safe-top)
+      max(8px, var(--window-dialog-safe-right))
+      max(8px, var(--window-dialog-safe-bottom))
+      max(8px, var(--window-dialog-safe-left));
+  }
 }
 .window-select--search[data-sheet] .window-select__heading {
   display: flex;
@@ -395,6 +400,7 @@
 }
 .window-select__retry {
   align-self: center;
+  min-width: 44px;
   min-height: 44px;
   color: var(--accent);
   border: 0;
@@ -403,13 +409,11 @@
 
 /* Use the visual viewport height, including when the keyboard does not
    resize the layout viewport. Keep Back and search on the same line. */
-.window-select--search[data-directory][data-short] > div {
-  position: relative;
-}
 .window-select--search[data-directory][data-short] .window-select__heading {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  margin-bottom: -44px;
 }
 
 .window-select--search[data-directory][data-short] .window-select__search {

@@ -109,22 +109,28 @@ export function CardDirectorySelect({
       reading = true;
       setResult({ ...current, phase: "loading" });
       try {
-        const page = await account.readCardDirectory(
-          source === "users"
-            ? { source, teamId, format, term, page: current.nextPage ?? 0 }
-            : { source, teamId, term },
-          signal,
-        );
-        if (signal.aborted || account.lifetime.aborted) return;
-        // Membership can change between pages. Keep the first occurrence of an ID.
         const ids = new Set(current.items.map((item) => item.id));
-        current = {
-          items: [
-            ...current.items,
-            ...page.items.filter((item) => !ids.has(item.id)),
-          ],
-          nextPage: page.nextPage,
-        };
+        let skipped = 0;
+        for (;;) {
+          const page = await account.readCardDirectory(
+            source === "users"
+              ? { source, teamId, format, term, page: current.nextPage ?? 0 }
+              : { source, teamId, term },
+            signal,
+          );
+          if (signal.aborted || account.lifetime.aborted) return;
+          const added = page.items.filter((item) => !ids.has(item.id));
+          current = {
+            items: [...current.items, ...added],
+            nextPage: page.nextPage,
+          };
+          if (added.length || page.nextPage === null) break;
+          // A full overlap cannot trigger another scroll. Skip at most one
+          // replay of the loaded set if a server ignores the page offset.
+          skipped += page.items.length;
+          if (!page.items.length || skipped > ids.size)
+            throw new Error("Repeated directory pages");
+        }
         setResult({ ...current, phase: "ready" });
       } catch (error) {
         if (signal.aborted || account.lifetime.aborted) return;

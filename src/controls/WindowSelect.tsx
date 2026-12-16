@@ -492,24 +492,26 @@ export function WindowSelect<Value extends string>({
             close();
           }}
         >
+          {search && (
+            <h3 className="window-select__heading">
+              <button
+                ref={back}
+                onFocus={remote ? () => setActive(null) : undefined}
+                type="button"
+                aria-label={search.back}
+                onClick={close}
+                onKeyDown={(event) => guardButtonActivation(event)}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M14 8H2m5-5L2 8l5 5" />
+                </svg>
+              </button>
+              <span>{label}</span>
+            </h3>
+          )}
           <Body>
             {search ? (
               <>
-                <h3 className="window-select__heading">
-                  <button
-                    ref={back}
-                    onFocus={remote ? () => setActive(null) : undefined}
-                    type="button"
-                    aria-label={search.back}
-                    onClick={close}
-                    onKeyDown={(event) => guardButtonActivation(event)}
-                  >
-                    <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M14 8H2m5-5L2 8l5 5" />
-                    </svg>
-                  </button>
-                  <span>{label}</span>
-                </h3>
                 <label className="window-select__search">
                   <svg viewBox="0 0 16 16" aria-hidden="true">
                     <circle cx="7" cy="7" r="5" />
