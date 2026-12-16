@@ -8,7 +8,7 @@ docker run --rm -i -v "$PWD/scripts:/src/scripts:ro" \
     -v "$image/libheif-source:/source:ro" -v "$image/ffmpeg8:/out" \
     -w /src ubuntu:26.04 sh -es <<'BUILD'
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt-get --error-on=any update -qq || { sleep 5; apt-get --error-on=any update -qq; }
 apt-get install -y --no-install-recommends gcc-13 g++ cmake ninja-build pkg-config patch dpkg-dev \
     libavcodec-dev libavutil-dev liblcms2-dev libseccomp-dev
 mkdir /build
