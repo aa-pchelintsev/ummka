@@ -601,3 +601,32 @@ test("a reassigned username cannot move the confirmation to a different person",
   expect(screen.queryByText("@Different")).toBeNull();
   expect(screen.queryByRole("button", { name: /^@/ })).toBeNull();
 });
+
+test("an outstanding warning cannot link a reassigned or unverified handle", async () => {
+  const { account, scope, refresh } = await setup({
+    multiple: true,
+    restricted: true,
+  });
+  expect(screen.getAllByRole("button", { name: "@Maria" })).toHaveLength(2);
+  const person = scope.person;
+  scope.person = (name) =>
+    name === "maria"
+      ? channelProfile({
+          id: "d".repeat(26),
+          username: name,
+          firstName: "Different",
+        })
+      : person(name);
+  refresh();
+  expect(screen.getByRole("status").textContent).toContain(
+    "@Ilya, @maria, @group-only outside",
+  );
+  expect(screen.queryByText("@Different")).toBeNull();
+  expect(screen.queryByRole("button", { name: "@maria" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "@group-only" })).toBeNull();
+  fireEvent.click(add());
+  await screen.findByText(/now in the channel/);
+  expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
+    [ilya.id],
+  );
+});

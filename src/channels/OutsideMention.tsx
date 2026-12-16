@@ -42,15 +42,19 @@ export type Invitation = OutsideMentions &
     status: string;
   };
 
-function names(handles: (string | Recipient)[], locale: EntryLanguage) {
-  return handles.map((item, index) => {
-    const handle = typeof item === "string" ? item : item.username;
+function names(
+  handles: string[],
+  locale: EntryLanguage,
+  people: readonly { id: string; username: string; label?: string }[],
+) {
+  return handles.map((handle, index) => {
+    const person = people.find((p) => p.username === handle);
     return (
       <Fragment key={handle}>
         {index ? ", " : ""}
         <PublishedMention
           locale={locale}
-          verified={typeof item === "string" ? undefined : item}
+          verified={{ id: person?.id, label: person?.label ?? `@${handle}` }}
           node={{ kind: "mention", handle, text: `@${handle}` }}
         />
       </Fragment>
@@ -257,14 +261,18 @@ export function OutsideMention({
       <span role="status">
         {added.length > 0 && (
           <>
-            {names(added, locale)}
+            {names(
+              added.map((p) => p.username),
+              locale,
+              added,
+            )}
             {ru ? " теперь в канале." : " now in the channel."}
             {!complete && " "}
           </>
         )}
         {!complete && (
           <>
-            {names([...remaining, ...restrictedUsernames], locale)}
+            {names([...remaining, ...restrictedUsernames], locale, candidates)}
             {ru
               ? " вне канала. Уведомление не отправлено."
               : " outside the channel. No notification was sent."}
@@ -291,6 +299,7 @@ export function OutsideMention({
                   {names(
                     candidates.map((p) => p.username),
                     locale,
+                    candidates,
                   )}
                   .
                 </>

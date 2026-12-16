@@ -149,14 +149,15 @@ export function PublishedMention({
 }: {
   node: Mention;
   locale: EntryLanguage;
-  verified?: { id: string; label: string };
+  verified?: { id?: string; label: string };
 }) {
   const profiles = useContext(PublishedMentionProfiles);
   const interactive = useContext(PublishedMentionActions);
   const resolved = resolveMention(node, profiles);
   const mention =
     !verified ||
-    (resolved?.target.kind === "person" &&
+    (verified.id &&
+      resolved?.target.kind === "person" &&
       resolved.target.profile.id === verified.id &&
       resolved.target.handle === node.handle)
       ? resolved
