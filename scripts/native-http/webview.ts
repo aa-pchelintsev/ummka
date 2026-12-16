@@ -5493,6 +5493,16 @@ export function webviewServers(
       // foreground read, and check the shape of the additional catalog sweeps.
       const extraReads = (name: string) =>
         count(visits, name) - count(expected, name);
+      if (platform === "android") {
+        // The socket can refresh the signed workspace policy after a resume.
+        const policy = ["live-config/client", "live-license/client"];
+        const [config, license] = policy.map(extraReads);
+        assert(
+          config === license && config >= 0 && config <= 1,
+          `Unexpected Android workspace policy refreshes: ${config},${license}`,
+        );
+        if (config === 1) expected.push(...policy);
+      }
       const accountRoster = [
         "users/me/teams",
         "users/me/teams/members",
