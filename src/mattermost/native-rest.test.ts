@@ -8919,9 +8919,10 @@ test.each([403, 404])(
   },
 );
 
-test.each([false, true])(
-  "the first reaction search retries an unconfirmed snapshot (complete payload: %s)",
-  async (complete) => {
+test.each(["partial", "complete", "confirmed"])(
+  "the first reaction search publishes a confirmed snapshot or retries an uncovered one (%s)",
+  async (scenario) => {
+    const complete = scenario !== "partial";
     const userId = "a".repeat(26),
       channelId = "c".repeat(26),
       id = "p".repeat(26),
@@ -8979,6 +8980,13 @@ test.each([false, true])(
       .spyOn(ReactionsApi.prototype, "getReactions")
       .mockRejectedValueOnce(new Error("lost GET"))
       .mockResolvedValue([]);
+    const published = vi.fn();
+    account.subscribeToChannelHistory(
+      channelId,
+      (_source, _changes, _order, _time, snapshot) => {
+        if (snapshot) published(snapshot);
+      },
+    );
     const saved = {
       [channelId]: {
         kind: "applied",
@@ -8989,6 +8997,42 @@ test.each([false, true])(
       },
     };
     try {
+      if (scenario === "confirmed") {
+        const reactions = [
+          { userId: "b".repeat(26), emojiName: "wave", postId: id, channelId },
+        ];
+        ipc
+          .mockResolvedValueOnce({})
+          .mockResolvedValueOnce(1)
+          .mockResolvedValueOnce({
+            [channelId]: {
+              kind: "applied",
+              confirmed: [id],
+              confirmedReactions: [id],
+              changes: [
+                {
+                  kind: "save",
+                  id,
+                  channelId,
+                  userId,
+                  rootId: "r".repeat(26),
+                  updateAt: 2,
+                  reactions,
+                  reactionObservation: "12",
+                },
+              ],
+            },
+          });
+        expect(await account.refreshReceivedReactions(team)).toBe("updated");
+        expect(published).toHaveBeenCalledExactlyOnceWith({
+          channelId,
+          postId: id,
+          reactions,
+          observation: "12",
+        });
+        expect(get).not.toHaveBeenCalled();
+        return;
+      }
       ipc
         .mockResolvedValueOnce({})
         .mockResolvedValueOnce(1)
@@ -9045,6 +9089,12 @@ test.each([false, true])(
       await account.refreshReceivedReactions(team);
       expect(search).toHaveBeenCalledTimes(4);
       expect(get).toHaveBeenCalledTimes(2);
+      expect(published).toHaveBeenCalledExactlyOnceWith({
+        channelId,
+        postId: id,
+        reactions: [],
+        observation: "6",
+      });
       expect(ipc).toHaveBeenCalledWith("store_live_reactions", {
         rid: 41,
         load: 5,

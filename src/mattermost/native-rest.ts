@@ -2657,9 +2657,24 @@ export async function openAccountRestConnection(
               withheldBodies(result.archived),
             );
             // A newer body can win independently of its reaction snapshot.
-            for (const post of result.changes)
-              if (post.kind === "save" && !coversReactions(result, post.id))
+            for (const post of result.changes) {
+              if (post.kind !== "save") continue;
+              if (!coversReactions(result, post.id)) {
                 missing.push({ channelId, postId: post.id });
+              } else if (
+                post.reactions &&
+                post.reactionObservation &&
+                result.confirmedReactions?.includes(post.id)
+              ) {
+                // A mounted thread can already have this body at the same version.
+                historyChanges.notifyReaction(scope, {
+                  channelId,
+                  postId: post.id,
+                  reactions: post.reactions,
+                  observation: post.reactionObservation,
+                });
+              }
+            }
           }
         });
         // These reads publish through the same serial queue as the search.

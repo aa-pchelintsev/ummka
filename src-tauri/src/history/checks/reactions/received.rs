@@ -1131,6 +1131,42 @@ fn signed_search_uses_dispatch_order_and_never_opens_a_channel_window() -> Resul
 }
 
 #[test]
+fn reaction_journal_recovers_dirty_own_posts_after_upgrade() -> Result<(), HistoryError> {
+    use crate::history::sync::Operation;
+    for version in [98, 101, 102] {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = account(BASE, ALICE);
+        let mut old = HistoryDatabase::open_with(dir.path(), BASE, &MIGRATIONS[..version])?;
+        let owner = old.restore(&identity)?;
+        old.write(&owner, |tx| {
+            tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned,
+                reactions,reaction_update_at,reaction_observation,reaction_event_observation)
+                VALUES (?1,?4,?5,1,1,0,'','dirty','',0,'[]',1,9,10),
+                       (?2,?4,?5,1,1,0,'','current','',0,'[]',1,11,11),
+                       (?3,?4,?6,1,1,0,'','peer','',0,NULL,NULL,NULL,12)",
+                params![ROOT,REPLY,OTHER,CHANNEL,ALICE,BOB])?;
+            if version == 102 {
+                tx.execute("INSERT INTO history_reaction_work(channel_id, post_id, revision) VALUES (?1,?2,10)",params![CHANNEL,ROOT])?;
+            }
+            Ok(())
+        })?;
+        drop(old);
+        drop(AccountHistory::open(dir.path(), &identity)?);
+        let mut view = AccountHistory::open(dir.path(), &identity)?;
+        let rows = Operation::PendingReactions {
+            except: vec![],
+            except_posts: vec![],
+        }
+        .apply(&mut view)?;
+        assert_eq!(
+            serde_json::to_value(rows).unwrap(),
+            json!([{"channelId":CHANNEL,"postId":ROOT,"action":"dirty","revision":"10"}])
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(), HistoryError> {
     use crate::{
         history::sync::{Operation, PENDING_REACTIONS},

@@ -1470,6 +1470,17 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[REACTION_WORK],
         objects: REACTION_WORK_OBJECTS,
     },
+    // An event received before the journal existed can still be awaiting a signed read.
+    Migration {
+        statements: &[
+            "INSERT INTO history_reaction_work(channel_id,post_id,revision)
+            SELECT channel_id,id,reaction_event_observation FROM history_post
+            WHERE user_id=(SELECT user_id FROM history_owner WHERE slot=1)
+              AND reaction_event_observation>coalesce(reaction_observation,0)
+            ON CONFLICT(channel_id,post_id) DO UPDATE SET revision=max(revision,excluded.revision)",
+        ],
+        objects: REACTION_WORK_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");
