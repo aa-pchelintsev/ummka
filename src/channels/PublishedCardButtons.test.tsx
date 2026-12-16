@@ -1658,3 +1658,50 @@ test("keyboard selection reveals the second namesake's handle above the software
   );
   await screen.findByRole("button", { name: /Assign.*@orlova/ });
 });
+
+test("Enter requires the entire wrapped channel address when only its prefix differs", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  const items = ["a", "b"].map((prefix) => ({
+    ...room,
+    id: prefix.repeat(26),
+    name: prefix + "w".repeat(63),
+  }));
+  account.readCardDirectory.mockResolvedValue({ items, nextPage: null });
+  account.readPermalinkPost.mockResolvedValue(directoryPost);
+  render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Notify" }));
+  const detail = await screen.findByText(/~bw+/);
+  const input = screen.getByRole("combobox");
+  const list = screen.getByRole("listbox");
+  const body = list.parentElement;
+  if (!body) throw Error("No search viewport");
+  const [, second] = screen.getAllByRole("option");
+  vi.spyOn(body, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(8, 24, 304, 112),
+  );
+  let height = 52;
+  vi.spyOn(list, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(8, 136 - height, 304, height),
+  );
+  vi.spyOn(second, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(8, 44, 304, 92),
+  );
+  vi.spyOn(detail, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(72, 68, 232, 64),
+  );
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+  height = 100;
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).toHaveBeenCalledWith(
+    bot.id,
+    "notify",
+    items[1].id,
+  );
+  await screen.findByRole("button", { name: /Notify.*~bw+/ });
+});

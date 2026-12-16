@@ -41,6 +41,8 @@ function placePanel(
   const search = panel.classList.contains("window-select--search");
   if (sheet) panel.setAttribute("data-sheet", "");
   else panel.removeAttribute("data-sheet");
+  if (sheet && search && height <= 240) panel.setAttribute("data-short", "");
+  else panel.removeAttribute("data-short");
   if (search) panel.style.height = sheet ? `${height}px` : "";
 
   if (sheet) {
@@ -82,8 +84,12 @@ function reveal(list: HTMLDivElement, option: Element | null | undefined) {
   const body = list.parentElement;
   const containers = body instanceof HTMLDivElement ? [list, body] : [list];
   for (const container of containers) {
-    const row = option.getBoundingClientRect();
     const bounds = container.getBoundingClientRect();
+    const full = option.getBoundingClientRect();
+    const row =
+      full.height > bounds.height && list.hasAttribute("data-remote")
+        ? (option.querySelector("small")?.getBoundingClientRect() ?? full)
+        : full;
     if (row.height > bounds.height || row.bottom > bounds.bottom)
       container.scrollTop += row.bottom - bounds.bottom;
     else if (row.top < bounds.top) container.scrollTop += row.top - bounds.top;
@@ -99,10 +105,12 @@ function visibleChoice(list: HTMLDivElement, option: Element) {
   const bottom = Math.min(inner.bottom, outer.bottom);
   const top = Math.max(inner.top, outer.top);
   // Fractional scroll positions can round to the nearest CSS pixel.
-  // For a row taller than the viewport, reveal its trailing detail.
-  if (row.bottom > bottom + 1) return false;
-  if (row.height <= bottom - top) return row.top >= top - 1;
-  return bottom > top && row.bottom >= bottom - 1;
+  // In an oversized row the title may be clipped, but not the address.
+  const target =
+    row.height > bottom - top
+      ? (option.querySelector("small")?.getBoundingClientRect() ?? row)
+      : row;
+  return target.top >= top - 1 && target.bottom <= bottom + 1;
 }
 
 export function WindowSelect<Value extends string>({
@@ -455,6 +463,7 @@ export function WindowSelect<Value extends string>({
           presentation={search && sheet ? "screen" : "popover"}
           className={`window-select__panel modal-layout${search ? " window-select--search" : ""}`}
           aria-label={label}
+          data-directory={remote ? "" : undefined}
           ref={panel}
           onScrollCapture={remote ? clearHiddenChoice : undefined}
           onCancel={(event) => {

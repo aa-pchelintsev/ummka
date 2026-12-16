@@ -111,9 +111,12 @@
   outline: none;
 }
 
+:root[data-keyboard-navigation] .window-select__list[data-remote]:empty:focus {
+  min-height: 52px;
+}
+
 :root[data-keyboard-navigation]
   .window-select__list[data-remote]:focus:not([aria-activedescendant]) {
-  min-height: 52px;
   outline: 2px solid var(--keyboard-focus);
   outline-offset: -2px;
 }
@@ -396,4 +399,28 @@
   color: var(--accent);
   border: 0;
   background: transparent;
+}
+
+/* Use the visual viewport height, including when the keyboard does not
+   resize the layout viewport. Keep Back and search on the same line. */
+.window-select--search[data-directory][data-short] > div {
+  position: relative;
+}
+.window-select--search[data-directory][data-short] .window-select__heading {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.window-select--search[data-directory][data-short] .window-select__search {
+  margin: 0 0 4px 48px;
+}
+.window-select--search[data-directory][data-short]
+  .window-select__list:not(:empty) {
+  min-height: 4rem;
+}
+.window-select--search[data-directory][data-short]
+  .window-select__heading
+  > span {
+  display: none;
 }
