@@ -5,7 +5,7 @@ import { CollectionHeader } from "./CollectionHeader.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
 import {
   CollectionReadNotice,
-  useCollectionRefreshVisibility,
+  usePostCollectionRefresh,
 } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
@@ -118,9 +118,7 @@ export function MentionsPane({
   reading?: CollectionReading;
   close: () => void;
 }) {
-  const showRefresh = useCollectionRefreshVisibility(
-    state.status === "refreshing",
-  );
+  const showRefresh = usePostCollectionRefresh(state.status);
   const text = mentionCopy[language],
     common = collectionCopy[language];
   const id = useId();

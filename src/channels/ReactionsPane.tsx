@@ -10,7 +10,7 @@ import { type EntryLanguage, formatList } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
   CollectionReadNotice,
-  useCollectionRefreshVisibility,
+  usePostCollectionRefresh,
 } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
@@ -263,23 +263,23 @@ export function ReactionsPane({
     heading,
   );
   const initial = useRef(restore);
+  const showRefresh = usePostCollectionRefresh(state.status);
+  // Only a completed local read can distinguish first load from refresh.
+  const readingCache =
+    !state.hasResponse &&
+    (state.status === "idle" || state.status === "loading");
   useCollectionReading(
     list,
     heading,
     initial,
     reading,
-    !!reading?.place &&
-      !state.hasResponse &&
-      (state.status === "idle" || state.status === "loading"),
+    !!reading?.place && readingCache,
   );
   const label = useId();
   const text = reactionCopy[language],
     common = collectionCopy[language];
   const dates = useSummaryDates(language);
   const today = dates.dayKey.format(Date.now());
-  const refreshing = useCollectionRefreshVisibility(
-    state.status === "refreshing",
-  );
   useEffect(() => {
     if (
       !edge.current ||
@@ -324,17 +324,19 @@ export function ReactionsPane({
         {!online && state.items.length > 0 && (
           <PanelState variant="stale" role="status" message={text.offline} />
         )}
-        <CollectionReadNotice
-          kind="reactions"
-          status={state.status}
-          hasResponse={state.items.length > 0}
-          showRefresh={refreshing}
-          online={online}
-          language={language}
-          list={list}
-          heading={heading}
-          refresh={() => void model.revalidate(online)}
-        />
+        {!readingCache && (
+          <CollectionReadNotice
+            kind="reactions"
+            showRefresh={showRefresh}
+            status={state.status}
+            hasResponse={state.items.length > 0}
+            online={online}
+            language={language}
+            list={list}
+            heading={heading}
+            refresh={() => void model.revalidate(online)}
+          />
+        )}
         {state.items.map((post) => {
           const at = post.receivedAt;
           const fresh = seenThrough !== null && at > seenThrough;

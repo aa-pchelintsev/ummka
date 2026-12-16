@@ -112,7 +112,7 @@ export const collectionCopy = {
     retryUpdate: (name: string) => `Повторить обновление: ${name}`,
     updated: (name: string) => `${name} обновлены`,
     updateFailed: (reason: string) =>
-      `Список не обновился${reasonSuffix(reason)}. Ниже — прошлый ответ сервера.`,
+      `Список не обновился${reasonSuffix(reason)}. Показаны прежние данные.`,
     updateFailedAnnouncement: (name: string, reason: string) =>
       `${name} не обновились${reasonSuffix(reason)}. Показан прежний ответ`,
     removing: "Убираем из сохранённых…",

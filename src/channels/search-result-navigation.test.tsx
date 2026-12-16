@@ -3751,7 +3751,7 @@ test("reopening Saved keeps the previous rows through a failed refresh and retri
   retry.focus();
   fireEvent.click(retry);
   const waiting = await pane().findByText("Updating the list…", undefined, {
-    timeout: 2500,
+    timeout: 4500,
   });
   expect(document.activeElement).toBe(waiting.parentElement);
   await act(async () => finish(previous));
@@ -4029,6 +4029,64 @@ test("received reactions show all badges, open a reply and restore the row and t
   expect(restored.closest(".collection-rows")?.scrollTop).toBe(19);
   fireEvent.keyDown(restored, { key: "Escape" });
   await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+test("a slow reaction refresh shows progress above usable rows after the collection delay", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const first = {
+    membership: "0",
+    items: [{ post: { ...root, message: "Cached reaction" }, at: 70 }],
+    next: null,
+  };
+  let release!: (page: typeof first) => void;
+  let finish!: (result: "updated") => void;
+  account.readReceivedReactions.mockResolvedValue(first).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  account.refreshReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  await waitFor(() => expect(release).toBeDefined());
+  expect(screen.queryByText("Loading reactions…")).toBeNull();
+  await act(async () => release(first));
+  const row = await screen.findByRole("button", { name: /Cached reaction/ });
+  row.focus();
+  const list = row.closest<HTMLElement>(".collection-rows");
+  if (!list) throw new Error("Missing reaction list");
+  Object.defineProperty(list, "clientHeight", { value: 120 });
+  list.scrollTop = 40;
+  vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => {
+    const visible = list.querySelector(
+      ".panel-state--refresh:not([data-quiet])",
+    );
+    return new DOMRect(0, (visible ? 32 : 0) - list.scrollTop, 300, 180);
+  });
+  const before = row.getBoundingClientRect().top;
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  const notice = await screen.findByText(
+    "Updating the list…",
+    {},
+    { timeout: 4500 },
+  );
+  expect(
+    notice.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(row);
+  expect(row.getBoundingClientRect().top).toBe(before);
+  await act(async () => finish("updated"));
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(row.getBoundingClientRect().top).toBe(before);
+  expect(document.activeElement).toBe(row);
 });
 
 test("reaction paging returns focus to retry and then the first appended post", async () => {

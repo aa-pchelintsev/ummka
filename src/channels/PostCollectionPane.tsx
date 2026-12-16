@@ -11,7 +11,7 @@ import { CollectionHeader } from "./CollectionHeader.tsx";
 import { CollectionPageBoundary } from "./CollectionPageBoundary.tsx";
 import {
   CollectionReadNotice,
-  useCollectionRefreshVisibility,
+  usePostCollectionRefresh,
 } from "./CollectionReadNotice.tsx";
 import {
   type CollectionReading,
@@ -314,9 +314,7 @@ export function PostCollectionPane({
   const canRead =
     online &&
     !["closed", "unauthorized", "session", "forbidden"].includes(state.status);
-  const showRefresh = useCollectionRefreshVisibility(
-    state.status === "refreshing",
-  );
+  const showRefresh = usePostCollectionRefresh(state.status);
   const busy = state.status === "loading" || state.status === "refreshing";
   const manualPage = Boolean(state.manualPage && !rows.length);
   const nextFailed =
