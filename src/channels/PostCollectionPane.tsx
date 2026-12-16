@@ -16,6 +16,7 @@ import {
 import {
   type CollectionReading,
   CollectionScroll,
+  collectionRowOffset,
   restoreCollectionRow,
   useCollectionReading,
 } from "./CollectionScroll.tsx";
@@ -515,10 +516,7 @@ export function PostCollectionPane({
                         row.id,
                         button,
                         pane?.scrollTop ?? 0,
-                        pane
-                          ? button.getBoundingClientRect().top -
-                              pane.getBoundingClientRect().top
-                          : undefined,
+                        collectionRowOffset(button, pane),
                       );
                     }}
                   >

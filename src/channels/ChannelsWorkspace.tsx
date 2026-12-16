@@ -3486,7 +3486,8 @@ export function ChannelsWorkspace({
       id,
       channelId: chosen,
       scroll,
-      offset: view.kind === "all" ? offset : undefined,
+      offset:
+        view.kind === "all" || view.kind === "reactions" ? offset : undefined,
       ids,
       partial:
         view.kind === "reactions"

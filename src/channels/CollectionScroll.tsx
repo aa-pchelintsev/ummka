@@ -107,6 +107,15 @@ export function restoreCollectionReadingPlace(
   return Boolean(row);
 }
 
+export function collectionRowOffset(
+  button: HTMLElement,
+  pane: HTMLElement | null,
+) {
+  return pane
+    ? button.getBoundingClientRect().top - pane.getBoundingClientRect().top
+    : undefined;
+}
+
 export function restoreCollectionRow(
   pane: HTMLElement | null,
   previous: {

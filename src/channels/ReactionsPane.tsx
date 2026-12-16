@@ -15,6 +15,7 @@ import {
 import {
   type CollectionReading,
   CollectionScroll,
+  collectionRowOffset,
   useCollectionPaging,
   useCollectionReading,
 } from "./CollectionScroll.tsx";
@@ -256,8 +257,14 @@ export function ReactionsPane({
     id: string;
     scroll: number;
     openingOrder?: readonly string[];
+    offset?: number;
   } | null;
-  openRow: (id: string, button: HTMLButtonElement, scroll: number) => void;
+  openRow: (
+    id: string,
+    button: HTMLButtonElement,
+    scroll: number,
+    offset?: number,
+  ) => void;
   close: () => void;
 }) {
   const list = useRef<HTMLElement>(null),
@@ -379,6 +386,7 @@ export function ReactionsPane({
                     post.id,
                     event.currentTarget,
                     list.current?.scrollTop ?? 0,
+                    collectionRowOffset(event.currentTarget, list.current),
                   );
               }}
             >

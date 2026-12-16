@@ -4034,6 +4034,55 @@ test("received reactions show all badges, open a reply and restore the row and t
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
+test("back to reactions keeps the opened row at its viewport offset after insertion", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const first = { post: { ...root, message: "First reaction" }, at: 110 };
+  const selected = { post: { ...reply, message: "Offset reaction" }, at: 100 };
+  const page = { membership: "0", items: [first, selected], next: null };
+  account.readReceivedReactions.mockResolvedValue(page);
+  const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  onTestFinished(() => {
+    geometry.mockRestore();
+  });
+  geometry.mockImplementation(function (this: HTMLElement) {
+    if (this.matches(".collection-rows")) return new DOMRect(0, 20, 320, 400);
+    const list = this.closest(".collection-rows");
+    if (!list || !this.matches("[data-collection-post]")) return new DOMRect();
+    const index = [...list.querySelectorAll("[data-collection-post]")].indexOf(
+      this,
+    );
+    return new DOMRect(0, 20 + 100 * index - list.scrollTop, 320, 100);
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const row = () => screen.findByRole("button", { name: /Offset reaction/ });
+  const opened = await row();
+  (opened.closest(".collection-rows") as HTMLElement).scrollTop = 73;
+  expect(opened.getBoundingClientRect().top).toBe(47);
+  fireEvent.click(opened);
+  const back = await screen.findByRole("button", { name: "Back to reactions" });
+  account.readReceivedReactions.mockResolvedValue({
+    ...page,
+    items: [
+      {
+        post: { ...root, id: "z".repeat(26), message: "New reaction" },
+        at: 120,
+      },
+      ...page.items,
+    ],
+  });
+  await act(async () => {
+    for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+      notify();
+  });
+  fireEvent.click(back);
+  const returned = await row();
+  expect(document.activeElement === returned).toBe(true);
+  expect(returned.getBoundingClientRect().top).toBe(47);
+});
+
 test.each(["neighbor", "empty", "pending", "late neighbor"])(
   "back to reactions after removal restores the neighbor or empty state (%s)",
   async (mode) => {

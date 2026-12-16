@@ -91,6 +91,40 @@ test("only the latest compact tab choice is written when the initial membership 
   expect(result.current.compactTab).toBe("reactions");
 });
 
+test.each(["resolve", "reject"])(
+  "compact tab writes commit in selection order after a delayed %s",
+  async (outcome) => {
+    const { account, result } = fixture();
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    let stored = "mentions";
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    account.setCompactActivityTab.mockImplementation(
+      async (_team, tab, membership) => {
+        if (tab === "reactions") {
+          await blocked;
+          if (outcome === "reject") throw new Error("storage");
+        }
+        stored = tab;
+        return { membership, compactTab: tab, seenThrough: 1, hasNew: true };
+      },
+    );
+    await act(async () => {
+      result.current.select("reactions");
+      result.current.select("mentions");
+    });
+    const calls = account.setCompactActivityTab.mock.calls.length;
+    expect(result.current.compactTab).toBe("mentions");
+    await act(async () => release());
+    expect(stored).toBe("mentions");
+    expect(calls).toBe(1);
+    expect(account.setCompactActivityTab).toHaveBeenCalledTimes(2);
+    expect(result.current.compactTab).toBe("mentions");
+  },
+);
+
 test("a delayed activity read cannot reset a later compact tab choice", async () => {
   const { account, result } = fixture();
   await waitFor(() => expect(result.current.ready).toBe(true));

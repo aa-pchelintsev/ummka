@@ -27,6 +27,37 @@ const initial: Activity = {
   seenThrough: null,
 };
 
+// Native commands can reach SQLite out of order. Keep the queue across
+// workspace remounts, scoped to this connection and team.
+const tabWrites = new WeakMap<Account, Map<string, Promise<void>>>();
+function afterTabWrites(
+  account: Account,
+  teamId: string,
+  operation: () => Promise<Activity>,
+) {
+  const prior = tabWrites.get(account)?.get(teamId);
+  return prior ? prior.then(operation) : operation();
+}
+
+function writeTab(
+  account: Account,
+  teamId: string,
+  tab: ActivityTab,
+  membership: string,
+) {
+  const writes = tabWrites.get(account) ?? new Map<string, Promise<void>>();
+  tabWrites.set(account, writes);
+  const result = afterTabWrites(account, teamId, () =>
+    account.setCompactActivityTab(teamId, tab, membership),
+  );
+  const settled = result.then(release, release);
+  function release() {
+    if (writes.get(teamId) === settled) writes.delete(teamId);
+  }
+  writes.set(teamId, settled);
+  return result;
+}
+
 export function useReactionActivity(
   account: Account,
   teamId: string,
@@ -75,7 +106,11 @@ export function useReactionActivity(
       reading = true;
       do {
         changed = false;
-        await observe(account.readReactionActivity(teamId));
+        await observe(
+          afterTabWrites(account, teamId, () =>
+            account.readReactionActivity(teamId),
+          ),
+        );
       } while (!closed && changed);
       reading = false;
     }
@@ -131,10 +166,12 @@ export function useReactionActivity(
         document.hasFocus()
       )
         observe(
-          account.markReactionActivitySeen(
-            teamId,
-            snapshot.through,
-            snapshot.membership,
+          afterTabWrites(account, teamId, () =>
+            account.markReactionActivitySeen(
+              teamId,
+              snapshot.through,
+              snapshot.membership,
+            ),
           ),
         );
     };
@@ -144,7 +181,7 @@ export function useReactionActivity(
     if (!tab || !saved.membership) return;
     pendingTab.current = undefined;
     setSaved((previous) => ({ ...previous, compactTab: tab }));
-    observe(account.setCompactActivityTab(teamId, tab, saved.membership));
+    observe(writeTab(account, teamId, tab, saved.membership));
   }, [account, teamId, saved.membership, observe]);
   function select(tab: ActivityTab) {
     if (!saved.membership) {
@@ -152,7 +189,7 @@ export function useReactionActivity(
       return;
     }
     setSaved((previous) => ({ ...previous, compactTab: tab }));
-    observe(account.setCompactActivityTab(teamId, tab, saved.membership));
+    observe(writeTab(account, teamId, tab, saved.membership));
   }
   return { ...saved, select, ready };
 }
