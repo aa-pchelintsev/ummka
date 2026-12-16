@@ -55,6 +55,8 @@ test.each([
   "all replies visible",
   "failed older page",
   "jump",
+  "lost jump",
+  "lost jump with another reply",
   "typing",
   "stale end",
   "both stale",
@@ -189,6 +191,15 @@ test.each([
         const through = (typeof at === "function" ? at() : at) ?? Date.now();
         sentAt.push(through);
         sent?.();
+        if (path.startsWith("lost jump") && sentAt.length === 1) {
+          if (path === "lost jump with another reply")
+            account.readFollowedThreadState.mockResolvedValue({
+              ...item,
+              following: true,
+              unreadReplies: item.unreadReplies + 1,
+            });
+          throw new TypeError("Lost receipt");
+        }
         return { ...item, lastViewedAt: through, unreadReplies: 0 };
       },
     );
@@ -786,6 +797,28 @@ test.each([
         await act(async () => release());
       }
       expect(button.hidden).toBe(true);
+    }
+    if (path.startsWith("lost jump")) {
+      await act(async () => release());
+      fireEvent.focus(window);
+      if (path === "lost jump") {
+        await waitFor(() => expect(sentAt).toHaveLength(2));
+        expect(sentAt[1]).toBe(last.createAt + 1);
+        expect(
+          pane.queryByRole("button", { name: "Check read status" }),
+        ).toBeNull();
+      } else {
+        await waitFor(() =>
+          expect(account.readThreadPage.mock.calls.length).toBeGreaterThan(2),
+        );
+        expect(sentAt).toHaveLength(1);
+        expect(
+          pane.getByRole("button", { name: "Check read status" }),
+        ).toBeTruthy();
+      }
+      expect(account.readFollowedThreadState).toHaveBeenCalled();
+      expect(pane.getByText(last.message)).toBeTruthy();
+      return;
     }
     await waitFor(() =>
       expect(account.readThreadPage).toHaveBeenCalledTimes(

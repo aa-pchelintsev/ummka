@@ -26,6 +26,8 @@ export type ThreadReadWindow = {
   through: number;
   readAt?: number;
   previousViewedAt?: number;
+  hasEarlier?: boolean;
+  earlierUnread?: { before: number; count: number };
 };
 type Action = "auto" | "read" | "unread";
 export type ThreadMarkPost = ThreadPost & { createAt: number };
@@ -33,7 +35,11 @@ type Unknown = Readonly<{
   action: Action;
   post?: ThreadMarkPost;
   previousViewedAt?: number;
-  recovery?: { through?: number; checkAfter?: number };
+  recovery?: {
+    through?: number;
+    checkAfter?: number;
+    earlierUnread?: ThreadReadWindow["earlierUnread"];
+  };
 }>;
 type Manual =
   | { kind: "read" }
@@ -407,6 +413,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                       previousViewedAt: dispatchedWindow.previousViewedAt,
                       recovery: command.retryOf?.recovery ?? {
                         through: dispatchedWindow.through,
+                        earlierUnread: dispatchedWindow.earlierUnread,
                       },
                     }),
                 };

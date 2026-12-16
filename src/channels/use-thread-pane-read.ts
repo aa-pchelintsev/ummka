@@ -37,12 +37,36 @@ function sameReadPosition(a: Mark, b: Mark) {
   );
 }
 
-// Timestamps alone cannot distinguish replies posted in the same millisecond.
-function coversUnread(mark: Mark, window: ThreadReadWindow) {
+// A jump to the latest page leaves earlier unread replies outside the window.
+// Only the original signed count can account for that prefix. Never increase
+// it from a recovery GET: a new reply can share the last visible timestamp.
+function earlierUnread(mark: Mark | undefined, window: ThreadReadWindow) {
+  const first = window.rows[0];
+  if (
+    !mark ||
+    !window.hasEarlier ||
+    !first ||
+    first.createAt <= mark.lastViewedAt ||
+    mark.lastReplyAt !== window.through ||
+    mark.unreadReplies <= window.rows.length
+  )
+    return;
+  return {
+    before: first.createAt,
+    count: mark.unreadReplies - window.rows.length,
+  };
+}
+
+function coversUnread(attempt: Attempt, mark: Mark, window: ThreadReadWindow) {
+  const prefix = attempt.recovery?.earlierUnread;
+  const verified = window.rows.filter(
+    (row) =>
+      row.createAt > mark.lastViewedAt &&
+      (!prefix || row.createAt >= prefix.before),
+  ).length;
   return (
     (mark.lastReplyAt ?? 0) <= window.through &&
-    window.rows.filter((row) => row.createAt > mark.lastViewedAt).length >=
-      mark.unreadReplies
+    verified + (prefix?.count ?? 0) >= mark.unreadReplies
   );
 }
 
@@ -58,7 +82,7 @@ function canRepeatView(
       window.atEnd &&
       window.through >= attempt.recovery?.through &&
       window.through > mark.lastViewedAt &&
-      coversUnread(mark, window),
+      coversUnread(attempt, mark, window),
   );
 }
 
@@ -272,7 +296,11 @@ export function useThreadPaneRead(
       const latest = membership?.lastReplyAt;
       return !window.atEnd || (latest !== undefined && latest > next)
         ? { ...window, previousViewedAt, readAt: next }
-        : { ...window, previousViewedAt };
+        : {
+            ...window,
+            previousViewedAt,
+            earlierUnread: earlierUnread(membership, window),
+          };
     };
     const checkBeforeRead = async (active: AbortSignal, queued: boolean) => {
       // A late PUT or bulk write can settle after the recovery GET. Observe
@@ -448,11 +476,13 @@ export function useThreadPaneRead(
         if (
           attempt.recovery?.through &&
           window.atEnd &&
-          !coversUnread(mark, window)
+          !coversUnread(attempt, mark, window)
         ) {
           await verifyEnd();
           // Let the refreshed replies render before checking the viewport again.
-          return !signal.aborted && coversUnread(mark, visibleWindow());
+          return (
+            !signal.aborted && coversUnread(attempt, mark, visibleWindow())
+          );
         }
         if (canRepeatView(attempt, mark, window)) {
           preparingRetry = true;
@@ -472,7 +502,7 @@ export function useThreadPaneRead(
           visit.getUncertainty() === attempt &&
           (!latest ||
             !sameUnreadBoundary(attempt, latest) ||
-            !coversUnread(latest, visibleWindow()));
+            !coversUnread(attempt, latest, visibleWindow()));
         if (superseded || temporaryHistoryFailure(error)) {
           if (attempt?.recovery)
             attempt.recovery.checkAfter = Date.now() + retryDelay(error, 0);
