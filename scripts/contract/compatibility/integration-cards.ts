@@ -10,9 +10,11 @@ import {
   PostFromJSON,
   PostsApi,
 } from "../../../vendor/mattermost/index.js";
+import { subscribe } from "./event-stream.ts";
 
 export async function checkIntegrationCards(
   base: string,
+  sendPersonal: (body: object) => Promise<Response>,
   reader: { id: string; token: string; roles: string },
   teamId: string,
   channelId: string,
@@ -306,12 +308,100 @@ export async function checkIntegrationCards(
     (await executeCardAction(posts, daily.id, "missing")).kind,
     "unavailable",
   );
+  const stream = subscribe(base, reader.token, "", 0);
+  let privateId: string;
+  try {
+    await stream.until((frame) => frame.event === "hello");
+    const result = await sendPersonal({
+      user_id: reader.id,
+      post: {
+        channel_id: channelId,
+        message: "Personal receipt",
+        props: {
+          attachments: [
+            {
+              text: "Choose",
+              actions: [
+                { type: "button", id: "confirm", name: "Confirm", integration },
+                {
+                  type: "select",
+                  id: "stage",
+                  name: "Stage",
+                  options: [
+                    { text: "Sandbox", value: "sandbox" },
+                    { text: "Test", value: "qa" },
+                  ],
+                  integration,
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    privateId = (await result.json()).id;
+    assert.ok(privateId);
+    const delivered = await stream.until(
+      (frame) =>
+        frame.event === "ephemeral_message" &&
+        typeof frame.data?.post === "string" &&
+        JSON.parse(frame.data.post).id === privateId,
+    );
+    const raw = delivered.data?.post;
+    assert.ok(raw);
+    const [confirm, stage] = JSON.parse(raw).props.attachments[0].actions;
+    assert.ok(
+      confirm.cookie && stage.cookie && confirm.cookie !== stage.cookie,
+    );
+    assert.equal(
+      (
+        await executeCardAction(
+          posts,
+          privateId,
+          confirm.id,
+          undefined,
+          confirm.cookie,
+        )
+      ).kind,
+      "accepted",
+    );
+    assert.equal(
+      (
+        await executeCardAction(
+          posts,
+          privateId,
+          stage.id,
+          "sandbox",
+          stage.cookie,
+        )
+      ).kind,
+      "accepted",
+    );
+    // The integration runs once on both pins. 10.10.1 then tries to
+    // update a persisted post, which a personal message does not have.
+    // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/app/integration_action.go#L266-L286
+    assert.equal(
+      (await executeCardAction(posts, privateId, stage.id, "qa", stage.cookie))
+        .kind,
+      version === "10.10.1" ? "unconfirmed" : "accepted",
+    );
+  } finally {
+    await stream.close();
+  }
   assert.deepEqual(await (await fetch(endpoint)).json(), [
     { user_id: reader.id, post_id: daily.id, type: "button" },
     { user_id: reader.id, post_id: control.id, type: "select", selected: "qa" },
+    { user_id: reader.id, post_id: privateId, type: "button" },
+    {
+      user_id: reader.id,
+      post_id: privateId,
+      type: "select",
+      selected: "sandbox",
+    },
+    { user_id: reader.id, post_id: privateId, type: "select", selected: "qa" },
   ]);
   console.log(
-    `Mattermost ${version} verified a published button and a reply selection at the integration.`,
+    `Mattermost ${version} verified published and personal buttons and selections at the integration.`,
   );
   console.log(
     `Mattermost ${version} verified ordered integration cards in history, thread, direct post, search, Saved and Pins as a normal user, including partial and cleared observations.`,

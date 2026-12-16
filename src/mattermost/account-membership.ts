@@ -97,6 +97,7 @@ export async function observeChannelMembership(
   expected: "member" | "absent",
   signal: AbortSignal,
   notify?: SourceMembership,
+  onDeparture?: (channelId?: string) => void,
 ) {
   signal.throwIfAborted();
   const receipt = await invoke<number | null>(
@@ -125,8 +126,15 @@ export async function observeChannelMembership(
       channelId,
       signal,
     );
-    if (state !== expected || !local) return state;
+    signal.throwIfAborted();
+    if (state !== expected) return state;
+    if (!local) {
+      notify?.(channelId, { kind: state === "member" ? "joined" : "left" });
+      return state;
+    }
     const result = await local.retryLocal();
+    if (state === "absent" && result.kind === "localPending")
+      onDeparture?.(channelId);
     return result.kind === "applied" ? state : result.kind;
   } finally {
     await local?.release();
@@ -170,6 +178,7 @@ export async function reconcileChannelMembership(
   expected: "member" | "absent",
   signal: AbortSignal,
   notify?: SourceMembership,
+  onDeparture?: (channelId?: string) => void,
 ) {
   const observed = await observeChannelMembership(
     config,
@@ -180,6 +189,7 @@ export async function reconcileChannelMembership(
     expected,
     signal,
     notify,
+    onDeparture,
   );
   return observed === expected;
 }
@@ -194,6 +204,7 @@ export function accountMembership(
   ) => Promise<T>,
   changes: ReturnType<typeof createChannelMembershipChanges>,
   notify?: SourceMembership,
+  onDeparture?: (channelId?: string) => void,
 ) {
   return (
     target: AccountMembershipTarget,
@@ -203,8 +214,18 @@ export function accountMembership(
   ) =>
     whileOpen(async (active) => {
       active.throwIfAborted();
-      if (target.kind === "team")
-        return changeOwnMembership(config, userId, target, change, active);
+      if (target.kind === "team") {
+        const result = await changeOwnMembership(
+          config,
+          userId,
+          target,
+          change,
+          active,
+        );
+        if (!active.aborted && change === "leave" && result.kind === "applied")
+          onDeparture?.();
+        return result;
+      }
       if (
         target.kind !== "channel" ||
         !isMattermostId(target.teamId) ||
@@ -259,6 +280,9 @@ export function accountMembership(
         }
         const completion = await local.retryLocal();
         preserve = completion.kind === "localPending";
+        // A superseded receipt must not undo a newer join. A server-confirmed
+        // leave waiting for local retry is already effective for personal replies.
+        if (preserve && change === "leave") onDeparture?.(channel.id);
         if (preserve && change === "join") write.requireJoinCheck();
         return completion;
       } finally {

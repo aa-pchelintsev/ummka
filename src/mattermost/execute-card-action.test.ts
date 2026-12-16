@@ -14,6 +14,27 @@ function fixture(reply: () => Response) {
 }
 
 test.each([undefined, "qa"])(
+  "sends a personal command once with its opaque cookie and selection %s",
+  async (option) => {
+    const { posts, fetchApi } = fixture(() =>
+      Response.json({ status: "OK", trigger_id: triggerId }),
+    );
+    const cookie = "action+/==";
+    expect(
+      (await executeCardAction(posts, postId, "stage", option, cookie)).kind,
+    ).toBe("accepted");
+    expect(fetchApi).toHaveBeenCalledOnce();
+    const [url, init] = fetchApi.mock.calls[0];
+    expect(JSON.parse(String(init?.body))).toStrictEqual({
+      cookie,
+      ...(option ? { selected_option: option } : {}),
+    });
+    expect(String(url)).not.toContain(cookie);
+    expect(new Headers(init?.headers).has("cookie")).toBe(false);
+  },
+);
+
+test.each([undefined, "qa"])(
   "sends a single published action with selection %s",
   async (value) => {
     const { posts, fetchApi } = fixture(() =>
@@ -101,7 +122,10 @@ test("the generated client rejects invalid command bodies before invoking the in
     { selectedOption: "" },
     { selectedOption: null },
     { selectedOption: 42 },
-    { cookie: "private" },
+    { cookie: "" },
+    { cookie: null },
+    { cookie: 1 },
+    { cookie: "private", integration: {} },
     { selectedOption: "a", extra: true },
   ]) {
     await expect(

@@ -43,6 +43,7 @@ export type QuoteSourceRead = {
 };
 type Departure = (channelId?: string) => void;
 type Audience = {
+  left: Set<string>;
   missing: Map<string, symbol>;
   sidebars: Map<string, Set<string>>;
   departures: Map<Departure, (channelId: string) => boolean>;
@@ -60,6 +61,7 @@ export function createChannelHistoryChanges(account?: string) {
   const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
+    left: new Set<string>(),
     missing: new Map<string, symbol>(),
     sidebars: new Map<string, Set<string>>(),
     departures: new Map<Departure, (channelId: string) => boolean>(),
@@ -70,6 +72,11 @@ export function createChannelHistoryChanges(account?: string) {
   const { channels } = audience;
   const subscriptions = new Set<() => void>();
   let closed = false;
+  function departed(channelId?: string) {
+    if (closed) return;
+    if (channelId) audience.left.add(channelId);
+    for (const listener of audience.departures.keys()) listener(channelId);
+  }
   function emit(channelId: string, args: Parameters<Listener>) {
     for (const listener of channels.get(channelId)?.keys() ?? [])
       listener(...args);
@@ -149,6 +156,8 @@ export function createChannelHistoryChanges(account?: string) {
       subscriptions.add(unsubscribe);
       return unsubscribe;
     },
+    departed,
+    hasLeft: (channelId: string) => audience.left.has(channelId),
     subscribeToDepartures(
       receive: Departure,
       hasReply: (channelId: string) => boolean = () => true,
@@ -163,11 +172,19 @@ export function createChannelHistoryChanges(account?: string) {
       subscriptions.add(unsubscribe);
       return unsubscribe;
     },
-    sourceChanged(channelId: string, change: SourceChange) {
-      if (change.kind === "left" || change.kind === "joined")
+    sourceChanged(
+      channelId: string,
+      change: SourceChange,
+      replayedMembership = false,
+    ) {
+      if (
+        !replayedMembership &&
+        (change.kind === "left" || change.kind === "joined")
+      )
         audience.missing.delete(channelId);
-      if (change.kind === "left")
-        for (const listener of audience.departures.keys()) listener(channelId);
+      if (change.kind === "left" && !replayedMembership) departed(channelId);
+      if (change.kind === "joined" && !replayedMembership)
+        audience.left.delete(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
@@ -181,8 +198,7 @@ export function createChannelHistoryChanges(account?: string) {
       audience.teams = ids;
       for (const teamId of audience.sidebars.keys())
         if (!ids.has(teamId)) audience.sidebars.delete(teamId);
-      if (previous && [...previous].some((team) => !ids.has(team)))
-        for (const listener of audience.departures.keys()) listener();
+      if (previous && [...previous].some((team) => !ids.has(team))) departed();
     },
     needsSidebarSeed(teamId: string) {
       return (
@@ -206,7 +222,10 @@ export function createChannelHistoryChanges(account?: string) {
       // at the next signed refresh and ignore results superseded in between.
       const { missing } = audience;
       // Publish every confirmation before awaiting even the first lookup.
-      for (const id of ids) missing.delete(id);
+      for (const id of ids) {
+        missing.delete(id);
+        audience.left.delete(id);
+      }
       if (previous)
         for (const id of previous) if (!ids.has(id)) missing.set(id, Symbol());
       for (const id of [...missing.keys()]) {
@@ -221,8 +240,8 @@ export function createChannelHistoryChanges(account?: string) {
         if (closed || member === undefined || missing.get(id) !== ticket)
           continue;
         missing.delete(id);
-        if (!member)
-          for (const listener of audience.departures.keys()) listener(id);
+        if (!member) departed(id);
+        else audience.left.delete(id);
       }
     },
     teamLeft(teamId?: string) {
@@ -232,7 +251,7 @@ export function createChannelHistoryChanges(account?: string) {
         audience.teams?.delete(teamId);
         audience.sidebars.delete(teamId);
       }
-      for (const listener of audience.departures.keys()) listener();
+      departed();
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
       audience.quoteSources.clear();

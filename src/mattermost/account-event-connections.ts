@@ -256,7 +256,8 @@ function channelViewDelivery(
       if (stop.aborted) return;
       // A history snapshot cannot recover an ephemeral creation or deletion.
       // Let the account reader order these deliveries and await the view.
-      if (notice.kind === "personalPost")
+      if (notice.kind === "personalPost") {
+        if (notice.change !== "deleted") notice.commands?.attach(stop);
         return withAbortSignals([delivery, stop], async (active) => {
           try {
             await apply(notice, active);
@@ -275,6 +276,7 @@ function channelViewDelivery(
               throw error;
           }
         });
+      }
       if (
         notice.kind === "channelReadIntent" ||
         notice.kind === "postActivity"
@@ -355,6 +357,12 @@ function shareAccountEvents(
       .observeChannelEvents(
         async (notice, delivery) => {
           if (signal.aborted || delivery.aborted) return;
+          if (
+            !deliveryToView &&
+            notice.kind === "personalPost" &&
+            notice.change !== "deleted"
+          )
+            notice.commands?.retire();
           listener.notice(account, notice, delivery);
           if (notice.kind !== "persistentNotification")
             await deliveryToView?.receive(notice, delivery);

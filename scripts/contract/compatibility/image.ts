@@ -40,7 +40,7 @@ createServer(async (request, response) => {
       selected: context?.selected_option,
     });
     const result =
-      type === "button"
+      type === "button" || context?.selected_option === "sandbox"
         ? {}
         : {
             update: {

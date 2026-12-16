@@ -14,18 +14,20 @@ export async function executeCardAction(
   postId: string,
   actionId: string,
   selectedOption?: string,
+  cookie?: string,
 ): Promise<Receipt> {
   if (
     !isMattermostId(postId) ||
     !/^[a-zA-Z0-9_-]+$/u.test(actionId) ||
-    selectedOption === ""
+    selectedOption === "" ||
+    cookie === ""
   )
-    throw new TypeError("Invalid published card action.");
+    throw new TypeError("Invalid card action.");
   try {
     const result = await posts.doPostAction({
       postId,
       actionId,
-      doPostActionRequest: { selectedOption },
+      doPostActionRequest: { selectedOption, cookie },
     });
     if (
       result?.status !== "OK" ||

@@ -5096,7 +5096,7 @@ test("both pinned channel search autocomplete routes return channels for a team 
   }
 });
 
-test("DoPostAction models the published attachment request and receipt on both pins", () => {
+test("DoPostAction models published and ephemeral attachment requests and receipt on both pins", () => {
   const path = "/api/v4/posts/{post_id}/actions/{action_id}";
   const operation = at(contract, ["paths", path, "post"]);
   for (const file of ["posts.yaml", "posts-12.1.0.yaml"]) {
@@ -5109,7 +5109,10 @@ test("DoPostAction models the published attachment request and receipt on both p
     type: "object",
     additionalProperties: false,
     "x-typescript-fetch-closed-string-body": true,
-    properties: { selected_option: { type: "string", minLength: 1 } },
+    properties: {
+      selected_option: { type: "string", minLength: 1 },
+      cookie: { type: "string", minLength: 1 },
+    },
   });
   assert.deepEqual(at(operation, ["responses", "200", ...schema]), {
     type: "object",

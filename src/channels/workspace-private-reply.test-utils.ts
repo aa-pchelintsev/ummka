@@ -114,6 +114,16 @@ export async function checkClosedThreadReply(
     ).toBeNull();
   }
   expect(execute).toHaveBeenCalledTimes(1);
+  // A replay of an earlier departure must preserve the newer reply.
+  await act(async () =>
+    account.deliverAccountNotice({
+      kind: "ownChannelMembership",
+      change: "left",
+      channelId: general,
+      replayedMembership: true,
+    }),
+  );
+  expect(screen.getByText("Deployment receipt")).toBeTruthy();
   if (settlement === "saved")
     act(() => account.notifySourceChanged(general, { kind: "left" }));
   else {

@@ -1,8 +1,13 @@
+import { hash } from "@stablelib/sha256";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isMobile } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
+import {
+  type PersonalSender,
+  takePersonalActions,
+} from "./personal-card-actions.ts";
 
 // The server sorts usernames independently from IDs. Match through a profile.
 export type OutsideMentions = {
@@ -28,6 +33,7 @@ export type ChannelHistoryNotice =
   | {
       kind: "reconcile";
       joinedTeams?: string[];
+      replayedMembership?: true;
       recoverUnreadChannel?: string;
     };
 
@@ -37,8 +43,18 @@ export type ChannelReactionNotice = {
 };
 
 type MembershipAudienceChange =
-  | { kind: "membership"; channelId: string; own?: "joined" | "left" }
-  | { kind: "teamDeparture"; teamId: string; own: boolean }
+  | {
+      kind: "membership";
+      channelId: string;
+      own?: "joined" | "left";
+      replayedMembership?: true;
+    }
+  | {
+      kind: "teamDeparture";
+      teamId: string;
+      own: boolean;
+      replayedMembership?: true;
+    }
   | { kind: "readingPaused" }
   | { kind: "activeMembersChanged" };
 type ChannelAudienceChange =
@@ -123,10 +139,16 @@ export type ChannelEventNotice =
   | {
       kind: "ownChannelMembership";
       change: "joined";
+      replayedMembership?: true;
       channelId: string;
       teamId: string | null;
     }
-  | { kind: "ownChannelMembership"; change: "left"; channelId: string }
+  | {
+      kind: "ownChannelMembership";
+      change: "left";
+      channelId: string;
+      replayedMembership?: true;
+    }
   | {
       kind: "ownDraftChange";
       change: "upserted" | "deleted";
@@ -152,6 +174,7 @@ export type ChannelEventNotice =
       at: number;
       message: string;
       attachments: Record<string, unknown>[];
+      commands?: ReturnType<typeof takePersonalActions>;
       outsideMentions?: OutsideMentions;
     }
   | {
@@ -178,6 +201,7 @@ type Packet =
   | { kind: "reader"; generation: number; active: boolean }
   | {
       kind: "notice";
+      membershipId?: string;
       receipt: string;
       generation: number;
       notice:
@@ -198,6 +222,7 @@ type Packet =
     }
   | {
       kind: "audience";
+      membershipId?: string;
       generation: number;
       socket: string | null;
       revision: number;
@@ -215,7 +240,73 @@ type Apply = (
 ) => Promise<void>;
 
 // Both supported Mattermost versions retain at most 128 sent events for replay.
-const REMINDER_RECEIPT_LIMIT = 256;
+const RECENT_RECEIPT_LIMIT = 256;
+
+function remember(recent: Set<string>, id: string) {
+  recent.add(id);
+  if (recent.size > RECENT_RECEIPT_LIMIT) {
+    const oldest = recent.values().next().value;
+    if (oldest !== undefined) recent.delete(oldest);
+  }
+}
+
+function personalCommands() {
+  const handles = new Map<
+    string,
+    {
+      channelId: string;
+      rootId: string | null;
+      lastEdit: number;
+      retire: () => void;
+    }
+  >();
+  function revoke(channelId?: string) {
+    for (const entry of handles.values())
+      if (!channelId || entry.channelId === channelId) entry.retire();
+  }
+
+  // The reader announces an early invalidation while the ordered receipt
+  // may still be behind buffered posts. Apply each phase once per event.
+  const seen = new Set<string>();
+  const pending = new Map<string, string | undefined>();
+  function blocked(channelId: string) {
+    for (const channel of pending.values())
+      if (!channel || channel === channelId) return true;
+    return false;
+  }
+  function freshQueue() {
+    pending.clear();
+    seen.clear();
+    revoke();
+  }
+  function departure(
+    id: string | undefined,
+    phase: "early" | "ordered",
+    channelId?: string,
+  ) {
+    if (id !== undefined) {
+      const key = phase + id;
+      if (seen.has(key)) return false;
+      if (phase === "early") remember(seen, key);
+      pending.set(id, channelId);
+    }
+    revoke(channelId);
+    return true;
+  }
+  function appliedMembership(id: string) {
+    pending.delete(id);
+    remember(seen, "ordered" + id);
+  }
+  return {
+    handles,
+    revoke,
+    departure,
+    blocked,
+    freshQueue,
+    appliedMembership,
+    replayed: (id: string) => seen.has("ordered" + id),
+  };
+}
 
 function available() {
   return (
@@ -228,7 +319,17 @@ async function observe(
   rid: number,
   apply: Apply,
   signal: AbortSignal,
-  reminderReceipts: Set<string>,
+  recentReceipts: Set<string>,
+  {
+    handles,
+    revoke,
+    departure,
+    blocked,
+    freshQueue,
+    appliedMembership,
+    replayed,
+  }: ReturnType<typeof personalCommands>,
+  sender: PersonalSender | undefined,
   onSocket?: (socket: string | null) => void,
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
   onReader?: (active: boolean) => void,
@@ -256,6 +357,7 @@ async function observe(
   let current: { receipt: string; attempt: AbortController } | undefined;
   let closed: Promise<void> | undefined;
   function close() {
+    revoke();
     activityScope.abort();
     current?.attempt.abort();
     onReader?.(false);
@@ -342,7 +444,17 @@ async function observe(
       // Audience invalidation cannot wait for an earlier history receipt.
       try {
         audienceRevision = packet.revision;
+        if (packet.change.kind === "membership" && packet.change.own === "left")
+          if (!departure(packet.membershipId, "early", packet.change.channelId))
+            packet.change.replayedMembership = true;
+        if (
+          packet.change.kind === "teamDeparture" &&
+          packet.change.own &&
+          !departure(packet.membershipId, "early")
+        )
+          packet.change.replayedMembership = true;
         if (packet.change.kind === "policyChanged") {
+          if (packet.change.freshQueue) freshQueue();
           if (packet.policyGeneration === undefined)
             throw new Error("Missing workspace policy generation");
           onAudience?.(
@@ -361,6 +473,68 @@ async function observe(
     const attempt = new AbortController();
     current = { receipt: packet.receipt, attempt };
     const wire = packet.notice;
+    // A resumed queue can replay several same-time edits, even after
+    // dismissal. Remember completed deliveries separately from live handles.
+    let presented = false;
+    let personalRevision: string | undefined;
+    if (
+      wire.kind === "reconcile" &&
+      wire.joinedTeams &&
+      !departure(packet.membershipId, "ordered")
+    )
+      wire.replayedMembership = true;
+    if (wire.kind === "ownChannelMembership" && wire.change === "left")
+      if (!departure(packet.membershipId, "ordered", wire.channelId))
+        wire.replayedMembership = true;
+    if (
+      wire.kind === "ownChannelMembership" &&
+      wire.change === "joined" &&
+      packet.membershipId &&
+      replayed(packet.membershipId)
+    )
+      wire.replayedMembership = true;
+    if (wire.kind === "personalPost") {
+      const { postId } = wire;
+      const previous = handles.get(postId);
+      if (wire.change === "deleted") previous?.retire();
+      else {
+        const { channelId, rootId, at } = wire;
+        personalRevision = hash(
+          new TextEncoder().encode(JSON.stringify(wire)),
+        ).join(".");
+        const revision = personalRevision;
+        const replace =
+          !blocked(channelId) &&
+          !recentReceipts.has(revision) &&
+          (!previous ||
+            (wire.change === "edited" &&
+              previous.channelId === channelId &&
+              previous.rootId === rootId &&
+              at >= previous.lastEdit));
+        if (replace) previous?.retire();
+        const commands = takePersonalActions(
+          postId,
+          wire.attachments,
+          replace ? sender : undefined,
+          () => handles.delete(postId),
+          {
+            signal: attempt.signal,
+            accept: () => {
+              if (presented) remember(recentReceipts, revision);
+            },
+          },
+        );
+        if (commands) {
+          wire.commands = commands;
+          handles.set(postId, {
+            channelId,
+            rootId,
+            lastEdit: wire.change === "edited" ? at : 0,
+            retire: commands.retire,
+          });
+        }
+      }
+    }
     // The WebView can suspend channel callbacks after Rust sends the packet.
     const notice: ChannelEventNotice =
       wire.kind === "typing"
@@ -388,7 +562,7 @@ async function observe(
           const receiptId =
             notice.kind === "ownPostReminderReceipt"
               ? notice.receiptId
-              : undefined;
+              : personalRevision;
           if (
             history &&
             liveActivity === "workspace" &&
@@ -410,8 +584,9 @@ async function observe(
               liveActivity === "workspace" &&
               notice.kind === "followedThreadsChanged"
             ) &&
-            (receiptId === undefined || !reminderReceipts.has(receiptId))
+            (receiptId === undefined || !recentReceipts.has(receiptId))
           ) {
+            presented = true;
             await apply(
               notice.kind === "typing"
                 ? {
@@ -424,12 +599,14 @@ async function observe(
                   : notice,
               delivery,
             );
+            // Revocation starts on receipt. Clear the gate only once the
+            // ordered invalidation actually reached the application.
+            if (packet.membershipId && !delivery.aborted)
+              appliedMembership(packet.membershipId);
             if (!delivery.aborted && receiptId !== undefined) {
-              reminderReceipts.add(receiptId);
-              if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {
-                const oldest = reminderReceipts.values().next().value;
-                if (oldest !== undefined) reminderReceipts.delete(oldest);
-              }
+              if (notice.kind === "personalPost" && notice.change !== "deleted")
+                notice.commands?.accept();
+              remember(recentReceipts, receiptId);
             }
           }
           if (!delivery.aborted) {
@@ -478,12 +655,13 @@ async function observe(
 }
 
 /** One subscription per signed window. A remount waits for its cancelled predecessor to close. */
-export function accountChannelEvents(rid: number) {
+export function accountChannelEvents(rid: number, sender?: PersonalSender) {
   let activeSocket: string | null = null;
   let appliedAudienceRevision = 0;
   let current: { signal: AbortSignal; done: Promise<void> } | undefined;
   // Keep recent applications across an observer restart for this signed window.
-  const reminderReceipts = new Set<string>();
+  const recentReceipts = new Set<string>();
+  const personal = personalCommands();
   function observeChannelEvents(
     apply: Apply,
     signal: AbortSignal,
@@ -509,7 +687,9 @@ export function accountChannelEvents(rid: number) {
         rid,
         apply,
         signal,
-        reminderReceipts,
+        recentReceipts,
+        personal,
+        sender,
         (socket) => {
           activeSocket = socket;
           appliedAudienceRevision = 0;
@@ -545,5 +725,15 @@ export function accountChannelEvents(rid: number) {
       rootId: rootId ?? null,
     });
   }
-  return { observeChannelEvents, sendTyping };
+  function hasPersonal(channelId: string) {
+    for (const entry of personal.handles.values())
+      if (entry.channelId === channelId) return true;
+    return false;
+  }
+  return {
+    observeChannelEvents,
+    sendTyping,
+    revokePersonal: personal.revoke,
+    hasPersonal,
+  };
 }

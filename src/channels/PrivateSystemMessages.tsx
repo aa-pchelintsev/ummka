@@ -44,6 +44,11 @@ export type PrivateNotice = {
   group?: string | symbol;
   personal?: {
     postId: string;
+    channelId: string;
+    revision: number;
+    commands?: ReturnType<
+      typeof import("../mattermost/personal-card-actions.ts").takePersonalActions
+    >;
     order: number;
     updatedAt: number;
     username: string | null;
@@ -94,6 +99,11 @@ export function privateMessages() {
     const room = places.get(postId)?.room;
     places.set(postId, null);
     if (room)
+      conversations
+        .get(room)
+        ?.find((row) => row.personal?.postId === postId)
+        ?.personal?.commands?.retire();
+    if (room)
       publish(
         room,
         (conversations.get(room) ?? []).filter(
@@ -111,11 +121,18 @@ export function privateMessages() {
       });
       const rows = conversations.get(room) ?? [];
       const location = places.get(postId);
-      if (event.change === "created") {
-        if (places.has(postId)) return;
-      } else if (location?.room !== room || event.at < location.lastEdit)
-        return;
       const previous = rows.find((row) => row.personal?.postId === postId);
+      if (
+        event.change === "created"
+          ? places.has(postId)
+          : location?.room !== room || event.at < location.lastEdit
+      ) {
+        if (event.commands !== previous?.personal?.commands)
+          event.commands?.retire();
+        return;
+      }
+      event.commands?.accept();
+      previous?.personal?.commands?.retire();
       const at = location?.at ?? event.at;
       // Transient cards have no persisted source for the protected image reader.
       const cards = receivedAttachmentCards(event.attachments).filter(
@@ -127,8 +144,7 @@ export function privateMessages() {
           card.footer?.trim() ||
           integrationCardFields(card).some(
             (field) => field.title.trim() || hasPersonalContent(field.blocks),
-          ) ||
-          card.actions?.length,
+          ),
       );
 
       // A hidden reply keeps its original place in the live timeline. A
@@ -146,6 +162,7 @@ export function privateMessages() {
         !cards.length &&
         !hasPersonalContent(visibleMessageBlocks(event.message))
       ) {
+        event.commands?.retire();
         if (previous)
           publish(
             room,
@@ -170,6 +187,9 @@ export function privateMessages() {
         dismiss: () => dismiss(postId),
         personal: {
           postId,
+          channelId: event.channelId,
+          revision: (previous?.personal?.revision ?? 0) + 1,
+          commands: event.commands,
           order,
           updatedAt: event.at,
           username: event.username,
@@ -221,6 +241,7 @@ export function privateMessages() {
         if (channelId && JSON.parse(room)[0] !== channelId) continue;
         const kept = rows.filter((row) => !row.personal);
         if (kept.length === rows.length) continue;
+        for (const row of rows) row.personal?.commands?.retire();
         publish(room, kept);
       }
     },

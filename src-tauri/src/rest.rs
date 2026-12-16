@@ -142,33 +142,31 @@ impl Operation<'_> {
     }
 }
 
-// Published controls are resolved on the selected installation. Do not allow
-// ephemeral cookies, alternate integration formats or a callback address here.
+// A personal action also carries an opaque Mattermost cookie in its JSON
+// body. Never accept callback URLs, context, or other integration formats.
 fn valid_post_action(bytes: &[u8]) -> bool {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Button {}
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Selection {
-        selected_option: String,
+    fn nonempty<'de, D: serde::Deserializer<'de>>(input: D) -> Result<(), D::Error> {
+        if String::deserialize(input)?.is_empty() {
+            Err(serde::de::Error::custom("empty action field"))
+        } else {
+            Ok(())
+        }
     }
+
     #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Action {
-        Button(Button),
-        Selection(Selection),
+    #[serde(deny_unknown_fields)]
+    struct Action {
+        #[serde(default, deserialize_with = "nonempty", rename = "selected_option")]
+        _selection: (),
+        #[serde(default, deserialize_with = "nonempty", rename = "cookie")]
+        _cookie: (),
     }
 
     // Serde also accepts positional arrays for structs. The endpoint requires an object.
     if !bytes.trim_ascii_start().starts_with(b"{") {
         return false;
     }
-    match serde_json::from_slice::<Action>(bytes) {
-        Ok(Action::Button(_)) => true,
-        Ok(Action::Selection(selection)) => !selection.selected_option.is_empty(),
-        Err(_) => false,
-    }
+    serde_json::from_slice::<Action>(bytes).is_ok()
 }
 
 fn valid_own_profile_patch(bytes: &[u8]) -> bool {
@@ -971,7 +969,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn published_actions_require_a_signed_post_and_only_an_optional_selection() {
+    async fn card_actions_require_a_signed_post_and_only_selection_or_cookie_fields() {
         let base = "https://fixture.test/team/chat";
         let user = "u".repeat(26);
         let sessions = AccountSessions::default();
@@ -996,6 +994,8 @@ mod tests {
         };
         for (id, body) in [
             ("1234", "{}"),
+            ("1234", r#"{"cookie":"opaque"}"#),
+            ("stage", r#"{"selected_option":"qa","cookie":"opaque"}"#),
             ("team_A-1", r#"{"selected_option":"Test 1"}"#),
         ] {
             let valid = request(id, body);
@@ -1015,7 +1015,11 @@ mod tests {
             "[]",
             r#"["qa"]"#,
             "null",
-            r#"{"cookie":"secret"}"#,
+            r#"{"cookie":""}"#,
+            r#"{"cookie":null}"#,
+            r#"{"cookie":"one","cookie":"two"}"#,
+            r#"{"cookie":"opaque","selected_option":""}"#,
+            r#"{"cookie":"opaque","context":{}}"#,
             r#"{"integration_format":"mm_blocks"}"#,
             r#"{"selected_option":""}"#,
             r#"{"selected_option":1}"#,

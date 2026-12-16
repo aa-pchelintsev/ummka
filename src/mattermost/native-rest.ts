@@ -1020,6 +1020,7 @@ export async function openAccountRestConnection(
             "member",
             active,
             historyChanges.sourceChanged,
+            historyChanges.departed,
           );
           if (state === "localPending") throw "history_storage_unavailable";
           if (state === "superseded")
@@ -1537,7 +1538,21 @@ export async function openAccountRestConnection(
   let liveOwnProfilePolicy: OwnProfilePolicy | undefined;
   let liveTeamIconMaxBytes: string | undefined;
   let liveTyping: ChannelTypingPolicy | null = null;
-  const channelEvents = accountChannelEvents(rid);
+  function sendCardAction(
+    postId: string,
+    actionId: string,
+    selectedOption?: string,
+    cookie?: string,
+  ) {
+    return readWhileOpen(() =>
+      executeCardAction(posts, postId, actionId, selectedOption, cookie),
+    );
+  }
+  const channelEvents = accountChannelEvents(rid, sendCardAction);
+  historyChanges.subscribeToDepartures(
+    channelEvents.revokePersonal,
+    channelEvents.hasPersonal,
+  );
   function refreshEventAfterDeletion(commit: { eventRoot?: string }) {
     const root = commit.eventRoot;
     if (!root) return;
@@ -2624,6 +2639,14 @@ export async function openAccountRestConnection(
           channelEvents.observeChannelEvents(
             async (notice, delivery) => {
               if (
+                notice.kind === "personalPost" &&
+                notice.change !== "deleted" &&
+                historyChanges.hasLeft(notice.channelId)
+              ) {
+                notice.commands?.retire();
+                return;
+              }
+              if (
                 notice.kind === "threadModeChanged" ||
                 notice.kind === "reconcile" ||
                 notice.kind === "ownChannelMembership"
@@ -2637,16 +2660,21 @@ export async function openAccountRestConnection(
               } else if (notice.kind === "reconcile") {
                 // The ordered departure follows the early audience change. A
                 // buffered reply may have reached the account in between.
-                if (notice.joinedTeams) historyChanges.teamLeft();
+                if (notice.joinedTeams && !notice.replayedMembership)
+                  historyChanges.teamLeft();
                 historyChanges.reconcileSources(
                   notice.joinedTeams
                     ? { kind: "roster", teams: new Set(notice.joinedTeams) }
                     : { kind: "reconcile" },
                 );
               } else if (notice.kind === "ownChannelMembership") {
-                historyChanges.sourceChanged(notice.channelId, {
-                  kind: notice.change,
-                });
+                historyChanges.sourceChanged(
+                  notice.channelId,
+                  {
+                    kind: notice.change,
+                  },
+                  notice.replayedMembership,
+                );
               } else if (notice.kind === "posts") {
                 for (const change of notice.changes) {
                   if (
@@ -2692,7 +2720,11 @@ export async function openAccountRestConnection(
                 (change.kind === "teamDeparture" && change.own)
               )
                 desktopUnread.invalidatePolicy();
-              if (change.kind === "teamDeparture" && change.own)
+              if (
+                change.kind === "teamDeparture" &&
+                change.own &&
+                !change.replayedMembership
+              )
                 historyChanges.teamLeft(change.teamId);
               onAudience?.(change);
             },
@@ -3864,6 +3896,7 @@ export async function openAccountRestConnection(
             expected,
             active,
             historyChanges.sourceChanged,
+            historyChanges.departed,
           ),
         signal,
       );
@@ -3895,6 +3928,7 @@ export async function openAccountRestConnection(
       withAccountLifetime,
       membershipChanges,
       historyChanges.sourceChanged,
+      historyChanges.departed,
     ),
     readLinkTeamDestination(teamName: string, signal?: AbortSignal) {
       return readWhileOpen(
@@ -4203,15 +4237,7 @@ export async function openAccountRestConnection(
         ),
       );
     },
-    executeCardAction(
-      postId: string,
-      actionId: string,
-      selectedOption?: string,
-    ) {
-      return readWhileOpen(() =>
-        executeCardAction(posts, postId, actionId, selectedOption),
-      );
-    },
+    executeCardAction: sendCardAction,
     executeServerCommand(
       location: DraftLocation & { teamId: string },
       text: string,

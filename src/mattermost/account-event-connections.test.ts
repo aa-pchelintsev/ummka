@@ -6,6 +6,7 @@ import {
   getCurrentAccountId,
   openAccountRestConnection,
 } from "./native-rest.ts";
+import { takePersonalActions } from "./personal-card-actions.ts";
 
 vi.mock("./native-rest.ts", () => ({
   getCurrentAccountId: vi.fn(),
@@ -1037,20 +1038,36 @@ test("personal events bypass a busy desktop snapshot, respect cancellation and f
     snapshot.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(seen).toHaveLength(3);
+    const pending = deferred<{ kind: "accepted" }>();
+    const owner = {
+      executeCardAction: vi.fn().mockReturnValue(pending.promise),
+    };
+    const attachments = [{ actions: [{ id: "action", cookie: "token" }] }];
+    const handle = takePersonalActions(
+      "j".repeat(26),
+      attachments,
+      owner.executeCardAction,
+    );
     const detached = receive(
       {
         ...personal,
         postId: "j".repeat(26),
         change: "created",
-        attachments: [],
+        commands: handle,
+        attachments,
       },
       lifetime,
     );
     await vi.advanceTimersByTimeAsync(0);
+    const sending = handle?.send(owner, "action");
     mounted.abort();
     await detached;
     await watching;
     await lease.close();
+    pending.resolve({ kind: "accepted" });
+    expect((await sending)?.kind).toBe("unavailable");
+    expect((await handle?.send(owner, "action"))?.kind).toBe("unavailable");
+    expect(owner.executeCardAction).toHaveBeenCalledOnce();
     pool.close();
   } finally {
     vi.useRealTimers();
