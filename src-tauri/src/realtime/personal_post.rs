@@ -64,6 +64,10 @@ fn visible_card(raw: &Value) -> Option<Value> {
             .filter_map(|row| {
                 let row = row.as_object()?;
                 let mut field = strings(row, &["title", "value"]);
+                // cardFields stringifies numeric values just like public posts.
+                if let Some(number) = row.get("value").filter(|value| value.is_number()) {
+                    field.insert("value".to_owned(), number.clone());
+                }
                 if let Some(short) = row.get("short").and_then(Value::as_bool) {
                     field.insert("short".to_owned(), Value::from(short));
                 }
@@ -165,7 +169,7 @@ mod tests {
     const ROOT: &str = "rrrrrrrrrrrrrrrrrrrrrrrrrr";
 
     fn post() -> Value {
-        json!({"channel_id":CHANNEL,"user_id":USER,"type":"system_ephemeral","id":POST,"create_at":10,"update_at":11,"root_id":ROOT,"message":"Only you", "props":{"attachments":[{"title":"Build","actions":[{"cookie":"private"}],"fields":[{"value":"Ready","short":true,"other":"private"}],"integration":"private"}],"secret":"private"}})
+        json!({"channel_id":CHANNEL,"user_id":USER,"type":"system_ephemeral","id":POST,"create_at":10,"update_at":11,"root_id":ROOT,"message":"Only you", "props":{"attachments":[{"title":"Build","actions":[{"cookie":"private"}],"fields":[{"value":"Ready","short":true,"other":"private"},{"title":"Build number","value":42}],"integration":"private"}],"secret":"private"}})
     }
 
     fn frame(name: &str, body: &Value, channel: &str) -> ServerEvent {
@@ -193,7 +197,7 @@ mod tests {
             assert!(event.own_post_reminder_receipt(USER).is_none());
             assert_eq!(
                 wire(&event),
-                json!({"kind":"personalPost","change":change,"at":at,"postId":POST,"channelId":CHANNEL,"rootId":ROOT,"userId":null,"username":null,"message":"Only you","attachments":[{"title":"Build","fields":[{"value":"Ready","short":true}]}]})
+                json!({"kind":"personalPost","change":change,"at":at,"postId":POST,"channelId":CHANNEL,"rootId":ROOT,"userId":null,"username":null,"message":"Only you","attachments":[{"title":"Build","fields":[{"value":"Ready","short":true},{"title":"Build number","value":42}]}]})
             );
             assert_eq!(wire(&event), wire(&frame(name, &post(), CHANNEL)));
         }

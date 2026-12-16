@@ -947,3 +947,75 @@ test.each([false, true])(
     }
   },
 );
+
+test("personal removals bypass a busy desktop snapshot and complete before acknowledgement", async () => {
+  vi.useFakeTimers();
+  try {
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const lifetime = new AbortController().signal;
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime,
+      close: async () => {},
+      observeChannelEvents: (apply: typeof receive) => {
+        receive = apply;
+        return new Promise<void>(() => {});
+      },
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    const lease = await pool.acquire("north", "u");
+    const mounted = new AbortController();
+    const snapshot = deferred<void>(),
+      removal = deferred<void>();
+    const seen: string[] = [];
+    const watching = lease.observeChannelEvents(async (notice) => {
+      if (notice.kind === "reconcile") await snapshot.promise;
+      if (notice.kind === "personalPost") {
+        seen.push(notice.change);
+        if (notice.change === "deleted") await removal.promise;
+      }
+    }, mounted.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    for (let i = 0; i < 65; i++) await receive({ kind: "reconcile" }, lifetime);
+    const personal = {
+      kind: "personalPost",
+      postId: "p".repeat(26),
+      channelId: "c".repeat(26),
+      rootId: null,
+      userId: null,
+      username: null,
+      at: 1,
+      message: "Build",
+      attachments: [],
+    } as const;
+    await receive(
+      { ...personal, change: "created", attachments: [] },
+      lifetime,
+    );
+    await receive({ ...personal, change: "edited", attachments: [] }, lifetime);
+    let acknowledged = false;
+    const sent = receive(
+      { kind: "personalPost", change: "deleted", postId: personal.postId },
+      lifetime,
+    ).then(() => {
+      acknowledged = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual(["created", "edited", "deleted"]);
+    expect(acknowledged).toBe(false);
+    removal.resolve();
+    await sent;
+    snapshot.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toHaveLength(3);
+    mounted.abort();
+    await watching;
+    await lease.close();
+    pool.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
