@@ -55,6 +55,90 @@ function wholeLines(content: HTMLElement, top: number, limit: number) {
   return height;
 }
 
+function truncatedFooter(label: HTMLElement) {
+  if (label.scrollWidth > label.clientWidth) return true;
+  // CSSOM rounds both widths to integers. Even a fraction of a pixel
+  // can trigger text-overflow and hide part of a link under an ellipsis.
+  const range = document.createRange();
+  range.selectNodeContents(label);
+  const inline = range.getBoundingClientRect();
+  const bounds = label.getBoundingClientRect();
+  return (
+    inline.width > 0 &&
+    (inline.right > bounds.right || inline.left < bounds.left)
+  );
+}
+
+function ellipsisWidth(label: HTMLElement) {
+  // The replacement glyph can be much narrower than an em (Roboto).
+  // Keep the probe outside the observed subtree and the card's text.
+  const font = getComputedStyle(label);
+  const probe = document.createElement("span");
+  probe.textContent = "…";
+  probe.setAttribute("aria-hidden", "true");
+  Object.assign(probe.style, {
+    position: "fixed",
+    visibility: "hidden",
+    whiteSpace: "nowrap",
+    fontFamily: font.fontFamily,
+    fontSize: font.fontSize,
+    fontWeight: font.fontWeight,
+    fontStyle: font.fontStyle,
+    letterSpacing: font.letterSpacing,
+  });
+  document.body.append(probe);
+  const width = probe.getBoundingClientRect().width;
+  probe.remove();
+  return width || parseFloat(font.fontSize);
+}
+
+function footerControlBounds(control: Element) {
+  // Measure the last glyph, excluding a trailing separator or the right
+  // border and padding of inline code at the edge of the ellipsis.
+  if (/\s$/u.test(control.textContent ?? "") || control.querySelector("code")) {
+    const nodes = document.createTreeWalker(
+      control,
+      NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    );
+    let tail: Text | HTMLImageElement | undefined;
+    while (nodes.nextNode()) {
+      const node = nodes.currentNode;
+      if (
+        node instanceof HTMLImageElement ||
+        (node instanceof Text && /\S/u.test(node.data))
+      )
+        tail = node;
+    }
+    if (tail) {
+      const content = document.createRange();
+      content.selectNodeContents(control);
+      if (tail instanceof Text)
+        content.setEnd(tail, tail.data.replace(/[ \t\r\n]+$/u, "").length);
+      else content.setEndAfter(tail);
+      return content.getBoundingClientRect();
+    }
+  }
+  return control.getBoundingClientRect();
+}
+
+function markClipped(node: Element) {
+  if (node.hasAttribute("inert")) return;
+  node.setAttribute(clipped, node.getAttribute("aria-hidden") ?? "");
+  node.setAttribute("inert", "");
+  node.setAttribute("aria-hidden", "true");
+  // Android WebViews predating inert still need to skip clipped links.
+  if ("inert" in node) return;
+  const controls = Array.from(node.querySelectorAll(disclosureControls));
+  if (node.matches(disclosureControls)) controls.push(node);
+  for (const control of controls) {
+    control.setAttribute(
+      "data-disclosure-tab",
+      control.getAttribute("tabindex") ?? "",
+    );
+    control.setAttribute("tabindex", "-1");
+  }
+}
+
 function exposeContent(content: HTMLElement) {
   for (const tail of content.querySelectorAll(`[${textTail}]`)) {
     const first = tail.previousSibling;
@@ -67,6 +151,14 @@ function exposeContent(content: HTMLElement) {
     else node.removeAttribute("aria-hidden");
     node.removeAttribute(clipped);
     node.removeAttribute("inert");
+  }
+  for (const node of content.querySelectorAll("[data-disclosure-tab]")) {
+    const tab = node.getAttribute("data-disclosure-tab");
+    if (tab !== null) {
+      if (tab) node.setAttribute("tabindex", tab);
+      else node.removeAttribute("tabindex");
+      node.removeAttribute("data-disclosure-tab");
+    }
   }
 }
 
@@ -103,11 +195,7 @@ function clipContent(content: HTMLElement, cutoff: number) {
       (rect.top >= cutoff ||
         (rect.bottom > cutoff && node.matches(disclosureControls)))
     ) {
-      if (!node.hasAttribute("inert")) {
-        node.setAttribute(clipped, node.getAttribute("aria-hidden") ?? "");
-        node.setAttribute("inert", "");
-        node.setAttribute("aria-hidden", "true");
-      }
+      markClipped(node);
     } else if (node.hasAttribute(textFragment)) {
       split(node);
     } else {
@@ -135,7 +223,7 @@ export function IntegrationCardDisclosure({
   thumbnail?: ReactNode;
   image?: ReactNode;
   controls?: ReactNode;
-  footer?: string;
+  footer?: ReactNode;
   footerIcon?: ReactNode;
   label: string;
   locale: EntryLanguage;
@@ -201,8 +289,39 @@ export function IntegrationCardDisclosure({
         ? expanded
           ? footerNode.scrollHeight >
             parseFloat(getComputedStyle(footerNode).lineHeight) + 1
-          : footerNode.scrollWidth > footerNode.clientWidth + 1
+          : truncatedFooter(footerNode)
         : undefined;
+      if (footerNode) {
+        const active = document.activeElement;
+        exposeContent(footerNode);
+        if (
+          !expanded &&
+          footerOverflow &&
+          footerNode.querySelector(disclosureControls)
+        ) {
+          const bounds = footerNode.getBoundingClientRect();
+          const edge = bounds.right - ellipsisWidth(footerNode);
+          // Chromium includes the adjacent ellipsis in link and descendant
+          // boxes. Measure without it, keeping formatting and inline media.
+          footerNode.setAttribute("data-measuring-links", "");
+          try {
+            for (const control of footerNode.querySelectorAll(
+              disclosureControls,
+            )) {
+              const rect = footerControlBounds(control);
+              if (rect.left >= bounds.left && rect.right <= edge) continue;
+              markClipped(control);
+              if (control.contains(active)) {
+                if (button.current)
+                  button.current.focus({ preventScroll: true });
+                else focusAfterTrim.current = true;
+              }
+            }
+          } finally {
+            footerNode.removeAttribute("data-measuring-links");
+          }
+        }
+      }
       if (footerOverflow !== undefined) setFooterOverflows(footerOverflow);
       if (
         limited === undefined &&
@@ -228,21 +347,37 @@ export function IntegrationCardDisclosure({
     measure();
     const observer = new ResizeObserver(measure);
     if (content) observer.observe(content);
-    if (footerNode) observer.observe(footerNode);
+    // Inline emoji can replace a long shortcode without resizing the label.
+    // Attribute filters exclude inert and tabindex changes from measure().
+    const footerChanges = footerNode && new MutationObserver(measure);
+    if (footerNode) {
+      observer.observe(footerNode);
+      footerChanges?.observe(footerNode, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributeFilter: ["class", "style", "src", "hidden"],
+      });
+    }
     if (isAndroid && content) window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
+      footerChanges?.disconnect();
       mutations.disconnect();
       if (isAndroid && content) window.removeEventListener("resize", measure);
     };
   }, [children, footer, expanded, measureMentions]);
 
   useLayoutEffect(() => {
-    if (height !== undefined && focusAfterTrim.current && button.current) {
+    if (
+      (height !== undefined || footerOverflows) &&
+      focusAfterTrim.current &&
+      button.current
+    ) {
       focusAfterTrim.current = false;
       button.current.focus({ preventScroll: true });
     }
-  }, [height]);
+  }, [height, footerOverflows]);
 
   const transition = useDisclosureTransition(expanded, setExpanded, {
     viewport,
@@ -303,6 +438,7 @@ export function IntegrationCardDisclosure({
       {(footer || footerIcon) && (
         <div
           className="published-card-footer"
+          data-with-icon={footerIcon ? true : undefined}
           id={`${id}-footer`}
           ref={footerIcon ? undefined : foot}
           data-published-card-part="footer"

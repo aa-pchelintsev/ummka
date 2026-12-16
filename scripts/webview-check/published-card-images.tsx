@@ -3,6 +3,7 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
+import { IntegrationCardDisclosure } from "../../src/channels/IntegrationCardDisclosure.tsx";
 import { CardImageConnection } from "../../src/channels/PublishedCardImages.tsx";
 import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
 import { useWorkspaceBack } from "../../src/channels/use-workspace-back.ts";
@@ -153,6 +154,113 @@ async function expectPicture(image: HTMLImageElement | null, surface: string) {
   return image.src;
 }
 
+// A CSS ellipsis can extend the first anchor box past its actual text.
+async function checkFooterLinks(
+  host: HTMLElement,
+  view: ReturnType<typeof createRoot>,
+) {
+  for (const label of [
+    "plain",
+    "strong",
+    "space",
+    "mono",
+    "code",
+    "code-space",
+    "code-emoji",
+  ]) {
+    let opened = false;
+    flushSync(() =>
+      view.render(
+        <IntegrationCardDisclosure
+          key={label}
+          locale="en"
+          label="Status"
+          footer={
+            <>
+              <a
+                href="/report"
+                onClick={(event) => {
+                  event.preventDefault();
+                  opened = true;
+                }}
+              >
+                {label === "strong" ? (
+                  <strong>Report</strong>
+                ) : label.startsWith("code") ? (
+                  <>
+                    <code style={{ padding: "0 3px", border: "1px solid" }}>
+                      Report
+                    </code>
+                    {label === "code-space" ? " " : null}
+                    {label === "code-emoji" ? (
+                      <>
+                        {" "}
+                        <img
+                          style={{
+                            display: "inline-block",
+                            verticalAlign: "middle",
+                          }}
+                          width={16}
+                          height={16}
+                          alt=":build:"
+                          src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="
+                        />
+                      </>
+                    ) : null}
+                  </>
+                ) : label === "space" ? (
+                  "Report "
+                ) : (
+                  "Report"
+                )}
+              </a>{" "}
+              <a href="/details">Deployment details</a>
+            </>
+          }
+        />,
+      ),
+    );
+    const footer = host.querySelector<HTMLElement>(".published-card-footer");
+    if (!footer) throw Error("Missing footer");
+    const [report, details] = footer.querySelectorAll("a");
+    if (label === "mono") footer.style.fontFamily = "monospace";
+    await document.fonts.ready;
+    const text = document.createRange();
+    const value = (report.querySelector("strong,code") ?? report).firstChild;
+    if (!(value instanceof Text)) throw Error("Missing report label");
+    text.setStart(value, 0);
+    text.setEnd(value, "Report".length);
+    const end =
+      (report.querySelector("img") ?? text).getBoundingClientRect().right -
+      footer.getBoundingClientRect().left;
+    const ellipsis = document.createElement("span");
+    ellipsis.style.position = "absolute";
+    ellipsis.textContent = "…";
+    footer.append(ellipsis);
+    const widthOfMark = ellipsis.getBoundingClientRect().width;
+    ellipsis.remove();
+    for (const [width, clipped] of [
+      [end + widthOfMark + 0.75, false],
+      [end + widthOfMark / 2, true],
+    ] as const) {
+      footer.style.width = `${width}px`;
+      await waitFor(() => {
+        if (
+          report.hasAttribute("inert") !== clipped ||
+          !details.hasAttribute("inert")
+        )
+          throw Error("Unexpected footer link visibility");
+      });
+      if (!clipped && label.startsWith("code")) {
+        report.focus();
+        report.click();
+        if (document.activeElement !== report || !opened || report.tabIndex < 0)
+          throw Error("Visible code link is unavailable");
+      }
+    }
+  }
+}
+
 export async function checkPublishedCardImages(port: string) {
   const base = `https://127.0.0.1:${port}/card-frames-peer`;
   const account = await openAccountRestConnection(base, cardFramePeer);
@@ -177,6 +285,7 @@ export async function checkPublishedCardImages(port: string) {
     if (response.status !== 204) throw Error("Physical Back was not driven");
   }
   try {
+    await checkFooterLinks(host, view);
     const response = await account.fetchApi(`${base}/api/v4/posts/${postId}`);
     const raw = PostFromJSON(await response.json());
     const post: LocalPost = {
