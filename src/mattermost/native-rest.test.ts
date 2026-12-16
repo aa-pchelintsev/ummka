@@ -8980,7 +8980,13 @@ test.each([false, true])(
       .mockRejectedValueOnce(new Error("lost GET"))
       .mockResolvedValue([]);
     const saved = {
-      [channelId]: { kind: "applied", confirmed: [id], changes: [] },
+      [channelId]: {
+        kind: "applied",
+        confirmed: complete ? [] : [id],
+        changes: [
+          { kind: "save", id, channelId, userId, updateAt: complete ? 3 : 2 },
+        ],
+      },
     };
     try {
       ipc

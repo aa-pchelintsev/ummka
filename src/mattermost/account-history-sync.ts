@@ -678,7 +678,8 @@ export function accountHistorySync(
         for (;;) {
           active.throwIfAborted();
           const rows = await store.pendingReactions([...skipped]);
-          if (!rows.length) return skipped.size === 0;
+          if (!rows.length)
+            return new Set([...skipped].map((id) => state.channels.get(id)));
           for (const row of rows) {
             active.throwIfAborted();
             const { channelId, action } = row;
@@ -944,10 +945,10 @@ export function accountHistorySync(
       const turn = new AbortController();
       reactionTurn = turn;
       const active = AbortSignal.any([signal, turn.signal]);
+      let unfinished: Set<string | undefined>;
       try {
-        const complete = await drainReactions(active);
+        unfinished = await drainReactions(active);
         active.throwIfAborted();
-        if (!complete) retryReactions();
       } catch (error) {
         signal.throwIfAborted();
         if (rateLimitedResponse(error)) throw error;
@@ -957,14 +958,14 @@ export function accountHistorySync(
       } finally {
         reactionTurn = undefined;
       }
-      if (!reactionRetry) {
-        reactionBackoff = 1000;
-        for (const [teamId, snapshot] of baseline) {
-          signal.throwIfAborted();
-          const current = await owner.initializeActivity(teamId, snapshot);
-          baseline.delete(teamId);
-          if (!current) throw new PostObservationSuperseded();
-        }
+      if (unfinished.size) retryReactions();
+      else reactionBackoff = 1000;
+      for (const [teamId, snapshot] of baseline) {
+        if (unfinished.has(teamId)) continue;
+        signal.throwIfAborted();
+        const current = await owner.initializeActivity(teamId, snapshot);
+        baseline.delete(teamId);
+        if (!current) throw new PostObservationSuperseded();
       }
     }
   }

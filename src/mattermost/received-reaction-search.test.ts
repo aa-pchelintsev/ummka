@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { Configuration, ResponseError } from "../../vendor/mattermost/index.js";
 import { accountSearch } from "./account-search.ts";
+import { createChannelHistoryChanges } from "./channel-history-changes.ts";
 import { receivedReactionSearch } from "./received-reaction-search.ts";
 
 const userId = "a".repeat(26),
@@ -53,6 +54,9 @@ function setup() {
   );
   const source = {
     userId,
+    sidebarChannels: vi.fn<() => ReadonlySet<string> | undefined>(
+      () => undefined,
+    ),
     profile: vi.fn(async () => ({ id: userId, username: "alice" })),
     archived: async () => false,
     search: vi.fn(search.readPostSearchPage),
@@ -146,4 +150,24 @@ test("team departures invalidate successful searches without evicting a newer fl
   discovery.depart(team);
   await refresh(team);
   expect(source.search).toHaveBeenCalledTimes(4);
+});
+
+test("a sidebar arriving in a second window invalidates an early empty search once", async () => {
+  const { refresh, source } = setup();
+  const first = createChannelHistoryChanges("early");
+  const second = createChannelHistoryChanges("early");
+  try {
+    source.sidebarChannels.mockImplementation(() =>
+      first.sidebarChannels(team),
+    );
+    await refresh(team);
+    await second.sidebar(team, [{ id: channel }]);
+    await refresh(team);
+    await second.sidebar(team, [{ id: channel }]);
+    await refresh(team);
+    expect(source.search).toHaveBeenCalledTimes(2);
+  } finally {
+    first.close();
+    second.close();
+  }
 });

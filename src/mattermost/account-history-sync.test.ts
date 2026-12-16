@@ -2446,3 +2446,53 @@ test.each(["held", "failed"])(
     }
   },
 );
+
+test("a failed reaction in one team does not suppress activity in another", async () => {
+  const { sync, owner, store, channelId, teamId, rootId, lifetime } =
+    fixture(100);
+  const channel = "d".repeat(26),
+    team = "s".repeat(26);
+  const catalog = await owner.catalog();
+  catalog.channels.set(channel, team);
+  owner.catalog.mockResolvedValue(catalog);
+  const failed: ReactionWork = {
+    channelId,
+    postId: rootId,
+    revision: "1",
+    action: "dirty",
+  };
+  const healthy: ReactionWork = {
+    channelId: channel,
+    postId: "p".repeat(26),
+    revision: "2",
+    action: "dirty",
+  };
+  store.pendingReactions.mockResolvedValueOnce([failed, healthy]);
+  owner.reaction.mockRejectedValueOnce(new TypeError("network"));
+  try {
+    sync.online(true);
+    await vi.waitFor(() =>
+      expect(owner.initializeActivity).toHaveBeenCalledWith(
+        team,
+        expect.anything(),
+      ),
+    );
+    expect(store.finishReaction).toHaveBeenCalledExactlyOnceWith(healthy);
+    expect(owner.initializeActivity).not.toHaveBeenCalledWith(
+      teamId,
+      expect.anything(),
+    );
+    store.pendingReactions.mockResolvedValueOnce([failed]);
+    await vi.waitFor(
+      () =>
+        expect(owner.initializeActivity).toHaveBeenCalledWith(
+          teamId,
+          expect.anything(),
+        ),
+      { timeout: 2500 },
+    );
+    expect(owner.initializeActivity).toHaveBeenCalledTimes(2);
+  } finally {
+    lifetime.abort();
+  }
+});

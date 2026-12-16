@@ -49,7 +49,6 @@ type Audience = {
   sidebars: Map<string, Set<string>>;
   departures: Map<Departure, (channelId: string) => boolean>;
   teams?: Set<string>;
-
   activity: Set<ActivityListener>;
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
@@ -220,6 +219,9 @@ export function createChannelHistoryChanges(account?: string) {
       for (const teamId of audience.sidebars.keys())
         if (!ids.has(teamId)) audience.sidebars.delete(teamId);
       if (previous && [...previous].some((team) => !ids.has(team))) departed();
+    },
+    sidebarChannels(teamId: string): ReadonlySet<string> | undefined {
+      return audience.sidebars.get(teamId);
     },
     needsSidebarSeed(teamId: string) {
       return (

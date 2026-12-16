@@ -2611,6 +2611,7 @@ export async function openAccountRestConnection(
   const discovery = receivedReactionSearch(
     {
       userId,
+      sidebarChannels: historyChanges.sidebarChannels,
       profile: (signal) => readSearchProfile(config, userId, signal),
       archived: async () =>
         (await readWorkspaceSettings()).server?.search?.archivedChannels ??
@@ -2646,9 +2647,10 @@ export async function openAccountRestConnection(
               undefined,
               withheldBodies(result.archived),
             );
-            for (const postId of result.confirmed)
-              if (!coversReactions(result, postId))
-                missing.push({ channelId, postId });
+            // A newer body can win independently of its reaction snapshot.
+            for (const post of result.changes)
+              if (post.kind === "save" && !coversReactions(result, post.id))
+                missing.push({ channelId, postId: post.id });
           }
         });
         // These reads publish through the same serial queue as the search.

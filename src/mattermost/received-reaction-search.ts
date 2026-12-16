@@ -14,6 +14,7 @@ import {
 
 type Source = {
   userId: string;
+  sidebarChannels(teamId: string): ReadonlySet<string> | undefined;
   profile(signal: AbortSignal): Promise<User>;
   archived(): Promise<boolean>;
   search: ReturnType<typeof accountSearch>["readPostSearchPage"];
@@ -25,7 +26,10 @@ type Source = {
 type Outcome = "updated" | "disabled" | "offline";
 
 export function receivedReactionSearch(source: Source, lifetime: AbortSignal) {
-  const reads = new Map<string, Promise<Outcome>>();
+  const reads = new Map<
+    string,
+    { channels: ReadonlySet<string> | undefined; work: Promise<Outcome> }
+  >();
   async function refresh(teamId: string): Promise<Outcome> {
     const [user, includeDeletedChannels] = await Promise.all([
       source.profile(lifetime),
@@ -93,13 +97,23 @@ export function receivedReactionSearch(source: Source, lifetime: AbortSignal) {
     lifetime.throwIfAborted();
     if (!isMattermostId(teamId)) throw new TypeError("Invalid reaction team.");
     if (!navigator.onLine) return "offline";
-    let work = reads.get(teamId);
+    // The initial search may finish before a signed sidebar is available.
+    // Reuse it only while the same set of channels is eligible.
+    const channels = source.sidebarChannels(teamId);
+    const previous = reads.get(teamId);
+    const same =
+      previous?.channels === channels ||
+      (previous?.channels &&
+        channels &&
+        previous.channels.size === channels.size &&
+        [...channels].every((id) => previous.channels?.has(id)));
+    let work = same ? previous?.work : undefined;
     if (!work) {
       work = refresh(teamId).catch((error: unknown) => {
-        if (reads.get(teamId) === work) reads.delete(teamId);
+        if (reads.get(teamId)?.work === work) reads.delete(teamId);
         throw error;
       });
-      reads.set(teamId, work);
+      reads.set(teamId, { channels, work });
     }
     return signal ? waitForActiveRead(signal, work) : work;
   }
