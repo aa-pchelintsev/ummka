@@ -5487,7 +5487,14 @@ test.each(["abort", "fail"])(
     }
   },
 );
-test.each(["source", "destination", "unrelated", "outage", "offlineThenLeft"])(
+test.each([
+  "source",
+  "destination",
+  "unrelated",
+  "outage",
+  "offlineThenLeft",
+  "cancel",
+])(
   "a signed move keeps the same channel when %s refreshes first",
   async (first) => {
     const userId = "j".repeat(26),
@@ -5541,6 +5548,25 @@ test.each(["source", "destination", "unrelated", "outage", "offlineThenLeft"])(
       await refresh(source);
       await refresh(destination);
       owner = destination;
+      if (first === "cancel") {
+        const controller = new AbortController(),
+          reason = new Error("left team");
+        let cancelled = false;
+        membership.mockImplementationOnce(async (_address, options) => {
+          controller.abort(reason);
+          cancelled =
+            typeof options === "object" && Boolean(options.signal?.aborted);
+          throw reason;
+        });
+        await expect(
+          account.refreshTeamSidebar(source, controller.signal),
+        ).rejects.toBe(reason);
+        expect(cancelled).toBe(true);
+        expect(removed).not.toHaveBeenCalled();
+        await refresh(source);
+        expect(membership).toHaveBeenCalledTimes(2);
+        return;
+      }
       if (first === "outage")
         membership.mockRejectedValueOnce(
           new ResponseError(new Response(null, { status: 503 })),

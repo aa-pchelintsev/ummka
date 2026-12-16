@@ -206,6 +206,8 @@ export function createChannelHistoryChanges(account?: string) {
       // A channel can move without losing members. Retry inconclusive reads
       // at the next signed refresh and ignore results superseded in between.
       const { missing } = audience;
+      // Publish every confirmation before awaiting even the first lookup.
+      for (const id of ids) missing.delete(id);
       if (previous)
         for (const id of previous.ids)
           if (!ids.has(id)) missing.set(id, Symbol());

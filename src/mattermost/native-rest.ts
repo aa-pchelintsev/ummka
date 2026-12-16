@@ -1057,10 +1057,11 @@ export async function openAccountRestConnection(
               data.channels,
               false,
               async (channelId) => {
+                if (active.aborted) return undefined;
                 try {
                   const member = await channels.getChannelMember(
                     { channelId, userId },
-                    { signal: accountLifetime.signal },
+                    { signal: active },
                   );
                   return member.channelId === channelId &&
                     member.userId === userId
@@ -1069,6 +1070,7 @@ export async function openAccountRestConnection(
                 } catch (error) {
                   if (error instanceof ResponseError) {
                     await releaseErrorBody(error);
+                    if (active.aborted) return undefined;
                     if (
                       error.response.status === 403 ||
                       error.response.status === 404
