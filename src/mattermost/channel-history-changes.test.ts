@@ -104,7 +104,7 @@ test("a signed move preserves replies until the last confirmed membership disapp
   await changes.sidebar("source", [channel]);
   await changes.sidebar("destination", []);
   await changes.sidebar("destination", [channel]);
-  await changes.sidebar("source", []);
+  await changes.sidebar("source", [], false, async () => true);
   expect(removed).not.toHaveBeenCalled();
   await changes.sidebar("old-cache", [channel], true);
   await changes.sidebar("destination", []);
