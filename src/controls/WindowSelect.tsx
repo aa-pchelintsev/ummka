@@ -164,6 +164,7 @@ export function WindowSelect<Value extends string>({
   label: string;
   value: Value | null;
   command?: {
+    focusId?: string;
     className: string;
     busy: boolean;
     revision: string;
@@ -435,6 +436,7 @@ export function WindowSelect<Value extends string>({
       ref={trigger}
       tabIndex={0}
       aria-labelledby={command ? undefined : `${id}-label ${id}-value`}
+      data-command-focus={command?.focusId}
       aria-busy={command?.busy || undefined}
       data-tooltip={command ? undefined : selectedLabel}
       data-tooltip-overflow={command ? undefined : ".window-select__value"}

@@ -40,7 +40,7 @@ export type PrivateNotice = {
   text: string;
   dismiss?: () => void;
   controls?: ReactNode;
-  focus: { index?: number };
+  focus: { target?: number | string };
   group?: string | symbol;
   personal?: {
     postId: string;
@@ -471,41 +471,52 @@ export function PrivateSystemMessage({
         node.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
       );
     if (
-      focus.index !== undefined &&
+      focus.target !== undefined &&
       (document.activeElement === document.body ||
         document.activeElement ===
           node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
     ) {
-      (controls()[focus.index] ?? replyFocusTarget(node))?.focus({
+      const actions = controls();
+      const target =
+        typeof focus.target === "string"
+          ? (actions.find(
+              (control) => control.dataset.commandFocus === focus.target,
+            ) ??
+            actions.find((control) =>
+              control.hasAttribute("data-command-focus"),
+            ) ??
+            actions[0])
+          : actions[focus.target];
+      (target ?? replyFocusTarget(node))?.focus({
         preventScroll: true,
       });
     }
-    delete focus.index;
+    delete focus.target;
     return () => {
       const current = document.activeElement;
       if (!(current instanceof HTMLElement)) return;
-      // A confirmation can own focus outside the row through a portal.
-      const dialog = current.closest("dialog")?.id;
-      if (!node.contains(current) && !dialog) return;
-      const index = controls().findIndex(
-        (control) =>
-          control === current ||
-          (Boolean(dialog) && control.getAttribute("aria-controls") === dialog),
-      );
+      // A portal trigger can own the dialog itself or the listbox inside it.
+      if (!node.contains(current) && !current.closest("dialog")) return;
+      const candidates = controls();
+      const index = candidates.findIndex((control) => {
+        if (control === current) return true;
+        const id = control.getAttribute("aria-controls");
+        return id && document.getElementById(id)?.contains(current);
+      });
       if (index >= 0) {
-        focus.index = index;
+        focus.target = candidates[index].dataset.commandFocus ?? index;
         const fallback = replyFocusTarget(node);
         const pane = node.closest(".timeline-scroll");
         // Transfer focus during this commit only, including the channel scroller's fallback.
         queueMicrotask(() => {
           if (
-            focus.index !== undefined &&
+            focus.target !== undefined &&
             (document.activeElement === document.body ||
               document.activeElement === pane) &&
             fallback?.isConnected
           )
             fallback.focus({ preventScroll: true });
-          delete focus.index;
+          delete focus.target;
         });
       }
     };

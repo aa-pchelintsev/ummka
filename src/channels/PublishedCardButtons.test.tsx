@@ -2348,7 +2348,11 @@ function personalFixture() {
   const fixture = setup();
   const store = privateMessages();
   const postId = "k".repeat(26);
-  function deliver(change: "created" | "edited", cookie: string) {
+  function deliver(
+    change: "created" | "edited",
+    cookie: string,
+    layout?: "reverse" | "menu-only",
+  ) {
     const attachments = [
       {
         actions: [
@@ -2363,6 +2367,9 @@ function personalFixture() {
         ],
       },
     ];
+    const actions = attachments[0].actions;
+    if (layout === "reverse") actions.reverse();
+    if (layout === "menu-only") actions.shift();
     const commands = takePersonalActions(
       postId,
       attachments,
@@ -2442,6 +2449,32 @@ test("a personal menu belongs to the event version even when the visible options
   );
   await replacement?.send(account, "deploy");
   expect(account.executeCardAction).toHaveBeenCalledOnce();
+});
+
+test("personal menu focus returns to its trigger after a same-time edit", () => {
+  const { deliver } = personalFixture();
+  const menu = screen.getByRole("button", { name: "Environment" });
+  menu.focus();
+  fireEvent.keyDown(menu, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(screen.getByRole("listbox"));
+  deliver("edited", "fresh");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Environment" }),
+  );
+});
+
+test("personal button focus follows the action across a reorder and falls back when removed", () => {
+  const { deliver } = personalFixture();
+  screen.getByRole("button", { name: "Deploy" }).focus();
+  deliver("edited", "second", "reverse");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Deploy" }),
+  );
+  deliver("edited", "third", "menu-only");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Environment" }),
+  );
 });
 
 test("a personal button cannot restore a previous result after access loss", async () => {
