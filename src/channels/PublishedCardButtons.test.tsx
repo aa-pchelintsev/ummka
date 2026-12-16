@@ -311,6 +311,8 @@ test("returning to a card after a failed verification still requires only a read
   await screen.findByText("Check card");
   view.unmount();
   expect(commands.state(bot.id)?.target).toEqual({
+    createAt: bot.createAt,
+    rootId: bot.rootId,
     id: bot.id,
     channelId: bot.channelId,
     updateAt: bot.updateAt,
@@ -1077,31 +1079,42 @@ test("choosing from a matching older projection preserves the latest committed o
   expect(commands.selection(restored, stage.id)).toBe(2);
 });
 
-test("the first open picker closes on a committed edit before the row catches up", async () => {
-  const fixture = setup();
-  const post = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
-  const view = render(<Timeline fixture={fixture} post={post} />);
-  const trigger = screen.getByRole("button", { name: "Stage" });
-  fireEvent.click(trigger);
-  expect(screen.getByRole("option", { name: "Live" })).toBeTruthy();
-  const edited = {
-    ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
-    cardRevision: { updateAt: 41, dispatch: 2 },
-  };
-  act(() =>
-    fixture.changes.notify(post.channelId, undefined, [
-      { ...edited, kind: "save" },
-    ]),
-  );
-  expect(screen.queryByRole("listbox")).toBeNull();
-  expect(document.activeElement).toBe(trigger);
-  expect(trigger.getAttribute("aria-disabled")).toBe("true");
-  await fixture.commands.send(post, stage.id, true, 2);
-  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
-  view.rerender(<Timeline fixture={fixture} post={edited} />);
-  fireEvent.click(trigger);
-  expect(screen.getAllByRole("option")).toHaveLength(2);
-});
+test.each([false, true])(
+  "the open card picker closes on a committed edit before the row catches up (prior receipt: %s)",
+  async (prior) => {
+    const fixture = setup();
+    const post = {
+      ...withStage(),
+      cardRevision: { updateAt: 41, dispatch: 1 },
+    };
+    const view = render(<Timeline fixture={fixture} post={post} />);
+    if (prior) {
+      fixture.account.readPermalinkPost.mockResolvedValue(post);
+      await act(async () => fixture.commands.send(post, stage.id, true, 0));
+      fixture.account.executeCardAction.mockClear();
+    }
+    const trigger = screen.getByRole("button", { name: /^Stage/ });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("option", { name: "Live" })).toBeTruthy();
+    const edited = {
+      ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
+      cardRevision: { updateAt: 41, dispatch: 2 },
+    };
+    act(() =>
+      fixture.changes.notify(post.channelId, undefined, [
+        { ...edited, kind: "save" },
+      ]),
+    );
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-disabled")).toBe("true");
+    await fixture.commands.send(post, stage.id, true, 2);
+    expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+    view.rerender(<Timeline fixture={fixture} post={edited} />);
+    fireEvent.click(trigger);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  },
+);
 
 test("an edit and restoration in one turn invalidate the open choice before React renders", async () => {
   const fixture = setup();
@@ -2025,6 +2038,45 @@ test.each(["save", "remove"] as const)(
       finish();
       await sending;
     });
+    expect(link()).toBeNull();
+  },
+);
+
+test.each(["body", "unavailable", "cutoff"] as const)(
+  "drops the result link on committed %s access loss",
+  async (kind) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+    await act(async () => commands.send(bot, button.id, true));
+    const link = () => document.querySelector(".published-command-note a");
+    expect(link()).toBeTruthy();
+    act(() =>
+      changes.notifyAccess(bot.channelId, undefined, {
+        kind: "body",
+        postId: "other",
+      }),
+    );
+    expect(link()).toBeTruthy();
+    act(() =>
+      changes.notifyAccess(
+        bot.channelId,
+        undefined,
+        kind === "cutoff"
+          ? { kind, time: bot.createAt }
+          : { kind, postId: bot.id },
+      ),
+    );
     expect(link()).toBeNull();
   },
 );

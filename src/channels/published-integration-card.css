@@ -172,6 +172,7 @@
   color: var(--error);
 }
 .published-post .published-command-note a[href] {
+  color: var(--message-link);
   text-decoration: underline;
   word-wrap: break-word;
   overflow-wrap: anywhere;

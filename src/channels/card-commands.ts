@@ -14,7 +14,8 @@ export type DirectorySelection = {
   handle: string;
 };
 type Selection = number | DirectorySelection;
-type Target = Pick<LocalPost, "id" | "channelId" | "updateAt">;
+type Target = Pick<LocalPost, "id" | "channelId" | "updateAt"> &
+  Partial<Pick<LocalPost, "createAt" | "rootId">>;
 type Displayed = Target & Pick<LocalPost, "cards" | "cardRevision">;
 type Version = Pick<Displayed, "updateAt" | "cardRevision"> & {
   content: string;
@@ -281,7 +282,10 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           : undefined,
     });
     const state = states.get(post.id);
-    publish(post.id, next.content ? state : withoutSource(state));
+    publish(
+      post.id,
+      next.content ? state && { ...state } : withoutSource(state),
+    );
   }
   // A point read can commit just the card. Its REST body timestamp
   // says nothing about the body stored in SQLite. Until a full row is
@@ -344,20 +348,36 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   function watch(channelId: string) {
     if (watched.has(channelId)) return;
     watched.add(channelId);
-    account.subscribeToChannelHistory(channelId, (_, changes) => {
-      for (const change of changes ?? []) {
-        if (change.kind === "remove") {
-          const latest = verified.get(change.id);
-          if (!latest) continue;
-          record(change.id, {
-            ...latest,
-            content: "",
-            selections: undefined,
-          });
-          publish(change.id, withoutSource(states.get(change.id)));
-        } else if (change.cardRevision || change.cards) observe(change);
-      }
-    });
+    function withdraw(id: string) {
+      const latest = verified.get(id);
+      if (!latest) return;
+      record(id, { ...latest, content: "", selections: undefined });
+      publish(id, withoutSource(states.get(id)));
+    }
+    account.subscribeToChannelHistory(
+      channelId,
+      (_, changes, _order, _read, _reaction, access) => {
+        for (const change of changes ?? []) {
+          if (change.kind === "remove") withdraw(change.id);
+          else if (change.cardRevision || change.cards) observe(change);
+        }
+        for (const loss of access ?? []) {
+          if (loss.kind !== "cutoff") withdraw(loss.postId);
+          if (loss.kind === "body") continue;
+          for (const { target } of states.values()) {
+            if (target.channelId !== channelId) continue;
+            if (
+              loss.kind === "cutoff"
+                ? (!loss.rootId ||
+                    loss.rootId === (target.rootId || target.id)) &&
+                  (target.createAt ?? 0) <= loss.time
+                : target.rootId === loss.postId
+            )
+              withdraw(target.id);
+          }
+        }
+      },
+    );
   }
   function track(post: Displayed, picker: boolean) {
     const { channelId, id } = post;
@@ -435,7 +455,13 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       selection?: Selection,
     ) {
       const { id, channelId, updateAt } = post;
-      const target = { id, channelId, updateAt };
+      const target = {
+        id,
+        channelId,
+        updateAt,
+        createAt: post.createAt,
+        rootId: post.rootId,
+      };
       if (account.lifetime.aborted) return;
       track(post, selection !== undefined);
       if (blocked(post)) return;
