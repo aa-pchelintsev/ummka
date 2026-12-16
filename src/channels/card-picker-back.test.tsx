@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import "../empty-link-inbox.test-utils.ts";
 import { design, fixture, root } from "./navigation-app.test-utils.tsx";
 
@@ -85,6 +85,11 @@ test("the wide workspace owns Back for a channel card selector without a thread"
 });
 
 test("Back cancels an open directory in the workspace before its first page arrives", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("innerHeight", 700);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
   const listen = vi.mocked(onBackButtonPress);
   listen.mockClear();
@@ -122,6 +127,10 @@ test("Back cancels an open directory in the workspace before its first page arri
   await screen.findByRole("combobox", { name: "Name or @username" });
   expect(readCardDirectory).toHaveBeenCalledOnce();
   const [, signal] = readCardDirectory.mock.calls[0];
+  if (process.env.TAURI_ENV_PLATFORM === "android")
+    expect(
+      screen.getByRole("listbox").closest("dialog")?.dataset.presentation,
+    ).toBe("screen");
   if (process.env.TAURI_ENV_PLATFORM === "android") {
     const [press] = listen.mock.calls.at(-1) ?? [];
     if (!press) throw new Error("Missing Back listener");
