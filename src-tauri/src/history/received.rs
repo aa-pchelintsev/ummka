@@ -150,27 +150,77 @@ impl AccountHistory {
         }
         self.read(|tx| {
             let keys = candidates(tx, team, before, limit + 1, 0)?;
-            let mut query = tx.prepare_cached(READ)?;
-            let mut items = Vec::with_capacity(limit);
-            let mut next = None;
-            let more = keys.len() > limit;
-            for key in keys.into_iter().take(limit) {
-                let mut post = query.query_row([&key.id], StoredPost::from_row)?;
-                if let Some(rows) = &mut post.reactions {
-                    super::reactions::retain_peer_badges(rows, &post.user_id);
-                }
-                items.push(Item { at: key.at, post });
-                if more && items.len() == limit {
-                    next = Some(key);
-                }
-            }
-            Ok(Page {
-                items,
-                next,
-                membership: membership(tx, team)?,
-            })
+            page(tx, team, keys, limit)
         })
     }
+
+    // Only recheck the opening rows displaced beyond the current cursor.
+    pub(crate) fn retained_reactions(
+        &mut self,
+        team: &str,
+        ids: &[String],
+    ) -> Result<Page, HistoryError> {
+        if !is_mattermost_id(team) || ids.len() > 30 || !ids.iter().all(|id| is_mattermost_id(id)) {
+            return Err(HistoryError::InvalidPost);
+        }
+        self.read(|tx| {
+            let mut query = tx.prepare_cached(&retained_query())?;
+            let mut keys = Vec::new();
+            for id in ids {
+                let mut rows = query.query(params![team, id])?;
+                if let Some(row) = rows.next()?
+                    && permitted(
+                        tx,
+                        row,
+                        id,
+                        &row.get::<_, String>(3)?,
+                        &row.get::<_, String>(4)?,
+                    )?
+                {
+                    keys.push(Cursor {
+                        id: id.clone(),
+                        at: row.get(1)?,
+                    });
+                }
+            }
+            page(tx, team, keys, ids.len())
+        })
+    }
+}
+
+pub(super) fn retained_query() -> String {
+    format!(
+        "SELECT p.id,p.last_peer_reaction_at,p.root_id,p.channel_id,c.name
+      FROM history_post p JOIN ({CHANNELS}) c ON c.channel_id=p.channel_id
+      WHERE p.id=?2 AND p.last_peer_reaction_at IS NOT NULL AND p.reaction_hidden=0"
+    )
+}
+
+fn page(
+    tx: &Transaction<'_>,
+    team: &str,
+    keys: Vec<Cursor>,
+    limit: usize,
+) -> rusqlite::Result<Page> {
+    let mut query = tx.prepare_cached(READ)?;
+    let mut items = Vec::with_capacity(limit);
+    let mut next = None;
+    let more = keys.len() > limit;
+    for key in keys.into_iter().take(limit) {
+        let mut post = query.query_row([&key.id], StoredPost::from_row)?;
+        if let Some(rows) = &mut post.reactions {
+            super::reactions::retain_peer_badges(rows, &post.user_id);
+        }
+        items.push(Item { at: key.at, post });
+        if more && items.len() == limit {
+            next = Some(key);
+        }
+    }
+    Ok(Page {
+        items,
+        next,
+        membership: membership(tx, team)?,
+    })
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]

@@ -69,6 +69,13 @@ fn received_reactions_follow_the_accepted_snapshot_and_access() -> Result<(), Hi
     assert_eq!(peers.as_array().unwrap().len(), 2);
     assert_eq!(peers[0]["emojiName"], "wave");
     assert_eq!(peers[1]["emojiName"], "heart");
+    let ids = [ROOT.to_owned(), REPLY.to_owned()];
+    let retained = view.retained_reactions(TEAM, &ids)?;
+    assert_eq!(
+        serde_json::to_value(retained).unwrap(),
+        serde_json::to_value(page).unwrap()
+    );
+    assert!(view.retained_reactions(OTHER, &ids)?.items.is_empty());
     assert_eq!(view.read_post(REPLY)?.unwrap().reactions.unwrap().len(), 3);
     assert!(
         view.read_received_reactions(OTHER, None, 30)?
@@ -101,6 +108,7 @@ fn received_reactions_follow_the_accepted_snapshot_and_access() -> Result<(), Hi
             .items
             .is_empty()
     );
+    assert!(view.retained_reactions(TEAM, &ids)?.items.is_empty());
     view.write(|tx| tx.execute("DELETE FROM history_access", []))?;
     view.revoke_deleted_bodies(&[(CHANNEL.into(), ROOT.into(), true)])?;
     assert!(
@@ -273,6 +281,22 @@ fn received_migration_retries_and_pages_by_index_across_denied_neighbors()
             &[],
         )?;
     }
+    view.read(|tx| {
+        let sql = format!(
+            "EXPLAIN QUERY PLAN {}",
+            crate::history::received::retained_query()
+        );
+        let plan = tx
+            .prepare(&sql)?
+            .query_map([OTHER, ROOT], |row| row.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?
+            .join(" ");
+        assert!(
+            plan.contains("SEARCH p USING PRIMARY KEY") && !plan.contains("SCAN p "),
+            "{plan}"
+        );
+        Ok(())
+    })?;
     let first = view.read_received_reactions(OTHER, None, 2)?;
     assert_eq!(first.items[1].at, 400);
     let next = view.read_received_reactions(OTHER, first.next, 2)?;

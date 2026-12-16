@@ -45,6 +45,11 @@ export type PublishedReadingOrigin = {
           | { kind: "all" }
           | { kind: "pins"; channelId: string }
           | {
+              kind: "reactions";
+              teamId: string;
+              standalone: boolean;
+            }
+          | {
               kind: "mentions";
               archivedChannels: boolean;
               standalone: boolean;

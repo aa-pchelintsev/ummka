@@ -158,12 +158,10 @@
   background: #ffffff1c;
 }
 .channels-bar-tools .channels-icon-action {
+  position: relative;
   width: 32px;
   height: 32px;
   border-radius: 6px;
-}
-.channels-bar .settings-trigger:hover {
-  background: #ffffff1c;
 }
 .channels-panes {
   position: relative;
@@ -370,6 +368,9 @@
 .channels-icon-action:hover {
   background: var(--row-hover);
 }
+.channels-bar-tools .channels-icon-action:hover {
+  background: color-mix(in srgb, var(--on-topbar) 13%, transparent);
+}
 .channels-mobile-back {
   display: none;
   color: var(--quote-text);
@@ -535,7 +536,7 @@
   .channels-account {
     margin-inline: 9px;
   }
-  .channels-bar-tools :is(.channels-icon-action, .channels-account) {
+  .channels-bar-tools .channels-account {
     position: relative;
   }
   /* A full touch target around each displayed control, within this row. */

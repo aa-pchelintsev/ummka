@@ -3,7 +3,14 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { collectionCopy } from "./collection-copy.ts";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 
-export { useDelayedVisibility as useCollectionRefreshVisibility } from "./use-delayed-visibility.ts";
+import { useDelayedVisibility } from "./use-delayed-visibility.ts";
+
+export { useDelayedVisibility as useCollectionRefreshVisibility };
+
+// Run in the pane so CollectionScroll can snapshot the reading position before the notice grows.
+export function usePostCollectionRefresh(status: string) {
+  return useDelayedVisibility(status === "refreshing", 3_000);
+}
 
 export function CollectionReadNotice({
   kind,
@@ -16,7 +23,7 @@ export function CollectionReadNotice({
   heading,
   refresh,
 }: {
-  kind: "all" | "pins" | "mentions";
+  kind: "all" | "pins" | "mentions" | "reactions";
   status: string;
   hasResponse: boolean;
   showRefresh: boolean;
@@ -32,7 +39,11 @@ export function CollectionReadNotice({
       ? text.saved
       : kind === "pins"
         ? text.pinsName
-        : text.mentions;
+        : kind === "reactions"
+          ? language === "ru"
+            ? "Реакции"
+            : "Reactions"
+          : text.mentions;
   const loading = status === "loading" || (status === "idle" && online);
   const refreshing = status === "refreshing";
   const failed =
@@ -47,13 +58,19 @@ export function CollectionReadNotice({
         ? ""
         : text.readNetwork;
   const coldFailure =
-    kind !== "mentions" && !hasResponse && failed && status !== "storage";
+    kind !== "mentions" &&
+    kind !== "reactions" &&
+    !hasResponse &&
+    failed &&
+    status !== "storage";
   const pendingText = refreshing
     ? text.updatingList
     : {
         all: text.loadingSaved,
         pins: text.loading,
         mentions: text.loadingMentions,
+        reactions:
+          language === "ru" ? "Загружаем реакции…" : "Loading reactions…",
       }[kind];
   const failureText = hasResponse
     ? text.updateFailed(reason)
@@ -116,7 +133,13 @@ export function CollectionReadNotice({
           variant="error"
           role="alert"
           titleRef={deniedTitle}
-          title={kind === "all" ? text.savedDenied : text.mentionsDenied}
+          title={
+            kind === "all"
+              ? text.savedDenied
+              : kind === "reactions"
+                ? text.unavailable
+                : text.mentionsDenied
+          }
         />
       )}
       {(loading || refreshing || failed) && (

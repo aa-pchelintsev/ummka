@@ -315,12 +315,6 @@
     margin-block-start: 2px;
   }
 }
-.collection-saved-trigger {
-  position: relative;
-}
-.collection-saved-trigger:hover {
-  background: #ffffff1c;
-}
 .collection-saved-trigger small {
   position: absolute;
   inset-inline-end: 0;

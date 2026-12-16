@@ -2,6 +2,7 @@ import {
   Component,
   type ReactNode,
   type RefObject,
+  useCallback,
   useLayoutEffect,
   useRef,
 } from "react";
@@ -9,6 +10,7 @@ import {
 type Props = {
   pane: RefObject<HTMLElement | null>;
   label: string;
+  tab?: { prefix: string; selected: string };
   children: ReactNode;
   pins?: boolean;
   preserveLeading?: boolean;
@@ -31,6 +33,7 @@ export type CollectionReadingPlace = {
 };
 
 export type CollectionReading = {
+  currentId?: string;
   place?: CollectionReadingPlace;
   attach(pane: HTMLElement): () => void;
   anchor(): string | undefined;
@@ -84,6 +87,7 @@ export function collectionReadingPlace(
 export function restoreCollectionReadingPlace(
   pane: HTMLElement | null,
   place: CollectionReadingPlace | undefined,
+  focus = true,
 ) {
   if (!pane || !place) return false;
   pane.scrollTop = place.scroll;
@@ -99,8 +103,17 @@ export function restoreCollectionReadingPlace(
     break;
   }
   const row = (place.focusedId && postRow(pane, place.focusedId)) || anchor;
-  row?.focus({ preventScroll: true });
+  if (focus) row?.focus({ preventScroll: true });
   return Boolean(row);
+}
+
+export function collectionRowOffset(
+  button: HTMLElement,
+  pane: HTMLElement | null,
+) {
+  return pane
+    ? button.getBoundingClientRect().top - pane.getBoundingClientRect().top
+    : undefined;
 }
 
 export function restoreCollectionRow(
@@ -110,18 +123,39 @@ export function restoreCollectionRow(
     scroll: number;
     offset?: number;
     neighbor?: number;
+    openingOrder?: readonly string[];
   } | null,
   notice?: HTMLElement | null,
 ) {
   if (!pane || !previous) return false;
   const exact = postRow(pane, previous.id);
   const rows =
-    !exact && previous.neighbor !== undefined
+    !exact && (previous.neighbor !== undefined || previous.openingOrder)
       ? pane.querySelectorAll<HTMLButtonElement>(rowSelector)
       : null;
-  const row =
-    exact ?? rows?.item(Math.min(previous.neighbor ?? 0, rows.length - 1));
-  if (!row) return false;
+  let row = exact;
+  if (rows) {
+    // Resolve against mounted rows. The list may still have been loading on Back.
+    const ids = previous.openingOrder;
+    const index = ids?.indexOf(previous.id) ?? -1;
+    if (ids && index >= 0) {
+      const byId = new Map(
+        Array.from(rows, (node) => [node.dataset.collectionPost, node]),
+      );
+      for (let d = 1; !row && d < ids.length; d++)
+        row = byId.get(ids[index + d]) ?? byId.get(ids[index - d]) ?? null;
+    }
+    row ??= rows.item(
+      Math.min(previous.neighbor ?? Math.max(0, index), rows.length - 1),
+    );
+  }
+  if (!row) {
+    const empty =
+      rows &&
+      pane.querySelector<HTMLElement>(".panel-state--empty h3[tabindex]");
+    empty?.focus({ preventScroll: true });
+    return Boolean(empty);
+  }
   pane.scrollTop = previous.scroll;
   const bounds = pane.getBoundingClientRect();
   if (exact && previous.offset !== undefined)
@@ -141,14 +175,70 @@ export function restoreCollectionRow(
   return true;
 }
 
+export function useCollectionPaging(
+  model: { load(beforeAppend?: (count: number) => void): unknown },
+  items: readonly { id: string }[],
+  status: string,
+  list: RefObject<HTMLElement | null>,
+  edge: RefObject<HTMLButtonElement | null>,
+  heading: RefObject<HTMLHeadingElement | null>,
+) {
+  const focusedPage = useRef<number | null>(null);
+  const readNext = useCallback(() => {
+    if (edge.current && document.activeElement === edge.current)
+      focusedPage.current = items.length;
+    void model.load((count) => {
+      // The first page may change while this request waits behind a refresh.
+      if (focusedPage.current !== null) focusedPage.current = count;
+    });
+  }, [model, items.length, edge]);
+  useLayoutEffect(() => {
+    const index = focusedPage.current;
+    if (index === null || status === "loading") return;
+    focusedPage.current = null;
+    if (
+      document.activeElement !== document.body &&
+      document.activeElement !== edge.current
+    )
+      return;
+    const fresh = items[index];
+    const row =
+      fresh &&
+      list.current?.querySelector<HTMLButtonElement>(
+        `[data-collection-post="${CSS.escape(fresh.id)}"]`,
+      );
+    (row ?? edge.current ?? heading.current)?.focus({ preventScroll: true });
+  }, [items, status, list, edge, heading]);
+  return readNext;
+}
+
 export function useCollectionReading(
   pane: RefObject<HTMLElement | null>,
   heading: RefObject<HTMLHeadingElement | null>,
   restore: RefObject<Parameters<typeof restoreCollectionRow>[1]>,
   reading: CollectionReading | undefined,
+  pending = false,
 ) {
   const openingPlace = useRef(reading?.place);
+  const initialFocus = useRef<Element | null>(null);
   useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (pending) {
+      initialFocus.current ??= active;
+      return;
+    }
+    if (
+      (initialFocus.current &&
+        active !== initialFocus.current &&
+        active !== document.body) ||
+      pane.current
+        ?.closest(".mentions-pane")
+        ?.querySelector(".activity-tabs")
+        ?.contains(document.activeElement)
+    ) {
+      restoreCollectionReadingPlace(pane.current, openingPlace.current, false);
+      return;
+    }
     if (restoreCollectionRow(pane.current, restore.current))
       restore.current = null;
     else if (
@@ -156,13 +246,14 @@ export function useCollectionReading(
       !restoreCollectionReadingPlace(pane.current, openingPlace.current)
     )
       heading.current?.focus();
-  }, [pane, heading, restore]);
+  }, [pane, heading, restore, pending]);
   useLayoutEffect(() => {
     if (pane.current && reading) return reading.attach(pane.current);
   }, [pane, reading]);
 }
 
 export class CollectionScroll extends Component<Props> {
+  private waitingHeading: HTMLElement | null = null;
   // Capture the reading position before React changes row or status heights.
   getSnapshotBeforeUpdate(old: Props): Snapshot {
     const pane = this.props.pane.current;
@@ -178,7 +269,7 @@ export class CollectionScroll extends Component<Props> {
     const id =
       focused?.dataset.collectionPost ?? focused?.dataset.collectionRemove;
     const index =
-      this.props.pins && id && rows
+      id && rows
         ? Array.from(rows).findIndex((row) => row.dataset.collectionPost === id)
         : -1;
     if (!pane?.clientHeight || (pane.scrollTop <= 1 && !old.keepTop))
@@ -245,6 +336,17 @@ export class CollectionScroll extends Component<Props> {
         pane.scrollTop += surviving.getBoundingClientRect().top - y;
       else if (pane.querySelector(rowSelector)) pane.scrollTop = 0;
     }
+    if (this.waitingHeading) {
+      const target = pane.querySelector<HTMLElement>(
+        "[data-collection-post], .panel-state--empty h3[tabindex], [data-collection-retry]",
+      );
+      if (this.waitingHeading !== document.activeElement)
+        this.waitingHeading = null;
+      else if (target) {
+        this.waitingHeading = null;
+        target.focus({ preventScroll: true });
+      }
+    }
     if (
       previous.focused &&
       !previous.focused.isConnected &&
@@ -263,14 +365,16 @@ export class CollectionScroll extends Component<Props> {
               `[data-collection-remove="${CSS.escape(neighbor.dataset.collectionPost)}"]:not(:disabled)`,
             )
           : null;
-      (
+      const target =
         (same || nextAction || neighbor) ??
         surviving ??
         rows[0] ??
         pane.querySelector<HTMLElement>("[data-collection-page]:enabled") ??
-        pane.querySelector<HTMLElement>(".panel-state--empty h3[tabindex]") ??
-        pane.closest("aside")?.querySelector("h2")
-      )?.focus({ preventScroll: true });
+        pane.querySelector<HTMLElement>(".panel-state--empty h3[tabindex]");
+      const heading = pane.closest("aside")?.querySelector("h2") ?? null;
+      if (!target && pane.querySelector(".panel-state--pending"))
+        this.waitingHeading = heading;
+      (target ?? heading)?.focus({ preventScroll: true });
     }
   }
   render() {
@@ -279,8 +383,14 @@ export class CollectionScroll extends Component<Props> {
         ref={this.props.pane}
         data-update-content
         className="channels-pane-body collection-rows"
-        aria-label={this.props.label}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users can scroll the results even when there are no row buttons.
+        role={this.props.tab ? "tabpanel" : undefined}
+        id={this.props.tab ? `${this.props.tab.prefix}-page` : undefined}
+        aria-labelledby={
+          this.props.tab
+            ? `${this.props.tab.prefix}-${this.props.tab.selected}`
+            : undefined
+        }
+        aria-label={this.props.tab ? undefined : this.props.label}
         tabIndex={0}
       >
         {this.props.children}

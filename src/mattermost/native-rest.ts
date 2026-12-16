@@ -4997,13 +4997,14 @@ export async function openAccountRestConnection(
       teamId: string,
       before: { at: number; id: string } | null = null,
       limit = 30,
+      retained?: readonly string[],
     ) {
       return readWhileOpen(() =>
         invoke<{
           membership: string;
           items: { at: number; post: LocalPost }[];
           next: { at: number; id: string } | null;
-        }>("read_received_reactions", { rid, teamId, before, limit }),
+        }>("read_received_reactions", { rid, teamId, before, limit, retained }),
       );
     },
     readSavedPost(channelId: string, postId: string) {

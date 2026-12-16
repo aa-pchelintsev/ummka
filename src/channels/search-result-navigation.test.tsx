@@ -3666,7 +3666,7 @@ test("archived channels show the pinned messages and keep the shared action hidd
   expect(account.setPostPinned).not.toHaveBeenCalled();
 });
 
-test.each(["Saved messages", "Pinned messages", "Mentions"])(
+test.each(["Saved messages", "Pinned messages", "Mentions and reactions"])(
   "the compact %s header places Back before its heading and the scroll target after it",
   async (name) => {
     fixture();
@@ -3686,13 +3686,16 @@ test.each(["Saved messages", "Pinned messages", "Mentions"])(
     const heading = pane.getByRole("heading", { name });
     const back = pane.getByRole("button", {
       name:
-        name === "Mentions"
+        name === "Mentions and reactions"
           ? "Close panel"
           : name === "Pinned messages"
             ? "Back to conversation"
             : "Close collection",
     });
-    const contents = pane.getByRole("region", { name: "Side panel contents" });
+    const contents =
+      name === "Mentions and reactions"
+        ? pane.getByRole("tabpanel", { name: "Mentions" })
+        : pane.getByRole("region", { name: "Side panel contents" });
     expect(
       back.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -3751,7 +3754,7 @@ test("reopening Saved keeps the previous rows through a failed refresh and retri
   retry.focus();
   fireEvent.click(retry);
   const waiting = await pane().findByText("Updating the list…", undefined, {
-    timeout: 2500,
+    timeout: 4500,
   });
   expect(document.activeElement).toBe(waiting.parentElement);
   await act(async () => finish(previous));
@@ -3958,6 +3961,787 @@ test.each(
   },
 );
 
+test("received reactions show all badges, open a reply and restore the row and toolbar", async () => {
+  resizeWorkspace(1440);
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const { account, profileReads } = fixture();
+  const vera = channelProfile({ id: other, username: "vera" });
+  profileReads.mockResolvedValue([vera]);
+  account.readSavedProfiles.mockResolvedValue({
+    profiles: { [other]: vera },
+    usernames: { vera: other },
+  });
+  account.readReactionActivity.mockResolvedValue({
+    membership: "0",
+    seenThrough: 50,
+    compactTab: "mentions",
+    hasNew: true,
+  });
+  const reactions = Array.from({ length: 20 }, (_, i) => ({
+    postId: reply.id,
+    channelId: reply.channelId,
+    userId: other,
+    emojiName: i === 0 ? "heart" : "party" + i,
+    createAt: 100,
+    updateAt: 100,
+    deleteAt: 0,
+    remoteId: "",
+  }));
+  account.readReceivedReactions.mockResolvedValue({
+    membership: "0",
+    items: [
+      {
+        at: 100,
+        post: { ...reply, message: "## Release **ready**", reactions },
+      },
+    ],
+    next: null,
+  });
+  const trigger = await screen.findByRole("button", {
+    name: /^Reactions to my messages, New/,
+  });
+  fireEvent.click(trigger);
+  const row = await screen.findByRole("button", { name: /Release ready/ });
+  expect(row.querySelectorAll(".post-reaction")).toHaveLength(20);
+  expect(row.querySelector("button")).toBeNull();
+  await waitFor(() =>
+    expect(
+      row
+        .querySelector('[data-reaction-name="heart"]')
+        ?.getAttribute("data-tooltip"),
+    ).toBe("vera"),
+  );
+  expect(row.querySelector(".inbox-excerpt")?.textContent).toBe(
+    "Release ready",
+  );
+  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
+  const list = row.closest(".collection-rows") as HTMLElement;
+  list.scrollTop = 19;
+  fireEvent.click(row.querySelector(".post-reaction") as HTMLElement);
+  const thread = await screen.findByRole("complementary", { name: "Thread" });
+  expect(await within(thread).findByText(reply.message)).toBeTruthy();
+  expect(account.markReactionActivitySeen).toHaveBeenCalledWith(
+    winter,
+    100,
+    "0",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Back to reactions" }));
+  const restored = await screen.findByRole("button", { name: /Release ready/ });
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(restored.getAttribute("aria-current")).toBe("true");
+  expect(restored.closest(".collection-rows")?.scrollTop).toBe(19);
+  fireEvent.keyDown(restored, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(trigger));
+});
+
+test("back to reactions keeps the opened row at its viewport offset after insertion", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const first = { post: { ...root, message: "First reaction" }, at: 110 };
+  const selected = { post: { ...reply, message: "Offset reaction" }, at: 100 };
+  const page = { membership: "0", items: [first, selected], next: null };
+  account.readReceivedReactions.mockResolvedValue(page);
+  const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+  onTestFinished(() => {
+    geometry.mockRestore();
+  });
+  geometry.mockImplementation(function (this: HTMLElement) {
+    if (this.matches(".collection-rows")) return new DOMRect(0, 20, 320, 400);
+    const list = this.closest(".collection-rows");
+    if (!list || !this.matches("[data-collection-post]")) return new DOMRect();
+    const index = [...list.querySelectorAll("[data-collection-post]")].indexOf(
+      this,
+    );
+    return new DOMRect(0, 20 + 100 * index - list.scrollTop, 320, 100);
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const row = () => screen.findByRole("button", { name: /Offset reaction/ });
+  const opened = await row();
+  (opened.closest(".collection-rows") as HTMLElement).scrollTop = 73;
+  expect(opened.getBoundingClientRect().top).toBe(47);
+  fireEvent.click(opened);
+  const back = await screen.findByRole("button", { name: "Back to reactions" });
+  account.readReceivedReactions.mockResolvedValue({
+    ...page,
+    items: [
+      {
+        post: { ...root, id: "z".repeat(26), message: "New reaction" },
+        at: 120,
+      },
+      ...page.items,
+    ],
+  });
+  await act(async () => {
+    for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+      notify();
+  });
+  fireEvent.click(back);
+  const returned = await row();
+  expect(document.activeElement === returned).toBe(true);
+  expect(returned.getBoundingClientRect().top).toBe(47);
+});
+
+test.each(["neighbor", "empty", "pending", "late neighbor"])(
+  "back to reactions after removal restores the neighbor or empty state (%s)",
+  async (mode) => {
+    const neighbor = mode.endsWith("neighbor");
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    let finish!: () => void;
+    if (mode === "pending" || mode === "late neighbor")
+      account.refreshReceivedReactions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve("updated");
+          }),
+      );
+    const survivor = {
+      post: { ...root, message: "Adjacent reaction" },
+      at: 90,
+    };
+    const page = { membership: "0", next: null };
+    account.readReceivedReactions.mockResolvedValue({
+      ...page,
+      items: [
+        { post: { ...reply, message: "Vanishing reaction" }, at: 100 },
+        survivor,
+      ],
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    const row = await screen.findByRole("button", {
+      name: /Vanishing reaction/,
+    });
+    (row.closest(".collection-rows") as HTMLElement).scrollTop = 73;
+    fireEvent.click(row);
+    const back = await screen.findByRole("button", {
+      name: "Back to reactions",
+    });
+    account.readReceivedReactions.mockResolvedValue({
+      ...page,
+      items: mode === "neighbor" ? [survivor] : [],
+    });
+    await act(async () => {
+      for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+        notify();
+    });
+    fireEvent.click(back);
+    if (mode === "pending" || mode === "late neighbor") {
+      await screen.findByText("Loading reactions…");
+      if (neighbor)
+        account.readReceivedReactions.mockResolvedValue({
+          ...page,
+          items: [
+            {
+              post: { ...root, id: "z".repeat(26), message: "New reaction" },
+              at: 120,
+            },
+            survivor,
+          ],
+        });
+      await act(async () => finish());
+    }
+    const target = neighbor
+      ? await screen.findByRole("button", { name: /Adjacent reaction/ })
+      : await screen.findByRole("heading", { name: "No reactions yet" });
+    if (neighbor)
+      expect(target.closest(".collection-rows")?.scrollTop).toBe(73);
+    expect(document.activeElement === target).toBe(true);
+  },
+);
+
+test("a slow reaction refresh shows progress above usable rows after the collection delay", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const first = {
+    membership: "0",
+    items: [{ post: { ...root, message: "Cached reaction" }, at: 70 }],
+    next: null,
+  };
+  let release!: (page: typeof first) => void;
+  let finish!: (result: "updated") => void;
+  account.readReceivedReactions.mockResolvedValue(first).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  account.refreshReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  await waitFor(() => expect(release).toBeDefined());
+  expect(screen.queryByText("Loading reactions…")).toBeNull();
+  await act(async () => release(first));
+  const row = await screen.findByRole("button", { name: /Cached reaction/ });
+  row.focus();
+  const list = row.closest<HTMLElement>(".collection-rows");
+  if (!list) throw new Error("Missing reaction list");
+  Object.defineProperty(list, "clientHeight", { value: 120 });
+  list.scrollTop = 40;
+  vi.spyOn(row, "getBoundingClientRect").mockImplementation(() => {
+    const visible = list.querySelector(
+      ".panel-state--refresh:not([data-quiet])",
+    );
+    return new DOMRect(0, (visible ? 32 : 0) - list.scrollTop, 300, 180);
+  });
+  const before = row.getBoundingClientRect().top;
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  const notice = await screen.findByText(
+    "Updating the list…",
+    {},
+    { timeout: 4500 },
+  );
+  expect(
+    notice.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(row);
+  expect(row.getBoundingClientRect().top).toBe(before);
+  await act(async () => finish("updated"));
+  expect(screen.queryByText("Updating the list…")).toBeNull();
+  expect(row.getBoundingClientRect().top).toBe(before);
+  expect(document.activeElement).toBe(row);
+});
+
+test.each(["failure", "success", "interim"])(
+  "reaction paging keeps focus after a queued refresh (%s)",
+  async (mode) => {
+    const failed = mode === "failure";
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    const first = {
+      membership: "0",
+      items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
+      next: { at: 70, id: root.id },
+    };
+    let refresh!: () => void;
+    let finish!: () => void;
+    account.refreshReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          refresh = () =>
+            failed ? reject(new Error("network")) : resolve("updated");
+        }),
+    );
+    account.readReceivedReactions.mockResolvedValueOnce(first);
+    if (mode === "interim")
+      account.readReceivedReactions.mockResolvedValueOnce({
+        ...first,
+        next: null,
+      });
+    if (!failed)
+      account.readReceivedReactions.mockResolvedValueOnce({
+        ...first,
+        items: [
+          {
+            post: { ...root, id: "x".repeat(26), message: "Refreshed head" },
+            at: 80,
+          },
+          ...first.items,
+        ],
+      });
+    account.readReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({
+              membership: "0",
+              items: [
+                { post: { ...reply, message: "Final reaction" }, at: 20 },
+              ],
+              next: null,
+            });
+        }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    const load = await screen.findByRole("button", { name: "Load more" });
+    load.focus();
+    fireEvent.click(load);
+    if (mode === "interim")
+      await act(async () => {
+        for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+          notify();
+      });
+    await act(async () => refresh());
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish());
+    const appended = await screen.findByRole("button", {
+      name: /Final reaction/,
+    });
+    expect(document.activeElement === appended).toBe(true);
+  },
+);
+
+test("reaction paging retry rebuilds a failed refreshed head before appending", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const cached = {
+    membership: "0",
+    items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
+    next: { at: 70, id: root.id },
+  };
+  const cursor = { at: 100, id: "z".repeat(26) };
+  let finish!: () => void;
+  account.refreshReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve("updated");
+      }),
+  );
+  const read = account.readReceivedReactions;
+  read
+    .mockResolvedValueOnce(cached)
+    .mockRejectedValueOnce(new Error("storage"))
+    .mockResolvedValueOnce({
+      ...cached,
+      items: [
+        { post: { ...root, id: cursor.id, message: "New reaction" }, at: 100 },
+      ],
+      next: cursor,
+    })
+    .mockImplementation(async (_team, next, _limit, retained) => {
+      if (retained) return { ...cached, items: [], next: null };
+      if (!next) throw new Error("Missing continuation cursor");
+      return {
+        ...cached,
+        items: [{ post: { ...reply, message: "Older reaction" }, at: 20 }],
+        next: null,
+      };
+    });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const load = await screen.findByRole("button", { name: "Load more" });
+  load.focus();
+  fireEvent.click(load);
+  await act(async () => finish());
+  await waitFor(() =>
+    expect(
+      document.activeElement?.classList.contains("page-edge__action"),
+    ).toBe(true),
+  );
+  const retry = document.activeElement as HTMLButtonElement;
+  expect(retry.textContent).toBe("Try again");
+  fireEvent.click(retry);
+  await waitFor(() => expect(read).toHaveBeenLastCalledWith(winter, cursor));
+  const appended = await screen.findByRole("button", {
+    name: /Older reaction/,
+  });
+  await waitFor(() => expect(document.activeElement === appended).toBe(true));
+  expect(account.refreshReceivedReactions).toHaveBeenCalledTimes(1);
+});
+
+test("reaction paging returns focus to retry and then the first appended post", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const first = {
+    membership: "0",
+    items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
+    next: { at: 70, id: root.id },
+  };
+  account.readReceivedReactions.mockResolvedValue(first);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const load = await screen.findByRole("button", { name: "Load more" });
+  await waitFor(() =>
+    expect(
+      account.readReceivedReactions.mock.calls.length,
+    ).toBeGreaterThanOrEqual(2),
+  );
+  account.readReceivedReactions
+    .mockRejectedValueOnce(new Error("storage"))
+    .mockResolvedValueOnce({
+      membership: "0",
+      items: [{ post: { ...reply, message: "Older reaction" }, at: 20 }],
+      next: null,
+    });
+  load.focus();
+  fireEvent.click(load);
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(document.activeElement).toBe(retry);
+  fireEvent.click(retry);
+  const older = await screen.findByRole("button", { name: /Older reaction/ });
+  expect(document.activeElement).toBe(older);
+});
+
+test("reactions from the Threads list use the main area even with a retained channel", async () => {
+  resizeWorkspace(1440);
+  fixture();
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const heading = await screen.findByRole("heading", { name: "Reactions" });
+  expect(
+    heading.closest(".reactions-pane")?.hasAttribute("data-standalone"),
+  ).toBe(true);
+});
+
+test.each(["tab", "search", "interim"])(
+  "reaction tabs retain selection and scrolling without stealing focus from %s when SQLite returns",
+  async (target) => {
+    const resize = resizeWorkspace(1440);
+    const { account } = fixture();
+    account.openRecentMentions.mockResolvedValue({
+      readPage: vi.fn().mockResolvedValue({
+        items: [],
+        nextPage: null,
+        firstInaccessiblePostTime: 0,
+      }),
+      filterKey: "mentions",
+    });
+    const page = {
+      membership: "0",
+      items: [{ post: { ...reply, message: "Current reaction" }, at: 100 }],
+      next: null,
+    };
+    account.readReceivedReactions.mockResolvedValue(page);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    const row = () => screen.findByRole("button", { name: /Current reaction/ });
+    fireEvent.click(await row());
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Back to reactions" }),
+    );
+    const restored = await row();
+    expect(restored.getAttribute("aria-current")).toBe("true");
+    resize(390);
+    const pane = restored.closest(".collection-rows") as HTMLElement;
+    pane.scrollTop = 39;
+    restored.focus();
+    fireEvent.click(await screen.findByRole("tab", { name: "Mentions" }));
+    const mentions = await screen.findByRole("tab", {
+      name: "Mentions",
+      selected: true,
+    });
+    await waitFor(() => expect(document.activeElement === mentions).toBe(true));
+    let finish!: () => void;
+    if (target === "interim") {
+      account.readReceivedReactions.mockResolvedValueOnce({
+        ...page,
+        items: [],
+      });
+      account.refreshReceivedReactions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve("updated");
+          }),
+      );
+    } else
+      account.readReceivedReactions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(page);
+          }),
+      );
+    fireEvent.keyDown(mentions, { key: "ArrowRight" });
+    if (target === "interim") {
+      const pending = await screen.findByText("Loading reactions…");
+      // A real viewport clamps the scroll offset when the list is empty.
+      (pending.closest(".collection-rows") as HTMLElement).scrollTop = 0;
+    }
+    fireEvent.keyDown(
+      await screen.findByRole("tab", { name: "Reactions", selected: true }),
+      { key: "ArrowLeft" },
+    );
+    await act(async () => finish());
+    account.readReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(page);
+        }),
+    );
+    fireEvent.keyDown(
+      await screen.findByRole("tab", { name: "Mentions", selected: true }),
+      { key: "ArrowRight" },
+    );
+    const tab = await screen.findByRole("tab", {
+      name: "Reactions",
+      selected: true,
+    });
+    await waitFor(() => expect(document.activeElement === tab).toBe(true));
+    const control =
+      target === "tab"
+        ? tab
+        : await screen.findByRole("button", { name: "Search" });
+    control.focus();
+    await act(async () => finish());
+    const current = await row();
+    expect(current.getAttribute("aria-current")).toBe("true");
+    expect(current.closest(".collection-rows")?.scrollTop).toBe(39);
+    expect(document.activeElement === control).toBe(true);
+  },
+);
+
+test("closing reactions returns focus to the compact entry while the initial tab is pending", async () => {
+  const resize = resizeWorkspace(741);
+  const { account } = fixture();
+  let finish!: () => void;
+  account.readReactionActivity.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            membership: "0",
+            hasNew: false,
+            compactTab: "reactions",
+            seenThrough: 50,
+          });
+      }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  resize(740);
+  const tab = await screen.findByRole("tab", {
+    name: "Reactions",
+    selected: true,
+  });
+  tab.focus();
+  fireEvent.keyDown(tab, { key: "Escape" });
+  const compact = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
+  expect(document.activeElement === compact).toBe(true);
+  fireEvent.click(compact);
+  expect(screen.queryByRole("tab")).toBeNull();
+  await act(async () => finish());
+  expect(document.activeElement === compact).toBe(true);
+  fireEvent.click(compact);
+  expect(
+    await screen.findByRole("tab", { name: "Reactions", selected: true }),
+  ).toBeTruthy();
+});
+
+test("closing reactions after both breakpoints restores the remounted desktop trigger", async () => {
+  const resize = resizeWorkspace(741);
+  fixture();
+  const opener = () =>
+    screen.findByRole("button", { name: "Reactions to my messages" });
+  fireEvent.click(await opener());
+  resize(740);
+  await screen.findByRole("tab", { name: "Reactions", selected: true });
+  resize(741);
+  fireEvent.keyDown(await screen.findByRole("heading", { name: "Reactions" }), {
+    key: "Escape",
+  });
+  const button = await opener();
+  await waitFor(() => expect(document.activeElement === button).toBe(true));
+});
+
+test.each(["ready", "refreshing", "search"])(
+  "removing the only reaction row respects the active control (%s)",
+  async (mode) => {
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    let finish!: () => void;
+    if (mode !== "ready")
+      account.refreshReceivedReactions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve("updated");
+          }),
+      );
+    account.readReceivedReactions.mockResolvedValue({
+      membership: "0",
+      items: [{ post: { ...root, message: "Last reaction" }, at: 70 }],
+      next: null,
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    (await screen.findByRole("button", { name: /Last reaction/ })).focus();
+    account.readReceivedReactions.mockResolvedValue({
+      membership: "0",
+      items: [],
+      next: null,
+    });
+    await act(async () => {
+      for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+        notify();
+    });
+    const control =
+      mode === "search"
+        ? await screen.findByRole("button", { name: "Search" })
+        : undefined;
+    control?.focus();
+    if (mode !== "ready") await act(async () => finish());
+    const empty = await screen.findByRole("heading", {
+      name: "No reactions yet",
+    });
+    expect(document.activeElement === (control ?? empty)).toBe(true);
+  },
+);
+
+test("received reactions keep the focused post through a resize and restore focus to the visible trigger", async () => {
+  const resize = resizeWorkspace(741);
+  const { account } = fixture();
+  account.readReceivedReactions.mockResolvedValue({
+    membership: "0",
+    items: [{ post: { ...root, message: "One reaction" }, at: 70 }],
+    next: null,
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const row = await screen.findByRole("button", { name: /One reaction/ });
+  row.focus();
+  resize(740);
+  expect(
+    await screen.findByRole("tab", { name: "Reactions", selected: true }),
+  ).toBeTruthy();
+  expect(document.activeElement).toBe(row);
+  resize(741);
+  expect(screen.queryByRole("tab", { name: "Reactions" })).toBeNull();
+  expect(document.activeElement).toBe(row);
+  resize(740);
+  (
+    await screen.findByRole("tab", { name: "Reactions", selected: true })
+  ).focus();
+  resize(741);
+  expect(document.activeElement).toBe(
+    await screen.findByRole("heading", { name: "Reactions" }),
+  );
+  resize(740);
+  expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
+  expect(account.setCompactActivityTab).not.toHaveBeenCalled();
+  fireEvent.keyDown(row, { key: "Escape" });
+  const compact = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(compact));
+});
+
+test.each(
+  isAndroid ? ["channel drawer", "full-screen search"] : ["full-screen search"],
+)(
+  "the %s only acknowledges reactions visible before it opened",
+  async (cover) => {
+    vi.stubGlobal("innerWidth", 390);
+    resizeWorkspace(390);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { account } = fixture();
+    account.readReactionActivity.mockResolvedValue({
+      membership: "0",
+      seenThrough: 1,
+      compactTab: "reactions",
+      hasNew: false,
+    });
+    const show = (at: number) =>
+      account.readReceivedReactions.mockResolvedValue({
+        membership: "0",
+        items: [{ post: { ...root, message: "Covered reaction " + at }, at }],
+        next: null,
+      });
+    show(70);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Mentions and reactions" }),
+    );
+    await screen.findByRole("button", { name: /Covered reaction 70/ });
+    const drawer = cover === "channel drawer";
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: drawer ? "Open channels" : "Search",
+      }),
+    );
+    if (!drawer)
+      await waitFor(() =>
+        expect(
+          document.querySelector("dialog[open][data-covers-viewport]"),
+        ).toBeTruthy(),
+      );
+    show(80);
+    await act(async () => {
+      for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+        notify();
+    });
+    expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
+    if (drawer)
+      fireEvent.click(await screen.findByRole("button", { name: "Home" }));
+    else {
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.change(dialog.getByRole("combobox"), {
+        target: { value: "window" },
+      });
+      fireEvent.click(dialog.getByRole("button", { name: "Search" }));
+    }
+    await waitFor(() =>
+      expect(account.markReactionActivitySeen).toHaveBeenCalledExactlyOnceWith(
+        winter,
+        70,
+        "0",
+      ),
+    );
+  },
+);
+
+test("received reactions remember the compact tab across visits and a fresh workspace", async () => {
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
+  const { account, view } = fixture();
+  account.openRecentMentions.mockResolvedValue({
+    readPage: vi.fn().mockResolvedValue({
+      items: [],
+      nextPage: null,
+      firstInaccessiblePostTime: 0,
+    }),
+    filterKey: "mentions",
+  });
+  const open = async () =>
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Mentions and reactions/ }),
+    );
+  await open();
+  const checkPanel = async (name: string) => {
+    const tab = await screen.findByRole("tab", { name, selected: true });
+    const panel = screen.getByRole("tabpanel", { name });
+    expect(tab.id).toBeTruthy();
+    expect(panel.getAttribute("aria-labelledby")).toBe(tab.id);
+    expect(panel.id).toBeTruthy();
+    for (const button of screen.getAllByRole("tab"))
+      expect(button.getAttribute("aria-controls")).toBe(panel.id);
+  };
+  await checkPanel("Mentions");
+  expect(screen.queryByRole("button", { name: /^Reactions to my/ })).toBeNull();
+  fireEvent.keyDown(
+    await screen.findByRole("tab", { name: "Mentions", selected: true }),
+    { key: "End" },
+  );
+  const selected = () =>
+    screen.findByRole("tab", { name: /^Reactions/, selected: true });
+  await checkPanel("Reactions");
+  fireEvent.keyDown(await selected(), { key: "Escape" });
+  expect(account.setCompactActivityTab).toHaveBeenCalledWith(
+    winter,
+    "reactions",
+    "0",
+  );
+  await open();
+  await selected();
+  view.unmount();
+  const fresh = fixture().account;
+  fresh.readReactionActivity.mockResolvedValue({
+    membership: "0",
+    seenThrough: 50,
+    compactTab: "reactions",
+    hasNew: false,
+  });
+  await open();
+  await selected();
+  expect(fresh.openRecentMentions).not.toHaveBeenCalled();
+});
+
 test("opens a mentioned reply and returns to its row, scroll position and toolbar opener", async () => {
   const { account } = fixture();
   const readPage = vi.fn().mockResolvedValue({
@@ -3969,7 +4753,9 @@ test("opens a mentioned reply and returns to its row, scroll position and toolba
     readPage,
     filterKey: "mentions",
   });
-  const trigger = await screen.findByRole("button", { name: "Mentions" });
+  const trigger = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
   await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
   fireEvent.click(trigger);
   const row = await screen.findByRole("button", {
@@ -4012,11 +4798,15 @@ test("a temporary mention read failure is distinct from empty and retries the sa
     readPage,
     filterKey: "mentions",
   });
-  const trigger = await screen.findByRole("button", { name: "Mentions" });
+  const trigger = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
   await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
   fireEvent.click(trigger);
   const pane = within(
-    await screen.findByRole("complementary", { name: "Mentions" }),
+    await screen.findByRole("complementary", {
+      name: "Mentions and reactions",
+    }),
   );
   await pane.findByRole("alert");
   expect(pane.queryByText("No mentions yet")).toBeNull();
@@ -4025,7 +4815,7 @@ test("a temporary mention read failure is distinct from empty and retries the sa
   fireEvent.click(retry);
   await pane.findByText("No mentions yet");
   expect(document.activeElement).toBe(
-    pane.getByRole("heading", { name: "Mentions" }),
+    pane.getByRole("heading", { name: "Mentions and reactions" }),
   );
   expect(account.openRecentMentions).toHaveBeenCalledTimes(1);
   expect(readPage.mock.calls.map((call) => call[0])).toEqual([0, 0]);
@@ -4054,11 +4844,15 @@ test("keyboard pagination returns to retry after a refusal and focuses the first
     readPage,
     filterKey: "mentions",
   });
-  const trigger = await screen.findByRole("button", { name: "Mentions" });
+  const trigger = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
   await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
   fireEvent.click(trigger);
   const pane = within(
-    await screen.findByRole("complementary", { name: "Mentions" }),
+    await screen.findByRole("complementary", {
+      name: "Mentions and reactions",
+    }),
   );
   const next = await pane.findByRole("button", {
     name: "Load earlier mentions",
@@ -4103,7 +4897,9 @@ test("mentions paint immediately, resolve a repeated outside channel once and fo
       firstInaccessiblePostTime: 0,
     }),
   });
-  const open = await screen.findByRole("button", { name: "Mentions" });
+  const open = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
   await waitFor(() => expect(open.hasAttribute("disabled")).toBe(false));
   fireEvent.click(open);
   await screen.findByText(root.message);
@@ -4118,7 +4914,9 @@ test("mentions paint immediately, resolve a repeated outside channel once and fo
   });
   fireEvent.click(open);
   const pane = within(
-    await screen.findByRole("complementary", { name: "Mentions" }),
+    await screen.findByRole("complementary", {
+      name: "Mentions and reactions",
+    }),
   );
   await waitFor(() => expect(pane.getAllByText(/# New team/)).toHaveLength(2));
   await act(async () => finish(identity));
@@ -4433,7 +5231,7 @@ test.each(["saved", "mentions"] as const)(
   "the account handles one rejected %s refresh while reading its result",
   async (kind) => {
     const { account } = fixture();
-    const name = kind === "saved" ? "Saved messages" : "Mentions";
+    const name = kind === "saved" ? "Saved messages" : "Mentions and reactions";
     const row = {
       name: kind === "saved" ? /Saved reply preview/ : /Mentioned reply/,
     };
@@ -6040,7 +6838,9 @@ test.skipIf(!isAndroid)(
       }),
       filterKey: "mentions",
     });
-    const trigger = await screen.findByRole("button", { name: "Mentions" });
+    const trigger = await screen.findByRole("button", {
+      name: "Mentions and reactions",
+    });
     await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
     fireEvent.click(trigger);
     for (const [message, role, directionTarget] of [
@@ -6061,7 +6861,7 @@ test.skipIf(!isAndroid)(
       motion.mockClear();
       fireEvent.click(screen.getByRole("button", { name: "Back to mentions" }));
       const mentions = await screen.findByRole("complementary", {
-        name: "Mentions",
+        name: "Mentions and reactions",
       });
       expect(motion.mock.calls).toEqual([[mentions, "back"]]);
     }
@@ -6187,7 +6987,9 @@ test
         }),
         filterKey: "mentions",
       });
-      fireEvent.click(await screen.findByRole("button", { name: "Mentions" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Mentions and reactions" }),
+      );
       trigger = await screen.findByRole("button", { name: /Recent mention/ });
     } else if (source === "channel file") {
       fireEvent.click(screen.getByRole("button", { name: "Open channels" }));
@@ -6570,7 +7372,7 @@ test.each([
   },
 );
 
-test.each(["Saved messages", "Mentions"] as const)(
+test.each(["Saved messages", "Mentions and reactions"] as const)(
   "an ordinary %s reopen never paints the previous team's window or late response",
   async (name) => {
     const { account } = fixture();
@@ -6648,7 +7450,7 @@ test.each(["Saved messages", "Mentions"] as const)(
   },
 );
 
-test.each(["Saved messages", "Mentions"] as const)(
+test.each(["Saved messages", "Mentions and reactions"] as const)(
   "reconnect revalidates the currently visible row in an open %s pane",
   async (name) => {
     const { account } = fixture();
@@ -6724,9 +7526,11 @@ test.each(["Saved messages", "Mentions"] as const)(
           );
         await pane.findByText(`Window row ${index}`);
       }
-      const scroller = pane.getByRole("region", {
-        name: "Side panel contents",
-      });
+      const scroller = saved
+        ? pane.getByRole("region", {
+            name: "Side panel contents",
+          })
+        : pane.getByRole("tabpanel", { name: "Mentions" });
       Object.defineProperty(scroller, "clientHeight", { value: 120 });
       geometry.mockImplementation(function (this: HTMLElement) {
         if (this === scroller) return new DOMRect(0, 20, 300, 120);
