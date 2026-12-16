@@ -32,7 +32,7 @@ type Unknown = Readonly<{
   action: Action;
   post?: ThreadMarkPost;
   previousViewedAt?: number;
-  through?: number;
+  recovery?: { through?: number; checkAfter?: number };
 }>;
 type Manual =
   | { kind: "read" }
@@ -234,7 +234,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   reply?: ThreadReadReply;
                   prepareWindow?: () => ThreadReadWindow;
                   checkBeforeRead?: CheckBeforeRead;
-                  recovery?: Unknown;
+                  retryOf?: Unknown;
                 }
               | Manual,
             observer?: AbortSignal,
@@ -272,9 +272,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               // and membership before committing to the prepared timestamp.
               if (
                 command.kind === "auto" &&
-                command.recovery &&
+                command.retryOf &&
                 (!available() ||
-                  root.unknown !== command.recovery ||
+                  root.unknown !== command.retryOf ||
                   !dispatchedWindow ||
                   command.prepareWindow?.().readAt !== dispatchedWindow.readAt)
               )
@@ -282,6 +282,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   "Thread recovery superseded",
                   "AbortError",
                 );
+              // Spend the single retry only when native preparation succeeded.
+              if (command.kind === "auto" && command.retryOf?.recovery)
+                command.retryOf.recovery.through = undefined;
               if (!operation.sent) startDeadline();
               operation.sent = true;
             };
@@ -348,7 +351,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               signal.throwIfAborted();
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
               if (mark && command.kind === "auto") {
-                if (command.recovery) setUncertainty();
+                if (command.retryOf) setUncertainty();
                 entryConfirmed = true;
                 if (command.reply) covered.add(command.reply.id);
                 for (const row of dispatchedWindow?.rows ?? [])
@@ -387,10 +390,9 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   ...(command.kind === "auto" &&
                     dispatchedWindow && {
                       previousViewedAt: dispatchedWindow.previousViewedAt,
-                      // A second lost receipt may be checked, never replayed again.
-                      through: command.recovery
-                        ? undefined
-                        : dispatchedWindow.through,
+                      recovery: command.retryOf?.recovery ?? {
+                        through: dispatchedWindow.through,
+                      },
                     }),
                 };
                 setUncertainty(attempt);
@@ -515,7 +517,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               reply?: ThreadReadReply,
               prepareWindow?: () => ThreadReadWindow,
               checkBeforeRead?: CheckBeforeRead,
-              recovery?: Unknown,
+              retryOf?: Unknown,
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
@@ -530,16 +532,16 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               }
               if (!available() || observer.aborted) return notSent("cancelled");
               if (
-                root.unknown !== recovery ||
-                (recovery &&
-                  (root.checked !== recovery ||
-                    recovery.action !== "auto" ||
-                    !recovery.through))
+                root.unknown !== retryOf ||
+                (retryOf &&
+                  (root.checked !== retryOf ||
+                    retryOf.action !== "auto" ||
+                    !retryOf.recovery?.through))
               )
                 return blocked();
               if (
                 manual ||
-                (!recovery &&
+                (!retryOf &&
                   (reply ? covered.has(reply.id) : entryConfirmed)) ||
                 root.active
               )
@@ -550,7 +552,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   reply,
                   prepareWindow,
                   checkBeforeRead,
-                  recovery,
+                  retryOf,
                 },
                 observer,
               );

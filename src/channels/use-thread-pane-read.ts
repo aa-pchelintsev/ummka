@@ -15,6 +15,7 @@ import type {
   ThreadReadVisit,
   ThreadReadWindow,
 } from "../mattermost/thread-read-coordination.ts";
+import { retryDelay } from "./read-state-checks.ts";
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
 import type { ThreadOpeningMark as Mark } from "./thread-inbox.ts";
 import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
@@ -37,9 +38,9 @@ function canRepeatView(
   return Boolean(
     mark?.unreadReplies &&
       mark.lastViewedAt === attempt.previousViewedAt &&
-      attempt.through &&
+      attempt.recovery?.through &&
       window.atEnd &&
-      window.through >= attempt.through &&
+      window.through >= attempt.recovery?.through &&
       window.through > mark.lastViewedAt &&
       (mark.lastReplyAt ?? 0) <= window.through,
   );
@@ -388,8 +389,8 @@ export function useThreadPaneRead(
       inbox.isRootUnavailable(rootId)
     )
       return;
+    const attempt = visit.getUncertainty();
     try {
-      const attempt = visit.getUncertainty();
       const accept = inbox.beginMembershipRead();
       const answer = await visit.observe(signal);
       if (!signal.aborted && !inbox.isRootUnavailable(rootId)) {
@@ -413,7 +414,7 @@ export function useThreadPaneRead(
           return;
         // A later list request won the inbox race. Resolve contradictory
         // snapshots with another point read before considering a write.
-        if (mark.lastViewedAt !== answer.lastViewedAt) return { retry: true };
+        if (mark.lastViewedAt !== answer.lastViewedAt) return true;
         if (visit.resolveAuto(attempt, mark)) {
           setObservation(mark);
           return;
@@ -425,7 +426,11 @@ export function useThreadPaneRead(
     } catch (error) {
       if (!signal.aborted) {
         handleError(error, visit, onRevoked);
-        if (temporaryHistoryFailure(error)) return { retry: error };
+        if (temporaryHistoryFailure(error)) {
+          if (attempt?.recovery)
+            attempt.recovery.checkAfter = Date.now() + retryDelay(error, 0);
+          return true;
+        }
       }
     }
   }

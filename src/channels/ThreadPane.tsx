@@ -59,7 +59,6 @@ import {
   type ThreadOpeningResult,
   threadHistoryAccount,
 } from "./read-saved-thread.ts";
-import { retryDelay } from "./read-state-checks.ts";
 import {
   restoreDisclosurePosition,
   type TimelineLayoutScroll,
@@ -1034,9 +1033,14 @@ function ThreadContent({
         readVisit?.getUncertainty() !== uncertainty
       )
         return;
-      const result = await recover();
-      if (result && !stopped) {
-        timer = setTimeout(check, retryDelay(result.retry, delay));
+      // Focus, viewport and network events share the server's cooldown.
+      const remaining = (uncertainty?.recovery?.checkAfter ?? 0) - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(check, remaining);
+        return;
+      }
+      if ((await recover()) && !stopped) {
+        timer = setTimeout(check, delay);
         delay = Math.min(30000, delay * 2);
       }
     }

@@ -272,6 +272,35 @@ test.each(["before dispatch", "after dispatch"] as const)(
   },
 );
 
+test("a rejected recovery consumes its only write even when the boundary stays unchanged", async () => {
+  const proof = fixture();
+  const window = () => ({
+    rows: [{ id: reply, createAt: 40 }],
+    through: 40,
+    previousViewedAt: 20,
+    readAt: 41,
+  });
+  const recover = () =>
+    proof.visit.auto(
+      observer().signal,
+      undefined,
+      window,
+      undefined,
+      proof.visit.getUncertainty(),
+    );
+  proof.request.mockRejectedValueOnce(Error("lost"));
+  await proof.visit.auto(observer().signal, undefined, window);
+  await proof.visit.observe();
+  proof.request.mockResolvedValueOnce(new Response(null, { status: 400 }));
+  expect((await recover()).kind).toBe("refused");
+  await proof.visit.observe();
+  expect(await recover()).toMatchObject({
+    kind: "not-sent",
+    reason: "previous-unknown",
+  });
+  expect(proof.writes).toHaveLength(2);
+});
+
 test("a late GET cannot publish a snapshot fetched before a new mark", async () => {
   const proof = fixture();
   const response = deferred<Response>();

@@ -184,6 +184,50 @@ export function testThreadReadRecovery(
     },
   );
 
+  test("focus and reconnect respect Retry-After on an automatic status check", async () => {
+    const { account, initial } = setup();
+    account.markFollowedThreadRead.mockImplementationOnce(
+      async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        throw new TypeError("Lost receipt");
+      },
+    );
+    account.readFollowedThreadState
+      .mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+        ),
+      )
+      .mockResolvedValue({ ...initial, lastViewedAt: 203, unreadReplies: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const button = await screen.findByRole("button", {
+      name: "Check read status",
+    });
+    account.setOnline(false);
+    vi.useFakeTimers();
+    try {
+      account.setOnline(true);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce();
+      fireEvent.blur(window);
+      fireEvent.focus(window);
+      fireEvent(document, new Event("visibilitychange"));
+      account.setOnline(false);
+      account.setOnline(true);
+      await act(async () => vi.advanceTimersByTimeAsync(29998));
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce();
+      await act(async () => vi.advanceTimersByTimeAsync(2));
+      expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
+      expect(button.isConnected).toBe(false);
+      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("a temporary failure without an offline event rechecks before writing", async () => {
     const { account, initial } = setup();
     account.markFollowedThreadRead.mockImplementationOnce(
