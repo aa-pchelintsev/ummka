@@ -181,3 +181,9 @@
 .app-update-card[data-reading-overlay]:not([data-positioned]) button {
   visibility: hidden;
 }
+
+.settings-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

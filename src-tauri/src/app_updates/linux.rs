@@ -1,14 +1,9 @@
 pub mod appimage;
 use super::PendingUpdate;
 use semver::Version;
-use std::{
-    collections::HashMap,
-    io::{Read, Write},
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-};
-use tauri::{AppHandle, Manager, Runtime, State};
-use tempfile::NamedTempFile;
+use std::{fs, os::unix::fs::MetadataExt, process::Command};
+use tauri::{AppHandle, Runtime, State};
+use ummka_install_deb::{INVALID_PACKAGE, INVALID_SIGNATURE};
 
 const EXECUTABLE: &str = "/usr/bin/ummka";
 pub const RESTART: i32 = 73;
@@ -39,65 +34,7 @@ pub async fn installed_app_update<R: Runtime>(app: AppHandle<R>) -> Result<Optio
         &String::from_utf8_lossy(&output.stdout),
         &app.package_info().version,
     );
-    if installed.is_some() {
-        clear_installer(&app);
-    }
     Ok(installed)
-}
-
-// Tauri can leave managed state alive across exec. Unlink the handoff explicitly.
-pub fn clear_installer<R: Runtime>(app: &AppHandle<R>) {
-    if let Ok(mut files) = app.state::<PendingUpdate>().installers.lock() {
-        files.0.clear();
-    }
-}
-
-// Keep the verified download available for retries after a cancelled prompt.
-#[derive(Default)]
-pub(super) struct Installers(HashMap<String, NamedTempFile>);
-
-impl Installers {
-    fn prepare(&mut self, home: &Path, version: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-        if let Some(file) = self.0.get(version)
-            && let Ok(current) = file.reopen()
-        {
-            let mut copy = Vec::new();
-            if current
-                .take(bytes.len() as u64 + 1)
-                .read_to_end(&mut copy)
-                .is_ok()
-                && copy == bytes
-            {
-                return Ok(file.path().to_owned());
-            }
-        }
-        let file = stage(home, version, bytes)?;
-        let path = file.path().to_owned();
-        self.0.insert(version.to_owned(), file);
-        Ok(path)
-    }
-}
-
-fn stage(dir: &Path, version: &str, bytes: &[u8]) -> Result<NamedTempFile, String> {
-    let mut file = tempfile::Builder::new()
-        .prefix("Ummka-")
-        .suffix(".deb")
-        .tempfile_in(dir)
-        .map_err(|e| e.to_string())?;
-    file.write_all(bytes).map_err(|e| e.to_string())?;
-    let output = Command::new("/usr/bin/dpkg-deb")
-        .arg("-f")
-        .arg(file.path())
-        .args(["Package", "Version", "Architecture"])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !output.status.success()
-        || output.stdout
-            != format!("Package: ummka\nVersion: {version}\nArchitecture: amd64\n").as_bytes()
-    {
-        return Err("unexpected Debian package".into());
-    }
-    Ok(file)
 }
 
 #[tauri::command]
@@ -106,12 +43,12 @@ pub async fn install_app_update<R: Runtime>(
     pending: State<'_, PendingUpdate>,
     version: String,
 ) -> Result<(), String> {
-    if installed_app_update(app.clone()).await?.is_some() {
+    if installed_app_update(app).await?.is_some() {
         return Ok(());
     }
     let mut slot = pending.candidate.lock().await;
     let candidate = slot
-        .as_ref()
+        .as_mut()
         .filter(|c| c.update.version == version)
         .ok_or("update changed")?;
     let bytes = candidate
@@ -119,56 +56,85 @@ pub async fn install_app_update<R: Runtime>(
         .as_ref()
         .ok_or("download the update first")?
         .clone();
+    if appimage::active() {
+        tauri::async_runtime::spawn_blocking(move || appimage::install(version, &bytes))
+            .await
+            .map_err(|e| e.to_string())??;
+        *slot = None;
+        return Ok(());
+    }
+    let signature = candidate.update.signature.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        if appimage::active() {
-            return appimage::install(version, &bytes);
-        }
-        let home = dirs::home_dir().ok_or("no home directory")?;
-        let path = app
-            .state::<PendingUpdate>()
-            .installers
-            .lock()
-            .map_err(|_| "installer unavailable")?
-            .prepare(&home, &version, &bytes)?;
-        run_installer(deb_installer(&path))
+        ummka_install_deb::install(&version, &signature, &bytes)
     })
     .await
     .map_err(|e| e.to_string())?;
-    if result.is_ok() && appimage::active() {
-        *slot = None;
-    }
-    result
+    finish_deb_install(result, &mut candidate.archive)
 }
 
-fn deb_installer(path: &Path) -> Command {
-    let mut command = Command::new("/usr/bin/pkexec");
-    // Only the session's polkit agent may prompt. Limit the wait for dpkg's
-    // lock without interrupting an installation already in progress.
-    command
-        .args([
-            "--disable-internal-agent",
-            "/usr/bin/apt-get",
-            "-y",
-            "--no-remove",
-            "--no-allow-downgrades",
-            "-o",
-            "DPkg::Lock::Timeout=10",
-            "install",
-            "--",
+fn finish_deb_install(
+    result: Result<(), &'static str>,
+    archive: &mut Option<std::sync::Arc<Vec<u8>>>,
+) -> Result<(), String> {
+    if matches!(result, Err(INVALID_SIGNATURE | INVALID_PACKAGE)) {
+        *archive = None;
+    }
+    result.map_err(String::from)
+}
+
+pub(super) fn download_error(error: tauri_plugin_updater::Error) -> String {
+    use tauri_plugin_updater::Error;
+    match error {
+        Error::Minisign(_) | Error::Base64(_) | Error::SignatureUtf8(_) => INVALID_SIGNATURE.into(),
+        Error::SignedVersionMismatch { .. } | Error::MissingSignedVersion => INVALID_PACKAGE.into(),
+        _ => error.to_string(),
+    }
+}
+
+// APT lock files persist after APT exits and often cannot be opened by the
+// desktop user. Compare their device/inode with active kernel locks instead.
+// This is only a hint for Retry. APT still acquires its own locks on every run.
+fn locks_busy(paths: &[&str]) -> Option<bool> {
+    use rustix::fs::{major, minor};
+    let mut keys = Vec::new();
+    for path in paths {
+        let meta = match fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        keys.push(format!(
+            "{:02x}:{:02x}:{}",
+            major(meta.dev()),
+            minor(meta.dev()),
+            meta.ino()
+        ));
+    }
+    if keys.is_empty() {
+        return None;
+    }
+    let locks = fs::read_to_string("/proc/locks").ok()?;
+    Some(
+        locks
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(5))
+            .any(|key| keys.iter().any(|k| k == key)),
+    )
+}
+
+#[tauri::command]
+pub async fn deb_installer_busy() -> Option<bool> {
+    tauri::async_runtime::spawn_blocking(|| {
+        locks_busy(&[
+            "/var/lib/dpkg/lock-frontend",
+            "/var/lib/dpkg/lock",
+            "/var/cache/apt/archives/lock",
+            "/var/lib/apt/lists/lock",
         ])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    command
-}
-
-fn run_installer(mut command: Command) -> Result<(), String> {
-    let status = command.status().map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err(format!("Debian package installation failed: {status}"));
-    }
-    Ok(())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -224,59 +190,6 @@ mod tests {
             newer_version("installed 0.1.10", &running).as_deref(),
             Some("0.1.10")
         );
-    }
-
-    #[test]
-    fn stage_checks_debian_identity_and_removes_temporary_files() {
-        let dir = tempfile::tempdir().unwrap();
-        let package = dir.path().join("package");
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::create_dir_all(package.join("DEBIAN")).unwrap();
-        std::fs::set_permissions(
-            package.join("DEBIAN"),
-            std::fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-        let deb = dir.path().join("fixture.deb");
-        for (name, arch) in [("other", "amd64"), ("ummka", "arm64"), ("ummka", "amd64")] {
-            std::fs::write(package.join("DEBIAN/control"), format!("Package: {name}\nArchitecture: {arch}\nVersion: 1.0.0\nMaintainer: Test <test@example.org>\nDescription: Test\n")).unwrap();
-            assert!(
-                Command::new("dpkg-deb")
-                    .arg("-b")
-                    .arg(&package)
-                    .arg(&deb)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-            let bytes = std::fs::read(&deb).unwrap();
-            assert!(stage(dir.path(), "2.0.0", &bytes).is_err());
-            let result = stage(dir.path(), "1.0.0", &bytes);
-            if name == "ummka" && arch == "amd64" {
-                let file = result.unwrap();
-                assert_eq!(std::fs::read(file.path()).unwrap(), bytes);
-                let mut installers = Installers::default();
-                let first = installers.prepare(dir.path(), "1.0.0", &bytes).unwrap();
-                assert_eq!(first.parent().unwrap(), dir.path());
-                let retry = installers.prepare(dir.path(), "1.0.0", &bytes).unwrap();
-                assert_eq!(first, retry);
-                assert_eq!(std::fs::read(&first).unwrap(), bytes);
-                std::fs::write(&first, b"tampered").unwrap();
-                let fresh = installers.prepare(dir.path(), "1.0.0", &bytes).unwrap();
-                assert_ne!(first, fresh);
-                assert_eq!(std::fs::read(&fresh).unwrap(), bytes);
-                std::fs::remove_file(&fresh).unwrap();
-                assert!(
-                    installers
-                        .prepare(dir.path(), "1.0.0", &bytes)
-                        .unwrap()
-                        .exists()
-                );
-            } else {
-                assert!(result.is_err());
-            }
-        }
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }
 

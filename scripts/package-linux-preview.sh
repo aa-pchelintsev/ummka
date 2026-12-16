@@ -14,6 +14,13 @@ case "${1:-}" in
     --release-with-links) register_links=true; build_profile=release ;;
     *) exit 2 ;;
 esac
+profile="$CARGO_TARGET_DIR/${CARGO_BUILD_TARGET:?run make package-linux-preview}/$build_profile"
+if [ "$build_profile" = release ]; then
+    cargo build --manifest-path src-tauri/linux/install-deb/Cargo.toml --locked --release
+else
+    cargo build --manifest-path src-tauri/linux/install-deb/Cargo.toml --locked
+fi
+helper="$profile/ummka-install-deb"
 # Ubuntu and Debian ship different JPEG ABIs. Record the packages that supply this worker's SONAMEs.
 check=$(mktemp -d)
 trap 'rm -rf "$check"' EXIT
@@ -27,7 +34,7 @@ case "$build_profile:$arch:$libs" in
         extra=$(cat "$check/ffmpeg8")
         ;;
 esac
-config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" "${extra#shlibs:Depends=}" <<'JS'
+config=$(node --input-type=commonjs - "$register_links" "${libs#shlibs:Depends=}" "${extra#shlibs:Depends=}" "$helper" <<'JS'
 const { depends } = require("./src-tauri/tauri.linux.conf.json").bundle.linux.deb;
 // Each distribution supplies a matching libavutil through its libavcodec.
 // Keep dpkg's version floors and name Mint's extra codec provider explicitly.
@@ -42,7 +49,9 @@ if (process.argv[4]) {
         imageDeps[index] += " | " + match;
     }
 }
-const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { depends: [...depends, ...imageDeps] } } } };
+// Only DEBs ship the installer. AppImage also reads the base config's file map.
+const files = { "/usr/lib/Ummka/ummka-install-deb": process.argv[5] };
+const config = { ...JSON.parse(process.env.TAURI_CONFIG || "{}"), bundle: { linux: { deb: { files, depends: [...depends, ...imageDeps] } } } };
 if (process.argv[2] === "true") config.plugins = { "deep-link": { desktop: { schemes: ["ummka"] } } };
 process.stdout.write(JSON.stringify(config));
 JS
@@ -54,14 +63,15 @@ fi
 # Check the installed executable against the exact Cargo build selected above.
 npm run tauri -- bundle "$@" --no-binary-patching --bundles deb --target "${CARGO_BUILD_TARGET:?run make package-linux-preview}" --ci
 version=$(node -p "require('./package.json').version")
-profile="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/$build_profile"
 package="$profile/bundle/deb/Ummka_${version}_${arch}.deb"
 test "$(dpkg-deb -f "$package" Package)" = ummka
 test "$(dpkg-deb -f "$package" Version)" = "$version"
 test "$(dpkg-deb -f "$package" Architecture)" = "$arch"
 dpkg-deb --fsys-tarfile "$package" | tar -xO usr/bin/ummka | cmp "$profile/ummka" -
-# Compare every license and both native binaries with the verified build inputs.
-dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" usr/lib/Ummka/pdf usr/lib/Ummka/image
+# Check executable permissions and contents in the packaged tree.
+dpkg-deb --fsys-tarfile "$package" | tar -xf - -C "$check" usr/lib/Ummka/pdf usr/lib/Ummka/image usr/lib/Ummka/ummka-install-deb
+test -x "$check/usr/lib/Ummka/ummka-install-deb"
+cmp "$helper" "$check/usr/lib/Ummka/ummka-install-deb"
 diff -qr src-tauri/target/linux-image "$check/usr/lib/Ummka/image"
 test -x "$check/usr/lib/Ummka/image/ummka-image-reader"
 test -x "$check/usr/lib/Ummka/image/ummka-heif-reader"

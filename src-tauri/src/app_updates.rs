@@ -24,8 +24,6 @@ pub mod linux;
 #[derive(Default)]
 pub struct PendingUpdate {
     candidate: Mutex<Option<Candidate>>,
-    #[cfg(target_os = "linux")]
-    installers: std::sync::Mutex<linux::Installers>,
 }
 
 struct Candidate {
@@ -169,7 +167,13 @@ pub async fn download_app_update(
             .update
             .download(|_, _| {}, || {})
             .await
-            .map_err(|e| e.to_string())?,
+            .map_err(|e| {
+                #[cfg(target_os = "linux")]
+                if !linux::appimage::active() {
+                    return linux::download_error(e);
+                }
+                e.to_string()
+            })?,
     ));
     Ok(())
 }

@@ -43,6 +43,268 @@ async function click(name: string) {
 }
 const calls = (name: string) =>
   vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === name);
+function debOffer(
+  install: () => Promise<void>,
+  lock?: () => boolean | null,
+  download?: () => Promise<void>,
+) {
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    switch (cmd) {
+      case "installed_app_update":
+        return null;
+      case "check_app_update":
+        return { version: "1.0.0", downloaded: false };
+      case "download_app_update":
+        return download?.();
+      case "install_app_update":
+        return install();
+      case "deb_installer_busy":
+        return lock?.();
+      case "open_external_post_link":
+        return;
+      default:
+        throw Error(cmd);
+    }
+  });
+}
+
+function workspace(settings: boolean) {
+  return (
+    <AppUpdates language="ru">
+      <UpdateNotice />
+      {settings && (
+        <dialog open>
+          <UpdateSettings language="ru" />
+        </dialog>
+      )}
+    </AppUpdates>
+  );
+}
+
+test.each(["card", "settings"])(
+  "DEB from %s waits for authorization and installation, then retries a cancellation without downloading again",
+  async (source) => {
+    let cancel!: (reason: string) => void;
+    debOffer(
+      () =>
+        new Promise<void>((_, reject) => {
+          cancel = reject;
+        }),
+    );
+    const settings = source === "settings";
+    const { rerender } = render(workspace(settings));
+    await click("Скачать");
+    const install = await screen.findByRole("button", { name: "Установить" });
+    install.focus();
+    fireEvent.click(install);
+    expect(screen.getByText("Идёт установка…")).toBeTruthy();
+    expect(install.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(install);
+    fireEvent.click(install);
+    if (!settings) rerender(workspace(true));
+    const check = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Проверить сейчас",
+    });
+    expect(check.disabled).toBe(true);
+    fireEvent.click(check);
+    expect(calls("check_app_update")).toHaveLength(1);
+    expect(calls("install_app_update")).toHaveLength(1);
+    await act(async () => cancel("deb-cancelled"));
+    expect(check.disabled).toBe(false);
+    expect(screen.getByText("Установка отменена")).toBeTruthy();
+    expect(screen.queryByText("Ручная установка")).toBeNull();
+    if (settings) expect(install.isConnected).toBe(true);
+    rerender(workspace(false));
+    await screen.findByText("Установка отменена");
+    await click("Установить");
+    expect(calls("install_app_update")).toHaveLength(2);
+    expect(calls("download_app_update")).toHaveLength(1);
+    await act(async () => cancel("deb-cancelled"));
+  },
+);
+
+test("closing Settings keeps the DEB progress and result until the card is dismissed", async () => {
+  let fail!: (reason: string) => void;
+  debOffer(
+    () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const { rerender } = render(workspace(true));
+  await click("Скачать");
+  await click("Установить");
+  rerender(workspace(false));
+  await screen.findByText("Идёт установка…");
+  await act(async () => fail("deb-authorization"));
+  await screen.findByText(/получить права/);
+  await click("Скрыть до следующей проверки");
+  rerender(workspace(true));
+  await screen.findByText(/получить права/);
+  rerender(workspace(false));
+  expect(screen.queryByText(/получить права/)).toBeNull();
+  expect(calls("install_app_update")).toHaveLength(1);
+});
+
+test.each([
+  ["deb-authorization", "получить права", "authorize installation"],
+  ["deb-apt", "в терминале", "in the terminal"],
+  ["deb-network", "подключение к интернету", "internet connection"],
+  ["deb-missing", "Обновите список пакетов", "Refresh the package list"],
+  [
+    "deb-interrupted",
+    "завершить настройку пакетов",
+    "finish configuring packages",
+  ],
+  ["deb-space", "Освободите место", "Free up space"],
+  [
+    "deb-dependencies",
+    "версий системных пакетов",
+    "versions of system packages",
+  ],
+  ["deb-conflict", "удаления пакетов", "remove or downgrade"],
+])(
+  "DEB %s explains recovery, opens the guide and reuses the download",
+  async (reason, ru, en) => {
+    debOffer(() => Promise.reject(reason));
+    const app = (language: "ru" | "en") => (
+      <AppUpdates language={language}>
+        <UpdateNotice />
+      </AppUpdates>
+    );
+    const { rerender } = render(app("ru"));
+    await click("Скачать");
+    await click("Установить");
+    await screen.findByText("Повторить");
+    expect(screen.getByRole("status").textContent).toContain(ru);
+    rerender(app("en"));
+    expect(screen.getByRole("status").textContent).toContain(en);
+    await click("Manual installation");
+    expect(calls("open_external_post_link")).toEqual([
+      [
+        "open_external_post_link",
+        {
+          href: "https://github.com/muxx/ummka/blob/master/docs/linux.md#install-or-update",
+        },
+      ],
+    ]);
+    await click("Retry");
+    await screen.findByText("Retry");
+    expect(calls("install_app_update")).toHaveLength(2);
+    expect(calls("download_app_update")).toHaveLength(1);
+  },
+);
+
+test("DEB waits for the lock, then enables a user-initiated retry and stops polling", async () => {
+  let locked = true;
+  debOffer(
+    () => Promise.reject("deb-busy"),
+    () => locked,
+  );
+  mount(undefined, true);
+  await click("Скачать");
+  const install = await screen.findByText("Установить");
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      fireEvent.click(install);
+    });
+    const retry = screen.getByText("Повторить");
+    expect(screen.getByRole("status").textContent).toContain(
+      "другая программа",
+    );
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: "Проверить сейчас",
+      }).disabled,
+    ).toBe(true);
+    fireEvent.click(retry);
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(calls("deb_installer_busy")).toHaveLength(2);
+    locked = false;
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(calls("deb_installer_busy")).toHaveLength(3);
+    expect(screen.getByRole("status").textContent).toContain("освободился");
+    expect(retry.getAttribute("aria-disabled")).toBeNull();
+    expect(calls("install_app_update")).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(calls("install_app_update")).toHaveLength(2);
+    expect(calls("download_app_update")).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("DEB offers a manual retry when lock tracking is unavailable", async () => {
+  debOffer(
+    () => Promise.reject("deb-busy"),
+    () => null,
+  );
+  mount();
+  await click("Скачать");
+  await click("Установить");
+  await screen.findByText(/Дождитесь завершения/);
+  await click("Повторить");
+  await waitFor(() => expect(calls("install_app_update")).toHaveLength(2));
+});
+
+test.each([true, false])(
+  "holding a key cannot repeat an installation or open multiple guides (settings %s)",
+  async (settings) => {
+    debOffer(() => Promise.reject("deb-authorization"));
+    mount(undefined, settings);
+    await click("Скачать");
+    await click("Установить");
+    for (const name of ["Ручная установка", "Повторить"]) {
+      const button = await screen.findByRole("button", { name });
+      for (const key of ["Enter", " "]) {
+        expect(fireEvent.keyDown(button, { key, repeat: true })).toBe(false);
+      }
+    }
+  },
+);
+
+test.each(["download", "install"])(
+  "DEB discards a signature failure during %s",
+  async (stage) => {
+    const invalid = () => Promise.reject("deb-invalid");
+    debOffer(invalid, undefined, stage === "download" ? invalid : undefined);
+    mount(undefined, true);
+    await click("Скачать");
+    if (stage === "install") await click("Установить");
+    await screen.findByText(/Подпись файла не прошла проверку ключом Ummka/);
+    expect(screen.queryByText("Ручная установка")).toBeNull();
+    await click("Скачать");
+    expect(calls("download_app_update")).toHaveLength(2);
+    await screen.findByText(stage === "install" ? "Установить" : "Скачать");
+  },
+);
+
+test.each([true, false])(
+  "DEB release mismatch requires a new check (settings %s)",
+  async (settings) => {
+    debOffer(() => Promise.reject("deb-identity"));
+    const { rerender } = render(workspace(settings));
+    await click("Скачать");
+    await click("Установить");
+    await screen.findByText(/Пакет не соответствует выпуску/);
+    expect(screen.queryByText("Установить")).toBeNull();
+    expect(screen.queryByText("Скачать")).toBeNull();
+    await click("Проверить сейчас");
+    await screen.findByText("Скачать");
+    expect(calls("check_app_update")).toHaveLength(2);
+    await click("Скачать");
+    await screen.findByText("Установить");
+    rerender(workspace(true));
+    expect(
+      screen.getByRole("dialog").contains(screen.getByText("Установить")),
+    ).toBe(true);
+  },
+);
+
 test("Linux keeps verified bytes across installer cancellation and guards drafts only at restart", async () => {
   let installed: string | null = null;
   let opens = 0;
