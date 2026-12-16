@@ -1415,6 +1415,7 @@ export async function openAccountRestConnection(
     address: PostReactionAddress,
     signal: AbortSignal,
     exact: boolean,
+    account = false,
   ) {
     signal.throwIfAborted();
     const read = await historyChanges.publishAfterCommit(async () => {
@@ -1437,11 +1438,19 @@ export async function openAccountRestConnection(
     let rows:
       | Awaited<ReturnType<typeof postReactions.readPostReactions>>
       | undefined;
-    const signedReadStartedAt = performance.now();
+    let signedReadStartedAt = 0;
     try {
       signal.throwIfAborted();
-      if (navigator.onLine)
-        rows = await postReactions.readPostReactions(address.postId, signal);
+      if (navigator.onLine) {
+        const get = () => {
+          signedReadStartedAt = performance.now();
+          return postReactions.readPostReactions(address.postId, signal);
+        };
+        // Another connection can receive Retry-After while this job is queued.
+        rows = account
+          ? await backgroundPage.concurrent(signal, get)
+          : await get();
+      }
       signal.throwIfAborted();
     } catch (error) {
       await historyWriter.cancel(load);
@@ -1479,16 +1488,9 @@ export async function openAccountRestConnection(
     signal: AbortSignal,
     exact: boolean,
   ) {
-    const covered = await backgroundPage.concurrent(
-      signal,
-      () =>
-        new Promise<boolean>((done, failed) => {
-          queueReactionReads([address], signal, exact, undefined, {
-            done,
-            failed,
-          });
-        }),
-    );
+    const covered = await new Promise<boolean>((done, failed) => {
+      queueReactionReads([address], signal, exact, undefined, { done, failed });
+    });
     signal.throwIfAborted();
     if (!covered) throw new PostObservationSuperseded();
   }

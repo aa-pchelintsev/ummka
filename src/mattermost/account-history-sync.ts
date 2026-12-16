@@ -160,7 +160,10 @@ export function accountHistorySync(
   let reactionTurn: AbortController | undefined;
   let sharedReaction: Promise<void> | undefined;
   let reactionRetry: ReturnType<typeof setTimeout> | undefined;
-  let reactionBackoff = 1000;
+  const deferredReactions = new Map<
+    string,
+    { channelId: string; at: number; delay: number }
+  >();
   let notifyCatalogWait: (() => void) | undefined;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
@@ -710,13 +713,26 @@ export function accountHistorySync(
         const failedPosts = new Set<string>();
         const unfinished = new Set<string>();
         const checked = new Set<string>();
+        const now = Date.now();
+        for (const [postId, failed] of deferredReactions) {
+          if (failed.at <= now) continue;
+          failedPosts.add(postId);
+          for (const team of activityTeams(state, failed.channelId))
+            unfinished.add(team);
+        }
         for (;;) {
           active.throwIfAborted();
           const rows = await store.pendingReactions(
             [...skipped],
             [...failedPosts],
           );
-          if (!rows.length) return unfinished;
+          active.throwIfAborted();
+          if (!rows.length) {
+            // A regular page may already have covered a deferred post.
+            for (const id of deferredReactions.keys())
+              if (!failedPosts.has(id)) deferredReactions.delete(id);
+            return unfinished;
+          }
           for (const row of rows) {
             active.throwIfAborted();
             const { channelId, action } = row;
@@ -768,10 +784,20 @@ export function accountHistorySync(
               }
               active.throwIfAborted();
               await store.finishReaction(row);
+              deferredReactions.delete(row.postId);
             } catch (error) {
               if (rateLimitedResponse(error)) throw error;
               active.throwIfAborted();
               failedPosts.add(row.postId);
+              const delay = Math.min(
+                60000,
+                (deferredReactions.get(row.postId)?.delay ?? 500) * 2,
+              );
+              deferredReactions.set(row.postId, {
+                channelId,
+                delay,
+                at: Date.now() + delay,
+              });
               for (const team of activityTeams(state, channelId))
                 unfinished.add(team);
               if (error instanceof ResponseError) void releaseErrorBody(error);
@@ -1001,13 +1027,7 @@ export function accountHistorySync(
       async function finishReactions() {
         // Post receipts, heads and unread continuations take precedence. A
         // reaction failure must never defer another channel or cancel receipts.
-        if (
-          requested ||
-          rateLimited ||
-          reactionRetry ||
-          sharedReaction ||
-          !reactionsPending
-        )
+        if (requested || rateLimited || sharedReaction || !reactionsPending)
           return;
         reactionsPending = false;
         const turn = new AbortController();
@@ -1021,14 +1041,13 @@ export function accountHistorySync(
           signal.throwIfAborted();
           if (rateLimitedResponse(error)) throw error;
           if (turn.signal.aborted) reactionsPending = true;
-          else retryReactions();
+          else retryReactions(Date.now() + 1000);
           return;
         } finally {
           reactionTurn = undefined;
         }
+        retryReactions();
         if (requested && recover) return;
-        if (unfinished.size) retryReactions();
-        else reactionBackoff = 1000;
         // An unrelated page failure must not hold back a healthy team.
         for (const id of [...incompleteHeads, ...deferredChannels])
           for (const team of activityTeams(state, id)) unfinished.add(team);
@@ -1042,13 +1061,21 @@ export function accountHistorySync(
       }
     }
   }
-  function retryReactions() {
-    reactionRetry = setTimeout(() => {
-      reactionRetry = undefined;
-      reactionsPending = true;
-      wake();
-    }, reactionBackoff);
-    reactionBackoff = Math.min(reactionBackoff * 2, 60000);
+  function retryReactions(deadline = Infinity) {
+    clearTimeout(reactionRetry);
+    if (deadline === Infinity) {
+      for (const { at } of deferredReactions.values())
+        deadline = Math.min(deadline, at);
+    }
+    if (deadline === Infinity) return;
+    reactionRetry = setTimeout(
+      () => {
+        reactionRetry = undefined;
+        reactionsPending = true;
+        wake();
+      },
+      Math.max(0, deadline - Date.now()),
+    );
   }
   function later(error?: unknown) {
     if (error instanceof ResponseError) void releaseErrorBody(error);
@@ -1105,6 +1132,7 @@ export function accountHistorySync(
   function stopDrain() {
     sharedReaction = undefined;
     clearTimeout(reactionRetry);
+    deferredReactions.clear();
     reactionRetry = undefined;
     if (!rateLimited || lifetime.aborted) {
       clearTimeout(retry);
@@ -1177,7 +1205,6 @@ export function accountHistorySync(
       if (notice.kind === "reactions") {
         // The native observer has already journaled this frame.
         reactionsPending = true;
-        if (reactionRetry) return;
       } else if (notice.kind === "posts") {
         const changes = notice.changes.map(
           ({ kind, rootId, postId, channelId }) => ({

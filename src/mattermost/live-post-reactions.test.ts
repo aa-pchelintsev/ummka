@@ -100,6 +100,7 @@ test("an acknowledged action and adjacent events share one account-owned refresh
     root,
     expect.objectContaining({ aborted: false }),
     true,
+    false,
   );
   expect(first).toHaveBeenCalledExactlyOnceWith(true);
   expect(second).toHaveBeenCalledExactlyOnceWith(true);
@@ -182,6 +183,7 @@ test.each([true, false])(
       root,
       expect.any(AbortSignal),
       false,
+      true,
     );
     expect(account.done).toHaveBeenCalledExactlyOnceWith(true);
   },
@@ -212,6 +214,7 @@ test("hidden desktop accounts keep dirty reads, never treat skipped or supersede
       root,
       expect.any(AbortSignal),
       false,
+      true,
     );
     expect(account.done).toHaveBeenCalledWith(false);
     queue([root], scope, false, undefined, account);

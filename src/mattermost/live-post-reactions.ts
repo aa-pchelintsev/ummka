@@ -74,6 +74,7 @@ export function queueLiveReactionReads(
     address: PostReactionAddress,
     signal: AbortSignal,
     exact: boolean,
+    account: boolean,
   ) => Promise<unknown>,
   lifetime: AbortSignal,
   allowHiddenAccountReads = true,
@@ -97,7 +98,7 @@ export function queueLiveReactionReads(
         )
           return;
         return withAbortSignals([lifetime, next.scope], (signal) =>
-          read(next.address, signal, next.exact),
+          read(next.address, signal, next.exact, next.account),
         );
       })()
         .catch((error: unknown) => {

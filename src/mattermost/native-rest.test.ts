@@ -9014,9 +9014,34 @@ test.each([false, true])(
         .mockResolvedValueOnce(saved)
         .mockResolvedValueOnce({ kind: "needed", load: 5 })
         .mockResolvedValueOnce({ reactions: [], observation: "6" });
-      await expect(account.refreshReceivedReactions(team)).resolves.toBe(
-        "updated",
+      const { accountBackgroundPages } = await import(
+        "./thread-history-sync.ts"
       );
+      const peer = accountBackgroundPages("https://fixture.test", userId);
+      vi.useFakeTimers();
+      try {
+        const refresh = account.refreshReceivedReactions(team);
+        await vi.advanceTimersByTimeAsync(20);
+        expect(search).toHaveBeenCalledTimes(4);
+        // The server throttles another connection during the merge window.
+        await expect(
+          peer(new AbortController().signal, async () => {
+            throw new ResponseError(
+              new Response(null, {
+                status: 429,
+                headers: { "retry-after": "120" },
+              }),
+            );
+          }),
+        ).rejects.toBeInstanceOf(ResponseError);
+        await vi.advanceTimersByTimeAsync(119999);
+        const beforeDeadline = get.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(refresh).resolves.toBe("updated");
+        expect(beforeDeadline).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
       await account.refreshReceivedReactions(team);
       expect(search).toHaveBeenCalledTimes(4);
       expect(get).toHaveBeenCalledTimes(2);
