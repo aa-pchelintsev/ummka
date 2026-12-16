@@ -200,6 +200,22 @@
 .window-select--search {
   height: 400px;
 }
+/* Allow the entire search to scroll between the system insets when
+   the keyboard leaves less than a header, an input and one target. */
+.window-select--search > div {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.window-select--search .window-select__list:not(:empty) {
+  min-height: 52px;
+}
+.window-select__empty,
+.window-select__retry {
+  flex-shrink: 0;
+}
 .window-select__search {
   display: flex;
   flex: none;
@@ -229,6 +245,15 @@
   line-height: 20px;
   background: transparent;
   color: var(--text);
+}
+/* Older Android WebViews cannot style the wrapper with :focus-within. */
+:root[data-keyboard-navigation] .window-select__search input:focus {
+  outline: 2px solid var(--keyboard-focus);
+}
+:root[data-keyboard-navigation]
+  .window-select__search:focus-within
+  input:focus {
+  outline: none;
 }
 .window-select--search .window-select__option {
   grid-template-columns: 16px minmax(0, 1fr) auto;

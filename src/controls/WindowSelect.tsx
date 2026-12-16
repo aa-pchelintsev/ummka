@@ -1,4 +1,5 @@
 import {
+  Fragment,
   type KeyboardEvent,
   type ReactNode,
   useId,
@@ -400,6 +401,7 @@ export function WindowSelect<Value extends string>({
   );
   // Long timelines should only mount a dialog for the open command.
   if (command && !open) return control;
+  const Body = search ? "div" : Fragment;
   return (
     <>
       {command ? (
@@ -450,184 +452,189 @@ export function WindowSelect<Value extends string>({
             close();
           }}
         >
-          {search ? (
-            <>
-              <h3 className="window-select__heading">
-                <button
-                  ref={back}
-                  type="button"
-                  aria-label={search.back}
-                  onClick={close}
-                  onKeyDown={(event) => guardButtonActivation(event)}
-                >
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M14 8H2m5-5L2 8l5 5" />
-                  </svg>
-                </button>
-                <span>{label}</span>
-              </h3>
-              <label className="window-select__search">
-                <svg viewBox="0 0 16 16" aria-hidden="true">
-                  <circle cx="7" cy="7" r="5" />
-                  <path d="m11 11 4 4" />
-                </svg>
-                <input
-                  ref={input}
-                  role="combobox"
-                  aria-label={search.placeholder}
-                  placeholder={search.placeholder}
-                  aria-autocomplete="list"
-                  aria-expanded={open}
-                  aria-controls={listId}
-                  aria-activedescendant={descendant}
-                  value={query}
-                  onKeyDown={move}
-                  onChange={(event) => {
-                    setQuery(event.target.value);
-                    remote?.query(event.target.value);
-                    setActive(remote ? null : value);
-                  }}
-                />
-              </label>
-              <p
-                className="window-select__empty"
-                role="status"
-                aria-live="polite"
-              >
-                {open && (remote?.status ?? (!visible.length && search.empty))}
-              </p>
-              {remote?.retry && (
-                <button
-                  className="window-select__retry"
-                  type="button"
-                  onClick={() => {
-                    input.current?.focus({ preventScroll: true });
-                    remote.retry?.run();
-                  }}
-                >
-                  {remote.retry.label}
-                </button>
-              )}
-            </>
-          ) : (
-            <h3
-              className="window-select__heading"
-              data-command={command ? "" : undefined}
-              onPointerDown={(event) => {
-                if (!event.isPrimary || event.button !== 0) return;
-                drag.current = { id: event.pointerId, y: event.clientY };
-                event.currentTarget.setPointerCapture(event.pointerId);
-              }}
-              onPointerUp={(event) => {
-                const start = drag.current;
-                if (start?.id !== event.pointerId) return;
-                drag.current = null;
-                if (event.clientY - start.y > 40) close();
-              }}
-              onPointerCancel={() => {
-                drag.current = null;
-              }}
-            >
-              {label}
-            </h3>
-          )}
-          <div
-            className="window-select__list"
-            role="listbox"
-            id={listId}
-            ref={list}
-            onScroll={(event) => {
-              const results = event.currentTarget;
-              if (
-                results.scrollHeight -
-                  results.scrollTop -
-                  results.clientHeight <
-                80
-              )
-                remote?.more?.();
-              const row = results
-                .querySelector("[data-active]")
-                ?.getBoundingClientRect();
-              if (!row) return;
-              const bounds = results.getBoundingClientRect();
-              followActive.current =
-                row.bottom > bounds.top && row.top < bounds.bottom;
-            }}
-            tabIndex={-1}
-            aria-label={label}
-            aria-activedescendant={descendant}
-            onKeyDown={move}
-          >
-            {open &&
-              visible.map((option, index) => {
-                const optionId = `${id}-option-${index}`;
-                const lines = (
-                  <>
-                    <span id={`${optionId}-label`}>{option.label}</span>
-                    {option.suffix && (
-                      <span
-                        id={`${optionId}-suffix`}
-                        className="window-select__suffix"
-                      >
-                        {option.suffix}
-                      </span>
-                    )}
-                    {(option.disabledReason || option.detail) && (
-                      <small id={`${optionId}-reason`}>
-                        {option.disabledReason ?? option.detail}
-                      </small>
-                    )}
-                  </>
-                );
-                return (
-                  // biome-ignore lint/a11y/useFocusableInteractive: The listbox owns focus and exposes this row with aria-activedescendant.
-                  // biome-ignore lint/a11y/useKeyWithClickEvents: The listbox handles keyboard selection for its active row.
-                  <div
-                    key={option.value}
-                    data-mark={option.mark ? "" : undefined}
-                    className="window-select__option"
-                    id={optionId}
-                    role="option"
-                    aria-labelledby={`${optionId}-label`}
-                    aria-selected={option.value === value}
-                    aria-disabled={Boolean(option.disabledReason) || undefined}
-                    aria-describedby={
-                      option.disabledReason || option.detail
-                        ? `${optionId}-reason${option.suffix ? ` ${optionId}-suffix` : ""}`
-                        : undefined
-                    }
-                    data-active={index === activeIndex ? "" : undefined}
-                    onPointerMove={(event) => {
-                      // WebKit can synthesize a stationary move after keyboard scrolling.
-                      if (event.pointerType !== "mouse") return;
-                      const { clientX: x, clientY: y } = event;
-                      if (pointer.current?.x === x && pointer.current.y === y)
-                        return;
-                      pointer.current = { x, y };
-                      highlight(index, false);
-                    }}
-                    onClick={() => choose(index)}
+          <Body>
+            {search ? (
+              <>
+                <h3 className="window-select__heading">
+                  <button
+                    ref={back}
+                    type="button"
+                    aria-label={search.back}
+                    onClick={close}
+                    onKeyDown={(event) => guardButtonActivation(event)}
                   >
                     <svg viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="m3 8 3 3 7-7" />
+                      <path d="M14 8H2m5-5L2 8l5 5" />
                     </svg>
-                    {option.mark ? (
-                      <>
+                  </button>
+                  <span>{label}</span>
+                </h3>
+                <label className="window-select__search">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="7" cy="7" r="5" />
+                    <path d="m11 11 4 4" />
+                  </svg>
+                  <input
+                    ref={input}
+                    role="combobox"
+                    aria-label={search.placeholder}
+                    placeholder={search.placeholder}
+                    aria-autocomplete="list"
+                    aria-expanded={open}
+                    aria-controls={listId}
+                    aria-activedescendant={descendant}
+                    value={query}
+                    onKeyDown={move}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      remote?.query(event.target.value);
+                      setActive(remote ? null : value);
+                    }}
+                  />
+                </label>
+                <p
+                  className="window-select__empty"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {open &&
+                    (remote?.status ?? (!visible.length && search.empty))}
+                </p>
+                {remote?.retry && (
+                  <button
+                    className="window-select__retry"
+                    type="button"
+                    onClick={() => {
+                      input.current?.focus();
+                      remote.retry?.run();
+                    }}
+                  >
+                    {remote.retry.label}
+                  </button>
+                )}
+              </>
+            ) : (
+              <h3
+                className="window-select__heading"
+                data-command={command ? "" : undefined}
+                onPointerDown={(event) => {
+                  if (!event.isPrimary || event.button !== 0) return;
+                  drag.current = { id: event.pointerId, y: event.clientY };
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }}
+                onPointerUp={(event) => {
+                  const start = drag.current;
+                  if (start?.id !== event.pointerId) return;
+                  drag.current = null;
+                  if (event.clientY - start.y > 40) close();
+                }}
+                onPointerCancel={() => {
+                  drag.current = null;
+                }}
+              >
+                {label}
+              </h3>
+            )}
+            <div
+              className="window-select__list"
+              role="listbox"
+              id={listId}
+              ref={list}
+              onScroll={(event) => {
+                const results = event.currentTarget;
+                if (
+                  results.scrollHeight -
+                    results.scrollTop -
+                    results.clientHeight <
+                  80
+                )
+                  remote?.more?.();
+                const row = results
+                  .querySelector("[data-active]")
+                  ?.getBoundingClientRect();
+                if (!row) return;
+                const bounds = results.getBoundingClientRect();
+                followActive.current =
+                  row.bottom > bounds.top && row.top < bounds.bottom;
+              }}
+              tabIndex={-1}
+              aria-label={label}
+              aria-activedescendant={descendant}
+              onKeyDown={move}
+            >
+              {open &&
+                visible.map((option, index) => {
+                  const optionId = `${id}-option-${index}`;
+                  const lines = (
+                    <>
+                      <span id={`${optionId}-label`}>{option.label}</span>
+                      {option.suffix && (
                         <span
-                          className="window-select__mark"
-                          aria-hidden="true"
+                          id={`${optionId}-suffix`}
+                          className="window-select__suffix"
                         >
-                          {option.mark}
+                          {option.suffix}
                         </span>
-                        <span className="window-select__lines">{lines}</span>
-                      </>
-                    ) : (
-                      lines
-                    )}
-                  </div>
-                );
-              })}
-          </div>
+                      )}
+                      {(option.disabledReason || option.detail) && (
+                        <small id={`${optionId}-reason`}>
+                          {option.disabledReason ?? option.detail}
+                        </small>
+                      )}
+                    </>
+                  );
+                  return (
+                    // biome-ignore lint/a11y/useFocusableInteractive: The listbox owns focus and exposes this row with aria-activedescendant.
+                    // biome-ignore lint/a11y/useKeyWithClickEvents: The listbox handles keyboard selection for its active row.
+                    <div
+                      key={option.value}
+                      data-mark={option.mark ? "" : undefined}
+                      className="window-select__option"
+                      id={optionId}
+                      role="option"
+                      aria-labelledby={`${optionId}-label`}
+                      aria-selected={option.value === value}
+                      aria-disabled={
+                        Boolean(option.disabledReason) || undefined
+                      }
+                      aria-describedby={
+                        option.disabledReason || option.detail
+                          ? `${optionId}-reason${option.suffix ? ` ${optionId}-suffix` : ""}`
+                          : undefined
+                      }
+                      data-active={index === activeIndex ? "" : undefined}
+                      onPointerMove={(event) => {
+                        // WebKit can synthesize a stationary move after keyboard scrolling.
+                        if (event.pointerType !== "mouse") return;
+                        const { clientX: x, clientY: y } = event;
+                        if (pointer.current?.x === x && pointer.current.y === y)
+                          return;
+                        pointer.current = { x, y };
+                        highlight(index, false);
+                      }}
+                      onClick={() => choose(index)}
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="m3 8 3 3 7-7" />
+                      </svg>
+                      {option.mark ? (
+                        <>
+                          <span
+                            className="window-select__mark"
+                            aria-hidden="true"
+                          >
+                            {option.mark}
+                          </span>
+                          <span className="window-select__lines">{lines}</span>
+                        </>
+                      ) : (
+                        lines
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          </Body>
         </WindowDialog>,
         document.body,
       )}
