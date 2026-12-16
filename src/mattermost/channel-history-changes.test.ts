@@ -111,3 +111,36 @@ test("a signed move preserves replies until the last confirmed membership disapp
   expect(removed).toHaveBeenCalledExactlyOnceWith(channel.id);
   changes.close();
 });
+
+test("a signed move supersedes an old denial before awaiting other pending checks", async () => {
+  const changes = createChannelHistoryChanges(),
+    lost = vi.fn();
+  changes.subscribeToDepartures(lost);
+  const first = { id: "first" },
+    second = { id: "second" };
+  await changes.sidebar("source", [first, second]);
+  let deny!: () => void, finish!: () => void;
+  const earlier = changes.sidebar("source", [], false, async (id) =>
+    id === first.id
+      ? undefined
+      : new Promise<boolean>((resolve) => {
+          deny = () => resolve(false);
+        }),
+  );
+  await vi.waitFor(() => expect(deny).toBeDefined());
+  const later = changes.sidebar(
+    "dest",
+    [second],
+    false,
+    async () =>
+      new Promise<boolean>((resolve) => {
+        finish = () => resolve(true);
+      }),
+  );
+  deny();
+  await earlier;
+  finish();
+  await later;
+  expect(lost).not.toHaveBeenCalled();
+  changes.close();
+});

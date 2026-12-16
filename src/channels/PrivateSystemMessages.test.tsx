@@ -506,3 +506,24 @@ test.each(["message", "text", "pretext", "field"])(
     });
   },
 );
+
+test("personal integration edits use server edit time even when the supplied creation date is later", () => {
+  const store = privateMessages(),
+    place = { channelId: "room" };
+  const first = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "future",
+    username: null,
+    userId: null,
+    message: "Future",
+    at: 900,
+    attachments: [],
+  };
+  store.receive(first);
+  store.receive({ ...first, change: "edited", at: 600, message: "Corrected" });
+  store.receive({ ...first, change: "edited", at: 500, message: "Stale" });
+  expect(store.read(place)[0]).toMatchObject({ text: "Corrected", at: 900 });
+});

@@ -81,7 +81,7 @@ export function privateMessages() {
   // A repeated creation must not undo a dismissal. Keep only the ID after removal.
   const places = new Map<
     string,
-    { room: string; at: number; order: number; updatedAt: number } | null
+    { room: string; at: number; order: number; lastEdit: number } | null
   >();
   function publish(room: string, next: PrivateNotice[]) {
     if (next.length) conversations.set(room, next);
@@ -111,7 +111,7 @@ export function privateMessages() {
       const location = places.get(postId);
       if (event.change === "created") {
         if (places.has(postId)) return;
-      } else if (location?.room !== room || event.at < location.updatedAt)
+      } else if (location?.room !== room || event.at < location.lastEdit)
         return;
       const previous = rows.find((row) => row.personal?.postId === postId);
       const at = location?.at ?? event.at;
@@ -133,7 +133,13 @@ export function privateMessages() {
       // new presentation ID lets a later visible edit alert a historical view.
       const presentation = previous?.id ?? ++id;
       const order = location?.order ?? presentation;
-      places.set(postId, { room, at, order, updatedAt: event.at });
+      // Creation can have a plugin-supplied timestamp. Only edits use the server clock.
+      places.set(postId, {
+        room,
+        at,
+        order,
+        lastEdit: event.change === "edited" ? event.at : 0,
+      });
       if (
         !cards.length &&
         !hasPersonalContent(visibleMessageBlocks(event.message))
