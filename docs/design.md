@@ -125,6 +125,8 @@ Components use colors by purpose, including reading surfaces, text, links, borde
 
 Keep normal text at a contrast ratio of at least 4.5:1, large text at 3:1, and essential control outlines and state indicators at 3:1 against adjacent colors. Check custom palettes on their actual surfaces, including text on a selected row and counts inside badges. Show which color pair needs adjustment before saving an inaccessible combination. [Text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) · [Control and state contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html)
 
+Muted sidebar conversations have one exception. At rest, use the same color for the name and channel icon, with at least 3:1 contrast against the sidebar. This falls below the normal-text minimum. Restore the regular read color on hover, keyboard focus, menu opening and drag. Keep mentions, counts, selection, avatars and presence at their usual contrast. Omit the trailing bell and include the muted state in the accessible name.
+
 Underline inline links on hover and keyboard focus. A link distinguished by color at rest needs at least 3:1 against adjacent text. Where muted text makes that distinction too weak, keep the underline at rest. Check link readability against hover, selection and message highlight fills as well as the reading surface. [Distinguishing inline links](https://www.w3.org/WAI/WCAG22/Techniques/general/G183)
 
 ## Native sign-in forms
