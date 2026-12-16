@@ -239,7 +239,10 @@ test("missing rights, stale profiles, lost membership and offline mode cannot gr
   expect(screen.queryByText("Add to channel")).toBeNull();
   scope.invitationChannel = () => undefined;
   refresh();
-  expect(screen.getByText("Original warning")).toBeTruthy();
+  expect(screen.getByRole("status").textContent).toContain(
+    "@maria outside the channel",
+  );
+  expect(screen.queryByRole("button", { name: /^@/ })).toBeNull();
   expect(account.changeChannelMember).not.toHaveBeenCalled();
 });
 
@@ -629,4 +632,19 @@ test("an outstanding warning cannot link a reassigned or unverified handle", asy
   expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
     [ilya.id],
   );
+});
+
+test("a retained warning in an archived channel never links a new owner of the handle", async () => {
+  const { account, scope, refresh } = await setup();
+  scope.invitationChannel = () => undefined;
+  scope.person = () =>
+    channelProfile({ id: ilya.id, username: "maria", firstName: "Different" });
+  refresh();
+  expect(screen.getByRole("status").textContent).toContain(
+    "@maria outside the channel",
+  );
+  expect(screen.queryByText("@Different")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^@/ })).toBeNull();
+  expect(screen.queryByText(addLabel)).toBeNull();
+  expect(account.changeChannelMember).not.toHaveBeenCalled();
 });

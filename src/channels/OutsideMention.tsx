@@ -27,7 +27,6 @@ import {
   PublishedMention,
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
-import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { mentionDisplayName } from "./published-mentions.ts";
 import { useInfoRead } from "./use-info-read.ts";
 
@@ -65,12 +64,10 @@ function names(
 export function OutsideMention({
   invitation,
   locale,
-  original,
   update,
 }: {
   invitation: Invitation;
   locale: EntryLanguage;
-  original: string;
   update: (before: Invitation, after: Invitation) => boolean;
 }) {
   const scope = useContext(PublishedMentionProfiles);
@@ -169,20 +166,12 @@ export function OutsideMention({
       available.current = () => false;
     };
   });
-  if (!scope || !room)
-    return (
-      <PublishedPostBody
-        message={original}
-        locale={locale}
-        authorName={ru ? "Система" : "System"}
-        inlineBlocks
-      />
-    );
-
   const canAct =
-    held ||
-    ((allowed || (manageable && !scope.online)) && candidates.length > 0);
-  const disabled = busy || !scope.online;
+    !!scope &&
+    !!room &&
+    (held ||
+      ((allowed || (manageable && !scope.online)) && candidates.length > 0));
+  const disabled = busy || !scope?.online;
   const complete = !remaining.length && !restrictedUsernames.length;
   const choose =
     candidates.length > 1 ||
@@ -285,7 +274,7 @@ export function OutsideMention({
               (ru
                 ? " Состав канала определяет политика сервера."
                 : " Channel membership is managed by server policy.")}
-            {room.permission === "denied" &&
+            {room?.permission === "denied" &&
               remaining.length > 0 &&
               (ru
                 ? " У вас нет прав добавлять участников."
@@ -304,7 +293,7 @@ export function OutsideMention({
                   .
                 </>
               )}
-            {!scope.online &&
+            {!scope?.online &&
               canAct &&
               (ru ? " Для добавления нужна связь." : " Connect to add people.")}
             {status && ` ${status}`}
@@ -338,7 +327,7 @@ export function OutsideMention({
           {action}
         </button>
       )}
-      {dialog === selection && allowed && scope.online && !busy && (
+      {dialog === selection && room && allowed && scope?.online && !busy && (
         <ConfirmInvitation
           dialogId={dialogId}
           people={candidates}

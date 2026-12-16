@@ -551,7 +551,6 @@ export function PrivateSystemMessage({
             invitation={notice.personal.invitation}
             update={store.updateInvitation}
             locale={locale}
-            original={notice.text}
           />
         ) : (
           notice.text && (
