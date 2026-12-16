@@ -2084,7 +2084,7 @@ test("an unopened background account confirms the native route before receipts, 
   }
 });
 
-test.each(["edited", "deleted", "left", "closed"] as const)(
+test.each(["edited", "backdated", "deleted", "left", "closed"] as const)(
   "personal handles retire when the post or observer is %s",
   async (transition) => {
     const native = fixture();
@@ -2129,7 +2129,7 @@ test.each(["edited", "deleted", "left", "closed"] as const)(
               : {
                   ...personal,
                   change: "edited",
-                  at: personal.at + 1,
+                  at: personal.at + (transition === "backdated" ? -1 : 1),
                   attachments: [{ actions: [{ id: "go", cookie: "fresh" }] }],
                 },
         );

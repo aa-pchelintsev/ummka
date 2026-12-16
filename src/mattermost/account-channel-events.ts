@@ -255,7 +255,7 @@ function personalCommands() {
     {
       channelId: string;
       rootId: string | null;
-      at: number;
+      lastEdit: number;
       retire: () => void;
     }
   >();
@@ -489,7 +489,7 @@ async function observe(
             (wire.change === "edited" &&
               previous.channelId === channelId &&
               previous.rootId === rootId &&
-              at >= previous.at));
+              at >= previous.lastEdit));
         if (replace) previous?.retire();
         const commands = takePersonalActions(
           postId,
@@ -508,7 +508,7 @@ async function observe(
           handles.set(postId, {
             channelId,
             rootId,
-            at,
+            lastEdit: wire.change === "edited" ? at : 0,
             retire: commands.retire,
           });
         }
