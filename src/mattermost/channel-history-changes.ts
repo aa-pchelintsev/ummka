@@ -42,10 +42,9 @@ export type QuoteSourceRead = {
   finish(): void;
 };
 type Departure = (channelId?: string) => void;
-type Sidebar = { ids: Set<string>; confirmed: boolean };
 type Audience = {
   missing: Map<string, symbol>;
-  sidebars: Map<string, Sidebar>;
+  sidebars: Map<string, Set<string>>;
   departures: Map<Departure, (channelId: string) => boolean>;
   teams?: Set<string>;
   channels: Map<string, Map<Listener, Subscription>>;
@@ -62,7 +61,7 @@ export function createChannelHistoryChanges(account?: string) {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
     missing: new Map<string, symbol>(),
-    sidebars: new Map<string, Sidebar>(),
+    sidebars: new Map<string, Set<string>>(),
     departures: new Map<Departure, (channelId: string) => boolean>(),
     quoteSources: new Map<string, QuoteSource>(),
   };
@@ -201,24 +200,18 @@ export function createChannelHistoryChanges(account?: string) {
       const previous = audience.sidebars.get(teamId);
       if (closed || (seed && previous)) return;
       const ids = new Set(channels.map((row) => row.id));
-      audience.sidebars.set(teamId, { ids, confirmed: !seed });
+      audience.sidebars.set(teamId, ids);
       if (seed) return;
-      // A channel can move without losing members. Retry inconclusive reads
+      // Older rosters may still include a moved channel. Retry inconclusive reads
       // at the next signed refresh and ignore results superseded in between.
       const { missing } = audience;
       // Publish every confirmation before awaiting even the first lookup.
       for (const id of ids) missing.delete(id);
       if (previous)
-        for (const id of previous.ids)
-          if (!ids.has(id)) missing.set(id, Symbol());
+        for (const id of previous) if (!ids.has(id)) missing.set(id, Symbol());
       for (const id of [...missing.keys()]) {
         if (!missing.has(id)) continue;
-        if (
-          [...audience.sidebars.values()].some(
-            (other) => other.confirmed && other.ids.has(id),
-          ) ||
-          ![...audience.departures.values()].some((has) => has(id))
-        ) {
+        if (![...audience.departures.values()].some((has) => has(id))) {
           missing.delete(id);
           continue;
         }
