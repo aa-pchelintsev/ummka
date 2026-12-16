@@ -166,6 +166,11 @@ test("a sidebar arriving in a second window invalidates an early empty search on
     await second.sidebar(team, [{ id: channel }]);
     await refresh(team);
     expect(source.search).toHaveBeenCalledTimes(2);
+    await second.sidebar(team, [{ id: channel, deleteAt: 10 }]);
+    await refresh(team);
+    await second.sidebar(team, [{ id: channel, deleteAt: 0 }]);
+    await refresh(team);
+    expect(source.search).toHaveBeenCalledTimes(4);
   } finally {
     first.close();
     second.close();

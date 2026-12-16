@@ -427,7 +427,8 @@ impl Operation {
                 let joined =
                     serde_json::to_string(&channels).map_err(|_| HistoryError::InvalidPost)?;
                 history.write(|tx| {
-                    tx.execute("DELETE FROM history_reaction_work WHERE channel_id NOT IN (SELECT value FROM json_each(?1))", [&joined])?;
+                    // A reaction may arrive after this catalog was requested.
+                    // Only Finish with the observed revision may retire an unknown channel.
                     tx.execute("DELETE FROM history_sync_work WHERE channel_id NOT IN (SELECT value FROM json_each(?1))", [&joined])?;
                     tx.execute("DELETE FROM history_sync_checkpoint WHERE channel_id NOT IN (SELECT value FROM json_each(?1))", [&joined])?;
                     Ok(State::Changed(true))

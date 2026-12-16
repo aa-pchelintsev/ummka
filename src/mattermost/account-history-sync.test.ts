@@ -2496,3 +2496,88 @@ test("a failed reaction in one team does not suppress activity in another", asyn
     lifetime.abort();
   }
 });
+
+test.each([true, false])(
+  "a reaction in an unknown conversation needs a newer catalog before retirement (joined %s)",
+  async (joined) => {
+    const { sync, owner, store, teamId, rootId, lifetime } = fixture();
+    const channelId = "g".repeat(26);
+    const work: ReactionWork = {
+      channelId,
+      postId: rootId,
+      revision: "12",
+      action: "dirty",
+    };
+    try {
+      sync.online(true);
+      await vi.waitFor(() =>
+        expect(owner.initializeActivity).toHaveBeenCalledOnce(),
+      );
+      const refresh = owner.catalog.getMockImplementation();
+      if (!refresh) throw Error();
+      const next = await refresh();
+      if (joined) next.channels.set(channelId, teamId);
+      owner.catalog.mockResolvedValue(next);
+      let queued = true;
+      store.pendingReactions.mockImplementation(async (except) =>
+        queued && !except.includes(channelId) ? [work] : [],
+      );
+      store.finishReaction.mockImplementation(async () => {
+        queued = false;
+      });
+      await sync.notice({
+        kind: "reactions",
+        addresses: [{ channelId, postId: rootId }],
+      });
+      await vi.waitFor(() =>
+        expect(store.finishReaction).toHaveBeenCalledOnce(),
+      );
+      expect(owner.catalog).toHaveBeenCalledTimes(2);
+      expect(owner.catalog.mock.invocationCallOrder[1]).toBeLessThan(
+        store.finishReaction.mock.invocationCallOrder[0],
+      );
+      expect(owner.reaction).toHaveBeenCalledTimes(joined ? 1 : 0);
+    } finally {
+      lifetime.abort();
+    }
+  },
+);
+
+test.each([502, 429])(
+  "a %s on a reaction delta only permits an exact fallback outside rate limits",
+  async (status) => {
+    const { sync, owner, store, channelId, rootId, lifetime } = fixture(200);
+    const row: ReactionWork = {
+      channelId,
+      postId: rootId,
+      revision: "1",
+      action: "body",
+    };
+    try {
+      sync.online(true);
+      await vi.waitFor(() =>
+        expect(owner.initializeActivity).toHaveBeenCalledOnce(),
+      );
+      owner.page
+        .mockClear()
+        .mockRejectedValueOnce(
+          new ResponseError(
+            new Response(null, { status, headers: { "retry-after": "3" } }),
+          ),
+        );
+      store.pendingReactions.mockResolvedValueOnce([row]);
+      owner.probeReaction.mockResolvedValueOnce(true);
+      await sync.notice({
+        kind: "reactions",
+        addresses: [{ channelId, postId: rootId }],
+      });
+      await vi.waitFor(() => expect(owner.page).toHaveBeenCalledOnce());
+      expect(owner.probeReaction).toHaveBeenCalledTimes(status === 502 ? 1 : 0);
+      expect(store.finishReaction).toHaveBeenCalledTimes(
+        status === 502 ? 1 : 0,
+      );
+    } finally {
+      lifetime.abort();
+    }
+  },
+);

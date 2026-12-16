@@ -146,6 +146,9 @@ export function accountHistorySync(
   let viewsDuringCatalog: Map<string, number> | undefined;
   let journalQueued = false;
   let reactionsPending = false;
+  // Only a signed catalog requested after the event can confirm exclusion.
+  let unknownThrough = 0n;
+  let catalogThrough = 0n;
   let reactionTurn: AbortController | undefined;
   let reactionRetry: ReturnType<typeof setTimeout> | undefined;
   let reactionBackoff = 1000;
@@ -623,6 +626,7 @@ export function accountHistorySync(
           if (visit) visit.at = Math.max(visit.at, at);
         }
         viewsDuringCatalog = undefined;
+        catalogThrough = unknownThrough;
         catalog = state;
         for (const [rootId, address] of interruptedVisits) {
           interruptedVisits.delete(rootId);
@@ -684,6 +688,17 @@ export function accountHistorySync(
             active.throwIfAborted();
             const { channelId, action } = row;
             if (skipped.has(channelId)) continue;
+            if (
+              action !== "done" &&
+              !state.channels.has(channelId) &&
+              BigInt(row.revision) > catalogThrough
+            ) {
+              if (BigInt(row.revision) > unknownThrough)
+                unknownThrough = BigInt(row.revision);
+              recover = requested = true;
+              skipped.add(channelId);
+              continue;
+            }
             try {
               if (state.channels.has(channelId) && action !== "done") {
                 if (action === "body" && !checked.has(channelId)) {
@@ -695,17 +710,25 @@ export function accountHistorySync(
                   if (last?.updated) {
                     // This probe does not establish a new channel boundary. Read
                     // the journal again to see which addresses the delta covered.
-                    await owner.page(
-                      {
-                        kind: "since",
-                        channelId,
-                        collapsedThreads: false,
-                        skipFetchThreads: true,
-                        since: Math.max(1, last.updated - 1),
-                      },
-                      active,
-                    );
-                    break;
+                    try {
+                      await owner.page(
+                        {
+                          kind: "since",
+                          channelId,
+                          collapsedThreads: false,
+                          skipFetchThreads: true,
+                          since: Math.max(1, last.updated - 1),
+                        },
+                        active,
+                      );
+                      break;
+                    } catch (error) {
+                      if (rateLimitedResponse(error)) throw error;
+                      active.throwIfAborted();
+                      if (error instanceof ResponseError)
+                        void releaseErrorBody(error);
+                      // The delta is an optimization. Verify this address directly.
+                    }
                   }
                 }
                 await recoverReaction(row, active);
@@ -958,6 +981,7 @@ export function accountHistorySync(
       } finally {
         reactionTurn = undefined;
       }
+      if (recover) continue;
       if (unfinished.size) retryReactions();
       else reactionBackoff = 1000;
       for (const [teamId, snapshot] of baseline) {

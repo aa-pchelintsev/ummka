@@ -1210,6 +1210,8 @@ fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(
         );
         Ok(())
     })?;
+    Operation::Retain { channels: vec![] }.apply(&mut view)?;
+    assert_eq!(pending(&mut view)?.as_array().unwrap().len(), 2);
     Operation::Forget {
         channel_id: CHANNEL.into(),
     }

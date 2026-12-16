@@ -43,10 +43,11 @@ export type QuoteSourceRead = {
 };
 type ActivityListener = (channelId?: string) => void;
 type Departure = (channelId?: string) => void;
+type SidebarChannels = { all: Set<string>; active: Set<string> };
 type Audience = {
   left: Set<string>;
   missing: Map<string, symbol>;
-  sidebars: Map<string, Set<string>>;
+  sidebars: Map<string, SidebarChannels>;
   departures: Map<Departure, (channelId: string) => boolean>;
   teams?: Set<string>;
   activity: Set<ActivityListener>;
@@ -66,7 +67,7 @@ export function createChannelHistoryChanges(account?: string) {
     handles: 0,
     left: new Set<string>(),
     missing: new Map<string, symbol>(),
-    sidebars: new Map<string, Set<string>>(),
+    sidebars: new Map(),
     departures: new Map<Departure, (channelId: string) => boolean>(),
     quoteSources: new Map<string, QuoteSource>(),
   };
@@ -221,7 +222,7 @@ export function createChannelHistoryChanges(account?: string) {
       if (previous && [...previous].some((team) => !ids.has(team))) departed();
     },
     sidebarChannels(teamId: string): ReadonlySet<string> | undefined {
-      return audience.sidebars.get(teamId);
+      return audience.sidebars.get(teamId)?.active;
     },
     needsSidebarSeed(teamId: string) {
       return (
@@ -232,14 +233,19 @@ export function createChannelHistoryChanges(account?: string) {
     },
     async sidebar(
       teamId: string,
-      channels: readonly { id: string }[],
+      channels: readonly { id: string; deleteAt?: number }[],
       seed = false,
       stillMember?: (channelId: string) => Promise<boolean | undefined>,
     ) {
       const previous = audience.sidebars.get(teamId);
       if (closed || (seed && previous)) return;
       const ids = new Set(channels.map((row) => row.id));
-      audience.sidebars.set(teamId, ids);
+      // Retain archived channels for notices about membership, but exclude
+      // them from the signed author search just as the SQLite writer does.
+      const active = channels.some((row) => row.deleteAt)
+        ? new Set(channels.filter((row) => !row.deleteAt).map((row) => row.id))
+        : ids;
+      audience.sidebars.set(teamId, { all: ids, active });
       if (seed) return;
       // Older rosters may still include a moved channel. Retry inconclusive reads
       // at the next signed refresh and ignore results superseded in between.
@@ -250,7 +256,8 @@ export function createChannelHistoryChanges(account?: string) {
         audience.left.delete(id);
       }
       if (previous)
-        for (const id of previous) if (!ids.has(id)) missing.set(id, Symbol());
+        for (const id of previous.all)
+          if (!ids.has(id)) missing.set(id, Symbol());
       for (const id of [...missing.keys()]) {
         if (!missing.has(id)) continue;
         if (![...audience.departures.values()].some((has) => has(id))) {
