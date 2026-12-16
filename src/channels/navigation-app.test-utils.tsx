@@ -607,6 +607,7 @@ export function fixture({
     refreshChannelHistory: vi.fn().mockResolvedValue({ kind: "applied" }),
     subscribeDesktopReads: () => () => {},
     readDesktopUnread: async () => ({ mentions: 0, unread: false }),
+    subscribeToDepartures: changes.subscribeToDepartures,
     observeChannelEvents: vi.fn<Account["observeChannelEvents"]>(
       async () => {},
     ),

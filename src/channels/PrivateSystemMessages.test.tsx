@@ -330,3 +330,39 @@ test("personal integration replies delivered before the first historical visit r
     expect.stringContaining("Old local response"),
   ]);
 });
+
+test("personal integration replies may gain supported text until dismissed or withdrawn", () => {
+  const store = privateMessages();
+  const place = { channelId: "room" };
+  const hidden = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "picture",
+    username: null,
+    userId: null,
+    message: "",
+    at: 500,
+    attachments: [{ image_url: "https://site.test/a.png" }],
+  };
+  store.receive(hidden);
+  expect(store.read(place)).toHaveLength(0);
+  const show = {
+    ...hidden,
+    change: "edited" as const,
+    at: 600,
+    message: "Caption",
+  };
+  store.receive(show);
+  expect(store.read(place)[0]).toMatchObject({ at: 500, text: "Caption" });
+  store.receive({ ...hidden, change: "edited", at: 700 });
+  store.receive(show);
+  expect(store.read(place)).toHaveLength(0);
+  store.receive({ ...show, at: 800 });
+  expect(store.read(place)[0]).toMatchObject({ at: 500, text: "Caption" });
+  store.receive({ ...hidden, change: "edited", at: 900 });
+  store.discardPersonal("room");
+  store.receive({ ...show, at: 1000 });
+  expect(store.read(place)).toHaveLength(0);
+});

@@ -187,32 +187,13 @@ export function useAccountPostObserver(
         });
     }
 
-    const replies = new Map<string, () => void>();
+    const stopDepartures = personal
+      ? current.subscribeToDepartures(personal.discardPersonal)
+      : undefined;
     async function apply(notice: ChannelEventNotice, delivery: AbortSignal) {
       owner.signal.throwIfAborted();
       delivery.throwIfAborted();
-      if (notice.kind === "personalPost") {
-        if (!personal) return;
-        if (notice.change === "created" && !replies.has(notice.channelId)) {
-          const { channelId } = notice;
-          // A signed membership check can confirm /leave without a socket event.
-          replies.set(
-            channelId,
-            current.subscribeToChannelHistory(
-              channelId,
-              () => {},
-              undefined,
-              (change) => {
-                if (change.kind !== "left") return;
-                personal.discardPersonal(channelId);
-                replies.get(channelId)?.();
-                replies.delete(channelId);
-              },
-            ),
-          );
-        }
-        return personal.receive(notice);
-      }
+      if (notice.kind === "personalPost") return personal?.receive(notice);
       if (notice.kind === "posts" || notice.kind === "postActivity") {
         if (notice.kind === "postActivity" || !notice.activityDelivered) {
           const activity =
@@ -373,6 +354,7 @@ export function useAccountPostObserver(
                 if (change.policyGeneration <= policyGeneration) break;
                 policyGeneration = change.policyGeneration;
                 if (change.freshQueue) {
+                  personal?.discardPersonal();
                   audience.freshQueue();
                   const target = active.current;
                   void target?.recheckRemoteUnread?.().catch((error) => {
@@ -408,7 +390,7 @@ export function useAccountPostObserver(
       window.removeEventListener("online", retry);
       resume.current = null;
       owner.abort();
-      for (const stop of replies.values()) stop();
+      stopDepartures?.();
     };
   }, [account, sessionIssue, retry, scheduledPosts, workingDrafts, personal]);
   return { active, catalog, retry, scheduledPosts, workingDrafts };

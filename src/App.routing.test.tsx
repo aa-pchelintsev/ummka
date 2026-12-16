@@ -199,6 +199,7 @@ test.each([true, false])(
     const signed = vi.mocked(signInWithBrowser).mockResolvedValue(user);
     const open = vi.mocked(openAccountRestConnection);
     open.mockResolvedValue({
+      subscribeToDepartures: () => () => {},
       observeChannelEvents: async () => {},
       readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
       refreshJoinedTeams: async () => true,
@@ -254,6 +255,7 @@ test("the empty first choice returns from saved servers to the same account and 
   });
   const open = vi.mocked(openAccountRestConnection);
   open.mockResolvedValue({
+    subscribeToDepartures: () => () => {},
     observeChannelEvents: async () => {},
     readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
     refreshJoinedTeams: async () => true,
@@ -365,6 +367,7 @@ test.each([true, false])(
     });
     const open = vi.mocked(openAccountRestConnection);
     open.mockResolvedValue({
+      subscribeToDepartures: () => () => {},
       observeChannelEvents: async () => {},
       readJoinedTeams: async () => ({ teams: [], selectedTeam: null }),
       refreshJoinedTeams: async () => true,
@@ -755,6 +758,7 @@ function offlineWorkspace() {
   const directIds: string[] = [];
   let selected = channelId;
   const connection = {
+    subscribeToDepartures: () => () => {},
     observeChannelEvents: vi.fn(async () => {}),
     readWorkspaceSettings: vi.fn().mockResolvedValue({
       preferences: {

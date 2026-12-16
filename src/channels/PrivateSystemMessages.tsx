@@ -49,14 +49,17 @@ export function privateMessages() {
   const acknowledged = new Map<string, string>();
   let id = 0;
   // A repeated creation must not undo a dismissal. Keep only the ID after removal.
-  const places = new Map<string, string | null>();
+  const places = new Map<
+    string,
+    { room: string; at: number; updatedAt: number } | null
+  >();
   function publish(room: string, next: PrivateNotice[]) {
     if (next.length) conversations.set(room, next);
     else conversations.delete(room);
     for (const notify of listeners) notify();
   }
   function dismiss(postId: string) {
-    const room = places.get(postId);
+    const room = places.get(postId)?.room;
     places.set(postId, null);
     if (room)
       publish(
@@ -75,11 +78,13 @@ export function privateMessages() {
         rootId: event.rootId ?? undefined,
       });
       const rows = conversations.get(room) ?? [];
+      const location = places.get(postId);
       if (event.change === "created") {
         if (places.has(postId)) return;
-      } else if (places.get(postId) !== room) return;
+      } else if (location?.room !== room || event.at < location.updatedAt)
+        return;
       const previous = rows.find((row) => row.personal?.postId === postId);
-      if (previous?.personal && event.at < previous.personal.updatedAt) return;
+      const at = location?.at ?? event.at;
       // Transient cards have no persisted source for the protected image reader.
       const cards = receivedAttachmentCards(event.attachments).filter(
         (card) =>
@@ -92,10 +97,20 @@ export function privateMessages() {
           card.actions?.length,
       );
 
-      if (!event.message.trim() && !cards.length) return dismiss(postId);
+      // Image-only replies have no row. Keep only the address and times
+      // so a later edit can supply text without reviving dismissed content.
+      places.set(postId, { room, at, updatedAt: event.at });
+      if (!event.message.trim() && !cards.length) {
+        if (previous)
+          publish(
+            room,
+            rows.filter((row) => row !== previous),
+          );
+        return;
+      }
       const row: PrivateNotice = {
         id: previous?.id ?? ++id,
-        at: previous?.at ?? event.at,
+        at,
         focus: previous?.focus ?? {},
         text: event.message,
         dismiss: () => dismiss(postId),
@@ -106,19 +121,19 @@ export function privateMessages() {
           cards,
         },
       };
-      places.set(postId, room);
       publish(
         room,
         previous ? rows.map((r) => (r === previous ? row : r)) : [...rows, row],
       );
     },
     discardPersonal(channelId?: string) {
+      for (const [postId, place] of places)
+        if (place && (!channelId || JSON.parse(place.room)[0] === channelId))
+          places.set(postId, null);
       for (const [room, rows] of conversations) {
         if (channelId && JSON.parse(room)[0] !== channelId) continue;
         const kept = rows.filter((row) => !row.personal);
         if (kept.length === rows.length) continue;
-        for (const row of rows)
-          if (row.personal) places.set(row.personal.postId, null);
         publish(room, kept);
       }
     },

@@ -41,7 +41,10 @@ export type QuoteSourceRead = {
   guard(post: Pick<LocalPost, "id" | "rootId">): () => boolean;
   finish(): void;
 };
+type Departure = (channelId?: string) => void;
 type Audience = {
+  departures: Set<Departure>;
+  teams?: ReadonlySet<string>;
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
   quoteSources: Map<string, QuoteSource>;
@@ -52,9 +55,10 @@ const publications = new Map<AccountKey, Promise<void>>();
 /** One local commit and its publication per account. Network reads are scheduled by the caller. */
 export function createChannelHistoryChanges(account?: string) {
   const key: AccountKey = account ?? Symbol();
-  const audience = (account && audiences.get(account)) || {
+  const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
+    departures: new Set<Departure>(),
     quoteSources: new Map<string, QuoteSource>(),
   };
   audience.handles++;
@@ -141,13 +145,32 @@ export function createChannelHistoryChanges(account?: string) {
       subscriptions.add(unsubscribe);
       return unsubscribe;
     },
+    subscribeToDepartures(receive: Departure) {
+      if (closed) return () => {};
+      const listener: Departure = (channelId) => receive(channelId);
+      audience.departures.add(listener);
+      function unsubscribe() {
+        audience.departures.delete(listener);
+        subscriptions.delete(unsubscribe);
+      }
+      subscriptions.add(unsubscribe);
+      return unsubscribe;
+    },
     sourceChanged(channelId: string, change: SourceChange) {
+      if (change.kind === "left")
+        for (const listener of audience.departures) listener(channelId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])
         listener.sourceChanged?.(change);
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
+      if (change.kind === "roster") {
+        const previous = audience.teams;
+        audience.teams = change.teams;
+        if (previous && [...previous].some((team) => !change.teams.has(team)))
+          for (const listener of audience.departures) listener();
+      }
       audience.quoteSources.clear();
       for (const listeners of channels.values())
         for (const listener of listeners.values())

@@ -65,6 +65,7 @@ function fixture(snapshot: JoinedTeams | null) {
         >["refreshReadSidebars"]
       >()
       .mockResolvedValue(undefined),
+    subscribeToDepartures: () => () => {},
     observeChannelEvents: vi.fn<
       Awaited<
         ReturnType<typeof openAccountRestConnection>

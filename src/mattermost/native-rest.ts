@@ -4667,6 +4667,7 @@ export async function openAccountRestConnection(
       historyChanges.notify(channelId);
     },
     subscribeToChannelHistory: historyChanges.subscribe,
+    subscribeToDepartures: historyChanges.subscribeToDepartures,
     notifyChannelHistoryChanged(channelId: string) {
       if (!retired) historyChanges.notify(channelId);
     },
