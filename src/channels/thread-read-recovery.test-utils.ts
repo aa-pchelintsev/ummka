@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, type Mock, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import * as threadInbox from "./thread-inbox.ts";
 import { design, team } from "./workspace-thread.test-utils.ts";
 
 type Connection = TeamWorkspace["connection"];
@@ -136,9 +137,62 @@ export function testThreadReadRecovery(
     },
   );
 
-  test.each(["blur", "scroll"] as const)(
+  test("a matching read row still refreshes stale Threads totals on recovery", async () => {
+    const { account, initial } = setup();
+    account.markFollowedThreadRead.mockImplementationOnce(
+      async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        throw new TypeError("Lost receipt");
+      },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    const check = await screen.findByRole("button", {
+      name: "Check read status",
+    });
+    account.setOnline(false);
+    const listed = (await account.readFollowedThreads.mock.results[0].value)
+      .items[0];
+    const accepted = { ...initial, lastViewedAt: 203, unreadReplies: 0 };
+    account.readFollowedThreads.mockResolvedValue({
+      items: [{ ...listed, ...accepted }],
+      nextBefore: null,
+    });
+    let resolve!: () => void;
+    const held = new Promise<void>((done) => {
+      resolve = done;
+    });
+    account.readFollowedThreadState.mockImplementationOnce(async () => {
+      await held;
+      return accepted;
+    });
+    account.setOnline(true);
+    await waitFor(() =>
+      expect(account.readFollowedThreadState).toHaveBeenCalledOnce(),
+    );
+    await screen.findByRole("button", {
+      name: /^Threads, unread discussions: 1/,
+    });
+    account.readFollowedThreadTotals.mockResolvedValue({
+      total: 1,
+      totalUnreadThreads: 0,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    });
+    const pages = account.readFollowedThreads.mock.calls.length;
+    await act(async () => resolve());
+    await waitFor(() => expect(check.isConnected).toBe(false));
+    await screen.findByRole("button", { name: "Threads" });
+    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(pages);
+  });
+
+  test.each(["blur", "scroll", "new boundary"] as const)(
     "a %s before native dispatch stops recovery",
     async (reason) => {
+      const opened = vi.spyOn(threadInbox, "openThreadInbox");
       const { account, initial } = setup();
       let release!: () => void;
       const preparing = new Promise<void>((resolve) => {
@@ -167,6 +221,32 @@ export function testThreadReadRecovery(
       await waitFor(() =>
         expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
       );
+      if (reason === "new boundary") {
+        const updated = { ...initial, lastViewedAt: 201 };
+        account.readFollowedThreadState.mockResolvedValue(updated);
+        const inbox = opened.mock.results.at(-1)?.value;
+        if (!inbox) throw Error("Missing mounted thread inbox");
+        await act(async () => {
+          inbox.beginMembershipRead()(updated, true);
+        });
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+        try {
+          await act(async () => release());
+          await act(async () => vi.advanceTimersByTimeAsync(30000));
+          expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
+          expect(dispatch).not.toHaveBeenCalled();
+          expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2);
+          expect(
+            screen.queryByRole("button", { name: "Check read status" }),
+          ).toBeNull();
+          expect(
+            screen.getByRole("separator", { name: "Unread replies" }),
+          ).toBeTruthy();
+        } finally {
+          vi.useRealTimers();
+        }
+        return;
+      }
       if (reason === "blur") {
         vi.spyOn(document, "hasFocus").mockReturnValue(false);
         fireEvent.blur(window);

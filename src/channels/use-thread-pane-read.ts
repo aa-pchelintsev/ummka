@@ -397,6 +397,7 @@ export function useThreadPaneRead(
     )
       return;
     const attempt = visit.getUncertainty();
+    let preparingRetry = false;
     try {
       const accept = inbox.beginMembershipRead();
       const answer = await visit.observe(signal);
@@ -427,13 +428,23 @@ export function useThreadPaneRead(
           return;
         }
         if (canRepeatView(attempt, mark, visibleWindow())) {
+          preparingRetry = true;
           await confirmView(signal, visibleWindow, undefined, attempt);
         }
       }
     } catch (error) {
       if (!signal.aborted) {
         handleError(error, visit, onRevoked);
-        if (temporaryHistoryFailure(error)) {
+        // A signed refresh can supersede an unsent retry during native
+        // preparation. Observe that boundary before dismissing the notice.
+        const superseded =
+          preparingRetry &&
+          attempt?.recovery?.through &&
+          visit.isCurrent() &&
+          visit.getUncertainty() === attempt &&
+          inbox.currentMembership(rootId)?.lastViewedAt !==
+            attempt.previousViewedAt;
+        if (superseded || temporaryHistoryFailure(error)) {
           if (attempt?.recovery)
             attempt.recovery.checkAfter = Date.now() + retryDelay(error, 0);
           return true;

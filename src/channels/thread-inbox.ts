@@ -1089,19 +1089,15 @@ export function openThreadInbox(
     });
   }
   function observeRead(mark: Read) {
-    let listed = false;
-    for (const filter of tabs) {
-      const row = pages[filter].rows?.find((row) => row.id === mark.id);
-      if (!row) continue;
-      if (!sameRead(row, mark)) {
-        void confirmRead(mark);
-        return;
-      }
-      listed = true;
-    }
-    // A channel can open a thread before its inbox page has ever loaded.
-    // Replace any totals request that could still include the lost write.
-    if (!listed && mark.unreadReplies === 0) {
+    const changed = tabs.some((filter) =>
+      pages[filter].rows?.some(
+        (row) => row.id === mark.id && !sameRead(row, mark),
+      ),
+    );
+    if (changed) void confirmRead(mark);
+    else if (mark.unreadReplies === 0) {
+      // The list and the badge load independently. Even a matching row
+      // cannot confirm a total requested before the point observation.
       pending.get("totals")?.cancel();
       pending.delete("totals");
       void refreshTotals();
