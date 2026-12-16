@@ -1036,3 +1036,60 @@ fn shared_direct_messages_follow_the_catalog_and_accepted_origin() -> Result<(),
     );
     Ok(())
 }
+
+#[test]
+fn signed_search_uses_dispatch_order_and_never_opens_a_channel_window() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    catalog(&mut view)?;
+    let own = || {
+        serde_json::from_value(post(
+            REPLY,
+            10,
+            Some(json!([reaction(REPLY, BOB, "wave", CHANNEL)])),
+        ))
+        .unwrap()
+    };
+    let empty = |id| serde_json::from_value(post(id, 11, Some(json!([])))).unwrap();
+    let first = view.begin_reaction_search(TEAM.into())?;
+    view.store_reaction_search(first, vec![own(), empty(ROOT)])?;
+    assert!(view.read_latest_window(CHANNEL, false, 30)?.is_none());
+    assert!(view.read_post(ROOT)?.is_none());
+    assert_eq!(
+        view.read_received_reactions(TEAM, None, 30)?.items[0]
+            .post
+            .id,
+        REPLY
+    );
+    let late = view.begin_reaction_search(TEAM.into())?;
+    let address = crate::realtime::PostReactionAddress {
+        channel_id: CHANNEL.into(),
+        post_id: REPLY.into(),
+    };
+    let ReactionRead::Needed { load } = view.begin_live_reaction_load(address, true)? else {
+        panic!()
+    };
+    view.store_live_reactions(load, vec![])?;
+    view.store_reaction_search(late, vec![own()])?;
+    assert!(
+        view.read_received_reactions(TEAM, None, 30)?
+            .items
+            .is_empty()
+    );
+    let fresh = view.begin_reaction_search(TEAM.into())?;
+    view.store_reaction_search(fresh, vec![own()])?;
+    assert_eq!(view.read_received_reactions(TEAM, None, 30)?.items.len(), 1);
+    let clear = view.begin_reaction_search(TEAM.into())?;
+    view.store_reaction_search(clear, vec![empty(REPLY)])?;
+    assert!(
+        view.read_received_reactions(TEAM, None, 30)?
+            .items
+            .is_empty()
+    );
+    let late = view.begin_reaction_search(TEAM.into())?;
+    view.remove_departed_team(TEAM)?;
+    assert!(view.store_reaction_search(late, vec![own()])?.is_empty());
+    Ok(())
+}

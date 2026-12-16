@@ -315,6 +315,7 @@ import {
   preparePublishedPostEdit,
 } from "./published-post-mutation.ts";
 import { reconcileReadScopes } from "./read-reconciliation.ts";
+import { receivedReactionSearch } from "./received-reaction-search.ts";
 import { recentCustomStatuses } from "./recent-custom-statuses.ts";
 import { openRecentMentions } from "./recent-mentions.ts";
 import { openRecipientConversation } from "./recipient-conversation.ts";
@@ -3090,6 +3091,56 @@ export async function openAccountRestConnection(
       }, signal);
     },
     ...search,
+    refreshReceivedReactions: receivedReactionSearch(
+      {
+        userId,
+        profile: (signal) => readSearchProfile(config, userId, signal),
+        archived: async () =>
+          (await readWorkspaceSettings()).server?.search?.archivedChannels ??
+          false,
+        search: search.readPostSearchPage,
+        begin: (teamId) =>
+          invoke<number>("begin_reaction_search", { rid, teamId }),
+        cancel: historyWriter.cancel,
+        store(load, changes) {
+          const scope = accountLifetime.signal;
+          return historyChanges.publishAfterCommit(async () => {
+            if (scope.aborted) {
+              await historyWriter.cancel(load);
+              scope.throwIfAborted();
+            }
+            const results = await invoke<Record<string, PostEventWrite>>(
+              "store_reaction_search",
+              { rid, load, changes },
+            );
+            for (const [channelId, result] of Object.entries(results)) {
+              if (result.kind !== "applied") continue;
+              historyChanges.notify(
+                channelId,
+                scope,
+                result.changes,
+                undefined,
+                undefined,
+                withheldBodies(result.archived),
+              );
+              const incomplete = changes.filter(
+                (c) =>
+                  c.kind === "save" &&
+                  c.channelId === channelId &&
+                  c.reactions === undefined &&
+                  result.confirmed.includes(c.id),
+              );
+              queueReactionReads(
+                incomplete.map((c) => ({ channelId, postId: c.id })),
+                scope,
+                true,
+              );
+            }
+          });
+        },
+      },
+      accountLifetime.signal,
+    ),
     openRecentMentions(includeDeletedChannels: boolean, signal?: AbortSignal) {
       return readWhileOpen(
         () =>

@@ -52,7 +52,7 @@ pub use pending::{PendingCursor, PendingPost, PendingPostFile, StagePost};
 mod post_acknowledgements;
 mod post_reminders;
 mod posts;
-pub(crate) use posts::QuoteReference;
+pub(crate) use posts::{QuoteReference, reaction_search::ReactionSearch};
 mod profiles;
 mod reactions;
 pub(crate) mod received;

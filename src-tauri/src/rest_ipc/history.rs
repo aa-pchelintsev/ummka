@@ -257,6 +257,7 @@ impl Session {
 }
 
 enum PendingLoad {
+    Search(crate::history::ReactionSearch),
     Page(ChannelPostLoad),
     PublishedPost(PublishedPostLoad),
     Reaction(ReactionLoad),
@@ -607,6 +608,48 @@ pub(crate) async fn store_live_reactions<R: Runtime>(
             let rows: Vec<PostReaction> =
                 serde_json::from_value(rows).map_err(|_| HistoryError::InvalidPost)?;
             view.store_live_reactions(load, rows)
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn begin_reaction_search<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    team_id: String,
+) -> Result<ResourceId, ExchangeError> {
+    let owner = super::session(&webview, rid)?;
+    let ticket = owner
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.begin_reaction_search(team_id)
+        })
+        .await?;
+    Ok(owner.open_resources()?.add(PendingLoad::Search(ticket)))
+}
+
+#[tauri::command]
+pub(crate) async fn store_reaction_search<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    load: ResourceId,
+    changes: serde_json::Value,
+) -> Result<std::collections::BTreeMap<String, PostEventWrite>, ExchangeError> {
+    let owner = super::session(&webview, rid)?;
+    let PendingLoad::Search(ticket) =
+        owner.take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)?
+    else {
+        return Err(ExchangeError::UnknownHistoryLoad);
+    };
+    owner
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            if changes
+                .as_array()
+                .is_none_or(|rows| rows.len() > MAX_POSTS as usize)
+            {
+                return Err(HistoryError::InvalidPost);
+            }
+            let changes = serde_json::from_value(changes).map_err(|_| HistoryError::InvalidPost)?;
+            view.store_reaction_search(ticket, changes)
         })
         .await
 }

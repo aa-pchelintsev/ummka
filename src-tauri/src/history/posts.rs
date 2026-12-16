@@ -2,6 +2,7 @@ use super::attachments::{self, PostAttachments};
 use super::cards::{self, CardSnapshot, IntegrationCard};
 use super::post_acknowledgements::{self, PostAcknowledgements};
 use super::post_reminders::{self, PostReminderTarget, StoredPostReminder};
+pub(crate) mod reaction_search;
 use super::reactions::{self, PostReaction, ReactionSnapshot};
 use super::thread_summary::ThreadSummary;
 use super::{

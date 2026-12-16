@@ -4,7 +4,9 @@ import {
   ChannelsApi,
   Configuration,
   PostsApi,
+  ReactionsApi,
   ResponseError,
+  UsersApi,
 } from "../../../vendor/mattermost/index.js";
 
 export async function checkPostSearch(
@@ -98,6 +100,38 @@ export async function checkPostSearch(
   const last = await account.readPostSearchPage({ ...query, page: 1 });
   assert.deepEqual(last.items, []);
   assert.equal(last.isEnd, true);
+  const author = await new UsersApi(session).getUser({ userId: "me" });
+  const peer = await new UsersApi(readerSession).getUser({ userId: "me" });
+  const reactions = new ReactionsApi(readerSession);
+  const reply = await owner.createPost({
+    createPostRequest: {
+      channelId,
+      rootId: first.id,
+      message: "received reaction reply",
+    },
+  });
+  assert.ok(reply.id && peer.id && author.username);
+  const userId = peer.id;
+  const add = (postId: string) =>
+    reactions.saveReaction({
+      saveReactionRequest: { postId, userId, emojiName: "eyes" },
+    });
+  await add(first.id);
+  await add(reply.id);
+  const received = await accountSearch(session, (read) =>
+    read(),
+  ).readPostSearchPage({
+    ...query,
+    teamId,
+    terms: "from:" + author.username,
+  });
+  for (const id of [first.id, reply.id]) {
+    const item = received.items.find((post) => post.id === id);
+    assert.equal(item?.userId, author.id);
+    assert.equal(item?.metadata?.reactions?.[0]?.userId, peer.id);
+    assert.equal(item?.metadata?.reactions?.[0]?.emojiName, "eyes");
+    assert.ok(item?.metadata?.reactions?.[0]?.updateAt);
+  }
   console.log(
     `Mattermost ${version} post search verified two team scopes, all teams, viewer access and empty PostgreSQL matches.`,
   );
