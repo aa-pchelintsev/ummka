@@ -5,10 +5,19 @@ import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { CardDirectorySelect } from "./CardDirectorySelect.tsx";
 import { cardChanged } from "./card-commands.ts";
+import {
+  PublishedLinkNavigation,
+  PublishedPostLink,
+} from "./PublishedPostLink.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
+import {
+  publishedLinkHref,
+  publishedLinkTarget,
+} from "./published-link-target.ts";
 
 const text = {
   en: {
+    integrationError: "Integration error.",
     sending: "Sending…",
     checking: "Checking the card…",
     accepted: "The bot accepted the command.",
@@ -23,9 +32,10 @@ const text = {
     failed: "Couldn’t check the card. Try again.",
     check: "Check card",
     unresolved: (names: string[]) =>
-      `No confirmation for ${names.map((name) => `“${name}”`).join(", ")}. Pressing again will send it again.`,
+      `No confirmation for ${names.map((name) => `“${name}”`).join(", ")}. The bot may have run the command. Pressing again will send it again.`,
   },
   ru: {
+    integrationError: "Ошибка интеграции.",
     sending: "Отправляем…",
     checking: "Проверяем карточку…",
     accepted: "Бот принял команду.",
@@ -40,7 +50,7 @@ const text = {
     failed: "Не удалось проверить карточку. Попробуйте ещё раз.",
     check: "Проверить карточку",
     unresolved: (names: string[]) =>
-      `Без подтверждения — ${names.map((name) => `«${name}»`).join(", ")}. Повторное нажатие отправит команду ещё раз.`,
+      `Без подтверждения — ${names.map((name) => `«${name}»`).join(", ")}. Бот мог выполнить действие. Повторное нажатие отправит команду ещё раз.`,
   },
 };
 
@@ -141,6 +151,8 @@ export function usePublishedCardButtons(
             : displayed.phase
         ]
       : "";
+  const integrationError = displayed?.result?.integrationError && !checking;
+  if (integrationError) message = copy.unconfirmed;
   const unresolved = displayed?.unresolved;
   if (unresolved?.size && post?.cards) {
     const visible = post.cards.flatMap(
@@ -156,6 +168,19 @@ export function usePublishedCardButtons(
           : [message, warning].filter(Boolean).join(" ");
     }
   }
+  if (integrationError) message = copy.integrationError + " " + message;
+  const navigation = useContext(PublishedLinkNavigation);
+  const location =
+    displayed?.phase === "accepted"
+      ? displayed.result?.gotoLocation
+      : undefined;
+  // This is a raw URL from JSON, not Markdown. Preserve literal entity text.
+  const target =
+    location && /^(?:https?:\/\/|\/)/iu.test(location)
+      ? publishedLinkTarget(location.replace(/&/g, "&amp;"))
+      : null;
+  const href = publishedLinkHref(target, navigation?.serverUrl);
+  if (href && !message) message = copy.accepted;
   const note = commands && id && (
     <>
       <div
@@ -164,6 +189,7 @@ export function usePublishedCardButtons(
             ? "published-command-note post-action-announcement"
             : "published-command-note"
         }
+        data-integration-error={integrationError || undefined}
         role="status"
       >
         {state?.offlinePress && !scope?.online && `${copy.offline} `}
@@ -172,6 +198,14 @@ export function usePublishedCardButtons(
           <span className="post-action-announcement">{copy[state.phase]}</span>
         ) : (
           message
+        )}
+        {href && navigation && (
+          <>
+            {" "}
+            <PublishedPostLink target={target} label={href}>
+              {href}
+            </PublishedPostLink>
+          </>
         )}
       </div>
       {checking && (

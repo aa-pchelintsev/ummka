@@ -1,10 +1,11 @@
-import type { PostsApi } from "../../vendor/mattermost/index.js";
+import { type PostsApi, ResponseError } from "../../vendor/mattermost/index.js";
 import { isMattermostId } from "./model-fields.ts";
-import { mutationFailure } from "./mutation-error.ts";
+import { mutationFailure, readMutationRefusal } from "./mutation-error.ts";
 
 type Receipt =
   | { kind: "accepted"; triggerId: string; gotoLocation?: string }
-  | { kind: "unavailable" | "unauthorized" | "unconfirmed" };
+  | { kind: "unavailable" | "unauthorized" }
+  | { kind: "unconfirmed"; integrationError?: true };
 
 /** A callback can have side effects even when Mattermost cannot decode its reply.
  * Never retry or infer a new card from the HTTP receipt. */
@@ -39,6 +40,17 @@ export async function executeCardAction(
       gotoLocation: result.gotoLocation,
     };
   } catch (error) {
+    // These statuses can also describe a callback that already succeeded.
+    // Read the matching Mattermost envelope, never surface the upstream text.
+    if (
+      error instanceof ResponseError &&
+      [400, 429, 502, 503].includes(error.response.status)
+    ) {
+      const refusal = await readMutationRefusal(error.response);
+      return refusal?.code === "api.post.do_action.action_integration.app_error"
+        ? { kind: "unconfirmed", integrationError: true }
+        : { kind: "unconfirmed" };
+    }
     const failure = await mutationFailure(error);
     if (failure.kind !== "refused") return failure;
     const { status, code } = failure.refusal;

@@ -14,7 +14,8 @@ export type DirectorySelection = {
   handle: string;
 };
 type Selection = number | DirectorySelection;
-type Target = Pick<LocalPost, "id" | "channelId" | "updateAt">;
+type Target = Pick<LocalPost, "id" | "channelId" | "updateAt"> &
+  Partial<Pick<LocalPost, "createAt" | "rootId">>;
 type Displayed = Target & Pick<LocalPost, "cards" | "cardRevision">;
 type Version = Pick<Displayed, "updateAt" | "cardRevision"> & {
   content: string;
@@ -56,17 +57,25 @@ type Phase =
   | "unconfirmed"
   | "changed"
   | "unchanged";
+type Result = {
+  outcome: Outcome;
+  integrationError?: boolean;
+  gotoLocation?: string;
+};
 type State = {
   phase: Phase;
   action: string;
   target: Target;
-  outcome?: Outcome;
+  result?: Result;
   before?: Version;
   selection?: Selection;
   offlinePress?: boolean;
   unresolved?: ReadonlySet<string>;
   // Preserve the last visible notice while the next request is pending.
-  previous?: Pick<State, "phase" | "before" | "action" | "unresolved">;
+  previous?: Pick<
+    State,
+    "phase" | "before" | "action" | "unresolved" | "result"
+  >;
 };
 
 function pending(state?: State) {
@@ -77,8 +86,20 @@ function pending(state?: State) {
   );
 }
 
+function withoutSource(state?: State): State | undefined {
+  if (!state) return;
+  return {
+    ...state,
+    result: state.phase === "accepted" ? undefined : state.result,
+    previous: state.previous?.phase === "accepted" ? undefined : state.previous,
+  };
+}
+
 function retain(state?: State) {
-  return pending(state) || Boolean(state?.unresolved?.size);
+  return (
+    pending(state) ||
+    Boolean(state?.unresolved?.size || state?.result?.gotoLocation)
+  );
 }
 
 // One owner per account connection. The thread and channel can show the same
@@ -162,43 +183,61 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   async function check(
     target: Target,
     action: string,
-    outcome: Outcome,
+    result: Result,
     before: Version,
     selection?: Selection,
   ) {
+    const { outcome } = result;
     const { id, channelId } = target;
     const prior = states.get(id);
     const previous = prior?.phase === "failed" ? prior : prior?.previous;
-    publish(id, { target, action, phase: "checking", outcome, previous });
+    publish(id, { target, action, phase: "checking", result, previous });
     try {
-      const current = await account.readPermalinkPost(
+      const snapshot = await account.readPermalinkPost(
         channelId,
         id,
         true,
         account.lifetime,
       );
-      // A history write notifies each surface before its async projection has
-      // necessarily caught up. Older rows must not execute a second command.
-      // Indexes are meaningful only for this exact public card snapshot.
-      // Keep other commands' receipts on a re-read of the same version.
-      if (current) {
-        const choices = selections(current);
-        if (
-          choices &&
-          selection !== undefined &&
-          outcome === "accepted" &&
-          current.updateAt === before.updateAt &&
-          !cardChanged(current, before)
-        ) {
-          choices.set(action, selection);
-        }
-        record(id, { ...version(current), selections: choices });
-      } else record(id, { ...before, content: "" });
-      // Visibility answers whether the card can be read, not whether the
-      // command ran. Only a visible card supports a content comparison.
+      if (states.get(id)?.target !== target) return;
+      if (account.lifetime.aborted) {
+        publish(id);
+        return;
+      }
+      // A withdrawal leaves an empty observation at the withdrawn revision.
+      // Only a newer publication can restore it. A snapshot taken before
+      // withdrawal may finish after the history notification.
+      const last = verified.get(id);
+      const stale =
+        snapshot &&
+        last &&
+        (order(snapshot, last) < 0 ||
+          (!last.content &&
+            snapshot.cards?.length &&
+            order(snapshot, last) === 0));
+      // Settle against the latest visible revision. A late snapshot can
+      // confirm a command but cannot replace a newer card or a withdrawal.
+      const current = stale
+        ? last?.content
+          ? last
+          : null
+        : snapshot && {
+            ...version(snapshot),
+            selections: selections(snapshot),
+          };
+      if (!stale) record(id, current ?? { ...before, content: "" });
+      if (
+        current?.content &&
+        current.selections &&
+        selection !== undefined &&
+        outcome === "accepted" &&
+        current.updateAt === before.updateAt &&
+        current.content === before.content
+      )
+        current.selections.set(action, selection);
       const phase =
         outcome === "unconfirmed" && current
-          ? cardChanged(current, before)
+          ? current.content !== before.content
             ? "changed"
             : "unchanged"
           : outcome;
@@ -206,9 +245,19 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       const unresolved = new Set(prior?.unresolved);
       if (outcome === "unconfirmed") unresolved.add(action);
       else if (outcome === "accepted") unresolved.delete(action);
-      publish(id, { target, action, phase, before, unresolved });
+      publish(id, {
+        target,
+        action,
+        phase,
+        before,
+        unresolved,
+        result: current?.content
+          ? result
+          : { outcome, integrationError: result.integrationError },
+      });
     } catch (error) {
       const issue = workspaceFailure(error, "network");
+      if (states.get(id)?.target !== target) return;
       if (account.lifetime.aborted) {
         publish(id);
         return;
@@ -221,7 +270,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           target,
           action,
           phase: "failed",
-          outcome,
+          result,
           before,
           selection,
         });
@@ -246,7 +295,10 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           : undefined,
     });
     const state = states.get(post.id);
-    publish(post.id, state && { ...state });
+    publish(
+      post.id,
+      next.content ? state && { ...state } : withoutSource(state),
+    );
   }
   // A point read can commit just the card. Its REST body timestamp
   // says nothing about the body stored in SQLite. Until a full row is
@@ -309,21 +361,53 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
   function watch(channelId: string) {
     if (watched.has(channelId)) return;
     watched.add(channelId);
-    account.subscribeToChannelHistory(channelId, (_, changes) => {
-      for (const change of changes ?? []) {
-        if (change.kind === "remove") {
-          const latest = verified.get(change.id);
-          if (!latest) continue;
-          record(change.id, {
-            ...latest,
-            content: "",
-            selections: undefined,
-          });
-          const state = states.get(change.id);
-          publish(change.id, state && { ...state });
-        } else if (change.cardRevision || change.cards) observe(change);
-      }
-    });
+    function withdraw(id: string) {
+      const latest = verified.get(id);
+      if (!latest) return;
+      record(id, { ...latest, content: "", selections: undefined });
+      publish(id, withoutSource(states.get(id)));
+    }
+    function withdrawThread(id: string) {
+      withdraw(id);
+      for (const { target } of states.values())
+        if (target.channelId === channelId && target.rootId === id)
+          withdraw(target.id);
+    }
+    account.subscribeToChannelHistory(
+      channelId,
+      (_, changes, _order, _read, _reaction, access) => {
+        for (const change of changes ?? []) {
+          if (change.kind === "remove") withdrawThread(change.id);
+          else if (change.cardRevision || change.cards) observe(change);
+        }
+        for (const loss of access ?? []) {
+          if (loss.kind !== "cutoff") {
+            if (loss.kind === "body") withdraw(loss.postId);
+            else withdrawThread(loss.postId);
+            continue;
+          }
+          for (const { target } of states.values()) {
+            if (
+              target.channelId === channelId &&
+              (!loss.rootId || loss.rootId === (target.rootId || target.id)) &&
+              (target.createAt ?? 0) <= loss.time
+            )
+              withdraw(target.id);
+          }
+        }
+      },
+      undefined,
+      (change) => {
+        if (change.kind !== "left") return;
+        // A rejoin can load the same post ID and revision. Drop pending
+        // targets too, so callbacks from the old membership cannot settle.
+        for (const [id, state] of states)
+          if (state.target.channelId === channelId) {
+            verified.delete(id);
+            publish(id);
+          }
+      },
+    );
   }
   function track(post: Displayed, picker: boolean) {
     const { channelId, id } = post;
@@ -401,7 +485,13 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
       selection?: Selection,
     ) {
       const { id, channelId, updateAt } = post;
-      const target = { id, channelId, updateAt };
+      const target = {
+        id,
+        channelId,
+        updateAt,
+        createAt: post.createAt,
+        rootId: post.rootId,
+      };
       if (account.lifetime.aborted) return;
       track(post, selection !== undefined);
       if (blocked(post)) return;
@@ -449,6 +539,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         ? account.executeCardAction(id, action)
         : account.executeCardAction(id, action, value)
       ).catch(() => ({ kind: "unconfirmed" }) as const);
+      if (states.get(id)?.target !== target) return;
       if (account.lifetime.aborted) {
         publish(id);
         return;
@@ -458,15 +549,20 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         sessionIssue(result.kind);
         return;
       }
-      await check(target, action, result.kind, before, selection);
+      const receipt: Result = { outcome: result.kind };
+      if ("integrationError" in result && result.integrationError)
+        receipt.integrationError = true;
+      if (result.kind === "accepted" && result.gotoLocation)
+        receipt.gotoLocation = result.gotoLocation;
+      await check(target, action, receipt, before, selection);
     },
     retryRead(id: string) {
       const state = states.get(id);
-      if (state?.phase === "failed" && state.outcome && state.before)
+      if (state?.phase === "failed" && state.result && state.before)
         return check(
           state.target,
           state.action,
-          state.outcome,
+          state.result,
           state.before,
           state.selection,
         );

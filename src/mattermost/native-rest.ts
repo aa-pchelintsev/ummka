@@ -1699,12 +1699,19 @@ export async function openAccountRestConnection(
           withheldBodies(committed.archived),
         );
       }
+      // An older denial can lose to a newer signed observation. Only a
+      // membership-checked permalink read may use the winning stored body.
+      if (denied)
+        return (
+          !requestedFile &&
+          committed.kind === "applied" &&
+          !committed.archived?.includes(postId)
+        );
       return (
-        !denied &&
-        (!requestedFile ||
-          (ids.includes(requestedFile) &&
-            committed.kind === "applied" &&
-            committed.confirmed.includes(postId)))
+        !requestedFile ||
+        (ids.includes(requestedFile) &&
+          committed.kind === "applied" &&
+          committed.confirmed.includes(postId))
       );
     });
   }

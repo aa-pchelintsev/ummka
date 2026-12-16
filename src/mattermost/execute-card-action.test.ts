@@ -57,7 +57,7 @@ test.each([
   [404, "api.post.do_action.action_id.app_error", "unavailable"],
   [403, "api.context.permissions.app_error", "unavailable"],
   [401, "expired", "unauthorized"],
-  [400, "api.post.do_action.action_integration.app_error", "unconfirmed"],
+  [400, "other", "unconfirmed"],
   [404, "other", "unconfirmed"],
   [429, "busy", "unconfirmed"],
   [502, "upstream", "unconfirmed"],
@@ -114,3 +114,24 @@ test("the generated client rejects invalid command bodies before invoking the in
   }
   expect(fetchApi).not.toHaveBeenCalled();
 });
+
+test.each([400, 429, 502, 503])(
+  "recognizes integration failures without exposing the upstream response (%d)",
+  async (status) => {
+    const id = "api.post.do_action.action_integration.app_error";
+    for (const statusCode of [status, 404]) {
+      const { posts, fetchApi } = fixture(() =>
+        Response.json(
+          { id, status_code: statusCode, message: "upstream details" },
+          { status },
+        ),
+      );
+      expect(await executeCardAction(posts, postId, "stage")).toEqual(
+        statusCode === status
+          ? { kind: "unconfirmed", integrationError: true }
+          : { kind: "unconfirmed" },
+      );
+      expect(fetchApi).toHaveBeenCalledTimes(1);
+    }
+  },
+);

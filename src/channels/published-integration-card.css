@@ -189,6 +189,15 @@
   color: var(--muted);
   font-size: 0.8rem;
 }
+.published-command-note[data-integration-error] {
+  color: var(--error);
+}
+.published-post .published-command-note a[href] {
+  color: var(--message-link);
+  text-decoration: underline;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
 .published-command-note + .published-command {
   display: block;
   margin-top: 4px;
