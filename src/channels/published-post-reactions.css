@@ -21,6 +21,8 @@
 }
 
 .post-reaction {
+  box-sizing: border-box;
+  max-width: 100%;
   --reaction-base: transparent;
   --reaction-ink: var(--reaction-ink-rest);
   --reaction-interaction-color: var(--accent);
@@ -110,6 +112,13 @@ button.post-reaction:focus-visible {
   flex-shrink: 0;
   line-height: 1;
   white-space: nowrap;
+}
+
+.post-reaction > .post-reaction-face {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .post-reaction-face .composer-emoji-image,

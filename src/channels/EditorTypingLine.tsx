@@ -1,14 +1,8 @@
-import {
-  Fragment,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { Fragment, useMemo, useSyncExternalStore } from "react";
 import { isMobile } from "../build-platform.ts";
 import { type EntryLanguage, listSeparator } from "../entry/language.ts";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
+import { useFittingNames } from "./use-fitting-names.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 type Participant = { id: string; name: string; bot: boolean };
@@ -116,33 +110,7 @@ export function EditorTypingLine({
   const bots = people.filter((person) => person.bot);
   const mixed = humans.length > 0 && bots.length > 0;
   const multiple = humans.length > 1 || bots.length > 1;
-  const row = useRef<HTMLDivElement>(null);
-  const [limit, setLimit] = useState(1);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Reobserve the names and translated labels when their inputs change.
-  useLayoutEffect(() => {
-    const node = row.current;
-    if (!node) return;
-    const measure = () => {
-      const rem =
-        parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      const lines = node.querySelectorAll<HTMLElement>("[data-names]");
-      for (const line of lines) {
-        const count = Number(line.dataset.names);
-        if (count === 3 && node.clientWidth <= 29 * rem) continue;
-        if (line.scrollWidth <= line.clientWidth) {
-          setLimit(count);
-          return;
-        }
-      }
-      setLimit(0);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    for (const part of node.querySelectorAll("[data-names] > span"))
-      observer.observe(part);
-    return () => observer.disconnect();
-  }, [ids, author, language]);
+  const { row, limit } = useFittingNames<HTMLDivElement>(ids, author, language);
   return (
     <div
       ref={row}
@@ -157,6 +125,7 @@ export function EditorTypingLine({
         <div
           key={count}
           data-names={count}
+          data-min-rem={count === 3 ? 29 : undefined}
           className="typing-line"
           aria-hidden={limit !== count || undefined}
         >

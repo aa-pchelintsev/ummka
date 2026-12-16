@@ -3,9 +3,10 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
 } from "react";
-import type { EntryLanguage } from "../entry/language.ts";
+import { type EntryLanguage, formatList } from "../entry/language.ts";
 import { CollectionHeader } from "./CollectionHeader.tsx";
 import {
   CollectionReadNotice,
@@ -24,12 +25,19 @@ import { PanelState } from "./PanelState.tsx";
 import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
+  PublishedPostReactions,
   ReactionIcon,
-  ReceivedReactionBadges,
 } from "./PublishedPostReactions.tsx";
 import { cardFiles } from "./post-attachment-cards.ts";
-import { type openReactionList, reactionAuthors } from "./reaction-list.ts";
+import { firstGrapheme } from "./profile-initials.ts";
+import {
+  type openReactionList,
+  type ReceivedPost,
+  reactionAuthors,
+} from "./reaction-list.ts";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
+import { useFittingNames } from "./use-fitting-names.ts";
+import { publishedReactionText } from "./use-published-reactions.ts";
 import type { ActivityTab } from "./use-reaction-activity.ts";
 import "./reactions-pane.css";
 
@@ -41,8 +49,6 @@ export const reactionCopy = {
     back: "К реакциям",
     fresh: "Есть новые реакции",
     members: "Участники",
-    and: "и",
-    more: "и ещё",
     reply: "ответ",
     dm: "Личная беседа",
     files: "Вложений",
@@ -60,8 +66,6 @@ export const reactionCopy = {
     back: "Back to reactions",
     fresh: "New reactions",
     members: "Members",
-    and: "and",
-    more: "and",
     reply: "reply",
     dm: "Direct message",
     files: "Attachments",
@@ -147,6 +151,69 @@ export function ActivityTabs({
         </button>
       ))}
     </div>
+  );
+}
+
+function ReactionAuthors({
+  post,
+  author,
+  language,
+}: {
+  post: ReceivedPost;
+  author: TimelineAuthor;
+  language: EntryLanguage;
+}) {
+  const ids = useMemo(() => reactionAuthors(post), [post]);
+  const { row, limit } = useFittingNames<HTMLElement>(ids, author, language);
+  const known = ids.flatMap((id) => {
+    const person = author(id);
+    return person ? [{ id, ...person }] : [];
+  });
+  const text = publishedReactionText[language];
+  function caption(count: number) {
+    const names = known.slice(0, count).map((p) => p.name);
+    const rest = ids.length - names.length;
+    if (!names.length) return text.participantCount(ids.length);
+    return rest
+      ? `${names.join(", ")} ${text.andOthers(rest)}`
+      : formatList(language, names);
+  }
+  const hint = caption(known.length);
+  const choices = known.length > 1 ? [2, 1] : [1];
+  if (!limit) choices.push(0);
+  return (
+    <strong className="received-authors" ref={row} data-tooltip={hint}>
+      <span className="collection-announcement">{hint}</span>
+      {choices.map((count) => (
+        <span
+          key={count}
+          data-names={count || undefined}
+          aria-hidden="true"
+          className={count ? undefined : "received-compact"}
+          data-inactive={count !== limit || undefined}
+        >
+          <span className="timeline-participants">
+            {known.slice(0, count || 1).map((person) => (
+              <span className="timeline-avatar" key={person.id}>
+                {count === limit && (
+                  <ProfileAvatar profile={person.profile}>
+                    {firstGrapheme(person.name)}
+                  </ProfileAvatar>
+                )}
+              </span>
+            ))}
+          </span>
+          <span>
+            {!known.length
+              ? reactionCopy[language].members
+              : count
+                ? caption(count)
+                : known[0].name}
+          </span>
+          {!count && ids.length > 1 && <span>+{ids.length - 1}</span>}
+        </span>
+      ))}
+    </strong>
   );
 }
 
@@ -269,25 +336,6 @@ export function ReactionsPane({
           refresh={() => void model.revalidate(online)}
         />
         {state.items.map((post) => {
-          const ids = reactionAuthors(post);
-          const named = ids
-            .flatMap((id) => {
-              const value = author(id);
-              return value ? [{ id, ...value }] : [];
-            })
-            .slice(0, 2);
-          const rest = ids.length - named.length;
-          const names = named.map((person) => person.name);
-          const title = names.length
-            ? names.join(rest ? ", " : " " + text.and + " ") +
-              (rest
-                ? " " +
-                  text.more +
-                  " " +
-                  rest +
-                  (language === "en" ? " more" : "")
-                : "")
-            : text.members;
           const at = post.receivedAt;
           const fresh = seenThrough !== null && at > seenThrough;
           const room =
@@ -315,16 +363,11 @@ export function ReactionsPane({
                   );
               }}
             >
-              <span className="timeline-participants" aria-hidden="true">
-                {named.map((person) => (
-                  <span className="timeline-avatar" key={person.id}>
-                    <ProfileAvatar profile={person.profile}>
-                      {Array.from(person.name)[0]}
-                    </ProfileAvatar>
-                  </span>
-                ))}
-              </span>
-              <strong>{title}</strong>
+              <ReactionAuthors
+                post={post}
+                author={author}
+                language={language}
+              />
               <time
                 data-post-timestamp=""
                 dateTime={new Date(at).toISOString()}
@@ -364,7 +407,7 @@ export function ReactionsPane({
                 )}
               </span>
               <PostSummary post={post} locale={language} />
-              <ReceivedReactionBadges post={post} />
+              <PublishedPostReactions post={post} surface="summary" />
             </button>
           );
         })}

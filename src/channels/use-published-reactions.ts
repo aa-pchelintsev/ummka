@@ -129,7 +129,7 @@ type Owner = {
   participantReads: Map<string, ParticipantRead>;
 };
 
-const publishedReactionText = {
+export const publishedReactionText = {
   en: {
     add: "Add reaction",
     remove: "Remove reaction",

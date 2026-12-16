@@ -3961,7 +3961,13 @@ test.each(
 test("received reactions show all badges, open a reply and restore the row and toolbar", async () => {
   resizeWorkspace(1440);
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const { account } = fixture();
+  const { account, profileReads } = fixture();
+  const vera = channelProfile({ id: other, username: "vera" });
+  profileReads.mockResolvedValue([vera]);
+  account.readSavedProfiles.mockResolvedValue({
+    profiles: { [other]: vera },
+    usernames: { vera: other },
+  });
   account.readReactionActivity.mockResolvedValue({
     membership: "0",
     seenThrough: 50,
@@ -3994,6 +4000,14 @@ test("received reactions show all badges, open a reply and restore the row and t
   fireEvent.click(trigger);
   const row = await screen.findByRole("button", { name: /Release ready/ });
   expect(row.querySelectorAll(".post-reaction")).toHaveLength(20);
+  expect(row.querySelector("button")).toBeNull();
+  await waitFor(() =>
+    expect(
+      row
+        .querySelector('[data-reaction-name="heart"]')
+        ?.getAttribute("data-tooltip"),
+    ).toBe("vera"),
+  );
   expect(row.querySelector(".inbox-excerpt")?.textContent).toBe(
     "Release ready",
   );

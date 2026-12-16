@@ -493,24 +493,25 @@ export function PostReactionPeopleAction({
 function Badge({
   scope,
   post,
-  surface,
   name,
   count,
   own,
-  action,
-  interactive,
-  blocked,
-  pending,
-}: Source & {
+  controls,
+}: {
   scope: Reactions;
+  post: Post;
   name: string;
   count: number;
   own: boolean;
-  action: "add" | "remove";
-  interactive: boolean;
-  blocked: boolean;
-  pending: boolean;
+  controls?: {
+    surface: PostSurface;
+    action: "add" | "remove";
+    interactive: boolean;
+    blocked: boolean;
+    pending: boolean;
+  };
 }) {
+  const { blocked, pending } = controls ?? {};
   const touch = useRef<{ x: number; y: number; timer: number }>(undefined);
   const consumed = useRef(false);
   const node = useRef<HTMLElement>(null);
@@ -580,7 +581,14 @@ function Badge({
   }, []);
 
   function openParticipants(anchor: HTMLElement) {
-    scope.open({ kind: "participants", post, surface, anchor, name });
+    if (controls)
+      scope.open({
+        kind: "participants",
+        post,
+        surface: controls.surface,
+        anchor,
+        name,
+      });
   }
   function pointerDown(event: PointerEvent<HTMLElement>) {
     clearHold();
@@ -625,26 +633,33 @@ function Badge({
       }
     },
   };
-  const inside = <BadgeContent scope={scope} name={name} count={count} />;
-  return interactive ? (
+  const badge = {
+    ref: registerHint,
+    className: "post-reaction",
+    "data-reaction-name": name,
+    "aria-label": label,
+    "data-tooltip": participantHint,
+    ...(controls && { ...handlers, "aria-keyshortcuts": "Shift+F10" }),
+  };
+  const inside = (
+    <>
+      <ReactionFace scope={scope} name={name} badge />
+      <span>{count}</span>
+    </>
+  );
+  return controls?.interactive ? (
     <button
-      {...handlers}
-      ref={registerHint}
+      {...badge}
       type="button"
-      className="post-reaction"
-      data-reaction-name={name}
-      aria-keyshortcuts="Shift+F10"
-      aria-label={label}
-      data-tooltip={participantHint}
       aria-pressed={own}
       aria-disabled={blocked || undefined}
       aria-busy={pending || undefined}
       onClick={(event) => {
         if (!blocked && !consumed.current)
           scope.submitBadge(
-            { post, surface, anchor: event.currentTarget },
+            { post, surface: controls.surface, anchor: event.currentTarget },
             name,
-            action,
+            controls.action,
           );
         consumed.current = false;
       }}
@@ -652,64 +667,34 @@ function Badge({
       {inside}
     </button>
   ) : (
-    <span
-      {...handlers}
-      ref={registerHint}
-      role="img"
-      className="post-reaction"
-      data-own={own || undefined}
-      aria-keyshortcuts="Shift+F10"
-      aria-label={label}
-      data-tooltip={participantHint}
-    >
+    <span {...badge} role="img" data-own={own || undefined}>
       {inside}
     </span>
   );
 }
 
-function BadgeContent({
-  scope,
-  name,
-  count,
-}: {
-  scope: Reactions;
-  name: string;
-  count: number;
-}) {
-  return (
-    <>
-      <ReactionFace scope={scope} name={name} badge />
-      <span>{count}</span>
-    </>
-  );
-}
-export function ReceivedReactionBadges({ post }: { post: Post }) {
-  const scope = useContext(PublishedReactions);
-  const badges = postReactionBadges(
-    post.id,
-    scope?.userId ?? "",
-    post.reactions ?? empty,
-  );
-  return (
-    <span className="post-reactions">
-      {Array.from(badges, ([name, { count }]) => (
-        <span className="post-reaction" data-reaction-name={name} key={name}>
-          <span className={scope ? "collection-announcement" : undefined}>
-            :{name}:{" "}
-          </span>
-          {scope ? (
-            <BadgeContent scope={scope} name={name} count={count} />
-          ) : (
-            <span>{count}</span>
-          )}
-        </span>
-      ))}
-    </span>
-  );
-}
-export function PublishedPostReactions({ post, surface }: Source) {
+export function PublishedPostReactions({
+  post,
+  surface,
+}: Source | { post: Post; surface: "summary" }) {
   const scope = useReactionScope(post);
   if (!scope) return null;
+  if (surface === "summary") {
+    // Received snapshots contain only peers. Never overlay local writes or
+    // attach post controls inside the button that opens the original.
+    const badges = postReactionBadges(
+      post.id,
+      scope.userId,
+      post.reactions ?? empty,
+    );
+    return (
+      <span className="post-reactions">
+        {Array.from(badges, ([name, badge]) => (
+          <Badge key={name} name={name} {...badge} scope={scope} post={post} />
+        ))}
+      </span>
+    );
+  }
   return <ReactionDetails scope={scope} post={post} surface={surface} />;
 }
 
@@ -780,15 +765,16 @@ function ReactionDetails({
               name={name}
               count={count}
               own={own}
-              action={action}
-              pending={pending}
               scope={scope}
               post={shownPost}
-              surface={surface}
-              interactive={!access.archived && access[action] === "allowed"}
-              blocked={
-                pending || Boolean(operation && operation.kind !== "pending")
-              }
+              controls={{
+                action,
+                pending,
+                surface,
+                interactive: !access.archived && access[action] === "allowed",
+                blocked:
+                  pending || Boolean(operation && operation.kind !== "pending"),
+              }}
             />
           ))}
           {!access.archived && access.add === "allowed" && (

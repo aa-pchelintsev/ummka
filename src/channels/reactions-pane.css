@@ -16,19 +16,17 @@
   inset-inline-end: 4px;
   background: var(--on-topbar);
 }
-.reactions-pane {
+.mentions-pane.reactions-pane .collection-rows {
   container-type: inline-size;
-}
-.reactions-pane .collection-rows {
-  padding: 13px 14px;
+  padding: 0;
 }
 .received-row {
   width: 100%;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 5px 6px;
-  padding: 12px 9px;
+  padding: 12px 15px;
   color: var(--text);
   border: 0;
   border-radius: 0;
@@ -64,7 +62,32 @@
   font-weight: 710;
 }
 .received-row .timeline-participants:empty {
-  margin-inline-end: -6px;
+  display: none;
+}
+.received-authors {
+  display: grid;
+  min-width: 0;
+  white-space: nowrap;
+}
+.received-authors > :is([data-names], .received-compact) {
+  grid-area: 1 / 1;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+}
+.received-authors > [data-inactive] {
+  visibility: hidden;
+}
+.received-authors > [data-names] > span,
+.received-compact > :not(:nth-child(2)) {
+  flex: none;
+}
+.received-compact > :nth-child(2) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .received-row .timeline-avatar {
   width: 21px;
@@ -92,15 +115,6 @@
   margin: 0;
   align-items: center;
 }
-.received-row .post-reaction {
-  box-sizing: border-box;
-  max-width: 100%;
-}
-.received-row .post-reaction-face {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .received-row .inbox-excerpt {
   -webkit-line-clamp: 3;
   max-block-size: 3lh;
@@ -125,18 +139,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-inline: 9px;
+  padding-inline: 15px;
 }
 .reactions-pane .panel-state__action {
   flex: none;
 }
 @container (max-width: 325px) {
-  .reactions-pane .collection-rows {
-    padding-inline: 8px;
-  }
   .received-row,
   .reactions-pane .panel-state--stale {
-    padding-inline: 5px;
+    padding-inline: 12px;
   }
   .received-row .timeline-avatar {
     width: 19px;
