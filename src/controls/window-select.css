@@ -422,11 +422,17 @@
 /* Leave space for a wrapped address at the current text scale. When
    the keyboard clips the list, a swipe must also move the search body. */
 .window-select--search[data-directory] .window-select__list:not(:empty) {
-  min-height: 4rem;
+  min-height: var(--directory-detail-height, 4rem);
   overscroll-behavior: auto;
 }
 .window-select--search[data-directory][data-short]
   .window-select__heading
   > span {
   display: none;
+}
+.window-select--search[data-directory] .window-select__option {
+  line-height: 1.43;
+}
+.window-select--search[data-directory] .window-select__option small {
+  line-height: 1.333333;
 }

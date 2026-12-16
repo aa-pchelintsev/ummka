@@ -1458,7 +1458,9 @@ test("offline and failed directory reads never dispatch and retry can choose a p
   await screen.findByText("Could not load the list.");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(account.executeCardAction).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByText(/~staff.*Private.*Archived/));
+  const option = await screen.findByRole("option");
+  expect(option.textContent).toMatch(/~staff.*Private.*Archived/);
+  fireEvent.click(option);
   expect(account.executeCardAction).toHaveBeenCalledWith(
     bot.id,
     "notify",
@@ -1660,58 +1662,83 @@ test("keyboard selection reveals the second namesake's handle above the software
   await screen.findByRole("button", { name: /Assign.*@orlova/ });
 });
 
-test("Enter requires the entire wrapped channel address when only its prefix differs", async () => {
-  const fixture = setup();
-  const { account } = fixture;
-  const items = ["a", "b"].map((prefix) => ({
-    ...room,
-    id: prefix.repeat(26),
-    name: prefix + "w".repeat(63),
-  }));
-  account.readCardDirectory.mockResolvedValue({ items, nextPage: null });
-  account.readPermalinkPost.mockResolvedValue(directoryPost);
-  render(<Timeline fixture={fixture} post={directoryPost} />);
-  fireEvent.click(screen.getByRole("button", { name: "Notify" }));
-  const detail = await screen.findByText(/~bw+/);
-  const input = screen.getByRole("combobox");
-  const list = screen.getByRole("listbox");
-  const body = list.parentElement;
-  if (!body) throw Error("No search viewport");
-  const [, second] = screen.getAllByRole("option");
-  vi.spyOn(body, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(8, 24, 304, 148),
-  );
-  // At 175% text scale in a 320 x 241 viewport the two handles
-  // differ only on their first line. The details take six lines.
-  const styles = readFileSync("src/controls/window-select.css", "utf8");
-  render(<style>{`${styles}\n:root { font-size: 28px; }`}</style>);
-  const layout = getComputedStyle(list);
-  expect(layout.overscrollBehavior).toBe("auto");
-  let height = 83;
-  vi.spyOn(list, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(8, 172 - height, 304, height),
-  );
-  vi.spyOn(second, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(8, 32, 304, 140),
-  );
-  vi.spyOn(detail, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(72, 72, 232, 96),
-  );
-  fireEvent.keyDown(input, { key: "ArrowDown" });
-  fireEvent.keyDown(input, { key: "ArrowDown" });
-  fireEvent.keyDown(input, { key: "Enter" });
-  expect(account.executeCardAction).not.toHaveBeenCalled();
-  height = Math.max(height, Number.parseFloat(layout.minHeight));
-  fireEvent.keyDown(input, { key: "ArrowDown" });
-  fireEvent.keyDown(input, { key: "ArrowDown" });
-  fireEvent.keyDown(input, { key: "Enter" });
-  expect(account.executeCardAction).toHaveBeenCalledWith(
-    bot.id,
-    "notify",
-    items[1].id,
-  );
-  await screen.findByRole("button", { name: /Notify.*~bw+/ });
-});
+test.each([false, true])(
+  "Enter requires the full address with enlarged text (fixed rem sizes %s)",
+  async (fixed) => {
+    const fixture = setup();
+    const { account } = fixture;
+    const items = ["a", "b"].map((prefix) => ({
+      ...room,
+      id: prefix.repeat(26),
+      name: prefix + "w".repeat(63),
+    }));
+    account.readCardDirectory.mockResolvedValue({ items, nextPage: null });
+    account.readPermalinkPost.mockResolvedValue(directoryPost);
+    render(<Timeline fixture={fixture} post={directoryPost} />);
+    fireEvent.click(screen.getByRole("button", { name: "Notify" }));
+    const handle = await screen.findByText(/~bw+/);
+    const detail = handle.closest("small");
+    if (!detail) throw Error("No channel details");
+    const input = screen.getByRole("combobox");
+    const list = screen.getByRole("listbox");
+    const body = list.parentElement;
+    if (!body) throw Error("No search viewport");
+    const [, second] = screen.getAllByRole("option");
+    vi.spyOn(body, "clientHeight", "get").mockReturnValue(193);
+    vi.spyOn(body, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(8, 24, 304, 193),
+    );
+    // Same display name, different first letter. At 320 x 241 with 200%
+    // text, the address fits but the trailing statuses need to scroll.
+    const styles = readFileSync("src/controls/window-select.css", "utf8");
+    const zoom = fixed
+      ? ".window-select__option .window-select__lines small {font-size:24px!important}"
+      : ":root {font-size:32px}";
+    render(<style>{`${styles}\n${zoom}`}</style>);
+    const text = getComputedStyle(detail);
+    expect(Number.parseFloat(text.lineHeight)).toBeGreaterThan(
+      Number.parseFloat(text.fontSize),
+    );
+    const layout = getComputedStyle(list);
+    expect(layout.overscrollBehavior).toBe("auto");
+    let clipped = true;
+    const height = () =>
+      clipped
+        ? 93
+        : Number.parseFloat(
+            list.style.getPropertyValue("--directory-detail-height"),
+          );
+    vi.spyOn(list, "clientHeight", "get").mockImplementation(height);
+    vi.spyOn(list, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(8, 217 - height(), 304, height()),
+    );
+    vi.spyOn(second, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(8, 14, 304, 272),
+    );
+    vi.spyOn(detail, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(72, 60, 232, 224),
+    );
+    vi.spyOn(handle, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(72, 60, 232, 156),
+    );
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.scroll(list);
+    expect(input.getAttribute("aria-activedescendant")).toBe(second.id);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(account.executeCardAction).not.toHaveBeenCalled();
+    clipped = false;
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(account.executeCardAction).toHaveBeenCalledWith(
+      bot.id,
+      "notify",
+      items[1].id,
+    );
+    await screen.findByRole("button", { name: /Notify.*~bw+/ });
+  },
+);
 
 test("scrolling through a fully overlapping page loads the next distinct account", async () => {
   const fixture = setup();

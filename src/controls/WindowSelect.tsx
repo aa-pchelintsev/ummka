@@ -18,6 +18,7 @@ type Option<Value extends string> = {
   label: string;
   disabledReason?: string;
   detail?: string;
+  detailNote?: string;
   suffix?: string;
   mark?: ReactNode;
 };
@@ -77,39 +78,72 @@ function placePanel(
   panel.style.top = `${up ? field.top - gap - panel.offsetHeight : field.bottom + gap}px`;
 }
 
+// Prefer the whole row. When even the detail cannot fit, keep the
+// complete handle visible and allow the trailing statuses to scroll.
+function choiceRect(option: Element, available: number) {
+  const full = option.getBoundingClientRect();
+  if (full.height <= available) return full;
+  const detail = option.querySelector("small");
+  if (!detail) return full;
+  const rect = detail.getBoundingClientRect();
+  if (rect.height <= available) return rect;
+  return detail.querySelector("[data-handle]")?.getBoundingClientRect() ?? rect;
+}
+
 function reveal(list: HTMLDivElement, option: Element | null | undefined) {
   if (!option) return;
   // The keyboard may also clip the list itself inside the search body.
   // Read the new row position after scrolling each inner container.
   const body = list.parentElement;
+  const remote = list.hasAttribute("data-remote");
+  const detail = remote && option.querySelector("small");
+  if (detail && body) {
+    // WebView text zoom can change the number and height of lines
+    // without changing rem sizes or the visual viewport.
+    const height = Math.ceil(detail.getBoundingClientRect().height);
+    const panel = body.parentElement;
+    if (height > body.clientHeight && panel?.hasAttribute("data-sheet"))
+      panel.setAttribute("data-short", "");
+    if (height > list.clientHeight) {
+      // WebKit otherwise scrolls the focused field back over the handle.
+      if (body.querySelector("input") === document.activeElement)
+        list.focus({ preventScroll: true });
+      list.style.setProperty(
+        "--directory-detail-height",
+        `${Math.min(height, body.clientHeight)}px`,
+      );
+    }
+  }
   const containers = body instanceof HTMLDivElement ? [list, body] : [list];
   for (const container of containers) {
     const bounds = container.getBoundingClientRect();
-    const full = option.getBoundingClientRect();
-    const row =
-      full.height > bounds.height && list.hasAttribute("data-remote")
-        ? (option.querySelector("small")?.getBoundingClientRect() ?? full)
-        : full;
+    const row = remote
+      ? choiceRect(option, bounds.height)
+      : option.getBoundingClientRect();
     if (row.height > bounds.height || row.bottom > bounds.bottom)
-      container.scrollTop += row.bottom - bounds.bottom;
-    else if (row.top < bounds.top) container.scrollTop += row.top - bounds.top;
+      container.scrollTop += Math.ceil(row.bottom - bounds.bottom);
+    else if (row.top < bounds.top)
+      container.scrollTop += Math.floor(row.top - bounds.top);
   }
 }
 
 // An active descendant can outlive a wheel or touch scroll. Both the
 // results and the outer body can clip the disambiguating handle.
-function visibleChoice(list: HTMLDivElement, option: Element) {
-  const row = option.getBoundingClientRect();
+function visibleChoice(
+  list: HTMLDivElement,
+  option: Element,
+  scrolling: boolean,
+) {
   const inner = list.getBoundingClientRect();
   const outer = list.parentElement?.getBoundingClientRect() ?? inner;
   const bottom = Math.min(inner.bottom, outer.bottom);
   const top = Math.max(inner.top, outer.top);
   // Fractional scroll positions can round to the nearest CSS pixel.
-  // In an oversized row the title may be clipped, but not the address.
-  const target =
-    row.height > bottom - top
-      ? (option.querySelector("small")?.getBoundingClientRect() ?? row)
-      : row;
+  const target = choiceRect(option, bottom - top);
+  // Keep arrow navigation moving past an oversized address. It must
+  // still be fully visible to submit via Enter.
+  if (scrolling && target.height > Math.min(inner.height, outer.height))
+    return target.top < bottom && target.bottom > top;
   return target.top >= top - 1 && target.bottom <= bottom + 1;
 }
 
@@ -285,7 +319,10 @@ export function WindowSelect<Value extends string>({
   const searchable = Boolean(search);
   useLayoutEffect(() => {
     if (!open || !list.current || !searchable) return;
-    if (noRemoteRows) setActive(null);
+    if (noRemoteRows) {
+      setActive(null);
+      list.current.style.removeProperty("--directory-detail-height");
+    }
     followActive.current = true;
     if (query) list.current.scrollTop = 0;
     reveal(list.current, list.current.querySelector("[data-active]"));
@@ -318,11 +355,11 @@ export function WindowSelect<Value extends string>({
     if (option.value !== value || commitUnchanged) onChange(option.value);
     close();
   }
-  function clearHiddenChoice() {
+  function clearHiddenChoice(scrolling = false) {
     const results = list.current;
     if (!remote || !results || activeIndex < 0) return false;
     const row = results.children[activeIndex];
-    if (row && visibleChoice(results, row)) return false;
+    if (row && visibleChoice(results, row, scrolling)) return false;
     setActive(null);
     return true;
   }
@@ -465,7 +502,7 @@ export function WindowSelect<Value extends string>({
           aria-label={label}
           data-directory={remote ? "" : undefined}
           ref={panel}
-          onScrollCapture={remote ? clearHiddenChoice : undefined}
+          onScrollCapture={remote ? () => clearHiddenChoice(true) : undefined}
           onCancel={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -622,7 +659,14 @@ export function WindowSelect<Value extends string>({
                       )}
                       {(option.disabledReason || option.detail) && (
                         <small id={`${optionId}-reason`}>
-                          {option.disabledReason ?? option.detail}
+                          {option.detailNote && !option.disabledReason ? (
+                            <>
+                              <span data-handle="">{option.detail}</span>
+                              {option.detailNote}
+                            </>
+                          ) : (
+                            (option.disabledReason ?? option.detail)
+                          )}
                         </small>
                       )}
                     </>

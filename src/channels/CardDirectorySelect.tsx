@@ -205,16 +205,14 @@ export function CardDirectorySelect({
               size={14}
             />
           ),
-        detail:
-          item.kind === "user"
-            ? handle(item)
-            : [
-                handle(item),
-                item.private && copy.private,
-                item.archived && copy.archive,
-              ]
+        detail: handle(item),
+        detailNote:
+          item.kind === "channel"
+            ? [item.private && copy.private, item.archived && copy.archive]
                 .filter(Boolean)
-                .join(" · "),
+                .map((label) => " · " + label)
+                .join("")
+            : undefined,
       }))}
       onChange={(id) => {
         const item = result.items.find((option) => option.id === id);
