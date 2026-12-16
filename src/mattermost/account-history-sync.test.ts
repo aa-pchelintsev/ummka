@@ -106,8 +106,8 @@ function fixture(initial: number | null = null) {
   const owner = {
     probeReaction: vi.fn(async () => false),
     reaction: vi.fn(async () => {}),
-    captureActivity: vi.fn(async () => 10),
-    initializeActivity: vi.fn(async () => {}),
+    captureActivity: vi.fn(async () => ({ through: 10, membership: "0" })),
+    initializeActivity: vi.fn(async () => true),
     isMember: vi.fn(
       async (_team: string, _channel: string, _signal: AbortSignal) => true,
     ),
@@ -2290,7 +2290,10 @@ test("resumes durable reactions and checks missing bodies once per channel befor
     .mockResolvedValueOnce([{ ...missing, action: "done" }, other, known]);
   sync.online(true);
   await vi.waitFor(() =>
-    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, 10),
+    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, {
+      through: 10,
+      membership: "0",
+    }),
   );
   expect(owner.captureActivity.mock.invocationCallOrder[0]).toBeLessThan(
     owner.reaction.mock.invocationCallOrder[0],
@@ -2365,8 +2368,30 @@ test("a cold team starts at its first signed page instead of an empty cache", as
   const { sync, owner, teamId, lifetime } = fixture();
   sync.online(true);
   await vi.waitFor(() =>
-    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, 100),
+    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, {
+      through: 100,
+      membership: "0",
+    }),
   );
   expect(owner.captureActivity).toHaveBeenCalledOnce();
+  lifetime.abort();
+});
+
+test("rejoining during recovery requires a fresh capture before initialization", async () => {
+  const { sync, owner, teamId, lifetime } = fixture(200);
+  owner.initializeActivity.mockResolvedValueOnce(false);
+  owner.captureActivity
+    .mockResolvedValueOnce({ through: 10, membership: "0" })
+    .mockResolvedValueOnce({ through: 52, membership: "12" });
+  sync.online(true);
+  await vi.waitFor(
+    () =>
+      expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, {
+        through: 52,
+        membership: "12",
+      }),
+    { timeout: 2500 },
+  );
+  expect(owner.captureActivity).toHaveBeenCalledTimes(2);
   lifetime.abort();
 });

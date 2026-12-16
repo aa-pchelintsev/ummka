@@ -51,6 +51,7 @@ export type QueuedHistory = {
 export type ReactionWork = Pick<Work, "channelId" | "postId" | "revision"> & {
   action: "done" | "dirty" | "exact" | "body";
 };
+type ReactionBaseline = { through: number; membership: string };
 type Store = {
   pendingReactions(except: string[]): Promise<ReactionWork[]>;
   finishReaction(row: ReactionWork): Promise<unknown>;
@@ -82,8 +83,11 @@ type Store = {
 type Owner = {
   probeReaction(row: ReactionWork, signal: AbortSignal): Promise<boolean>;
   reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
-  captureActivity(teamId: string): Promise<number | undefined>;
-  initializeActivity(teamId: string, through: number): Promise<void>;
+  captureActivity(teamId: string): Promise<ReactionBaseline | undefined>;
+  initializeActivity(
+    teamId: string,
+    snapshot: ReactionBaseline,
+  ): Promise<boolean>;
   catalog(signal: AbortSignal): Promise<Catalog>;
   isMember(
     teamId: string,
@@ -149,7 +153,7 @@ export function accountHistorySync(
   let requested = false;
   let recover = false;
   // Keep the first snapshot across interruptions of this account sweep.
-  const baseline = new Map<string, number>();
+  const baseline = new Map<string, ReactionBaseline>();
   const interruptedVisits = new Map<string, ThreadHistoryAddress>();
   const refreshRoots = new Set<string>();
   const verifyRoots = new Set<string>();
@@ -307,8 +311,7 @@ export function accountHistorySync(
       // Include only pages from this recovery, never a later live checkpoint.
       const team = state.channels.get(channelId);
       const initial = team && baseline.get(team);
-      if (team && typeof initial === "number")
-        baseline.set(team, Math.max(initial, receipt.updated));
+      if (initial) initial.through = Math.max(initial.through, receipt.updated);
       return next;
     };
     let cutHead: HistoryPageReceipt | undefined;
@@ -624,8 +627,8 @@ export function accountHistorySync(
         for (const teamId of teams) {
           if (baseline.has(teamId)) continue;
           signal.throwIfAborted();
-          const through = await owner.captureActivity(teamId);
-          if (through !== undefined) baseline.set(teamId, through);
+          const snapshot = await owner.captureActivity(teamId);
+          if (snapshot) baseline.set(teamId, snapshot);
         }
       }
       for (const id of [...refreshRoots]) {
@@ -919,10 +922,11 @@ export function accountHistorySync(
       }
       if (failure) throw failure.cause;
       if (checking && !recover) {
-        for (const [teamId, through] of baseline) {
+        for (const [teamId, snapshot] of baseline) {
           signal.throwIfAborted();
-          await owner.initializeActivity(teamId, through);
+          const current = await owner.initializeActivity(teamId, snapshot);
           baseline.delete(teamId);
+          if (!current) throw new PostObservationSuperseded();
         }
       }
     }
