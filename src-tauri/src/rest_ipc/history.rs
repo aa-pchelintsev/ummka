@@ -675,11 +675,16 @@ pub(crate) async fn read_received_reactions<R: Runtime>(
     team_id: String,
     before: Option<crate::history::received::Cursor>,
     limit: usize,
+    retained: Option<Vec<String>>,
 ) -> Result<crate::history::received::Page, ExchangeError> {
     super::session(&webview, rid)?
-        .with_history(&webview.state::<AccountSessions>(), move |view| {
-            view.read_received_reactions(&team_id, before, limit)
-        })
+        .with_history(
+            &webview.state::<AccountSessions>(),
+            move |view| match retained {
+                Some(ids) => view.retained_reactions(&team_id, &ids),
+                None => view.read_received_reactions(&team_id, before, limit),
+            },
+        )
         .await
 }
 

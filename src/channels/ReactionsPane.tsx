@@ -354,7 +354,9 @@ export function ReactionsPane({
               data-collection-post={post.id}
               className="received-row"
               data-new={fresh || undefined}
-              aria-current={restore?.id === post.id || undefined}
+              aria-current={
+                (restore?.id ?? reading?.currentId) === post.id || undefined
+              }
               aria-disabled={!online}
               onClick={(event) => {
                 if (online)

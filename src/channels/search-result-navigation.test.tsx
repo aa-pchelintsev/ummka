@@ -4089,25 +4089,38 @@ test("a slow reaction refresh shows progress above usable rows after the collect
   expect(document.activeElement).toBe(row);
 });
 
-test("reaction paging keeps focus when the queued refresh fails", async () => {
-  resizeWorkspace(1440);
-  const { account } = fixture();
-  const first = {
-    membership: "0",
-    items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
-    next: { at: 70, id: root.id },
-  };
-  let fail!: (error: Error) => void;
-  let finish!: () => void;
-  account.refreshReceivedReactions.mockImplementationOnce(
-    () =>
-      new Promise((_, reject) => {
-        fail = reject;
-      }),
-  );
-  account.readReceivedReactions
-    .mockResolvedValueOnce(first)
-    .mockImplementationOnce(
+test.each([true, false])(
+  "reaction paging keeps focus after a queued refresh (failed: %s)",
+  async (failed) => {
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    const first = {
+      membership: "0",
+      items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
+      next: { at: 70, id: root.id },
+    };
+    let refresh!: () => void;
+    let finish!: () => void;
+    account.refreshReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          refresh = () =>
+            failed ? reject(new Error("network")) : resolve("updated");
+        }),
+    );
+    account.readReceivedReactions.mockResolvedValueOnce(first);
+    if (!failed)
+      account.readReceivedReactions.mockResolvedValueOnce({
+        ...first,
+        items: [
+          {
+            post: { ...root, id: "x".repeat(26), message: "Refreshed head" },
+            at: 80,
+          },
+          ...first.items,
+        ],
+      });
+    account.readReceivedReactions.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finish = () =>
@@ -4120,20 +4133,21 @@ test("reaction paging keeps focus when the queued refresh fails", async () => {
             });
         }),
     );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Reactions to my messages" }),
-  );
-  const load = await screen.findByRole("button", { name: "Load more" });
-  load.focus();
-  fireEvent.click(load);
-  await act(async () => fail(new Error("network")));
-  await waitFor(() => expect(finish).toBeDefined());
-  await act(async () => finish());
-  const appended = await screen.findByRole("button", {
-    name: /Final reaction/,
-  });
-  expect(document.activeElement === appended).toBe(true);
-});
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    const load = await screen.findByRole("button", { name: "Load more" });
+    load.focus();
+    fireEvent.click(load);
+    await act(async () => refresh());
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish());
+    const appended = await screen.findByRole("button", {
+      name: /Final reaction/,
+    });
+    expect(document.activeElement === appended).toBe(true);
+  },
+);
 
 test("reaction paging returns focus to retry and then the first appended post", async () => {
   resizeWorkspace(1440);
@@ -4167,6 +4181,63 @@ test("reaction paging returns focus to retry and then the first appended post", 
   fireEvent.click(retry);
   const older = await screen.findByRole("button", { name: /Older reaction/ });
   expect(document.activeElement).toBe(older);
+});
+
+test("reaction tabs retain selection and scrolling without stealing keyboard focus when SQLite returns", async () => {
+  const resize = resizeWorkspace(1440);
+  const { account } = fixture();
+  account.openRecentMentions.mockResolvedValue({
+    readPage: vi.fn().mockResolvedValue({
+      items: [],
+      nextPage: null,
+      firstInaccessiblePostTime: 0,
+    }),
+    filterKey: "mentions",
+  });
+  const page = {
+    membership: "0",
+    items: [{ post: { ...reply, message: "Current reaction" }, at: 100 }],
+    next: null,
+  };
+  account.readReceivedReactions.mockResolvedValue(page);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const row = () => screen.findByRole("button", { name: /Current reaction/ });
+  fireEvent.click(await row());
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Back to reactions" }),
+  );
+  const restored = await row();
+  expect(restored.getAttribute("aria-current")).toBe("true");
+  resize(390);
+  const pane = restored.closest(".collection-rows") as HTMLElement;
+  pane.scrollTop = 39;
+  restored.focus();
+  fireEvent.click(await screen.findByRole("tab", { name: "Mentions" }));
+  const mentions = await screen.findByRole("tab", {
+    name: "Mentions",
+    selected: true,
+  });
+  await waitFor(() => expect(document.activeElement === mentions).toBe(true));
+  let finish!: () => void;
+  account.readReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(page);
+      }),
+  );
+  fireEvent.keyDown(mentions, { key: "ArrowRight" });
+  const tab = await screen.findByRole("tab", {
+    name: "Reactions",
+    selected: true,
+  });
+  await waitFor(() => expect(document.activeElement === tab).toBe(true));
+  await act(async () => finish());
+  const current = await row();
+  expect(current.getAttribute("aria-current")).toBe("true");
+  expect(current.closest(".collection-rows")?.scrollTop).toBe(39);
+  expect(document.activeElement === tab).toBe(true);
 });
 
 test("received reactions keep the focused post through a resize and restore focus to the visible trigger", async () => {

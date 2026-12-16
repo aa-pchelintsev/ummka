@@ -21,7 +21,11 @@ type CollectionsAccount = Parameters<typeof openPostCollection>[0] &
   Parameters<typeof openMentionList>[0] &
   Parameters<typeof openReactionList>[0];
 type Collection = ReturnType<typeof openPostCollection>;
-type Remembered<Model> = { model: Model; place?: CollectionReadingPlace };
+type Remembered<Model> = {
+  model: Model;
+  place?: CollectionReadingPlace;
+  currentId?: string;
+};
 type RestoredRow = {
   id: string;
   scroll: number;
@@ -105,6 +109,7 @@ export function useWorkspaceCollections(
     let viewport: HTMLElement | null = null;
     return {
       place: remembered.place,
+      currentId: remembered.currentId,
       anchor() {
         return viewport
           ? collectionReadingPlace(viewport).anchor?.id
@@ -342,6 +347,8 @@ export function useWorkspaceCollections(
       neighbor,
       offset: id === origin.current.id ? origin.current.offset : undefined,
     };
+    if (remembered && (view?.kind === "mentions" || view?.kind === "reactions"))
+      remembered.currentId = id;
     setRestore(row);
     origin.current = null;
     return row;

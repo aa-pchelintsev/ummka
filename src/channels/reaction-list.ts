@@ -54,6 +54,7 @@ export function openReactionList(account: Account, teamId: string) {
   let rebuilding: Promise<void> | undefined;
   let readingMore = false;
   let changed = false;
+  let traversal = new Set<string>();
 
   function rebuild() {
     if (readingMore) {
@@ -84,7 +85,7 @@ export function openReactionList(account: Account, teamId: string) {
     state = { ...state, ...patch };
     for (const listener of listeners) listener();
   }
-  async function read(more = false) {
+  async function read(more = false, beforeAppend?: (count: number) => void) {
     const current = ++revision;
     const items: ReceivedPost[] = more ? [...state.items] : [];
     let next = more ? state.next : null;
@@ -107,7 +108,43 @@ export function openReactionList(account: Account, teamId: string) {
         next = page.next;
         if (!next) break;
       }
-      if (more) pages++;
+      // A newer head can push an opening row past the cursor. Recheck
+      // only displaced IDs with the same access rules as the page itself.
+      if (
+        !more &&
+        next &&
+        traversal.size &&
+        items.length &&
+        items[0]?.membership === state.items[0]?.membership
+      ) {
+        const present = new Set(items.map((post) => post.id));
+        const missing = state.items.flatMap(({ id }) =>
+          traversal.has(id) && !present.has(id) ? [id] : [],
+        );
+        for (let i = 0; i < missing.length; i += 30) {
+          const page = await account.readReceivedReactions(
+            teamId,
+            null,
+            30,
+            missing.slice(i, i + 30),
+          );
+          if (current !== revision) return;
+          if (page.membership !== items[0].membership) {
+            traversal.clear();
+            return read();
+          }
+          for (const { post, at } of page.items)
+            items.push({
+              ...post,
+              receivedAt: at,
+              membership: page.membership,
+            });
+        }
+      }
+      if (more) {
+        beforeAppend?.(state.items.length);
+        pages++;
+      }
       const updated = new Map(
         items
           .filter((post) => !denied.has(post.channelId))
@@ -188,7 +225,11 @@ export function openReactionList(account: Account, teamId: string) {
   }
   return {
     getSnapshot: () => state,
+    retainTraversal(ids: readonly string[]) {
+      traversal = new Set(ids);
+    },
     beginVisit() {
+      traversal.clear();
       // Re-read access before showing a preview retained from a closed panel.
       state = initial;
       received = false;
@@ -200,7 +241,7 @@ export function openReactionList(account: Account, teamId: string) {
       };
     },
     revalidate,
-    async load() {
+    async load(beforeAppend?: (count: number) => void) {
       const current = visit;
       if (!current || !state.next || state.edge === "loading") return;
       publish({ edge: "loading" });
@@ -213,7 +254,7 @@ export function openReactionList(account: Account, teamId: string) {
         return;
       }
       readingMore = true;
-      await read(true);
+      await read(true, beforeAppend);
       if (current !== visit) return;
       readingMore = false;
       if (changed) {

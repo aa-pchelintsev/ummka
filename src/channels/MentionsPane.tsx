@@ -234,7 +234,7 @@ export function MentionsPane({
               key={post.id}
               postId={post.id}
               className="collection-result mention-result"
-              current={restore?.id === post.id}
+              current={(restore?.id ?? reading?.currentId) === post.id}
               disabled={!online}
               open={(button) =>
                 openRow(post.id, button, list.current?.scrollTop ?? 0)

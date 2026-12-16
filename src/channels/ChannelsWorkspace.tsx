@@ -3487,6 +3487,7 @@ export function ChannelsWorkspace({
           : (readChannelPlace() ?? collectionReading.current),
     };
     collections.origin.current = from;
+    if (view.kind === "reactions") view.model.retainTraversal(ids);
     if (view.kind === "mentions" || view.kind === "reactions") {
       openCollectionPost(id, origin);
       return;

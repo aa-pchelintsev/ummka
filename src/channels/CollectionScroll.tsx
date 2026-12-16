@@ -32,6 +32,7 @@ export type CollectionReadingPlace = {
 };
 
 export type CollectionReading = {
+  currentId?: string;
   place?: CollectionReadingPlace;
   attach(pane: HTMLElement): () => void;
   anchor(): string | undefined;
@@ -85,6 +86,7 @@ export function collectionReadingPlace(
 export function restoreCollectionReadingPlace(
   pane: HTMLElement | null,
   place: CollectionReadingPlace | undefined,
+  focus = true,
 ) {
   if (!pane || !place) return false;
   pane.scrollTop = place.scroll;
@@ -100,7 +102,7 @@ export function restoreCollectionReadingPlace(
     break;
   }
   const row = (place.focusedId && postRow(pane, place.focusedId)) || anchor;
-  row?.focus({ preventScroll: true });
+  if (focus) row?.focus({ preventScroll: true });
   return Boolean(row);
 }
 
@@ -143,7 +145,7 @@ export function restoreCollectionRow(
 }
 
 export function useCollectionPaging(
-  model: { load(): unknown },
+  model: { load(beforeAppend?: (count: number) => void): unknown },
   items: readonly { id: string }[],
   status: string,
   list: RefObject<HTMLElement | null>,
@@ -154,7 +156,10 @@ export function useCollectionPaging(
   const readNext = useCallback(() => {
     if (edge.current && document.activeElement === edge.current)
       focusedPage.current = items.length;
-    void model.load();
+    void model.load((count) => {
+      // The first page may change while this request waits behind a refresh.
+      if (focusedPage.current !== null) focusedPage.current = count;
+    });
   }, [model, items.length, edge]);
   useLayoutEffect(() => {
     const index = focusedPage.current;
@@ -186,6 +191,15 @@ export function useCollectionReading(
   const openingPlace = useRef(reading?.place);
   useLayoutEffect(() => {
     if (pending) return;
+    if (
+      pane.current
+        ?.closest(".mentions-pane")
+        ?.querySelector(".activity-tabs")
+        ?.contains(document.activeElement)
+    ) {
+      restoreCollectionReadingPlace(pane.current, openingPlace.current, false);
+      return;
+    }
     if (restoreCollectionRow(pane.current, restore.current))
       restore.current = null;
     else if (

@@ -197,3 +197,23 @@ test("paging waits for the refreshed cursor and retains newly discovered rows", 
   expect(order()).toEqual(["new", "a", "b"]);
   model.close();
 });
+
+test("a traversal rechecks only displaced rows, retaining eligible replies beyond the current cursor", async () => {
+  const { account, model, notify, order } = fixture();
+  const read = account.readReceivedReactions;
+  const first = Array.from({ length: 30 }, (_, i) => item(String(i), 100 - i));
+  read.mockResolvedValueOnce(page(first, true));
+  await model.revalidate(false);
+  model.retainTraversal(order());
+  const newHead = page([item("new", 110), ...first.slice(0, -1)], true);
+  read.mockResolvedValueOnce(newHead).mockResolvedValueOnce(page([first[29]]));
+  notify();
+  await vi.waitFor(() => expect(order()).toHaveLength(31));
+  expect(read).toHaveBeenLastCalledWith("team", null, 30, ["29"]);
+  expect(order().at(-1)).toBe("29");
+  expect(model.getSnapshot().next).toEqual(newHead.next);
+  read.mockResolvedValueOnce(newHead).mockResolvedValueOnce(page([]));
+  notify();
+  await vi.waitFor(() => expect(order()).not.toContain("29"));
+  model.close();
+});
