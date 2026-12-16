@@ -1969,3 +1969,62 @@ test("returning after the confirming read retains the result and its reading ori
   expect(publishedOriginLink(row, origin.link)).toEqual({ link: returned });
   expect(fixture.account.executeCardAction).toHaveBeenCalledOnce();
 });
+
+test.each(["save", "remove"] as const)(
+  "drops the result link during another send after %s without cards",
+  async (kind) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    const post = {
+      ...bot,
+      cardRevision: { updateAt: bot.updateAt, dispatch: 1 },
+    };
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    account.readPermalinkPost
+      .mockResolvedValueOnce(post)
+      .mockResolvedValueOnce(null);
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} post={post} />
+      </PublishedLinkNavigation>,
+    );
+    await act(async () => commands.send(post, button.id, true));
+    const link = () => document.querySelector(".published-command-note a");
+    expect(link()).toBeTruthy();
+    let finish!: () => void;
+    account.executeCardAction.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ kind: "accepted" });
+        }),
+    );
+    let sending!: Promise<void>;
+    act(() => {
+      sending = commands.send(post, button.id, true);
+    });
+    expect(link()).toBeTruthy();
+    act(() =>
+      changes.notify(post.channelId, undefined, [
+        kind === "remove"
+          ? { kind, id: post.id, channelId: post.channelId }
+          : {
+              ...post,
+              kind,
+              cards: [],
+              cardRevision: { updateAt: post.updateAt, dispatch: 2 },
+            },
+      ]),
+    );
+    expect(link()).toBeNull();
+    await act(async () => {
+      finish();
+      await sending;
+    });
+    expect(link()).toBeNull();
+  },
+);

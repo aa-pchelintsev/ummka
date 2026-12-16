@@ -85,6 +85,15 @@ function pending(state?: State) {
   );
 }
 
+function withoutSource(state?: State): State | undefined {
+  if (!state) return;
+  return {
+    ...state,
+    result: state.phase === "accepted" ? undefined : state.result,
+    previous: state.previous?.phase === "accepted" ? undefined : state.previous,
+  };
+}
+
 function retain(state?: State) {
   return (
     pending(state) ||
@@ -272,16 +281,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
           : undefined,
     });
     const state = states.get(post.id);
-    publish(
-      post.id,
-      state && {
-        ...state,
-        result:
-          !next.content && state.phase === "accepted"
-            ? undefined
-            : state.result,
-      },
-    );
+    publish(post.id, next.content ? state : withoutSource(state));
   }
   // A point read can commit just the card. Its REST body timestamp
   // says nothing about the body stored in SQLite. Until a full row is
@@ -354,14 +354,7 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
             content: "",
             selections: undefined,
           });
-          const state = states.get(change.id);
-          publish(
-            change.id,
-            state && {
-              ...state,
-              result: state.phase === "accepted" ? undefined : state.result,
-            },
-          );
+          publish(change.id, withoutSource(states.get(change.id)));
         } else if (change.cardRevision || change.cards) observe(change);
       }
     });

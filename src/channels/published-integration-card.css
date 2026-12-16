@@ -171,8 +171,9 @@
 .published-command-note[data-integration-error] {
   color: var(--error);
 }
-.published-post .published-command-note a:any-link {
+.published-post .published-command-note a[href] {
   text-decoration: underline;
+  word-wrap: break-word;
   overflow-wrap: anywhere;
 }
 .published-command-note + .published-command {
