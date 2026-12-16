@@ -40,7 +40,7 @@ export type PrivateNotice = {
   text: string;
   dismiss?: () => void;
   controls?: ReactNode;
-  focus: { index?: number };
+  focus: { target?: number | string };
   group?: string | symbol;
   personal?: {
     postId: string;
@@ -142,6 +142,7 @@ export function privateMessages() {
           hasPersonalContent(integrationCardBody(card).blocks) ||
           hasPersonalContent(visibleMessageBlocks(card.pretext)) ||
           card.footer?.trim() ||
+          (event.commands && card.actions?.length) ||
           integrationCardFields(card).some(
             (field) => field.title.trim() || hasPersonalContent(field.blocks),
           ),
@@ -233,12 +234,17 @@ export function privateMessages() {
         if (place && JSON.parse(place.room)[0] === channelId) return true;
       return false;
     },
-    discardPersonal(channelId?: string) {
+    discardPersonal(channelId?: string, rootId?: string) {
+      const thread =
+        channelId && rootId ? key({ channelId, rootId }) : undefined;
+      const matches = (room: string) =>
+        thread
+          ? room === thread
+          : !channelId || JSON.parse(room)[0] === channelId;
       for (const [postId, place] of places)
-        if (place && (!channelId || JSON.parse(place.room)[0] === channelId))
-          places.set(postId, null);
+        if (place && matches(place.room)) places.set(postId, null);
       for (const [room, rows] of conversations) {
-        if (channelId && JSON.parse(room)[0] !== channelId) continue;
+        if (!matches(room)) continue;
         const kept = rows.filter((row) => !row.personal);
         if (kept.length === rows.length) continue;
         for (const row of rows) row.personal?.commands?.retire();
@@ -451,6 +457,74 @@ function replyFocusTarget(element: HTMLElement) {
   );
 }
 
+function replyControls(node: HTMLElement) {
+  return Array.from(
+    node.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
+  );
+}
+
+function captureReplyFocus(
+  node: HTMLElement | null,
+  focus: PrivateNotice["focus"],
+) {
+  if (!node) return;
+
+  const current = document.activeElement;
+  if (!(current instanceof HTMLElement)) return;
+  // A portal trigger can own the dialog itself or the listbox inside it.
+  if (!node.contains(current) && !current.closest("dialog")) return;
+  const candidates = replyControls(node);
+  const index = candidates.findIndex((control) => {
+    if (control === current) return true;
+    const id = control.getAttribute("aria-controls");
+    return id && document.getElementById(id)?.contains(current);
+  });
+  if (index >= 0) {
+    focus.target = candidates[index].dataset.commandFocus ?? index;
+    const fallback = replyFocusTarget(node);
+    const pane = node.closest(".timeline-scroll");
+    // Transfer focus during this commit only, including the channel scroller's fallback.
+    queueMicrotask(() => {
+      if (
+        focus.target !== undefined &&
+        (document.activeElement === document.body ||
+          document.activeElement === pane) &&
+        fallback?.isConnected
+      )
+        fallback.focus({ preventScroll: true });
+      delete focus.target;
+    });
+  }
+}
+
+// Reset only the bot controls on an edit. The adjacent invitation can
+// still own a confirmation dialog or a pending membership check.
+function PrivateCards({
+  article,
+  notice,
+  locale,
+  authorName,
+}: {
+  article: RefObject<HTMLElement | null>;
+  notice: PrivateNotice;
+  locale: EntryLanguage;
+  authorName: string;
+}) {
+  const { focus, personal } = notice;
+  useLayoutEffect(
+    () => () => captureReplyFocus(article.current, focus),
+    [article, focus],
+  );
+  return personal ? (
+    <PublishedPostCards
+      personal={personal}
+      cards={personal.cards}
+      locale={locale}
+      authorName={authorName}
+    />
+  ) : null;
+}
+
 export function PrivateSystemMessage({
   notice,
   locale,
@@ -461,52 +535,38 @@ export function PrivateSystemMessage({
   timeZone?: string;
 }) {
   const article = useRef<HTMLElement>(null);
-  const focus = notice.focus;
+  const { focus } = notice;
+  useLayoutEffect(() => {
+    const node = article.current;
+    if (node) return () => captureReplyFocus(node, focus);
+  }, [focus]);
   useLayoutEffect(() => {
     const node = article.current;
     if (!node) return;
-    const controls = () =>
-      Array.from(
-        node.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
-      );
     if (
-      focus.index !== undefined &&
+      focus.target !== undefined &&
       (document.activeElement === document.body ||
         document.activeElement ===
           node.closest(".channel-timeline")?.querySelector(".timeline-scroll"))
     ) {
-      controls()[focus.index]?.focus({ preventScroll: true });
+      const actions = replyControls(node);
+      const target =
+        typeof focus.target === "string"
+          ? actions.find(
+              (control) => control.dataset.commandFocus === focus.target,
+            )
+          : actions[focus.target];
+      const next =
+        target ??
+        actions.find((control) => control.hasAttribute("data-command-focus")) ??
+        actions[0] ??
+        replyFocusTarget(node);
+      next?.focus({
+        preventScroll: true,
+      });
     }
-    delete focus.index;
-    return () => {
-      const current = document.activeElement;
-      if (!(current instanceof HTMLElement)) return;
-      // A confirmation can own focus outside the row through a portal.
-      const dialog = current.closest("dialog")?.id;
-      if (!node.contains(current) && !dialog) return;
-      const index = controls().findIndex(
-        (control) =>
-          control === current ||
-          (Boolean(dialog) && control.getAttribute("aria-controls") === dialog),
-      );
-      if (index >= 0) {
-        focus.index = index;
-        const fallback = replyFocusTarget(node);
-        const pane = node.closest(".timeline-scroll");
-        // Transfer focus during this commit only, including the channel scroller's fallback.
-        queueMicrotask(() => {
-          if (
-            focus.index !== undefined &&
-            (document.activeElement === document.body ||
-              document.activeElement === pane) &&
-            fallback?.isConnected
-          )
-            fallback.focus({ preventScroll: true });
-          delete focus.index;
-        });
-      }
-    };
-  }, [focus]);
+    delete focus.target;
+  });
   const store = useContext(PrivateMessages);
   const bot = notice.personal?.username;
   const system = bot || (locale === "ru" ? "Система" : "System");
@@ -591,8 +651,10 @@ export function PrivateSystemMessage({
           )
         )}
         {notice.personal?.cards.length ? (
-          <PublishedPostCards
-            cards={notice.personal.cards}
+          <PrivateCards
+            key={notice.personal.revision}
+            article={article}
+            notice={notice}
             locale={locale}
             authorName={system}
           />

@@ -119,6 +119,7 @@ import {
   checkOutsideMention,
   mentionedPerson,
   secondPerson,
+  startPrivateCommand,
 } from "./workspace-private-reply.test-utils.ts";
 import {
   design,
@@ -9708,6 +9709,127 @@ test.each([{ rid: 2 }, { teamId: "n".repeat(26) }])(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
+test.each(["thread", "channel", "parked", "background", "activity", "local"])(
+  "access loss in the %s case retires the in-flight personal command even after reopening",
+  async (scope) => {
+    const thread = scope !== "channel";
+    const rootId = thread ? root.id : null;
+    const personal = privateSystem.privateMessages();
+    const account = mount(true, true, {
+      second: true,
+      accountEvents: true,
+      privateReplies: personal,
+    });
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    if (thread) {
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+      );
+      await screen.findByRole("textbox", { name: "Reply in thread…" });
+    }
+    const pending =
+      deferred<Awaited<ReturnType<Connection["executeCardAction"]>>>();
+    const { commands, send } = await startPrivateCommand(
+      account.accountConnection,
+      personal,
+      rootId,
+      pending.promise,
+    );
+    if (scope === "background" || scope === "activity") {
+      fireEvent.click(screen.getByRole("button", { name: "Design" }));
+      await screen.findByRole("heading", { name: "Design" });
+      await act(async () =>
+        account.deliverAccountNotice(
+          scope === "activity"
+            ? {
+                kind: "postActivity",
+                channelIds: [],
+                deletedReply: false,
+                post: removedOpenRoot,
+              }
+            : { kind: "posts", changes: [removedOpenRoot] },
+        ),
+      );
+      expect(
+        personal.read({ channelId: general, rootId: root.id }),
+      ).toHaveLength(0);
+    } else if (scope === "parked" || scope === "local") {
+      fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
+      act(() => {
+        if (scope === "local")
+          account.notifyChannelHistoryChanged(general, undefined, [
+            { kind: "remove", id: root.id, channelId: general },
+          ]);
+        else
+          account.notifySourceChanged(general, {
+            kind: "deleted",
+            postId: root.id,
+            rootId: null,
+          });
+      });
+      expect(screen.getByText("Other receipt")).toBeTruthy();
+      expect(
+        personal.read({ channelId: general, rootId: root.id }),
+      ).toHaveLength(0);
+    } else {
+      if (thread) {
+        account.readThreadPage.mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 404 })),
+        );
+        account.refreshChannelHistory
+          .mockRejectedValueOnce(
+            new ResponseError(new Response(null, { status: 404 })),
+          )
+          .mockResolvedValue({ kind: "applied" });
+      } else
+        account.refreshChannelHistory.mockRejectedValueOnce(
+          new ResponseError(new Response(null, { status: 403 })),
+        );
+      await act(async () =>
+        account.deliverAccountNotice({
+          kind: "posts",
+          changes: [
+            {
+              kind: "created",
+              audience: { mentioned: false, following: false },
+              notification: { image: false, otherFile: false },
+              channelId: general,
+              postId: "j".repeat(26),
+              rootId,
+            },
+          ],
+        }),
+      );
+      if (thread) {
+        await screen.findByText("This thread is no longer available.");
+        expect(screen.getByText("Other receipt")).toBeTruthy();
+        expect(
+          screen.getByRole("textbox", { name: "Message #General…" }),
+        ).toBeTruthy();
+      } else
+        await screen.findByRole("heading", {
+          name: "This content is no longer available to your account.",
+        });
+    }
+    await act(async () =>
+      pending.resolve({
+        kind: "accepted",
+        triggerId: "t".repeat(26),
+        gotoLocation: "https://example.test/obsolete",
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("heading", { name: "Design" });
+    if (!thread) await screen.findByText("Other receipt");
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByRole("textbox", { name: "Message #General…" });
+    expect(screen.queryByRole("button", { name: "Ship" })).toBeNull();
+    expect(screen.queryByText(/obsolete/)).toBeNull();
+    await commands?.send(account.accountConnection, "ship");
+    expect(send).toHaveBeenCalledOnce();
+  },
+);
+
 test("a denied live channel read removes the open messages and the thread composer from the current workspace", async () => {
   const slot: { current: OpenEventTarget | null } = { current: null };
   const account = mount(true, true, { eventSlot: slot });

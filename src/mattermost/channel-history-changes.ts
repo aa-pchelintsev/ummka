@@ -42,8 +42,8 @@ export type QuoteSourceRead = {
   finish(): void;
 };
 type ActivityListener = (channelId?: string) => void;
-type Departure = (channelId?: string) => void;
 type SidebarChannels = { all: Set<string>; active: Set<string> };
+type Departure = (channelId?: string, rootId?: string) => void;
 type Audience = {
   left: Set<string>;
   missing: Map<string, symbol>;
@@ -84,7 +84,21 @@ export function createChannelHistoryChanges(account?: string) {
   function activityChanged(channelId?: string) {
     for (const listener of audience.activity) listener(channelId);
   }
+  // Private replies outlive retained history windows. A removed or denied
+  // post can only retire the thread rooted at that ID, never its channel.
+  function retireThread(channelId: string, postId: string) {
+    for (const listener of audience.departures.keys())
+      listener(channelId, postId);
+  }
   function emit(channelId: string, args: Parameters<Listener>) {
+    const [, posts, , , , restrictions] = args;
+    for (const post of posts ?? [])
+      if (post.kind === "remove") retireThread(channelId, post.id);
+    for (const access of restrictions ?? []) {
+      // Only a thread-scoped cutoff identifies a root outside the history limit.
+      const id = access.kind === "cutoff" ? access.rootId : access.postId;
+      if (id) retireThread(channelId, id);
+    }
     activityChanged(channelId);
     for (const listener of channels.get(channelId)?.keys() ?? [])
       listener(...args);
@@ -183,7 +197,7 @@ export function createChannelHistoryChanges(account?: string) {
       hasReply: (channelId: string) => boolean = () => true,
     ) {
       if (closed) return () => {};
-      const listener: Departure = (channelId) => receive(channelId);
+      const listener: Departure = (...scope) => receive(...scope);
       audience.departures.set(listener, hasReply);
       function unsubscribe() {
         audience.departures.delete(listener);
@@ -206,6 +220,8 @@ export function createChannelHistoryChanges(account?: string) {
       if (change.kind === "joined" && !replayedMembership)
         audience.left.delete(channelId);
       activityChanged(channelId);
+      if (change.kind === "deleted" && change.rootId === null)
+        retireThread(channelId, change.postId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])

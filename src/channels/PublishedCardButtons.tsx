@@ -116,9 +116,14 @@ export function usePublishedCardButtons(
       >
     | undefined,
   locale: keyof typeof text,
+  personal?: ReturnType<
+    typeof import("../mattermost/personal-card-actions.ts").takePersonalActions
+  >,
 ) {
   const scope = useContext(PostActionScope);
-  const commands = scope?.cardCommands;
+  const commands = personal
+    ? scope?.cardCommands?.personal(personal)
+    : scope?.cardCommands;
   const id = post?.id;
   const prefix = useId();
   const subscribe = useCallback(
@@ -236,6 +241,7 @@ export function usePublishedCardButtons(
       <div className="published-commands">
         {actions.map((action) => {
           const disabled = action.disabled || commands.blocked(post);
+          const focusId = personal ? action.id : undefined;
           const sending = !checking && state?.action === action.id && busy;
           const generation = commands.generation(post.id);
           const receipt = commands.selection(post, action.id);
@@ -252,6 +258,7 @@ export function usePublishedCardButtons(
                 label={action.name}
                 command={{
                   className: "published-command",
+                  focusId,
                   busy: sending,
                   revision: JSON.stringify([generation, action]),
                   onMount: keepFocus,
@@ -295,6 +302,7 @@ export function usePublishedCardButtons(
                 }
                 command={{
                   className: "published-command",
+                  focusId,
                   busy: sending,
                   revision: JSON.stringify([generation, action]),
                   onMount: keepFocus,
@@ -320,6 +328,7 @@ export function usePublishedCardButtons(
               key={action.id}
               ref={keepFocus}
               className="published-command"
+              data-command-focus={focusId}
               data-primary={primary || undefined}
               data-danger={action.style === "danger" || undefined}
               aria-describedby={hint}

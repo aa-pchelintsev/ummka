@@ -10,8 +10,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import {
+  HistoricalPrivateMessage,
   PrivateMessages,
-  PrivateSystemMessage,
   privateMessages,
   usePrivateMessages,
 } from "./PrivateSystemMessages.tsx";
@@ -43,9 +43,7 @@ function Feed({ thread, root = rootId }: { thread: boolean; root?: string }) {
     channelId,
     rootId: thread ? root : undefined,
   });
-  return rows.map((notice) => (
-    <PrivateSystemMessage key={notice.id} notice={notice} locale="en" />
-  ));
+  return <HistoricalPrivateMessage notices={rows} locale="en" />;
 }
 async function setup({
   thread = false,
@@ -390,6 +388,37 @@ test("a signed conversion during the membership check invalidates a public invit
   refresh();
   fireEvent.click(await screen.findByText("Add to channel"));
   expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("editing only the private reply text keeps the open invitee selection", async () => {
+  const { store, event } = await setup({ closed: true, multiple: true });
+  fireEvent.click(screen.getByText("Choose people"));
+  fireEvent.click(screen.getAllByRole("checkbox")[1]);
+  act(() =>
+    store.receive({ ...event, change: "edited", message: "Updated warning" }),
+  );
+  expect(
+    screen.getAllByRole<HTMLInputElement>("checkbox").map((box) => box.checked),
+  ).toEqual([true, false]);
+});
+
+test("editing only the private reply text keeps a confirmed invitation during the membership read", async () => {
+  const { store, account, event } = await setup({ closed: true });
+  let finish!: () => void;
+  account.readChannelMemberState.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ kind: "absent" });
+      }),
+  );
+  fireEvent.click(add());
+  await act(async () => fireEvent.click(screen.getByText("Add")));
+  expect(account.readChannelMemberState).toHaveBeenCalledOnce();
+  act(() =>
+    store.receive({ ...event, change: "edited", message: "Updated warning" }),
+  );
+  await act(async () => finish());
+  expect(account.changeChannelMember).toHaveBeenCalledOnce();
 });
 
 test("a private invitation retry keeps an explicitly excluded person unchecked", async () => {

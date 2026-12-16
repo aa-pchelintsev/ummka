@@ -260,9 +260,13 @@ function personalCommands() {
       retire: () => void;
     }
   >();
-  function revoke(channelId?: string) {
+  function revoke(channelId?: string, rootId?: string) {
     for (const entry of handles.values())
-      if (!channelId || entry.channelId === channelId) entry.retire();
+      if (
+        (!channelId || entry.channelId === channelId) &&
+        (!rootId || entry.rootId === rootId)
+      )
+        entry.retire();
   }
 
   // The reader announces an early invalidation while the ordered receipt

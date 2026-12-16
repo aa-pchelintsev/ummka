@@ -13,8 +13,10 @@ import {
   type LocalPost,
   localHistoryWindowLimit,
 } from "../mattermost/local-history.ts";
+import { takePersonalActions } from "../mattermost/personal-card-actions.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
+import { PrivateMessages, privateMessages } from "./PrivateSystemMessages.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
 import {
@@ -2341,3 +2343,178 @@ test.each([
     else expect(commands.blocked(post)).toBe(true);
   },
 );
+
+function personalFixture() {
+  const fixture = setup();
+  const store = privateMessages();
+  const postId = "k".repeat(26);
+  function deliver(
+    change: "created" | "edited",
+    cookie: string,
+    layout?: "reverse" | "menu-only",
+  ) {
+    const attachments = [
+      {
+        actions: [
+          { id: "deploy", type: "button", name: "Deploy", cookie },
+          {
+            id: "stage",
+            type: "select",
+            name: "Environment",
+            options: stage.options,
+            cookie: "option-" + cookie,
+          },
+        ],
+      },
+    ];
+    const actions = attachments[0].actions;
+    if (layout === "reverse") actions.reverse();
+    if (layout === "menu-only") actions.shift();
+    const commands = takePersonalActions(
+      postId,
+      attachments,
+      fixture.account.executeCardAction,
+    );
+    act(() =>
+      store.receive({
+        kind: "personalPost",
+        postId,
+        channelId: bot.channelId,
+        change,
+        at: 1,
+        rootId: null,
+        userId: null,
+        username: "CI",
+        message: "",
+        commands,
+        attachments,
+      }),
+    );
+    return commands;
+  }
+  render(
+    <PrivateMessages value={store}>
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>
+    </PrivateMessages>,
+  );
+  const original = deliver("created", "opaque");
+  return { account: fixture.account, store, postId, deliver, original };
+}
+
+test("a personal command sends once with no reread or resend after an uncertain answer", async () => {
+  const { account, postId } = personalFixture();
+  let finish!: () => void;
+  account.executeCardAction.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ kind: "unconfirmed" });
+      }),
+  );
+  const deploy = screen.getByRole("button", { name: "Deploy" });
+  expect(document.body.innerHTML).not.toContain("opaque");
+  fireEvent.click(deploy);
+  fireEvent.click(deploy);
+  expect(deploy.getAttribute("aria-busy")).toBe("true");
+  expect(account.executeCardAction.mock.calls).toEqual([
+    [postId, "deploy", undefined, "opaque"],
+  ]);
+  await act(async () => finish());
+  expect(screen.getByText(/Pressing again will send/)).toBeTruthy();
+  expect(screen.queryByText("Check card")).toBeNull();
+  expect(account.readPermalinkPost).not.toHaveBeenCalled();
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+});
+
+test("a personal menu belongs to the event version even when the visible options match", async () => {
+  const { account, postId, deliver, original } = personalFixture();
+  fireEvent.click(screen.getByRole("button", { name: "Environment" }));
+  expect(screen.getByRole("option", { name: "Live" })).toBeTruthy();
+  const replacement = deliver("edited", "fresh");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  await original?.send(account, "deploy");
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Environment" }));
+  fireEvent.click(screen.getByRole("option", { name: "Live" }));
+  await screen.findByText(/The bot accepted/);
+  expect(account.executeCardAction.mock.calls).toEqual([
+    [postId, "stage", "live", "option-fresh"],
+  ]);
+  expect(account.readPermalinkPost).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Dismiss private response" }),
+  );
+  await replacement?.send(account, "deploy");
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+});
+
+test("personal menu focus returns to its trigger after a same-time edit", () => {
+  const { deliver } = personalFixture();
+  const menu = screen.getByRole("button", { name: "Environment" });
+  menu.focus();
+  fireEvent.keyDown(menu, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(screen.getByRole("listbox"));
+  deliver("edited", "fresh");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Environment" }),
+  );
+});
+
+test("personal button focus follows the action across a reorder and falls back when removed", () => {
+  const { deliver } = personalFixture();
+  screen.getByRole("button", { name: "Deploy" }).focus();
+  deliver("edited", "second", "reverse");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Deploy" }),
+  );
+  deliver("edited", "third", "menu-only");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Environment" }),
+  );
+});
+
+test("personal button focus stays in the reply when an edit removes the result link", async () => {
+  const { account, deliver } = personalFixture();
+  const href = "https://ci.example.org/log";
+  account.executeCardAction.mockResolvedValueOnce({
+    kind: "accepted",
+    triggerId: "t".repeat(26),
+    gotoLocation: href,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
+  const result = await screen.findByRole("link", { name: href });
+  result.focus();
+  expect(document.activeElement).toBe(result);
+  deliver("edited", "fresh");
+  expect(result.isConnected).toBe(false);
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Deploy" }),
+  );
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+});
+
+test("a personal button cannot restore a previous result after access loss", async () => {
+  const { account, store, original } = personalFixture();
+  let finish!: () => void;
+  account.executeCardAction.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            kind: "accepted",
+            gotoLocation: "https://example.test/obsolete",
+          });
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
+  act(() => store.discardPersonal(bot.channelId));
+  await act(async () => finish());
+  expect(screen.queryByText(/obsolete/)).toBeNull();
+  await original?.send(account, "deploy");
+  expect(account.executeCardAction).toHaveBeenCalledOnce();
+  expect(account.readPermalinkPost).not.toHaveBeenCalled();
+});
