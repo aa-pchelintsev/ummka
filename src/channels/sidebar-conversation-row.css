@@ -37,6 +37,10 @@
   --navigation-quiet: var(--navigation-muted);
   --navigation-quiet-icon: var(--navigation-muted);
 }
+[data-sidebar-drop-area] li:has(:focus-visible) {
+  --navigation-quiet: var(--navigation-muted);
+  --navigation-quiet-icon: var(--navigation-muted);
+}
 .sidebar-conversation-row__icon {
   flex: none;
   color: var(--sidebar-icon, var(--navigation-muted));

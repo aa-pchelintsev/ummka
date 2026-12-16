@@ -47,20 +47,21 @@ type Menu = {
 } & ({ kind: "category" | "row" } | { kind: "move"; rooms: readonly string[] });
 type MoveMenu = Extract<Menu, { kind: "move" }>;
 
-function showSidebarFocus({
+// On older WebViews, emulate :has(:focus-visible) for both buttons.
+function syncSidebarFocus({
   currentTarget,
   target,
-}: FocusEvent<HTMLLIElement>) {
-  // Escape can restore visible focus after a pointer click without a Tab press.
-  const visible = CSS.supports("selector(:focus-visible)")
+}: FocusEvent<HTMLLIElement> | KeyboardEvent<HTMLLIElement>) {
+  if (!(target instanceof Element)) return;
+  const visible = CSS.supports?.("selector(:focus-visible)")
     ? target.matches(":focus-visible")
     : document.documentElement.hasAttribute("data-keyboard-navigation");
-  if (visible)
-    currentTarget.dataset.sidebarFocus = target.hasAttribute(
-      "data-sidebar-favorite",
-    )
-      ? "menu"
-      : "row";
+  if (!visible) return;
+  currentTarget.dataset.sidebarFocus = target.hasAttribute(
+    "data-sidebar-favorite",
+  )
+    ? "menu"
+    : "row";
 }
 
 // Removing a focused trigger on resize does not dispatch React's blur event.
@@ -112,6 +113,7 @@ export function WorkspaceSidebar({
   const headingTargets = useRef(new Map<string, HTMLHeadingElement>());
   const [menu, setMenu] = useState<Menu | null>(null);
   const menuOpen = menu !== null;
+  const nativeFocus = CSS.supports?.("selector(:has(:focus-visible))");
   useLayoutEffect(() => {
     if (!menuOpen) return;
     onMenuOpenChange(true);
@@ -632,9 +634,10 @@ export function WorkspaceSidebar({
                 return (
                   <li
                     key={item.id}
-                    ref={hasActions ? undefined : clearMenuFocus}
+                    ref={nativeFocus || hasActions ? undefined : clearMenuFocus}
                     data-sidebar-menu-open={expanded || undefined}
-                    onFocus={showSidebarFocus}
+                    onFocus={nativeFocus ? undefined : syncSidebarFocus}
+                    onKeyDown={nativeFocus ? undefined : syncSidebarFocus}
                     onBlur={(event) => {
                       event.currentTarget.removeAttribute("data-sidebar-focus");
                     }}

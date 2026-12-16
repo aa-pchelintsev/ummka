@@ -53,6 +53,11 @@
   --sidebar-row-end: 29px;
   --sidebar-activity-visibility: hidden;
 }
+.sidebar-conversation-actions:has(.sidebar-favorite-trigger:focus-visible) {
+  --sidebar-trigger-opacity: 1;
+  --sidebar-row-end: 29px;
+  --sidebar-activity-visibility: hidden;
+}
 
 .sidebar-conversation-actions .sidebar-conversation-row {
   padding-right: var(--sidebar-row-end, 9px);
