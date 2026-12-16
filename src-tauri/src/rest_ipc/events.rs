@@ -2,8 +2,8 @@ use super::{Session, exchange::ExchangeError, session};
 use crate::realtime::{
     ChannelPostChange, ChannelTyping, Continuity, EventActivity, EventAvailability,
     EventConnectionError, EventRoute, EventSettings, FollowedThreadChange, OwnDraftChange,
-    OwnPostReminderReceipt, OwnReadChange, OwnScheduledPostChange, PostReactionAddress,
-    ProfilePictureChange, ProfileStatusChange, TypingSlot,
+    OwnPostReminderReceipt, OwnReadChange, OwnScheduledPostChange, PersonalPost,
+    PostReactionAddress, ProfilePictureChange, ProfileStatusChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
@@ -54,6 +54,7 @@ pub(crate) enum Notice {
     OwnDraftChange(OwnDraftChange),
     OwnScheduledPostChange(OwnScheduledPostChange),
     OwnPostReminderReceipt(OwnPostReminderReceipt),
+    PersonalPost(PersonalPost),
     ProfilePicture(ProfilePictureChange),
     ProfileStatus(ProfileStatusChange),
     Typing {
@@ -568,6 +569,7 @@ enum Address {
     Draft(OwnDraftChange),
     ScheduledPost(OwnScheduledPostChange),
     ReminderReceipt(OwnPostReminderReceipt),
+    PersonalPost(PersonalPost),
     ProfilePicture(ProfilePictureChange),
     ProfileStatus(ProfileStatusChange, Option<ProfilePictureChange>),
     Typing(ChannelTyping, Instant),
@@ -841,6 +843,9 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(receipt) = event.own_post_reminder_receipt(self.account.user_id()) {
             return Ok(Some(Address::ReminderReceipt(receipt)));
         }
+        if let Some(post) = event.personal_post(self.account.user_id()) {
+            return Ok(Some(Address::PersonalPost(post)));
+        }
         if let Some(user) = event.updated_user(self.account.user_id())? {
             if let Some(active) = user.active()?
                 && self.active_members.lock().unwrap().record(user.id, active)
@@ -1007,6 +1012,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::Read(change) => Notice::OwnReadChange(change),
                 Address::Draft(change) => Notice::OwnDraftChange(change),
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
+                Address::PersonalPost(post) => Notice::PersonalPost(post),
                 Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),
                 Address::ProfilePicture(change) => Notice::ProfilePicture(change),
                 Address::ProfileStatus(status, picture) => {

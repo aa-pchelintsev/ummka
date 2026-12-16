@@ -133,6 +133,19 @@ export type ChannelEventNotice =
       channelId: string;
       rootId: string | null;
     }
+  | { kind: "personalPost"; change: "deleted"; postId: string }
+  | {
+      kind: "personalPost";
+      change: "created" | "edited";
+      postId: string;
+      channelId: string;
+      rootId: string | null;
+      userId: string | null;
+      username: string | null;
+      at: number;
+      message: string;
+      attachments: Record<string, unknown>[];
+    }
   | {
       kind: "ownPostReminderReceipt";
       receiptId: string;
