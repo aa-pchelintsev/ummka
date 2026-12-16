@@ -5520,8 +5520,15 @@ export function webviewServers(
         "live-members",
         "live-categories",
       ];
-      for (const group of [accountRoster, peerCatalog, primaryCatalog])
+      const [teams, memberships, preferences] = accountRoster;
+      for (const group of [[teams, memberships], peerCatalog, primaryCatalog])
         checkSweep(group);
+      // Composer recovery can read preferences independently of the team roster.
+      assert(
+        extraReads(preferences) >=
+          Math.max(0, Math.min(extraReads(teams), extraReads(memberships)) - 1),
+        "Missing signed preferences in the extra account catalog sweeps",
+      );
       const sharedReads = [
         ...accountRoster,
         ...peerCatalog,
