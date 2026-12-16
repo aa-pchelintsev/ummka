@@ -1578,3 +1578,52 @@ test("failed continuation retires prior choices and retry needs a fresh keyboard
   fireEvent.keyDown(input, { key: "Enter" });
   expect(account.executeCardAction).not.toHaveBeenCalled();
 });
+
+test("keyboard selection reveals the second namesake's handle above the software keyboard", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.readCardDirectory.mockResolvedValue({
+    items: people,
+    nextPage: null,
+  });
+  account.readPermalinkPost.mockResolvedValue(directoryPost);
+  render(<Timeline fixture={fixture} post={directoryPost} />);
+  fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+  const handle = await screen.findByText("@orlova");
+  const input = screen.getByRole("combobox");
+  const list = screen.getByRole("listbox");
+  const body = list.parentElement;
+  const [first, second] = screen.getAllByRole("option");
+  if (!(body instanceof HTMLDivElement))
+    throw Error("Missing scroll container");
+  const rect = (top: number, height: number) =>
+    new DOMRect(8, top, 304, height);
+  const position = () => 124 - body.scrollTop - list.scrollTop;
+  vi.spyOn(body, "getBoundingClientRect").mockImplementation(() =>
+    rect(24, 112),
+  );
+  vi.spyOn(list, "getBoundingClientRect").mockImplementation(() =>
+    rect(124 - body.scrollTop, 52),
+  );
+  vi.spyOn(first, "getBoundingClientRect").mockImplementation(() =>
+    rect(position(), 52),
+  );
+  vi.spyOn(second, "getBoundingClientRect").mockImplementation(() =>
+    rect(position() + 52, 52),
+  );
+  vi.spyOn(handle, "getBoundingClientRect").mockImplementation(() =>
+    rect(position() + 80, 16),
+  );
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(input.getAttribute("aria-activedescendant")).toBe(second.id);
+  expect(handle.getBoundingClientRect().top).toBeGreaterThanOrEqual(24);
+  expect(handle.getBoundingClientRect().bottom).toBeLessThanOrEqual(136);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).toHaveBeenCalledWith(
+    bot.id,
+    "assign",
+    people[1].id,
+  );
+  await screen.findByRole("button", { name: /Assign.*@orlova/ });
+});

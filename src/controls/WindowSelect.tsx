@@ -77,11 +77,17 @@ function placePanel(
 
 function reveal(list: HTMLDivElement, option: Element | null | undefined) {
   if (!option) return;
-  const row = option.getBoundingClientRect();
-  const bounds = list.getBoundingClientRect();
-  if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
-  else if (row.bottom > bounds.bottom)
-    list.scrollTop += row.bottom - bounds.bottom;
+  // The keyboard may also clip the list itself inside the search body.
+  // Read the new row position after scrolling each inner container.
+  const body = list.parentElement;
+  const containers = body instanceof HTMLDivElement ? [list, body] : [list];
+  for (const container of containers) {
+    const row = option.getBoundingClientRect();
+    const bounds = container.getBoundingClientRect();
+    if (row.height > bounds.height || row.bottom > bounds.bottom)
+      container.scrollTop += row.bottom - bounds.bottom;
+    else if (row.top < bounds.top) container.scrollTop += row.top - bounds.top;
+  }
 }
 
 export function WindowSelect<Value extends string>({
