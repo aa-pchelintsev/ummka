@@ -256,7 +256,7 @@ test.each(["users", "channels"] as const)(
     await account.close();
     const replacement = await openAccountRestConnection(server, otherUser);
     await expect(replacement.readCardDirectory(query, signal)).resolves.toEqual(
-      [],
+      { items: [], nextPage: null },
     );
     unblock(Response.json([]));
     expect(await pending).toBe("cancelled");
@@ -296,5 +296,40 @@ test("canceling a team lookup retires only that request and a denied card direct
   expect(await pending).toBe("left team");
   expect(cancelled).toContain(requests[0].exchange);
   expect(requests).toHaveLength(2);
+  await account.close();
+});
+
+test("browsing card people continues past the first hundred on the same connection", async () => {
+  const people = Array.from({ length: 101 }, (_, index) => ({
+    id: String(index).padStart(26, "u"),
+    username: "user" + index,
+    delete_at: 0,
+  }));
+  const { requests } = fixture(({ url }) => {
+    const start = Number(new URL(url).searchParams.get("page")) * 100;
+    return Response.json(people.slice(start, start + 100));
+  });
+  const account = await openAccountRestConnection(server, userId);
+  const signal = new AbortController().signal;
+  const query = {
+    source: "users",
+    teamId,
+    term: "",
+    format: "username",
+  } as const;
+  const first = await account.readCardDirectory(query, signal);
+  expect(first.nextPage).toBe(1);
+  const second = await account.readCardDirectory(
+    { ...query, page: first.nextPage ?? 0 },
+    signal,
+  );
+  expect(second.nextPage).toBeNull();
+  expect([...first.items, ...second.items].map((p) => p.id)).toEqual(
+    people.map((p) => p.id),
+  );
+  expect(requests.map((r) => new URL(r.url).searchParams.get("page"))).toEqual([
+    "0",
+    "1",
+  ]);
   await account.close();
 });

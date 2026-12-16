@@ -328,7 +328,7 @@ export async function checkTeamChannelSearch(
       config,
       { teamId, source: "channels", term },
       new AbortController().signal,
-    );
+    ).then(({ items }) => items);
   assert.deepEqual(
     (await cardChannels(home, " ~findable ")).map((c) => c.id),
     projected.map((c) => c.id),

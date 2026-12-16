@@ -36,7 +36,7 @@ export async function checkRecipientDirectory(
       signed,
       { teamId, source: "users", term, format: "full_name" },
       new AbortController().signal,
-    );
+    ).then(({ items }) => items);
   const first = await list(teamId, 0, 1);
   const second = await list(teamId, 1, 1);
   assert.equal(first.length, 1);

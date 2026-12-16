@@ -42,7 +42,10 @@ function directory(...responses: unknown[]) {
   return {
     fetchApi,
     read: (query: CardDirectoryQuery, signal = new AbortController().signal) =>
-      readCardDirectory(config, query, signal),
+      readCardDirectory(config, query, signal).then(({ items, nextPage }) => {
+        expect(nextPage).toBeNull();
+        return items;
+      }),
   };
 }
 test("a guest sees only the server subset and a second query never merges earlier results", async () => {
@@ -120,6 +123,10 @@ test("rejects invalid addresses, duplicate IDs, inactive people and other teams"
     [{ ...room("p"), id: "" }],
   );
   await expect(read({ ...people, teamId: "" })).rejects.toThrow(TypeError);
+  await expect(read({ ...people, page: -1 })).rejects.toThrow(TypeError);
+  await expect(read({ ...people, page: 1, term: "lookup" })).rejects.toThrow(
+    TypeError,
+  );
   expect(fetchApi).not.toHaveBeenCalled();
   for (const query of [people, people, people, channels, channels])
     await expect(read(query)).rejects.toThrow(TypeError);
