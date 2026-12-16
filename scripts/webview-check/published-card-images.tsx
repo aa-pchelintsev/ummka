@@ -3,6 +3,7 @@ import { type ComponentProps, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
+import { IntegrationCardDisclosure } from "../../src/channels/IntegrationCardDisclosure.tsx";
 import { CardImageConnection } from "../../src/channels/PublishedCardImages.tsx";
 import { ThreadPane } from "../../src/channels/ThreadPane.tsx";
 import { useWorkspaceBack } from "../../src/channels/use-workspace-back.ts";
@@ -153,6 +154,49 @@ async function expectPicture(image: HTMLImageElement | null, surface: string) {
   return image.src;
 }
 
+// A CSS ellipsis can extend the first anchor box past its actual text.
+async function checkFooterLinks(
+  host: HTMLElement,
+  view: ReturnType<typeof createRoot>,
+) {
+  flushSync(() =>
+    view.render(
+      <IntegrationCardDisclosure
+        locale="en"
+        label="Status"
+        footer={
+          <>
+            <a href="/report">Report</a>{" "}
+            <a href="/details">Deployment details</a>
+          </>
+        }
+      />,
+    ),
+  );
+  const footer = host.querySelector<HTMLElement>(".published-card-footer");
+  if (!footer) throw Error("Missing footer");
+  const [report, details] = footer.querySelectorAll("a");
+  await document.fonts.ready;
+  const text = document.createRange();
+  text.selectNodeContents(report);
+  const end =
+    text.getBoundingClientRect().right - footer.getBoundingClientRect().left;
+  const em = parseFloat(getComputedStyle(footer).fontSize);
+  for (const [width, clipped] of [
+    [end + em + 0.75, false],
+    [end + em / 2, true],
+  ] as const) {
+    footer.style.width = `${width}px`;
+    await waitFor(() => {
+      if (
+        report.hasAttribute("inert") !== clipped ||
+        !details.hasAttribute("inert")
+      )
+        throw Error("Unexpected footer link visibility");
+    });
+  }
+}
+
 export async function checkPublishedCardImages(port: string) {
   const base = `https://127.0.0.1:${port}/card-frames-peer`;
   const account = await openAccountRestConnection(base, cardFramePeer);
@@ -171,6 +215,7 @@ export async function checkPublishedCardImages(port: string) {
     );
   }
   async function nativeBack() {
+    await checkFooterLinks(host, view);
     const response = await account.fetchApi(
       `${base}/api/v4/system/ping?action=viewer-back`,
     );

@@ -250,7 +250,11 @@ export function IntegrationCardDisclosure({
           for (const control of footerNode.querySelectorAll(
             disclosureControls,
           )) {
-            const rect = control.getBoundingClientRect();
+            // Chromium includes the adjacent ellipsis in the link box.
+            // Only the link contents need to fit before it.
+            const range = document.createRange();
+            range.selectNodeContents(control);
+            const rect = range.getBoundingClientRect();
             if (rect.left >= bounds.left && rect.right <= edge) continue;
             markClipped(control);
             if (control.contains(active)) {
