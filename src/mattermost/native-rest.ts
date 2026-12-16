@@ -1430,7 +1430,7 @@ export async function openAccountRestConnection(
         });
       return observed;
     });
-    if (read.kind === "unavailable") return;
+    if (read.kind === "unavailable") return "unavailable" as const;
     if (read.kind === "confirmed") return read.snapshot;
     const { load } = read;
     let rows:
@@ -1472,6 +1472,17 @@ export async function openAccountRestConnection(
     readAndPublishPostReactions,
     accountLifetime.signal,
   );
+  async function confirmAccountReaction(
+    address: PostReactionAddress,
+    signal: AbortSignal,
+    exact: boolean,
+  ) {
+    const covered = await new Promise<boolean>((done, failed) => {
+      queueReactionReads([address], signal, exact, undefined, { done, failed });
+    });
+    signal.throwIfAborted();
+    if (!covered) throw new PostObservationSuperseded();
+  }
   function publishPageReactions(
     reactions: readonly ReactionPublication[],
     signedReadStartedAt: number,
@@ -3101,7 +3112,7 @@ export async function openAccountRestConnection(
           true,
         );
         active.throwIfAborted();
-        if (!snapshot)
+        if (!snapshot || snapshot === "unavailable")
           throw new Error(
             "The selected post reactions could not be confirmed.",
           );
@@ -3120,9 +3131,11 @@ export async function openAccountRestConnection(
         begin: (teamId) =>
           invoke<number>("begin_reaction_search", { rid, teamId }),
         cancel: historyWriter.cancel,
-        store(load, changes) {
+        async store(load, changes) {
           const scope = accountLifetime.signal;
-          return historyChanges.publishAfterCommit(async () => {
+          const missing: PostReactionAddress[] = [];
+          let superseded = false;
+          await historyChanges.publishAfterCommit(async () => {
             if (scope.aborted) {
               await historyWriter.cancel(load);
               scope.throwIfAborted();
@@ -3132,7 +3145,10 @@ export async function openAccountRestConnection(
               { rid, load, changes },
             );
             for (const [channelId, result] of Object.entries(results)) {
-              if (result.kind !== "applied") continue;
+              if (result.kind !== "applied") {
+                superseded = true;
+                continue;
+              }
               historyChanges.notify(
                 channelId,
                 scope,
@@ -3148,13 +3164,14 @@ export async function openAccountRestConnection(
                   c.reactions === undefined &&
                   result.confirmed.includes(c.id),
               );
-              queueReactionReads(
-                incomplete.map((c) => ({ channelId, postId: c.id })),
-                scope,
-                true,
-              );
+              for (const c of incomplete)
+                missing.push({ channelId, postId: c.id });
             }
           });
+          // These reads publish through the same serial queue as the search.
+          for (const address of missing)
+            await confirmAccountReaction(address, scope, true);
+          if (superseded) throw new PostObservationSuperseded();
         },
       },
       accountLifetime.signal,
@@ -5217,21 +5234,7 @@ export async function openAccountRestConnection(
         signal.throwIfAborted();
         const address = { channelId, postId };
         try {
-          const published = await new Promise<boolean>((resolve, reject) => {
-            queueReactionReads(
-              [address],
-              signal,
-              action !== "dirty",
-              resolve,
-              reject,
-            );
-          });
-          signal.throwIfAborted();
-          if (
-            !published &&
-            (document.visibilityState === "hidden" || !navigator.onLine)
-          )
-            throw new PostObservationSuperseded();
+          await confirmAccountReaction(address, signal, action !== "dirty");
         } catch (error) {
           if (!(error instanceof ResponseError) || !deniesPost(error))
             throw error;
