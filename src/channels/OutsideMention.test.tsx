@@ -214,11 +214,16 @@ test("a private channel requires an explicit confirmation with Cancel focused", 
 
 test("missing rights, stale profiles, lost membership and offline mode cannot grant access", async () => {
   const { scope, room, account, refresh } = await setup({ closed: true });
+  add().focus();
   fireEvent.click(add());
+  expect(document.activeElement).toBe(screen.getByText("Cancel"));
   room.permission = "denied";
   refresh();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText(/permission to add/)).toBeTruthy();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Dismiss private response" }),
+  );
   expect(screen.queryByText("Add to channel")).toBeNull();
   room.permission = "unknown";
   refresh();
@@ -461,3 +466,20 @@ test.each([true, false])(
     ).toEqual([ilya.id, maria.id]);
   },
 );
+
+test("withdrawal moves focus only if the action owned it", async () => {
+  const { room, refresh } = await setup();
+  add().focus();
+  room.permission = "denied";
+  refresh();
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Dismiss private response" }),
+  );
+  room.permission = "allowed";
+  await act(async () => refresh());
+  const profile = screen.getByRole("button", { name: "@Maria" });
+  profile.focus();
+  room.permission = "denied";
+  refresh();
+  expect(document.activeElement).toBe(profile);
+});

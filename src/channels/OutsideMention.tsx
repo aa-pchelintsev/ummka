@@ -1,5 +1,6 @@
 import {
   Fragment,
+  useCallback,
   useContext,
   useId,
   useLayoutEffect,
@@ -90,7 +91,23 @@ export function OutsideMention({
       ? [person]
       : [];
   });
-  const actionButton = useRef<HTMLButtonElement>(null);
+  const dialogId = useId();
+  const fallback = useRef<HTMLElement | null>(null);
+  // A native dialog cannot return focus to an opener removed in the same commit.
+  const actionButton = useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (!button) return;
+      return () => {
+        const current = document.activeElement;
+        if (current === button || current?.closest("dialog")?.id === dialogId)
+          fallback.current =
+            button
+              .closest("article")
+              ?.querySelector(".private-notice-dismiss") ?? null;
+      };
+    },
+    [dialogId],
+  );
   const held = checking.size > 0;
   const manageable = room?.permission === "allowed" && remaining.length > 0;
   async function eligibility(signal: AbortSignal) {
@@ -120,6 +137,9 @@ export function OutsideMention({
     (id: string, version: string[], privacy: boolean) => boolean
   >(() => false);
   useLayoutEffect(() => {
+    if (document.activeElement === document.body)
+      fallback.current?.focus({ preventScroll: true });
+    fallback.current = null;
     available.current = (id, version, privacy) =>
       Boolean(
         scope?.online &&
@@ -204,17 +224,6 @@ export function OutsideMention({
       if (name) success.push(name);
       chosen.delete(id);
     }
-    const button = actionButton.current;
-    if (
-      button &&
-      button === document.activeElement &&
-      candidates.every((p) => confirmed.has(p.id)) &&
-      !unresolved.size
-    )
-      button
-        .closest("article")
-        ?.querySelector<HTMLElement>(".private-notice-dismiss")
-        ?.focus({ preventScroll: true });
     update(pending, {
       ...invitation,
       added: [...added, ...success],
@@ -278,6 +287,7 @@ export function OutsideMention({
         <button
           type="button"
           className="outside-mention-action"
+          ref={actionButton}
           onClick={policy.retry}
         >
           {t.retry}
@@ -302,6 +312,7 @@ export function OutsideMention({
       )}
       {dialog === selection && allowed && scope.online && !busy && (
         <ConfirmInvitation
+          dialogId={dialogId}
           people={candidates}
           choose={choose}
           retry={retry}
@@ -317,6 +328,7 @@ export function OutsideMention({
 }
 
 function ConfirmInvitation({
+  dialogId,
   people,
   choose,
   retry,
@@ -326,6 +338,7 @@ function ConfirmInvitation({
   cancel,
   submit,
 }: {
+  dialogId: string;
   people: ChannelProfile[];
   choose: boolean;
   retry?: Invitation["retry"];
@@ -356,6 +369,7 @@ function ConfirmInvitation({
     : `Add ${who}to ${room.private ? "private " : ""}channel ${room.name}?`;
   return createPortal(
     <PromptDialog
+      id={dialogId}
       ref={dialog}
       presentation="alert"
       className="directory-join-dialog outside-mention-dialog"
