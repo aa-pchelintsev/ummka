@@ -1622,6 +1622,18 @@ test("keyboard selection reveals the second namesake's handle above the software
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(input.getAttribute("aria-activedescendant")).toBe(second.id);
+  list.scrollTop += 100;
+  fireEvent.scroll(list);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  // The keyboard command may precede the outer scroll event.
+  body.scrollTop = 0;
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(account.executeCardAction).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "ArrowDown" });
   expect(handle.getBoundingClientRect().top).toBeGreaterThanOrEqual(24);
   expect(handle.getBoundingClientRect().bottom).toBeLessThanOrEqual(136);
   if (process.env.TAURI_ENV_PLATFORM === "android") {

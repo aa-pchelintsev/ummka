@@ -90,6 +90,21 @@ function reveal(list: HTMLDivElement, option: Element | null | undefined) {
   }
 }
 
+// An active descendant can outlive a wheel or touch scroll. Both the
+// results and the outer body can clip the disambiguating handle.
+function visibleChoice(list: HTMLDivElement, option: Element) {
+  const row = option.getBoundingClientRect();
+  const inner = list.getBoundingClientRect();
+  const outer = list.parentElement?.getBoundingClientRect() ?? inner;
+  const bottom = Math.min(inner.bottom, outer.bottom);
+  const top = Math.max(inner.top, outer.top);
+  // Fractional scroll positions can round to the nearest CSS pixel.
+  // For a row taller than the viewport, reveal its trailing detail.
+  if (row.bottom > bottom + 1) return false;
+  if (row.height <= bottom - top) return row.top >= top - 1;
+  return bottom > top && row.bottom >= bottom - 1;
+}
+
 export function WindowSelect<Value extends string>({
   label,
   command,
@@ -295,6 +310,14 @@ export function WindowSelect<Value extends string>({
     if (option.value !== value || commitUnchanged) onChange(option.value);
     close();
   }
+  function clearHiddenChoice() {
+    const results = list.current;
+    if (!remote || !results || activeIndex < 0) return false;
+    const row = results.children[activeIndex];
+    if (row && visibleChoice(results, row)) return false;
+    setActive(null);
+    return true;
+  }
   function move(event: KeyboardEvent<HTMLElement>) {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
       return;
@@ -317,7 +340,8 @@ export function WindowSelect<Value extends string>({
         break;
       case "Enter":
       case " ":
-        choose(activeIndex);
+        // The key event may arrive before the browser delivers scroll.
+        if (!clearHiddenChoice()) choose(activeIndex);
         break;
       case "Home":
         highlight(0, true);
@@ -432,6 +456,7 @@ export function WindowSelect<Value extends string>({
           className={`window-select__panel modal-layout${search ? " window-select--search" : ""}`}
           aria-label={label}
           ref={panel}
+          onScrollCapture={remote ? clearHiddenChoice : undefined}
           onCancel={(event) => {
             event.preventDefault();
             event.stopPropagation();
