@@ -543,7 +543,7 @@ try {
           ({ url, theme, previous }) =>
             location.href === url &&
             performance.timeOrigin !== previous &&
-            document.documentElement.dataset.appearance === theme &&
+            document.documentElement?.dataset.appearance === theme &&
             Boolean(document.getElementById("root")?.firstElementChild),
           { url, theme, previous },
         ),
