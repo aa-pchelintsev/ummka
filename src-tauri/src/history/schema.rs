@@ -1440,6 +1440,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         statements: &[
             "ALTER TABLE history_post ADD COLUMN last_peer_reaction_at INTEGER",
             "ALTER TABLE history_post ADD COLUMN reaction_hidden INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE history_post ADD COLUMN reaction_root_at INTEGER",
+            RECEIVED_ROOT_INSERT,
+            RECEIVED_ROOT_CHANGE,
+            RECEIVED_ROOT_DELETE,
+            RECEIVED_VISIBILITY,
             RECEIVED_INDEX,
             RECEIVED_TIME,
             RECEIVED_TRIGGER,
@@ -1633,7 +1638,28 @@ const PROFILE_TIME_ZONE_OBJECTS: &[&str] = history_sync_objects!(@profiles CHANN
 const POSTS_V99: &str = include_str!("migrations/0099_posts_schema.sql");
 const RECEIVED_TRIGGER: &str = include_str!("migrations/0099_received_reactions.sql");
 const RECEIVED_INDEX: &str = "CREATE INDEX history_received_order ON history_post(channel_id,last_peer_reaction_at DESC,id DESC) WHERE last_peer_reaction_at IS NOT NULL AND reaction_hidden=0";
-const RECEIVED_TIME: &str = "CREATE INDEX history_received_time ON history_post(channel_id,create_at) WHERE last_peer_reaction_at IS NOT NULL";
+// A root can arrive after its replies. An absent root still requires the
+// signed-access check at read time. Only a cached root contributes a time.
+const RECEIVED_ROOT_INSERT: &str =
+    "CREATE TRIGGER received_root_insert AFTER INSERT ON history_post
+    BEGIN UPDATE history_post SET reaction_root_at=NEW.create_at
+    WHERE root_id=NEW.id AND channel_id=NEW.channel_id AND last_peer_reaction_at IS NOT NULL; END";
+const RECEIVED_ROOT_CHANGE: &str = "CREATE TRIGGER received_root_change AFTER UPDATE OF create_at,channel_id ON history_post
+    WHEN OLD.create_at<>NEW.create_at OR OLD.channel_id<>NEW.channel_id
+    BEGIN UPDATE history_post SET reaction_root_at=CASE WHEN channel_id=NEW.channel_id THEN NEW.create_at END
+    WHERE root_id=NEW.id AND last_peer_reaction_at IS NOT NULL; END";
+const RECEIVED_ROOT_DELETE: &str =
+    "CREATE TRIGGER received_root_delete AFTER DELETE ON history_post
+    BEGIN UPDATE history_post SET reaction_root_at=NULL
+    WHERE root_id=OLD.id AND channel_id=OLD.channel_id AND last_peer_reaction_at IS NOT NULL; END";
+const RECEIVED_VISIBILITY: &str =
+    "CREATE TRIGGER received_visibility AFTER UPDATE OF reaction_root_at ON history_post
+    WHEN NEW.last_peer_reaction_at IS NOT NULL
+    BEGIN UPDATE history_post SET reaction_hidden=EXISTS (
+        SELECT 1 FROM history_access WHERE channel_id=NEW.channel_id AND thread_id=''
+        AND cutoff>=min(NEW.create_at,coalesce(NEW.reaction_root_at,NEW.create_at))
+    ) WHERE id=NEW.id; END";
+const RECEIVED_TIME: &str = "CREATE INDEX history_received_time ON history_post(channel_id,min(create_at,coalesce(reaction_root_at,create_at))) WHERE last_peer_reaction_at IS NOT NULL";
 const BODY_VERSIONS: &str =
     "CREATE INDEX history_post_by_version ON history_post(channel_id,update_at DESC)";
 // Only the changed part of the sparse creation index is touched. Retain the
@@ -1642,23 +1668,23 @@ const RECEIVED_CUTOFF_INSERT: &str =
     "CREATE TRIGGER received_cutoff_insert AFTER INSERT ON history_access
     WHEN NEW.thread_id='' AND NEW.cutoff>0 BEGIN
     UPDATE history_post SET reaction_hidden=1 WHERE channel_id=NEW.channel_id
-    AND last_peer_reaction_at IS NOT NULL AND create_at<=NEW.cutoff; END";
+    AND last_peer_reaction_at IS NOT NULL AND min(create_at,coalesce(reaction_root_at,create_at))<=NEW.cutoff; END";
 const RECEIVED_CUTOFF_CHANGE: &str =
     "CREATE TRIGGER received_cutoff_change AFTER UPDATE OF cutoff ON history_access
     WHEN NEW.thread_id='' AND NEW.cutoff<>OLD.cutoff BEGIN
-    UPDATE history_post SET reaction_hidden=(create_at<=NEW.cutoff) WHERE channel_id=NEW.channel_id
-    AND last_peer_reaction_at IS NOT NULL AND create_at>min(OLD.cutoff,NEW.cutoff)
-    AND create_at<=max(OLD.cutoff,NEW.cutoff); END";
+    UPDATE history_post SET reaction_hidden=(min(create_at,coalesce(reaction_root_at,create_at))<=NEW.cutoff) WHERE channel_id=NEW.channel_id
+    AND last_peer_reaction_at IS NOT NULL AND min(create_at,coalesce(reaction_root_at,create_at))>min(OLD.cutoff,NEW.cutoff)
+    AND min(create_at,coalesce(reaction_root_at,create_at))<=max(OLD.cutoff,NEW.cutoff); END";
 const RECEIVED_CUTOFF_DELETE: &str =
     "CREATE TRIGGER received_cutoff_delete AFTER DELETE ON history_access
     WHEN OLD.thread_id='' AND OLD.cutoff>0 BEGIN
     UPDATE history_post SET reaction_hidden=0 WHERE channel_id=OLD.channel_id
-    AND last_peer_reaction_at IS NOT NULL AND create_at<=OLD.cutoff; END";
-const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS);
+    AND last_peer_reaction_at IS NOT NULL AND min(create_at,coalesce(reaction_root_at,create_at))<=OLD.cutoff; END";
+const RECEIVED_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_ROOT_INSERT, RECEIVED_ROOT_CHANGE, RECEIVED_ROOT_DELETE, RECEIVED_VISIBILITY, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS);
 
 const REACTION_VIEW: &str = include_str!("migrations/0101_reaction_view.sql");
 const RESET_REACTION_VIEW: &str = "CREATE TRIGGER reset_reaction_view AFTER UPDATE OF generation ON history_owner WHEN NEW.generation<>OLD.generation BEGIN DELETE FROM history_reaction_view WHERE owner=OLD.slot; END";
-const REACTION_VIEW_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS, REACTION_VIEW, RESET_REACTION_VIEW);
+const REACTION_VIEW_OBJECTS: &[&str] = history_sync_objects!(@posts POSTS_V99, CHANNEL_PROFILE_V96; WINDOWS_V93 => THREAD_SUMMARY_V95, ACCOUNT_DISPLAY_LANGUAGE, RECEIVED_TRIGGER, RECEIVED_INDEX, RECEIVED_TIME, RECEIVED_ROOT_INSERT, RECEIVED_ROOT_CHANGE, RECEIVED_ROOT_DELETE, RECEIVED_VISIBILITY, RECEIVED_CUTOFF_INSERT, RECEIVED_CUTOFF_CHANGE, RECEIVED_CUTOFF_DELETE, BODY_VERSIONS, REACTION_VIEW, RESET_REACTION_VIEW);
 
 const REACTION_EVENT_OBJECTS: &[&str] = &reaction_event_objects!();
 const SCHEDULE_OBJECTS: &[&str] =

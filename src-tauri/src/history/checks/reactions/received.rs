@@ -393,7 +393,7 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
     let steps = |view: &mut AccountHistory| {
         view.read(|tx| Ok(tx.prepare_cached(CANDIDATES)?.reset_status(VmStep)))
     };
-    for hidden in [32, 5000] {
+    for (hidden, replies) in [(32, false), (5000, false), (5000, true)] {
         view.write(|tx| {
             tx.execute("DELETE FROM history_post WHERE create_at=1", [])?;
             tx.execute("UPDATE history_post SET create_at=5003-last_peer_reaction_at", [])?;
@@ -403,6 +403,13 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
                 SELECT printf('%026d',i),?1,?2,1,i,0,'','saved','',0,
                 json_array(json_array(?3,'wave',i,i,json('false'),null)),i,1,0 FROM numbers",params![CHANNEL,ALICE,BOB,hidden])?;
             tx.execute("UPDATE history_post SET reactions=reactions WHERE create_at=1", [])?;
+            if replies {
+                // A cached root below the cutoff hides even newer replies.
+                tx.execute("UPDATE history_post SET root_id=?1,create_at=8000 WHERE create_at=1",[ROOT])?;
+                tx.execute("INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned)
+                    VALUES(?1,?2,?3,1,1,0,'','root','',0)",params![ROOT,CHANNEL,BOB])?;
+                tx.execute("UPDATE history_post SET reactions=reactions WHERE root_id=?1",[ROOT])?;
+            }
             tx.execute_batch("DELETE FROM sqlite_stat1; ANALYZE sqlite_schema")
         })?;
         for analyze in [false, true] {
@@ -424,6 +431,18 @@ fn populated_cutoff_seeks_by_reaction_time_for_page_and_activity() -> Result<(),
             let work = steps(&mut view)?;
             assert!((1..100).contains(&work), "{work} steps for mixed activity");
         }
+    }
+    for (created, expected) in [(2, 15000), (1, 5001)] {
+        view.write(|tx| {
+            tx.execute(
+                "UPDATE history_post SET create_at=?1 WHERE id=?2",
+                params![created, ROOT],
+            )
+        })?;
+        assert_eq!(
+            view.read_received_reactions(TEAM, None, 1)?.items[0].at,
+            expected
+        );
     }
     for (cutoff, expected) in [(0, 15000), (2, 5000), (1, 5001)] {
         view.write(|tx| {
