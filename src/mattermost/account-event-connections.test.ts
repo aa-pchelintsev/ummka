@@ -948,7 +948,7 @@ test.each([false, true])(
   },
 );
 
-test("personal removals bypass a busy desktop snapshot and complete before acknowledgement", async () => {
+test("personal events bypass a busy desktop snapshot, respect cancellation and finish before acknowledgement", async () => {
   vi.useFakeTimers();
   try {
     let receive!: Parameters<Account["observeChannelEvents"]>[0];
@@ -971,9 +971,18 @@ test("personal removals bypass a busy desktop snapshot and complete before ackno
     const snapshot = deferred<void>(),
       removal = deferred<void>();
     const seen: string[] = [];
-    const watching = lease.observeChannelEvents(async (notice) => {
+    const first = new AbortController();
+    const watching = lease.observeChannelEvents(async (notice, delivery) => {
       if (notice.kind === "reconcile") await snapshot.promise;
       if (notice.kind === "personalPost") {
+        if (notice.change === "created" && !first.signal.aborted) {
+          seen.push("waiting");
+          await new Promise<void>((resolve) =>
+            delivery.addEventListener("abort", () => resolve(), { once: true }),
+          );
+          seen.push("cancelled");
+          return;
+        }
         seen.push(notice.change);
         if (notice.change === "deleted") await removal.promise;
       }
@@ -991,6 +1000,17 @@ test("personal removals bypass a busy desktop snapshot and complete before ackno
       message: "Build",
       attachments: [],
     } as const;
+
+    const cancelled = receive(
+      { ...personal, change: "created", attachments: [] },
+      first.signal,
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toEqual(["waiting"]);
+    first.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen.splice(0, 2)).toEqual(["waiting", "cancelled"]);
+    await cancelled;
     await receive(
       { ...personal, change: "created", attachments: [] },
       lifetime,
