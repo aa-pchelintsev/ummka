@@ -8,12 +8,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import type {
-  AccountThreadReads,
-  ThreadMarkPost,
-  ThreadReadReply,
-  ThreadReadVisit,
-  ThreadReadWindow,
+import {
+  type AccountThreadReads,
+  sameUnreadBoundary,
+  type ThreadMarkPost,
+  type ThreadReadReply,
+  type ThreadReadVisit,
+  type ThreadReadWindow,
 } from "../mattermost/thread-read-coordination.ts";
 import { retryDelay } from "./read-state-checks.ts";
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
@@ -36,8 +37,8 @@ function canRepeatView(
   window: VisibleWindow,
 ) {
   return Boolean(
-    mark?.unreadReplies &&
-      mark.lastViewedAt === attempt.previousViewedAt &&
+    mark &&
+      sameUnreadBoundary(attempt, mark) &&
       attempt.recovery?.through &&
       window.atEnd &&
       window.through >= attempt.recovery?.through &&
@@ -274,7 +275,7 @@ export function useThreadPaneRead(
         if (recovery && membership?.lastViewedAt !== observed.lastViewedAt)
           membership = undefined;
       }
-      if (recovery && membership.lastViewedAt !== recovery.previousViewedAt)
+      if (recovery && !sameUnreadBoundary(recovery, membership))
         return membership;
       const visibleThrough = Math.max(
         reply?.createAt ?? 0,
@@ -437,13 +438,13 @@ export function useThreadPaneRead(
         handleError(error, visit, onRevoked);
         // A signed refresh can supersede an unsent retry during native
         // preparation. Observe that boundary before dismissing the notice.
+        const latest = inbox.currentMembership(rootId);
         const superseded =
           preparingRetry &&
           attempt?.recovery?.through &&
           visit.isCurrent() &&
           visit.getUncertainty() === attempt &&
-          inbox.currentMembership(rootId)?.lastViewedAt !==
-            attempt.previousViewedAt;
+          (!latest || !sameUnreadBoundary(attempt, latest));
         if (superseded || temporaryHistoryFailure(error)) {
           if (attempt?.recovery)
             attempt.recovery.checkAfter = Date.now() + retryDelay(error, 0);

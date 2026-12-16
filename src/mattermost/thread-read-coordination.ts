@@ -82,6 +82,16 @@ type Root = {
 };
 const cancelled = Symbol("Thread read operation cancelled");
 
+// Deleting the last unread reply can clear the count without moving the timestamp.
+export function sameUnreadBoundary(
+  attempt: Unknown,
+  mark: Pick<ReadState, "unreadReplies" | "lastViewedAt">,
+) {
+  return (
+    mark.unreadReplies > 0 && mark.lastViewedAt === attempt.previousViewedAt
+  );
+}
+
 function notSent(reason: NotSent["reason"], error?: unknown): NotSent {
   return {
     kind: "not-sent",
@@ -509,11 +519,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               )
                 return false;
               // A different unread boundary can be a manual mark on another device.
-              if (
-                mark.unreadReplies &&
-                mark.lastViewedAt === attempt.previousViewedAt
-              )
-                return false;
+              if (sameUnreadBoundary(attempt, mark)) return false;
               manual = mark.unreadReplies > 0;
               entryConfirmed = true;
               setUncertainty();

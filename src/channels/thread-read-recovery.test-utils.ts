@@ -189,83 +189,88 @@ export function testThreadReadRecovery(
     expect(account.readFollowedThreads).toHaveBeenCalledTimes(pages);
   });
 
-  test.each(["blur", "scroll", "new boundary"] as const)(
-    "a %s before native dispatch stops recovery",
-    async (reason) => {
-      const opened = vi.spyOn(threadInbox, "openThreadInbox");
-      const { account, initial } = setup();
-      let release!: () => void;
-      const preparing = new Promise<void>((resolve) => {
-        release = resolve;
+  test.each([
+    "blur",
+    "scroll",
+    "new boundary",
+    "deleted last unread reply",
+  ] as const)("a %s before native dispatch stops recovery", async (reason) => {
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const { account, initial } = setup();
+    let release!: () => void;
+    const preparing = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const dispatch = vi.fn();
+    account.markFollowedThreadRead
+      .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        throw new TypeError("Lost receipt");
+      })
+      .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+        await preparing;
+        sent?.();
+        dispatch();
+        return { ...initial, unreadReplies: 0, lastViewedAt: 203 };
       });
-      const dispatch = vi.fn();
-      account.markFollowedThreadRead
-        .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
-          sent?.();
-          throw new TypeError("Lost receipt");
-        })
-        .mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
-          await preparing;
-          sent?.();
-          dispatch();
-          return { ...initial, unreadReplies: 0, lastViewedAt: 203 };
-        });
-      account.readFollowedThreadState.mockResolvedValue(initial);
-      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-      fireEvent.click(
-        await screen.findByRole("button", { name: /Review this build/ }),
-      );
-      await screen.findByRole("button", { name: "Check read status" });
-      account.setOnline(false);
-      account.setOnline(true);
-      await waitFor(() =>
-        expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
-      );
-      if (reason === "new boundary") {
-        const updated = { ...initial, lastViewedAt: 201 };
-        account.readFollowedThreadState.mockResolvedValue(updated);
-        const inbox = opened.mock.results.at(-1)?.value;
-        if (!inbox) throw Error("Missing mounted thread inbox");
-        await act(async () => {
-          inbox.beginMembershipRead()(updated, true);
-        });
-        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-        try {
-          await act(async () => release());
-          await act(async () => vi.advanceTimersByTimeAsync(30000));
-          expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
-          expect(dispatch).not.toHaveBeenCalled();
-          expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2);
-          expect(
-            screen.queryByRole("button", { name: "Check read status" }),
-          ).toBeNull();
-          expect(
-            screen.getByRole("separator", { name: "Unread replies" }),
-          ).toBeTruthy();
-        } finally {
-          vi.useRealTimers();
-        }
-        return;
+    account.readFollowedThreadState.mockResolvedValue(initial);
+    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Review this build/ }),
+    );
+    await screen.findByRole("button", { name: "Check read status" });
+    account.setOnline(false);
+    account.setOnline(true);
+    await waitFor(() =>
+      expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+    );
+    if (reason === "new boundary" || reason === "deleted last unread reply") {
+      const updated =
+        reason === "new boundary"
+          ? { ...initial, lastViewedAt: 201 }
+          : { ...initial, unreadReplies: 0 };
+      account.readFollowedThreadState.mockResolvedValue(updated);
+      const inbox = opened.mock.results.at(-1)?.value;
+      if (!inbox) throw Error("Missing mounted thread inbox");
+      await act(async () => {
+        inbox.beginMembershipRead()(updated);
+      });
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        await act(async () => release());
+        await act(async () => vi.advanceTimersByTimeAsync(30000));
+        expect(account.readFollowedThreadState).toHaveBeenCalledTimes(2);
+        expect(dispatch).not.toHaveBeenCalled();
+        expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2);
+        expect(
+          screen.queryByRole("button", { name: "Check read status" }),
+        ).toBeNull();
+        expect(
+          Boolean(screen.queryByRole("separator", { name: "Unread replies" })),
+        ).toBe(reason === "new boundary");
+      } finally {
+        vi.useRealTimers();
       }
-      if (reason === "blur") {
-        vi.spyOn(document, "hasFocus").mockReturnValue(false);
-        fireEvent.blur(window);
-      } else {
-        const feed = document.querySelector(".thread-feed");
-        if (!feed) throw Error("Missing feed");
-        Object.defineProperties(feed, {
-          clientHeight: { value: 300 },
-          scrollHeight: { value: 800 },
-        });
-        fireEvent.scroll(feed);
-      }
-      await act(async () => release());
-      expect(dispatch).not.toHaveBeenCalled();
-      expect(
-        screen.getByRole("button", { name: "Check read status" }),
-      ).toBeTruthy();
-    },
-  );
+      return;
+    }
+    if (reason === "blur") {
+      vi.spyOn(document, "hasFocus").mockReturnValue(false);
+      fireEvent.blur(window);
+    } else {
+      const feed = document.querySelector(".thread-feed");
+      if (!feed) throw Error("Missing feed");
+      Object.defineProperties(feed, {
+        clientHeight: { value: 300 },
+        scrollHeight: { value: 800 },
+      });
+      fireEvent.scroll(feed);
+    }
+    await act(async () => release());
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "Check read status" }),
+    ).toBeTruthy();
+  });
 
   test.each(["read", "manual"])(
     "a queued recovery rechecks a late %s before sending",
