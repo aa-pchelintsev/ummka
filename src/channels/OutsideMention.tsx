@@ -33,6 +33,7 @@ export type Invitation = OutsideMentions &
   DraftLocation & {
     added: string[];
     checking: ReadonlySet<string>;
+    retry?: ReadonlyMap<string, string>;
     busy: boolean;
     status: string;
   };
@@ -69,6 +70,7 @@ export function OutsideMention({
     userIds,
     restrictedUsernames,
     checking,
+    retry,
     busy,
     status,
   } = invitation;
@@ -123,8 +125,9 @@ export function OutsideMention({
         scope?.online &&
           version === userIds &&
           room?.private === privacy &&
-          (held || allowed) &&
-          candidates.some((p) => p.id === id),
+          (held
+            ? checking.has(id)
+            : allowed && candidates.some((p) => p.id === id)),
       );
     if (dialog && (dialog !== selection || !allowed || !scope?.online || busy))
       setDialog(undefined);
@@ -142,9 +145,9 @@ export function OutsideMention({
       />
     );
 
-  const canAct = held
-    ? candidates.some((p) => checking.has(p.id))
-    : (allowed || (manageable && !scope.online)) && candidates.length > 0;
+  const canAct =
+    held ||
+    ((allowed || (manageable && !scope.online)) && candidates.length > 0);
   const disabled = busy || !scope.online;
   const complete = !remaining.length && !restrictedUsernames.length;
   const confirm = candidates.length > 1 || room.private;
@@ -156,7 +159,7 @@ export function OutsideMention({
         ? ru
           ? "Выбрать участников"
           : "Choose people"
-        : status
+        : status && candidates.some((p) => retry?.get(p.id) === p.username)
           ? t.retry
           : ru
             ? "Добавить в канал"
@@ -188,16 +191,24 @@ export function OutsideMention({
     });
     if (!result) return;
     const { confirmed, unresolved, stopped } = result;
-    const success = candidates
-      .filter((p) => confirmed.has(p.id))
-      .map((p) => p.username);
+    // Keep the verified names for readback even if a profile is evicted.
+    const chosen = held
+      ? new Map(retry)
+      : new Map(selected.map((p) => [p.id, p.username]));
     const count =
-      stopped && confirmed.size ? t.added(confirmed.size, selected.length) : "";
+      stopped && confirmed.size ? t.added(confirmed.size, chosen.size) : "";
+    const success: string[] = [];
+    for (const id of confirmed) {
+      const name = chosen.get(id);
+      if (name) success.push(name);
+      chosen.delete(id);
+    }
     const button = actionButton.current;
     if (
       button &&
       button === document.activeElement &&
-      success.length === candidates.length
+      candidates.every((p) => confirmed.has(p.id)) &&
+      !unresolved.size
     )
       button
         .closest("article")
@@ -207,6 +218,7 @@ export function OutsideMention({
       ...invitation,
       added: [...added, ...success],
       checking: unresolved,
+      retry: chosen.size ? chosen : undefined,
       status: [count, stopped].filter(Boolean).join(" "),
     });
   }
@@ -288,6 +300,7 @@ export function OutsideMention({
       {dialog === selection && allowed && scope.online && !busy && (
         <ConfirmInvitation
           people={candidates}
+          retry={retry}
           room={room}
           locale={locale}
           scope={scope}
@@ -301,6 +314,7 @@ export function OutsideMention({
 
 function ConfirmInvitation({
   people,
+  retry,
   room,
   locale,
   scope,
@@ -308,6 +322,7 @@ function ConfirmInvitation({
   submit,
 }: {
   people: ChannelProfile[];
+  retry?: Invitation["retry"];
   room: InvitationChannel;
   locale: EntryLanguage;
   scope: MentionProfiles;
@@ -322,7 +337,15 @@ function ConfirmInvitation({
   const back = useRef<HTMLButtonElement>(null);
   useModalDialog(dialog, back);
   const [selected, setSelected] = useState(
-    () => new Set(people.map((p) => p.id)),
+    () =>
+      new Set(
+        people
+          .filter(
+            (p) =>
+              people.length === 1 || !retry || retry.get(p.id) === p.username,
+          )
+          .map((p) => p.id),
+      ),
   );
   const who = people.length === 1 ? `@${people[0].username} ` : "";
   const heading = ru

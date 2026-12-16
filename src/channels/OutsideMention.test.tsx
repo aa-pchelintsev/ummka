@@ -267,13 +267,9 @@ test("a lost response triggers a membership read before another write", async ()
       outsideMentions: structuredClone(event.outsideMentions),
     }),
   );
-  const person = scope.person;
   scope.person = () => undefined;
   refresh();
-  expect(screen.queryByText("Check")).toBeNull();
   expect(screen.queryByText("Add to channel")).toBeNull();
-  scope.person = person;
-  refresh();
   fireEvent.click(screen.getByText("Check"));
   await screen.findByText(/now in the channel/);
   expect(account.changeChannelMember).toHaveBeenCalledTimes(1);
@@ -365,4 +361,64 @@ test("a signed conversion during the membership check invalidates a public invit
   refresh();
   fireEvent.click(await screen.findByText("Add to channel"));
   expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("a private invitation retry keeps an explicitly excluded person unchecked", async () => {
+  const { account, store, event, hide, refresh } = await setup({
+    closed: true,
+    multiple: true,
+  });
+  await act(async () =>
+    store.receive({
+      ...event,
+      change: "edited",
+      at: event.at + 1,
+      outsideMentions: {
+        usernames: ["ilya", "maria", group.username],
+        userIds: [group.id, maria.id, ilya.id],
+        restrictedUsernames: [],
+      },
+    }),
+  );
+  account.changeChannelMember
+    .mockResolvedValueOnce({ kind: "applied" })
+    .mockResolvedValueOnce({ kind: "ineligible" });
+  fireEvent.click(screen.getByText("Choose people"));
+  fireEvent.click(screen.getAllByRole("checkbox")[2]);
+  fireEvent.click(screen.getByText("Add"));
+  await screen.findByText("Choose people");
+  hide();
+  refresh();
+  fireEvent.click(await screen.findByText("Choose people"));
+  const [failed, excluded] = screen.getAllByRole<HTMLInputElement>("checkbox");
+  expect(failed.checked).toBe(true);
+  expect(excluded.checked).toBe(false);
+  fireEvent.click(screen.getByText("Add"));
+  await screen.findByText("Add to channel");
+  expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
+    [ilya.id, maria.id, maria.id],
+  );
+});
+
+test("readback after losing the first profile leaves the next person available", async () => {
+  const { account, scope, refresh } = await setup({ multiple: true });
+  account.changeChannelMember.mockResolvedValueOnce({ kind: "unconfirmed" });
+  fireEvent.click(screen.getByText("Choose people"));
+  fireEvent.click(screen.getByText("Add"));
+  await screen.findByText("Check");
+  scope.person = (name) => (name === "maria" ? maria : undefined);
+  refresh();
+  account.readChannelMemberState.mockResolvedValueOnce({
+    kind: "member",
+    admin: false,
+  });
+  fireEvent.click(screen.getByText("Check"));
+  fireEvent.click(await screen.findByText("Add to channel"));
+  await screen.findByText(/now in the channel/);
+  expect(account.changeChannelMember.mock.calls.map(([a]) => a.userId)).toEqual(
+    [ilya.id, maria.id],
+  );
+  expect(
+    account.readChannelMemberState.mock.calls.map(([a]) => a.userId),
+  ).toEqual([ilya.id, ilya.id, maria.id]);
 });
