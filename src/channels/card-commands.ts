@@ -212,29 +212,29 @@ function createCardCommands(account: Account, sessionIssue: SessionIssue) {
         last &&
         (order(snapshot, last) < 0 ||
           (!last.content && order(snapshot, last) === 0));
-      const current = stale ? null : snapshot;
-      // A history write notifies each surface before its async projection has
-      // necessarily caught up. Older rows must not execute a second command.
-      // Indexes are meaningful only for this exact public card snapshot.
-      // Keep other commands' receipts on a re-read of the same version.
-      if (current) {
-        const choices = selections(current);
-        if (
-          choices &&
-          selection !== undefined &&
-          outcome === "accepted" &&
-          current.updateAt === before.updateAt &&
-          !cardChanged(current, before)
-        ) {
-          choices.set(action, selection);
-        }
-        record(id, { ...version(current), selections: choices });
-      } else if (!stale) record(id, { ...before, content: "" });
-      // Visibility answers whether the card can be read, not whether the
-      // command ran. Only a visible card supports a content comparison.
+      // Settle against the latest visible revision. A late snapshot can
+      // confirm a command but cannot replace a newer card or a withdrawal.
+      const current = stale
+        ? last?.content
+          ? last
+          : null
+        : snapshot && {
+            ...version(snapshot),
+            selections: selections(snapshot),
+          };
+      if (!stale) record(id, current ?? { ...before, content: "" });
+      if (
+        current?.content &&
+        current.selections &&
+        selection !== undefined &&
+        outcome === "accepted" &&
+        current.updateAt === before.updateAt &&
+        current.content === before.content
+      )
+        current.selections.set(action, selection);
       const phase =
         outcome === "unconfirmed" && current
-          ? cardChanged(current, before)
+          ? current.content !== before.content
             ? "changed"
             : "unchanged"
           : outcome;

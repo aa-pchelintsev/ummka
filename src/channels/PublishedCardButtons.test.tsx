@@ -2227,3 +2227,52 @@ test("keeps the returned address when a newer edit still has cards before snapsh
   expect(commands.blocked(version(1))).toBe(true);
   expect(commands.blocked(version(2))).toBe(false);
 });
+
+test.each(["accepted", "unconfirmed"] as const)(
+  "a newer observation settles a late %s picker receipt against the visible card",
+  async (kind) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    let finish!: (post: LocalPost) => void;
+    const first = {
+      ...withStage(),
+      cardRevision: { updateAt: bot.updateAt, dispatch: 1 },
+    };
+    const latest = {
+      ...(kind === "accepted"
+        ? withStage()
+        : withStage({ ...stage, defaultOption: "dev" })),
+      cardRevision: { updateAt: bot.updateAt, dispatch: 2 },
+    };
+    account.executeCardAction.mockResolvedValueOnce({ kind });
+    account.readPermalinkPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const show = (post: LocalPost) => (
+      <Timeline fixture={fixture} post={post} />
+    );
+    const view = render(show(first));
+    fireEvent.click(screen.getByRole("button", { name: "Stage" }));
+    fireEvent.click(screen.getByRole("option", { name: "Live" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    act(() =>
+      changes.notify(bot.channelId, undefined, [{ ...latest, kind: "save" }]),
+    );
+    view.rerender(show(latest));
+    await act(async () => finish(first));
+    if (kind === "accepted") {
+      expect(commands.selection(latest, stage.id)).toBe(2);
+      expect(screen.getByRole("button", { name: /Stage/ }).textContent).toBe(
+        "Stage: Live",
+      );
+    } else {
+      expect(screen.getByText(/The card changed/)).toBeTruthy();
+      expect(commands.blocked(first)).toBe(true);
+    }
+  },
+);
