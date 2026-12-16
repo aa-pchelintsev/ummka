@@ -249,6 +249,7 @@ export async function respondToWorkspace(
   {
     joinedPublicRoom = false,
     exerciseQuickSwitch = false,
+    signedEvents = false,
     systemLinks = false,
     maxFileSize = "104857600",
     acceptedThreadReply = false,
@@ -265,6 +266,7 @@ export async function respondToWorkspace(
   }: {
     joinedPublicRoom?: boolean;
     exerciseQuickSwitch?: boolean;
+    signedEvents?: boolean;
     systemLinks?: boolean;
     maxFileSize?: string;
     acceptedThreadReply?: boolean;
@@ -1487,6 +1489,10 @@ export async function respondToWorkspace(
             EnableMobileFileDownload: "true",
             MaxFileSize: maxFileSize,
             EnableFileSearch: "true",
+            ...(signedEvents && {
+              WebsocketURL: "",
+              WebsocketSecurePort: "443",
+            }),
             ...(systemLinks && { FeatureFlagDiscoverableChannels: "true" }),
           }
         : { IsLicensed: "false" },

@@ -2888,6 +2888,7 @@ export function webviewServers(
       {
         joinedPublicRoom: visits.includes("directory-join"),
         exerciseQuickSwitch: !!androidIme,
+        signedEvents: !!androidIme,
         maxFileSize: androidIme ? undefined : "8192",
         directoryQueryPurpose: visits.includes("directory-query")
           ? "Updated release announcements"
@@ -2900,7 +2901,7 @@ export function webviewServers(
     );
     if (workspace) {
       if (workspace === "live-window-command-repeat")
-        eventWindow.commandReply();
+        await eventWindow.commandReply();
       if (workspace === "live-roles" && reconnectingDesignRoles) {
         const reads = visits.filter(
           (visit) => visit === "design-reconnect-profile",
