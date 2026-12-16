@@ -1190,7 +1190,7 @@ test("an icon footer on a WebView without inert remeasures a deferred emoji with
     const link = screen.getByRole("link");
     foot.style.fontSize = "13px";
     vi.spyOn(foot, "clientWidth", "get").mockReturnValue(120);
-    vi.spyOn(foot, "scrollWidth", "get").mockReturnValue(180);
+    vi.spyOn(foot, "scrollWidth", "get").mockReturnValue(121);
     vi.spyOn(foot, "getBoundingClientRect").mockReturnValue(
       new DOMRect(0, 0, 120, 18),
     );

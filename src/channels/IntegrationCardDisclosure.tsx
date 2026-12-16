@@ -223,7 +223,7 @@ export function IntegrationCardDisclosure({
         ? expanded
           ? footerNode.scrollHeight >
             parseFloat(getComputedStyle(footerNode).lineHeight) + 1
-          : footerNode.scrollWidth > footerNode.clientWidth + 1
+          : footerNode.scrollWidth > footerNode.clientWidth
         : undefined;
       if (footerNode) {
         const active = document.activeElement;
