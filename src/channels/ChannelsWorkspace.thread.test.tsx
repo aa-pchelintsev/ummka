@@ -9709,7 +9709,7 @@ test.each([{ rid: 2 }, { teamId: "n".repeat(26) }])(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
-test.each(["thread", "channel", "parked", "background", "activity"])(
+test.each(["thread", "channel", "parked", "background", "activity", "local"])(
   "access loss in the %s case retires the in-flight personal command even after reopening",
   async (scope) => {
     const thread = scope !== "channel";
@@ -9753,15 +9753,20 @@ test.each(["thread", "channel", "parked", "background", "activity"])(
       expect(
         personal.read({ channelId: general, rootId: root.id }),
       ).toHaveLength(0);
-    } else if (scope === "parked") {
+    } else if (scope === "parked" || scope === "local") {
       fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
-      act(() =>
-        account.notifySourceChanged(general, {
-          kind: "deleted",
-          postId: root.id,
-          rootId: null,
-        }),
-      );
+      act(() => {
+        if (scope === "local")
+          account.notifyChannelHistoryChanged(general, undefined, [
+            { kind: "remove", id: root.id, channelId: general },
+          ]);
+        else
+          account.notifySourceChanged(general, {
+            kind: "deleted",
+            postId: root.id,
+            rootId: null,
+          });
+      });
       expect(screen.getByText("Other receipt")).toBeTruthy();
       expect(
         personal.read({ channelId: general, rootId: root.id }),

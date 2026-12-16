@@ -84,7 +84,18 @@ export function createChannelHistoryChanges(account?: string) {
   function activityChanged(channelId?: string) {
     for (const listener of audience.activity) listener(channelId);
   }
+  // Private replies outlive retained history windows. A removed or denied
+  // post can only retire the thread rooted at that ID, never its channel.
+  function retireThread(channelId: string, postId: string) {
+    for (const listener of audience.departures.keys())
+      listener(channelId, postId);
+  }
   function emit(channelId: string, args: Parameters<Listener>) {
+    const [, posts, , , , restrictions] = args;
+    for (const post of posts ?? [])
+      if (post.kind === "remove") retireThread(channelId, post.id);
+    for (const access of restrictions ?? [])
+      if (access.kind !== "cutoff") retireThread(channelId, access.postId);
     activityChanged(channelId);
     for (const listener of channels.get(channelId)?.keys() ?? [])
       listener(...args);
@@ -206,11 +217,8 @@ export function createChannelHistoryChanges(account?: string) {
       if (change.kind === "joined" && !replayedMembership)
         audience.left.delete(channelId);
       activityChanged(channelId);
-      // Private replies outlive the workspace's retained history windows.
-      // A thread deletion does not change channel membership.
       if (change.kind === "deleted" && change.rootId === null)
-        for (const listener of audience.departures.keys())
-          listener(channelId, change.postId);
+        retireThread(channelId, change.postId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])

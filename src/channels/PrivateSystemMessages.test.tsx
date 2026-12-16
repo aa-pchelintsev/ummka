@@ -1,5 +1,7 @@
 import { act, render, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
+import { takePersonalActions } from "../mattermost/personal-card-actions.ts";
 import {
   HistoricalPrivateMessage,
   PrivateMessages,
@@ -553,3 +555,79 @@ test("an action-only personal reply without rendered controls can gain text late
   });
   expect(store.read(place)[0]).toMatchObject({ at: 500, text: "Description" });
 });
+
+test.each(["exact", "page"])(
+  "a personal command is retired across views on a committed %s denial without a watched pane",
+  async (mode) => {
+    const writer = createChannelHistoryChanges("away");
+    const view = createChannelHistoryChanges("away");
+    const store = privateMessages();
+    view.subscribeToDepartures(store.discardPersonal, store.hasPersonal);
+    try {
+      let finish!: () => void;
+      const executeCardAction = vi.fn(
+        () =>
+          new Promise<{
+            kind: "accepted";
+            triggerId: string;
+            gotoLocation: string;
+          }>((resolve) => {
+            finish = () =>
+              resolve({
+                kind: "accepted",
+                triggerId: "t".repeat(26),
+                gotoLocation: "https://ci.example.org/log",
+              });
+          }),
+      );
+      const attachments = [
+        {
+          actions: [
+            { type: "button", id: "ship", name: "Ship", cookie: "opaque" },
+          ],
+        },
+      ];
+      const commands = takePersonalActions(
+        "temporary",
+        attachments,
+        executeCardAction,
+      );
+      if (!commands) throw new Error("Missing command");
+      const event = {
+        kind: "personalPost" as const,
+        change: "created" as const,
+        postId: "temporary",
+        channelId: "away",
+        rootId: "root",
+        at: 1,
+        username: null,
+        userId: null,
+        message: "Release",
+        attachments,
+      };
+      store.receive({ ...event, commands });
+      store.receive({
+        ...event,
+        postId: "other",
+        rootId: null,
+        attachments: [],
+      });
+      const pending = commands.send({ executeCardAction }, "ship");
+      expect(executeCardAction).toHaveBeenCalledOnce();
+      const access = { kind: "unavailable" as const, postId: "root" };
+      if (mode === "exact") writer.notifyAccess("away", undefined, access);
+      else writer.notify("away", undefined, [], undefined, undefined, [access]);
+      finish();
+      expect(await pending).toEqual({ kind: "unavailable" });
+      expect(store.read({ channelId: "away", rootId: "root" })).toHaveLength(0);
+      expect(store.read({ channelId: "away" })).toHaveLength(1);
+      expect(await commands.send({ executeCardAction }, "ship")).toEqual({
+        kind: "unavailable",
+      });
+      expect(executeCardAction).toHaveBeenCalledOnce();
+    } finally {
+      writer.close();
+      view.close();
+    }
+  },
+);
