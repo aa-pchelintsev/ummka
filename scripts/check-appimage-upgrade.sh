@@ -2,7 +2,16 @@
 # Exercise the release verifier and same-path replacement with a throwaway key.
 set -eu
 fixture=$(mktemp -d)
-trap 'rm -rf --one-file-system "$fixture"' EXIT
+# Session helpers can finish a cache write after the replacement exits.
+# Only retry removal of this private fixture. Keep the upgrade's exit status.
+discard_fixture() {
+    for delay in 0.1 0.2 0.4; do
+        rm -rf --one-file-system "$fixture" && return 0
+        sleep "$delay"
+    done
+    rm -rf --one-file-system "$fixture"
+}
+trap discard_fixture EXIT
 UMMKA_OLD_IMAGE=$(realpath -e -- "${1:?original AppImage}")
 export UMMKA_TEST_IMAGE="$fixture/update.AppImage"
 export UMMKA_TEST_KEY="$fixture/key.pub"
