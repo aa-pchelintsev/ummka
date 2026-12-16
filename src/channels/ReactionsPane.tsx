@@ -34,6 +34,7 @@ import {
   type openReactionList,
   type ReceivedPost,
   reactionAuthors,
+  waitingForReactionRows,
 } from "./reaction-list.ts";
 import type { TimelineAuthor } from "./TimelinePost.tsx";
 import { useFittingNames } from "./use-fitting-names.ts";
@@ -282,10 +283,7 @@ export function ReactionsPane({
     heading,
     initial,
     reading,
-    (!!reading?.place && readingCache) ||
-      (!!initial.current &&
-        !state.items.length &&
-        (state.status === "loading" || state.status === "refreshing")),
+    Boolean(reading?.place || initial.current) && waitingForReactionRows(state),
   );
   const label = useId();
   const text = reactionCopy[language],

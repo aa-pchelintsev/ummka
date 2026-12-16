@@ -4162,9 +4162,10 @@ test("a slow reaction refresh shows progress above usable rows after the collect
   expect(document.activeElement).toBe(row);
 });
 
-test.each([true, false])(
-  "reaction paging keeps focus after a queued refresh (failed: %s)",
-  async (failed) => {
+test.each(["failure", "success", "interim"])(
+  "reaction paging keeps focus after a queued refresh (%s)",
+  async (mode) => {
+    const failed = mode === "failure";
     resizeWorkspace(1440);
     const { account } = fixture();
     const first = {
@@ -4182,6 +4183,11 @@ test.each([true, false])(
         }),
     );
     account.readReceivedReactions.mockResolvedValueOnce(first);
+    if (mode === "interim")
+      account.readReceivedReactions.mockResolvedValueOnce({
+        ...first,
+        next: null,
+      });
     if (!failed)
       account.readReceivedReactions.mockResolvedValueOnce({
         ...first,
@@ -4212,6 +4218,11 @@ test.each([true, false])(
     const load = await screen.findByRole("button", { name: "Load more" });
     load.focus();
     fireEvent.click(load);
+    if (mode === "interim")
+      await act(async () => {
+        for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+          notify();
+      });
     await act(async () => refresh());
     await waitFor(() => expect(finish).toBeDefined());
     await act(async () => finish());
@@ -4328,7 +4339,7 @@ test("reactions from the Threads list use the main area even with a retained cha
   ).toBe(true);
 });
 
-test.each(["tab", "search"])(
+test.each(["tab", "search", "interim"])(
   "reaction tabs retain selection and scrolling without stealing focus from %s when SQLite returns",
   async (target) => {
     const resize = resizeWorkspace(1440);
@@ -4368,13 +4379,30 @@ test.each(["tab", "search"])(
     });
     await waitFor(() => expect(document.activeElement === mentions).toBe(true));
     let finish!: () => void;
-    account.readReceivedReactions.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = () => resolve(page);
-        }),
-    );
+    if (target === "interim") {
+      account.readReceivedReactions.mockResolvedValueOnce({
+        ...page,
+        items: [],
+      });
+      account.refreshReceivedReactions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve("updated");
+          }),
+      );
+    } else
+      account.readReceivedReactions.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(page);
+          }),
+      );
     fireEvent.keyDown(mentions, { key: "ArrowRight" });
+    if (target === "interim") {
+      const pending = await screen.findByText("Loading reactions…");
+      // A real viewport clamps the scroll offset when the list is empty.
+      (pending.closest(".collection-rows") as HTMLElement).scrollTop = 0;
+    }
     fireEvent.keyDown(
       await screen.findByRole("tab", { name: "Reactions", selected: true }),
       { key: "ArrowLeft" },

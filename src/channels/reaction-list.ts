@@ -25,6 +25,15 @@ type State = {
   edge: "idle" | "loading" | "storage";
 };
 
+export function waitingForReactionRows(state: State) {
+  return (
+    !state.items.length &&
+    (state.status === "idle" ||
+      state.status === "loading" ||
+      state.status === "refreshing")
+  );
+}
+
 export function reactionAuthors(post: ReceivedPost) {
   const latest = new Map<string, number>();
   for (const { userId, updateAt } of post.reactions ?? [])
@@ -195,7 +204,8 @@ export function openReactionList(account: Account, teamId: string) {
         items: ordered,
         next,
         hasResponse: true,
-        edge: more || !next ? "idle" : state.edge,
+        // A cursorless publication may be superseded before a queued load runs.
+        edge: more || (!next && state.edge !== "loading") ? "idle" : state.edge,
         status,
       });
     } catch (error) {
@@ -281,7 +291,12 @@ export function openReactionList(account: Account, teamId: string) {
       // Revalidation may replace both the head and its cursor.
       while (current === visit && (refreshing || rebuilding))
         await (refreshing ?? rebuilding);
-      if (current !== visit || !state.next) return;
+      if (current !== visit) return;
+      if (!state.next) {
+        publish({ edge: "idle" });
+        if (changed) await rebuild();
+        return;
+      }
       if (state.status === "storage") {
         publish({ edge: "storage" });
         return;

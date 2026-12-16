@@ -14,7 +14,7 @@ import {
 } from "./CollectionScroll.tsx";
 import { openMentionList } from "./mention-list.ts";
 import { openPostCollection, returnedPostRemoved } from "./post-collection.ts";
-import { openReactionList } from "./reaction-list.ts";
+import { openReactionList, waitingForReactionRows } from "./reaction-list.ts";
 import type { measureTimeline } from "./timeline-viewport.ts";
 
 type CollectionsAccount = Parameters<typeof openPostCollection>[0] &
@@ -125,16 +125,20 @@ export function useWorkspaceCollections(
         viewport = pane;
         if (view.kind === "reactions")
           view.model.trackReading(() => {
-            const place = view.model.getSnapshot().hasResponse
-              ? collectionReadingPlace(pane)
-              : remembered.place;
+            const place = waitingForReactionRows(view.model.getSnapshot())
+              ? remembered.place
+              : collectionReadingPlace(pane);
             return [place?.anchor?.id, place?.focusedId].filter(
               (id) => id !== undefined,
             );
           });
         return () => {
           viewport = null;
-          if (view.kind === "reactions") view.model.trackReading();
+          if (view.kind === "reactions") {
+            view.model.trackReading();
+            const { items, status } = view.model.getSnapshot();
+            if (!items.length && status !== "ready") return;
+          }
           const snapshot = remembered.model.getSnapshot();
           if ("value" in snapshot ? snapshot.value : snapshot.hasResponse)
             remembered.place = collectionReadingPlace(pane);
