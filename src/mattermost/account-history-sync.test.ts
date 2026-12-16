@@ -2406,3 +2406,43 @@ test("rejoining during recovery requires a fresh capture before initialization",
   expect(owner.captureActivity).toHaveBeenCalledTimes(2);
   lifetime.abort();
 });
+
+test.each(["held", "failed"])(
+  "a %s background reaction cannot block unread history or a later live post in another channel",
+  async (mode) => {
+    const { sync, owner, store, channelId, teamId, rootId, created, lifetime } =
+      fixture(100);
+    const unread = "u".repeat(26);
+    const catalog = await owner.catalog();
+    catalog.channels.set(unread, teamId);
+    catalog.visits.set(unread, { at: 10, unread: true });
+    owner.catalog.mockResolvedValue(catalog);
+    const held = pending<void>();
+    const row: ReactionWork = {
+      channelId,
+      postId: rootId,
+      revision: "1",
+      action: "dirty",
+    };
+    store.pendingReactions.mockResolvedValueOnce([row]);
+    if (mode === "held") owner.reaction.mockReturnValueOnce(held.promise);
+    else owner.reaction.mockRejectedValueOnce(new TypeError("network"));
+    try {
+      sync.online(true);
+      await vi.waitFor(() => expect(owner.reaction).toHaveBeenCalledOnce());
+      expect(store.unreadContinuation).toHaveBeenCalledWith(unread, true, 10);
+      await sync.notice({
+        kind: "posts",
+        changes: [{ ...created("7"), channelId: unread, rootId: null }],
+      });
+      await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce(), {
+        timeout: 500,
+      });
+      expect(store.finishReaction).not.toHaveBeenCalled();
+      expect(owner.catalog).toHaveBeenCalledTimes(2);
+    } finally {
+      held.resolve();
+      lifetime.abort();
+    }
+  },
+);

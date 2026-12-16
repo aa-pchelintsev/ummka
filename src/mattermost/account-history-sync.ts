@@ -17,6 +17,7 @@ import type {
 } from "./channel-post-event-history.ts";
 import { temporaryHistoryFailure } from "./history-read-failure.ts";
 import { PostObservationSuperseded } from "./message-anchors.ts";
+import { waitForActiveRead } from "./read-reconciliation.ts";
 import {
   historyRetryAfter,
   type ThreadHistoryAddress,
@@ -144,6 +145,10 @@ export function accountHistorySync(
   let catalogRevision = 0;
   let viewsDuringCatalog: Map<string, number> | undefined;
   let journalQueued = false;
+  let reactionsPending = false;
+  let reactionTurn: AbortController | undefined;
+  let reactionRetry: ReturnType<typeof setTimeout> | undefined;
+  let reactionBackoff = 1000;
   let notifyCatalogWait: (() => void) | undefined;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
@@ -570,6 +575,7 @@ export function accountHistorySync(
       signal.throwIfAborted();
       requested = false;
       const checking = recover;
+      reactionsPending ||= checking;
       recover = false;
       let failure: { cause: unknown } | undefined;
       const deferredChannels = new Set<string>();
@@ -645,12 +651,14 @@ export function accountHistorySync(
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
       }
-      async function recoverReaction(row: ReactionWork) {
-        if (row.action === "body" && (await owner.probeReaction(row, signal)))
+      async function recoverReaction(row: ReactionWork, active: AbortSignal) {
+        if (row.action === "body" && (await owner.probeReaction(row, active)))
           return;
-        signal.throwIfAborted();
+        active.throwIfAborted();
         try {
-          await owner.reaction(row, signal);
+          // A mounted conversation may share the same exact read. Yield our
+          // wait without cancelling that conversation's confirmation.
+          await waitForActiveRead(active, owner.reaction(row, signal));
         } catch (error) {
           if (
             !(error instanceof ResponseError) ||
@@ -660,20 +668,21 @@ export function accountHistorySync(
           await releaseErrorBody(error);
           // Access could have changed again between the two reads. A visible
           // post without a complete snapshot still needs its journal entry.
-          if (!(await owner.probeReaction(row, signal)))
+          if (!(await owner.probeReaction(row, active)))
             throw new PostObservationSuperseded();
         }
       }
-      async function drainReactions() {
+      async function drainReactions(active: AbortSignal) {
+        const skipped = new Set<string>();
         const checked = new Set<string>();
         for (;;) {
-          signal.throwIfAborted();
-          const rows = await store.pendingReactions([...deferredChannels]);
-          if (!rows.length) return;
+          active.throwIfAborted();
+          const rows = await store.pendingReactions([...skipped]);
+          if (!rows.length) return skipped.size === 0;
           for (const row of rows) {
-            signal.throwIfAborted();
+            active.throwIfAborted();
             const { channelId, action } = row;
-            if (deferredChannels.has(channelId)) continue;
+            if (skipped.has(channelId)) continue;
             try {
               if (state.channels.has(channelId) && action !== "done") {
                 if (action === "body" && !checked.has(channelId)) {
@@ -693,20 +702,20 @@ export function accountHistorySync(
                         skipFetchThreads: true,
                         since: Math.max(1, last.updated - 1),
                       },
-                      signal,
+                      active,
                     );
                     break;
                   }
                 }
-                await recoverReaction(row);
+                await recoverReaction(row, active);
               }
-              signal.throwIfAborted();
+              active.throwIfAborted();
               await store.finishReaction(row);
             } catch (error) {
-              signal.throwIfAborted();
               if (rateLimitedResponse(error)) throw error;
-              deferredChannels.add(channelId);
-              failure ??= { cause: error };
+              active.throwIfAborted();
+              skipped.add(channelId);
+              if (error instanceof ResponseError) void releaseErrorBody(error);
             }
           }
         }
@@ -842,7 +851,6 @@ export function accountHistorySync(
             }
           }
         }
-        if (!probe) await drainReactions();
       }
       // Preserve catalog order within each group. Live receipts are drained
       // before both, and unread continuations still rotate one page at a time.
@@ -929,7 +937,28 @@ export function accountHistorySync(
         }
       }
       if (failure) throw failure.cause;
-      if (checking && !recover) {
+      // Post receipts, heads and unread continuations take precedence. A
+      // reaction failure must never defer another channel or cancel receipts.
+      if (requested || recover || reactionRetry || !reactionsPending) continue;
+      reactionsPending = false;
+      const turn = new AbortController();
+      reactionTurn = turn;
+      const active = AbortSignal.any([signal, turn.signal]);
+      try {
+        const complete = await drainReactions(active);
+        active.throwIfAborted();
+        if (!complete) retryReactions();
+      } catch (error) {
+        signal.throwIfAborted();
+        if (rateLimitedResponse(error)) throw error;
+        if (turn.signal.aborted) reactionsPending = true;
+        else retryReactions();
+        continue;
+      } finally {
+        reactionTurn = undefined;
+      }
+      if (!reactionRetry) {
+        reactionBackoff = 1000;
         for (const [teamId, snapshot] of baseline) {
           signal.throwIfAborted();
           const current = await owner.initializeActivity(teamId, snapshot);
@@ -938,6 +967,14 @@ export function accountHistorySync(
         }
       }
     }
+  }
+  function retryReactions() {
+    reactionRetry = setTimeout(() => {
+      reactionRetry = undefined;
+      reactionsPending = true;
+      wake();
+    }, reactionBackoff);
+    reactionBackoff = Math.min(reactionBackoff * 2, 60000);
   }
   function later(error?: unknown) {
     if (error instanceof ResponseError) void releaseErrorBody(error);
@@ -957,6 +994,7 @@ export function accountHistorySync(
     }, wait);
   }
   function wake() {
+    if (journalQueued || recover) reactionTurn?.abort();
     requested = true;
     if (running || !connection || retry) return;
     const signal = connection.signal;
@@ -991,6 +1029,8 @@ export function accountHistorySync(
       });
   }
   function stopDrain() {
+    clearTimeout(reactionRetry);
+    reactionRetry = undefined;
     if (!rateLimited || lifetime.aborted) {
       clearTimeout(retry);
       retry = undefined;
@@ -1061,7 +1101,8 @@ export function accountHistorySync(
     async notice(notice: ChannelEventNotice) {
       if (notice.kind === "reactions") {
         // The native observer has already journaled this frame.
-        journalQueued = true;
+        reactionsPending = true;
+        if (reactionRetry) return;
       } else if (notice.kind === "posts") {
         const changes = notice.changes.map(
           ({ kind, rootId, postId, channelId }) => ({
