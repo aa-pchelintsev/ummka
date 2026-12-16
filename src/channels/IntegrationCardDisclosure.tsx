@@ -55,6 +55,18 @@ function wholeLines(content: HTMLElement, top: number, limit: number) {
   return height;
 }
 
+function markClipped(node: Element) {
+  if (node.hasAttribute("inert")) return;
+  node.setAttribute(clipped, node.getAttribute("aria-hidden") ?? "");
+  node.setAttribute("inert", "");
+  node.setAttribute("aria-hidden", "true");
+  // Android WebViews predating inert still need to skip clipped links.
+  if (!("inert" in node) && node.matches(disclosureControls)) {
+    node.setAttribute("data-card-tab", node.getAttribute("tabindex") ?? "");
+    node.setAttribute("tabindex", "-1");
+  }
+}
+
 function exposeContent(content: HTMLElement) {
   for (const tail of content.querySelectorAll(`[${textTail}]`)) {
     const first = tail.previousSibling;
@@ -67,6 +79,12 @@ function exposeContent(content: HTMLElement) {
     else node.removeAttribute("aria-hidden");
     node.removeAttribute(clipped);
     node.removeAttribute("inert");
+    const tab = node.getAttribute("data-card-tab");
+    if (tab !== null) {
+      if (tab) node.setAttribute("tabindex", tab);
+      else node.removeAttribute("tabindex");
+      node.removeAttribute("data-card-tab");
+    }
   }
 }
 
@@ -103,11 +121,7 @@ function clipContent(content: HTMLElement, cutoff: number) {
       (rect.top >= cutoff ||
         (rect.bottom > cutoff && node.matches(disclosureControls)))
     ) {
-      if (!node.hasAttribute("inert")) {
-        node.setAttribute(clipped, node.getAttribute("aria-hidden") ?? "");
-        node.setAttribute("inert", "");
-        node.setAttribute("aria-hidden", "true");
-      }
+      markClipped(node);
     } else if (node.hasAttribute(textFragment)) {
       split(node);
     } else {
@@ -135,7 +149,7 @@ export function IntegrationCardDisclosure({
   thumbnail?: ReactNode;
   image?: ReactNode;
   controls?: ReactNode;
-  footer?: string;
+  footer?: ReactNode;
   footerIcon?: ReactNode;
   label: string;
   locale: EntryLanguage;
@@ -203,6 +217,27 @@ export function IntegrationCardDisclosure({
             parseFloat(getComputedStyle(footerNode).lineHeight) + 1
           : footerNode.scrollWidth > footerNode.clientWidth + 1
         : undefined;
+      if (footerNode) {
+        const active = document.activeElement;
+        exposeContent(footerNode);
+        if (!expanded && footerOverflow) {
+          const bounds = footerNode.getBoundingClientRect();
+          // Reserve the last em for the ellipsis.
+          const edge =
+            bounds.right - parseFloat(getComputedStyle(footerNode).fontSize);
+          for (const control of footerNode.querySelectorAll(
+            disclosureControls,
+          )) {
+            const rect = control.getBoundingClientRect();
+            if (rect.left >= bounds.left && rect.right <= edge) continue;
+            markClipped(control);
+            if (control.contains(active)) {
+              if (button.current) button.current.focus({ preventScroll: true });
+              else focusAfterTrim.current = true;
+            }
+          }
+        }
+      }
       if (footerOverflow !== undefined) setFooterOverflows(footerOverflow);
       if (
         limited === undefined &&
@@ -238,11 +273,15 @@ export function IntegrationCardDisclosure({
   }, [children, footer, expanded, measureMentions]);
 
   useLayoutEffect(() => {
-    if (height !== undefined && focusAfterTrim.current && button.current) {
+    if (
+      (height !== undefined || footerOverflows) &&
+      focusAfterTrim.current &&
+      button.current
+    ) {
       focusAfterTrim.current = false;
       button.current.focus({ preventScroll: true });
     }
-  }, [height]);
+  }, [height, footerOverflows]);
 
   const transition = useDisclosureTransition(expanded, setExpanded, {
     viewport,

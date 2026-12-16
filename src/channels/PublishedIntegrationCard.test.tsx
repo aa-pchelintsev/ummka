@@ -1053,3 +1053,102 @@ test("a card owns the text fragments inside highlighted code for disclosure", ()
       ?.textContent,
   ).toBe("3");
 });
+
+test.each([true, false])(
+  "card footer shares compact Markdown and link navigation (thread %s)",
+  async (inThread) => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 240, 160),
+    );
+    const open = vi.fn();
+    const footer =
+      "**Release** _details_ · [Same](/sever/pl/target) · `rc.1` · ![Logo](https://img.example.test/p.png) · [Unsafe](javascript:alert)";
+    const { container } = render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <section
+          className={
+            inThread ? "timeline-scroll thread-feed" : "timeline-scroll"
+          }
+        >
+          <article data-post-id="footer" data-post-version="1">
+            <PublishedPostCards
+              cards={[{ fields: [], text: "[Same](/sever/pl/target)", footer }]}
+              locale={locale}
+              authorName={authorName}
+              inThread={inThread}
+            />
+          </article>
+        </section>
+      </PublishedLinkNavigation>,
+    );
+    const row = container.querySelector("article");
+    const foot = container.querySelector<HTMLElement>(".published-card-footer");
+    if (!foot || !row) throw Error("Missing card footer");
+    expect(foot.querySelector("strong")?.textContent).toBe("Release");
+    expect(foot.querySelector("em")?.textContent).toBe("details");
+    expect(foot.querySelector("code")?.textContent).toBe("rc.1");
+    expect(foot.querySelector("img")).toBeNull();
+    expect(foot.querySelector('a[href^="javascript:"]')).toBeNull();
+    const anchor = within(foot).getByRole<HTMLAnchorElement>("link", {
+      name: "Same",
+    });
+    await userEvent.click(anchor);
+    expect(open).toHaveBeenCalledWith(url, anchor);
+    const origin = capturePublishedReadingOrigin(anchor, {
+      channelId: "room",
+      threadChannelId: "room",
+      threadRootId: inThread ? "root" : null,
+      teamId: "team",
+    });
+    if (!origin) throw Error("Missing footer origin");
+    expect(publishedOriginLink(row, origin.link)).toEqual({ link: anchor });
+  },
+);
+
+test("narrowing a footer transfers focus from the clipped link and expansion restores it to Tab", async () => {
+  const user = userEvent.setup();
+  const { container } = render(
+    <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+      <PublishedPostCards
+        cards={[{ fields: [], footer: "[Start](/start) · [End](/end)" }]}
+        locale={locale}
+        authorName={authorName}
+      />
+    </PublishedLinkNavigation>,
+  );
+  const foot = container.querySelector<HTMLElement>(".published-card-footer");
+  if (!foot) throw Error("Missing footer");
+  const start = screen.getByRole("link", { name: "Start" });
+  const end = screen.getByRole("link", { name: "End" });
+  foot.style.fontSize = "13px";
+  foot.style.lineHeight = "18px";
+  vi.spyOn(foot, "clientWidth", "get").mockReturnValue(100);
+  vi.spyOn(foot, "scrollWidth", "get").mockReturnValue(140);
+  vi.spyOn(foot, "scrollHeight", "get").mockReturnValue(36);
+  vi.spyOn(foot, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(10, 20, 100, 18),
+  );
+  vi.spyOn(start, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(10, 20, 42, 18),
+  );
+  vi.spyOn(end, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(80, 20, 50, 18),
+  );
+  end.focus();
+  act(() => {
+    for (const watch of [...watches]) watch();
+  });
+  const toggle = screen.getByRole("button", { name: /Show full card/ });
+  expect(document.activeElement).toBe(toggle);
+  expect(end.hasAttribute("inert")).toBe(true);
+  expect(start.hasAttribute("inert")).toBe(false);
+  await user.click(toggle);
+  expect(end.hasAttribute("inert")).toBe(false);
+  expect(end.hasAttribute("aria-hidden")).toBe(false);
+  await user.tab();
+  expect(document.activeElement).toBe(start);
+  await user.tab();
+  expect(document.activeElement).toBe(end);
+  await user.click(toggle);
+  expect(end.hasAttribute("inert")).toBe(true);
+});
