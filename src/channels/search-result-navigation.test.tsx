@@ -4031,6 +4031,52 @@ test("received reactions show all badges, open a reply and restore the row and t
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
+test.each([true, false])(
+  "back to reactions after removal restores the neighbor or empty state (neighbor %s)",
+  async (neighbor) => {
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    const survivor = {
+      post: { ...root, message: "Adjacent reaction" },
+      at: 90,
+    };
+    const page = { membership: "0", next: null };
+    account.readReceivedReactions.mockResolvedValue({
+      ...page,
+      items: [
+        { post: { ...reply, message: "Vanishing reaction" }, at: 100 },
+        survivor,
+      ],
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    const row = await screen.findByRole("button", {
+      name: /Vanishing reaction/,
+    });
+    (row.closest(".collection-rows") as HTMLElement).scrollTop = 73;
+    fireEvent.click(row);
+    const back = await screen.findByRole("button", {
+      name: "Back to reactions",
+    });
+    account.readReceivedReactions.mockResolvedValue({
+      ...page,
+      items: neighbor ? [survivor] : [],
+    });
+    await act(async () => {
+      for (const [notify] of account.subscribeToReactionActivity.mock.calls)
+        notify();
+    });
+    fireEvent.click(back);
+    const target = neighbor
+      ? await screen.findByRole("button", { name: /Adjacent reaction/ })
+      : await screen.findByRole("heading", { name: "No reactions yet" });
+    if (neighbor)
+      expect(target.closest(".collection-rows")?.scrollTop).toBe(73);
+    expect(document.activeElement === target).toBe(true);
+  },
+);
+
 test("a slow reaction refresh shows progress above usable rows after the collection delay", async () => {
   resizeWorkspace(1440);
   const { account } = fixture();

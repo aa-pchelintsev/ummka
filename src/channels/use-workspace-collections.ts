@@ -357,6 +357,18 @@ export function useWorkspaceCollections(
   }
   function restoreRow(id: string, neighbor?: number) {
     if (!origin.current) return null;
+    if (view?.kind === "reactions") {
+      const { ids } = origin.current;
+      const items = view.model.getSnapshot().items;
+      const index = ids.indexOf(id);
+      if (index >= 0 && !items.some((post) => post.id === id)) {
+        const positions = new Map(items.map((post, i) => [post.id, i]));
+        for (let d = 1; neighbor === undefined && d < ids.length; d++)
+          neighbor =
+            positions.get(ids[index + d]) ?? positions.get(ids[index - d]);
+        neighbor ??= index;
+      }
+    }
     const row = {
       ...origin.current,
       id,

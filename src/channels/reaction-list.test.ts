@@ -173,6 +173,59 @@ test.each([true, false])(
   },
 );
 
+test("live reactions replace first load with a warm refresh while the server is pending", async () => {
+  const { account, model, notify } = fixture();
+  let finish!: () => void;
+  account.refreshReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve("updated");
+      }),
+  );
+  const pending = model.revalidate(true);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  expect(model.getSnapshot().status).toBe("loading");
+  account.readReceivedReactions.mockResolvedValue(page([item("live", 30)]));
+  notify();
+  await vi.waitFor(() => expect(model.getSnapshot().items).toHaveLength(1));
+  expect(model.getSnapshot().status).toBe("refreshing");
+  finish();
+  await pending;
+  expect(model.getSnapshot().status).toBe("ready");
+  model.close();
+});
+
+test("reaction reading can move during the lookup of displaced rows", async () => {
+  const { account, model, notify, order } = fixture();
+  const read = account.readReceivedReactions;
+  const first = Array.from({ length: 30 }, (_, i) => item(String(i), 100 - i));
+  read.mockResolvedValueOnce(page(first, true));
+  await model.revalidate(false);
+  let focused = "28";
+  model.trackReading(() => [focused]);
+  let finish!: () => void;
+  read
+    .mockResolvedValueOnce(
+      page([item("a", 120), item("b", 110), ...first.slice(0, -2)], true),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(page([first[28]]));
+        }),
+    )
+    .mockResolvedValueOnce(page([first[29]]));
+  notify();
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  expect(read).toHaveBeenLastCalledWith("team", null, 30, ["28"]);
+  focused = "29";
+  finish();
+  await vi.waitFor(() => expect(order()).toContain("a"));
+  expect(read).toHaveBeenLastCalledWith("team", null, 30, ["29"]);
+  expect(order()).toContain("29");
+  model.close();
+});
+
 test("reaction paging resumes at the replacement cursor after membership changes", async () => {
   const { model, account, order } = fixture();
   const read = account.readReceivedReactions;

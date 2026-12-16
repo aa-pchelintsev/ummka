@@ -124,7 +124,13 @@ export function restoreCollectionRow(
       : null;
   const row =
     exact ?? rows?.item(Math.min(previous.neighbor ?? 0, rows.length - 1));
-  if (!row) return false;
+  if (!row) {
+    const empty =
+      rows &&
+      pane.querySelector<HTMLElement>(".panel-state--empty h3[tabindex]");
+    empty?.focus({ preventScroll: true });
+    return Boolean(empty);
+  }
   pane.scrollTop = previous.scroll;
   const bounds = pane.getBoundingClientRect();
   if (exact && previous.offset !== undefined)

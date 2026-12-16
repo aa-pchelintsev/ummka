@@ -124,16 +124,29 @@ export function openReactionList(account: Account, teamId: string) {
         (!state.hasResponse ||
           items[0].membership === state.items[0]?.membership)
       ) {
-        const present = new Set(items.map((post) => post.id));
-        const retain = new Set(reading?.());
-        for (const { id } of state.items) if (traversal.has(id)) retain.add(id);
-        const missing = [...retain].filter((id) => !present.has(id));
-        for (let i = 0; i < missing.length; i += 30) {
+        const checked = new Set(items.map((post) => post.id));
+        let inspected: Set<string> | undefined;
+        const missing: string[] = [];
+        function retain(id: string) {
+          if (checked.has(id)) return;
+          checked.add(id);
+          missing.push(id);
+        }
+        // The user can move focus or open a row during each SQLite read.
+        for (let i = 0; ; ) {
+          for (const id of reading?.() ?? []) retain(id);
+          if (inspected !== traversal) {
+            inspected = traversal;
+            for (const { id } of state.items) if (traversal.has(id)) retain(id);
+          }
+          if (i === missing.length) break;
+          const batch = missing.slice(i, i + 30);
+          i += batch.length;
           const page = await account.readReceivedReactions(
             teamId,
             null,
             30,
-            missing.slice(i, i + 30),
+            batch,
           );
           if (current !== revision) return;
           if (page.membership !== items[0].membership)
@@ -166,17 +179,20 @@ export function openReactionList(account: Account, teamId: string) {
         }
       }
       received = true;
+      let status = state.status;
+      if (status === "storage") status = "ready";
+      else if (status === "loading" || status === "refreshing")
+        status = !refreshing
+          ? "ready"
+          : ordered.length
+            ? "refreshing"
+            : "loading";
       publish({
         items: ordered,
         next,
         hasResponse: true,
         edge: more || !next ? "idle" : state.edge,
-        status:
-          state.status === "storage" ||
-          (!refreshing &&
-            (state.status === "loading" || state.status === "refreshing"))
-            ? "ready"
-            : state.status,
+        status,
       });
     } catch (error) {
       if (current !== revision) return;
