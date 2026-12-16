@@ -42,8 +42,8 @@ export type QuoteSourceRead = {
   finish(): void;
 };
 type ActivityListener = (channelId?: string) => void;
-type Departure = (channelId?: string) => void;
 type SidebarChannels = { all: Set<string>; active: Set<string> };
+type Departure = (channelId?: string, rootId?: string) => void;
 type Audience = {
   left: Set<string>;
   missing: Map<string, symbol>;
@@ -183,7 +183,7 @@ export function createChannelHistoryChanges(account?: string) {
       hasReply: (channelId: string) => boolean = () => true,
     ) {
       if (closed) return () => {};
-      const listener: Departure = (channelId) => receive(channelId);
+      const listener: Departure = (...scope) => receive(...scope);
       audience.departures.set(listener, hasReply);
       function unsubscribe() {
         audience.departures.delete(listener);
@@ -206,6 +206,11 @@ export function createChannelHistoryChanges(account?: string) {
       if (change.kind === "joined" && !replayedMembership)
         audience.left.delete(channelId);
       activityChanged(channelId);
+      // Private replies outlive the workspace's retained history windows.
+      // A thread deletion does not change channel membership.
+      if (change.kind === "deleted" && change.rootId === null)
+        for (const listener of audience.departures.keys())
+          listener(channelId, change.postId);
       if ("postId" in change) changedQuote(channelId, change.postId);
       else audience.quoteSources.delete(channelId);
       for (const listener of channels.get(channelId)?.values() ?? [])

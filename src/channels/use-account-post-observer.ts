@@ -198,11 +198,18 @@ export function useAccountPostObserver(
       delivery.throwIfAborted();
       if (notice.kind === "personalPost") return personal?.receive(notice);
       if (notice.kind === "posts" || notice.kind === "postActivity") {
-        // A signed root deletion also applies outside the selected channel.
-        if (personal && notice.kind === "posts")
-          for (const change of notice.changes)
+        // Desktop delivers the signed address before filtering history by channel.
+        if (personal) {
+          const changes =
+            notice.kind === "posts"
+              ? notice.changes
+              : notice.post
+                ? [notice.post]
+                : [];
+          for (const change of changes)
             if (change.kind === "deleted" && change.rootId === null)
               personal.discardPersonal(change.channelId, change.postId);
+        }
         if (notice.kind === "postActivity" || !notice.activityDelivered) {
           const activity =
             notice.kind === "posts" ? postActivity(notice.changes) : notice;

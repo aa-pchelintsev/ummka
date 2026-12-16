@@ -687,8 +687,12 @@
   position: relative;
   line-height: var(--private-heading-line);
 }
-.private-system-message[data-dismissible] .timeline-post-body {
-  padding-right: var(--private-dismiss-size);
+.private-system-message[data-dismissible] .timeline-post-body > header {
+  margin-right: var(--private-dismiss-size);
+  min-height: calc(
+    (var(--private-heading-line) + var(--private-dismiss-size)) /
+    2
+  );
 }
 .private-system-message header small {
   white-space: nowrap;

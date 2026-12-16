@@ -165,3 +165,25 @@ test("a signed sidebar change notifies another window even when the last eligibl
     second.close();
   }
 });
+
+test("a committed root deletion retires a private thread beyond the retained history windows", () => {
+  const author = createChannelHistoryChanges("private");
+  const peer = createChannelHistoryChanges("private");
+  const discard = vi.fn();
+  const stop = peer.subscribeToDepartures(discard);
+  const deletion = { kind: "deleted" as const, postId: "root", rootId: null };
+  author.sourceChanged("away", {
+    ...deletion,
+    postId: "reply",
+    rootId: "root",
+  });
+  expect(discard).not.toHaveBeenCalled();
+  author.sourceChanged("away", deletion);
+  expect(discard.mock.calls).toEqual([["away", "root"]]);
+  expect(peer.hasLeft("away")).toBe(false);
+  stop();
+  author.sourceChanged("away", deletion);
+  expect(discard).toHaveBeenCalledOnce();
+  author.close();
+  peer.close();
+});

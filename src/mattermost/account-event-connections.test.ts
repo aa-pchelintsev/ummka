@@ -901,6 +901,13 @@ test.each([false, true])(
       } as const;
       await receive({ ...removed, channelIds: [] }, owner.signal);
       expect(apply).toHaveBeenCalledWith(removed, expect.any(AbortSignal));
+      const background = {
+        ...removed,
+        channelIds: [],
+        post: { ...removed.post, channelId: "other" },
+      };
+      await receive(background, owner.signal);
+      expect(apply).toHaveBeenCalledWith(background, expect.any(AbortSignal));
       const personal = {
         scope: "channelViews",
         channelTimes: { open: 120 },

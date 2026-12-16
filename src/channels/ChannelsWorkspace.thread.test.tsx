@@ -9709,7 +9709,7 @@ test.each([{ rid: 2 }, { teamId: "n".repeat(26) }])(
     expect(account.changeOwnMembership).not.toHaveBeenCalled();
   },
 );
-test.each(["thread", "channel", "parked", "background"])(
+test.each(["thread", "channel", "parked", "background", "activity"])(
   "access loss in the %s case retires the in-flight personal command even after reopening",
   async (scope) => {
     const thread = scope !== "channel";
@@ -9735,14 +9735,20 @@ test.each(["thread", "channel", "parked", "background"])(
       rootId,
       pending.promise,
     );
-    if (scope === "background") {
+    if (scope === "background" || scope === "activity") {
       fireEvent.click(screen.getByRole("button", { name: "Design" }));
       await screen.findByRole("heading", { name: "Design" });
       await act(async () =>
-        account.deliverAccountNotice({
-          kind: "posts",
-          changes: [removedOpenRoot],
-        }),
+        account.deliverAccountNotice(
+          scope === "activity"
+            ? {
+                kind: "postActivity",
+                channelIds: [],
+                deletedReply: false,
+                post: removedOpenRoot,
+              }
+            : { kind: "posts", changes: [removedOpenRoot] },
+        ),
       );
       expect(
         personal.read({ channelId: general, rootId: root.id }),
