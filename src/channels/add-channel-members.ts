@@ -56,15 +56,28 @@ export async function addChannelMembers({
   async function apply(userId: string, readOnly: boolean): Promise<Outcome> {
     const address = { channelId, userId };
     if (readOnly || checkInvitation) {
-      const state = await account.readChannelMemberState(address, signal);
-      if (state.kind === "member") return { kind: "applied" };
-      if (readOnly) return { kind: "absent" };
-      if (
-        signal.aborted ||
-        !available(userId) ||
-        !(await checkInvitation?.(signal))
-      )
-        return { kind: "withdrawn" };
+      try {
+        const state = await account.readChannelMemberState(address, signal);
+        if (state.kind === "member") return { kind: "applied" };
+        if (readOnly) return { kind: "absent" };
+        if (
+          signal.aborted ||
+          !available(userId) ||
+          !(await checkInvitation?.(signal))
+        )
+          return { kind: "withdrawn" };
+      } catch (error) {
+        // Only a failed preflight can be handed off. Never retry a write
+        // or drop an outstanding readback when its owner leaves the view.
+        if (
+          !readOnly &&
+          !available(userId) &&
+          !signal.aborted &&
+          workspaceFailure(error, "network") === "network"
+        )
+          return { kind: "withdrawn" };
+        throw error;
+      }
     }
     if (signal.aborted || !available(userId)) return { kind: "withdrawn" };
     return account.changeChannelMember(

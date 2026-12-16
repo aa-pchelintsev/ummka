@@ -556,39 +556,55 @@ test("a later warning only checks an uncertain add until absence is confirmed", 
   expect(account.changeChannelMember).toHaveBeenCalledTimes(2);
 });
 
-test("a second warning can own the add after the first preflight is withdrawn", async () => {
-  const { account, store, event, scope, hide } = await setup({ thread: true });
-  let finish!: () => void;
-  account.readChannelMemberState.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve({ kind: "absent" });
-      }),
-  );
-  fireEvent.click(add());
-  hide();
-  const nextRoot = "t".repeat(26);
-  act(() =>
-    store.receive({ ...event, postId: "s".repeat(26), rootId: nextRoot }),
-  );
-  render(
-    <PrivateMessages value={store}>
-      <PublishedMentionProfiles value={scope}>
-        <Feed thread root={nextRoot} />
-      </PublishedMentionProfiles>
-    </PrivateMessages>,
-  );
-  fireEvent.click(await screen.findByText("Add to channel"));
-  expect(account.changeChannelMember).not.toHaveBeenCalled();
-  await act(async () => finish());
-  await screen.findByText(/now in the channel/);
-  expect(account.readChannelMemberState).toHaveBeenCalledTimes(2);
-  expect(account.changeChannelMember).toHaveBeenCalledExactlyOnceWith(
-    { channelId, userId: maria.id },
-    { kind: "add", postRootId: nextRoot },
-    account.lifetime,
-  );
-});
+test.each(["absent", "membership error", "policy error"])(
+  "a second warning can own the add after the first preflight is withdrawn (%s)",
+  async (outcome) => {
+    const { account, store, event, scope, hide } = await setup({
+      thread: true,
+    });
+    let finish!: () => void;
+    if (outcome === "policy error")
+      account.readChannelIdentity.mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            finish = () => reject(new Error("network"));
+          }),
+      );
+    else
+      account.readChannelMemberState.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () =>
+              outcome === "absent"
+                ? resolve({ kind: "absent" })
+                : reject(new Error("network"));
+          }),
+      );
+    await act(async () => fireEvent.click(add()));
+    hide();
+    const nextRoot = "t".repeat(26);
+    act(() =>
+      store.receive({ ...event, postId: "s".repeat(26), rootId: nextRoot }),
+    );
+    render(
+      <PrivateMessages value={store}>
+        <PublishedMentionProfiles value={scope}>
+          <Feed thread root={nextRoot} />
+        </PublishedMentionProfiles>
+      </PrivateMessages>,
+    );
+    fireEvent.click(await screen.findByText("Add to channel"));
+    expect(account.changeChannelMember).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await screen.findByText(/now in the channel/);
+    expect(account.readChannelMemberState).toHaveBeenCalledTimes(2);
+    expect(account.changeChannelMember).toHaveBeenCalledExactlyOnceWith(
+      { channelId, userId: maria.id },
+      { kind: "add", postRootId: nextRoot },
+      account.lifetime,
+    );
+  },
+);
 
 test("a reassigned username cannot move the confirmation to a different person", async () => {
   const { scope, refresh } = await setup();
