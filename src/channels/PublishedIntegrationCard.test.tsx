@@ -14,6 +14,7 @@ import {
   receivedIntegrationCards,
   threadCardExcerpts,
 } from "../mattermost/integration-cards.ts";
+import { IntegrationCardDisclosure } from "./IntegrationCardDisclosure.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
@@ -1151,4 +1152,105 @@ test("narrowing a footer transfers focus from the clipped link and expansion res
   expect(document.activeElement).toBe(end);
   await user.click(toggle);
   expect(end.hasAttribute("inert")).toBe(true);
+});
+
+function withoutInert() {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "inert",
+  );
+  if (descriptor) {
+    Reflect.deleteProperty(HTMLElement.prototype, "inert");
+    return () =>
+      Object.defineProperty(HTMLElement.prototype, "inert", descriptor);
+  }
+  return () => {};
+}
+
+test("an icon footer on a WebView without inert remeasures a deferred emoji without resize", async () => {
+  const restore = withoutInert();
+  try {
+    const { container } = render(
+      <IntegrationCardDisclosure
+        locale="en"
+        label="Log"
+        footerIcon={<i />}
+        footer={
+          <>
+            <span>:white_check_mark:</span>
+            <a href={url}>Report</a>
+          </>
+        }
+      />,
+    );
+    const foot = container.querySelector<HTMLElement>(
+      ".published-card-footer-label",
+    );
+    if (!foot) throw Error("Missing footer label");
+    const link = screen.getByRole("link");
+    foot.style.fontSize = "13px";
+    vi.spyOn(foot, "clientWidth", "get").mockReturnValue(120);
+    vi.spyOn(foot, "scrollWidth", "get").mockReturnValue(180);
+    vi.spyOn(foot, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 120, 18),
+    );
+    vi.spyOn(link, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(92, 0, 60, 18),
+    );
+    act(() => {
+      for (const measure of watches) measure();
+    });
+    expect(link.tabIndex).toBe(-1);
+    expect(screen.getByRole("button", { name: /Show full card/ })).toBeTruthy();
+    vi.spyOn(foot, "scrollWidth", "get").mockReturnValue(120);
+    screen.getByText(":white_check_mark:").replaceChildren("✅");
+    await waitFor(() => expect(link.tabIndex).toBe(0));
+    expect(link.hasAttribute("inert")).toBe(false);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(foot.parentElement?.hasAttribute("data-with-icon")).toBe(true);
+  } finally {
+    restore();
+  }
+});
+
+test("Tab reaches a directly clipped body link after expansion without inert", async () => {
+  const restore = withoutInert();
+  try {
+    const user = userEvent.setup();
+    const { container } = render(
+      <>
+        <IntegrationCardDisclosure locale="en" label="Log">
+          <a href={url}>Report</a>
+        </IntegrationCardDisclosure>
+        <button type="button">After</button>
+      </>,
+    );
+    const body = container.querySelector<HTMLElement>(".published-card-body");
+    if (!body) throw Error("Missing body");
+    const link = screen.getByRole("link");
+    vi.spyOn(body, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 140, 740),
+    );
+    vi.spyOn(link, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 620, 60, 18),
+    );
+    const makeRange = document.createRange.bind(document);
+    vi.spyOn(document, "createRange").mockImplementation(() => {
+      const range = makeRange();
+      range.getClientRects = () =>
+        [new DOMRect(0, 620, 60, 18)] as unknown as DOMRectList;
+      return range;
+    });
+    act(() => {
+      for (const measure of watches) measure();
+    });
+    expect(link.tabIndex).toBe(-1);
+    const button = screen.getByRole("button", { name: /Show full card/ });
+    button.focus();
+    await user.keyboard("{Enter}");
+    await user.tab();
+    expect(document.activeElement).toBe(link);
+  } finally {
+    restore();
+  }
 });

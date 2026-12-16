@@ -61,9 +61,15 @@ function markClipped(node: Element) {
   node.setAttribute("inert", "");
   node.setAttribute("aria-hidden", "true");
   // Android WebViews predating inert still need to skip clipped links.
-  if (!("inert" in node) && node.matches(disclosureControls)) {
-    node.setAttribute("data-card-tab", node.getAttribute("tabindex") ?? "");
-    node.setAttribute("tabindex", "-1");
+  if ("inert" in node) return;
+  const controls = Array.from(node.querySelectorAll(disclosureControls));
+  if (node.matches(disclosureControls)) controls.push(node);
+  for (const control of controls) {
+    control.setAttribute(
+      "data-disclosure-tab",
+      control.getAttribute("tabindex") ?? "",
+    );
+    control.setAttribute("tabindex", "-1");
   }
 }
 
@@ -79,11 +85,13 @@ function exposeContent(content: HTMLElement) {
     else node.removeAttribute("aria-hidden");
     node.removeAttribute(clipped);
     node.removeAttribute("inert");
-    const tab = node.getAttribute("data-card-tab");
+  }
+  for (const node of content.querySelectorAll("[data-disclosure-tab]")) {
+    const tab = node.getAttribute("data-disclosure-tab");
     if (tab !== null) {
       if (tab) node.setAttribute("tabindex", tab);
       else node.removeAttribute("tabindex");
-      node.removeAttribute("data-card-tab");
+      node.removeAttribute("data-disclosure-tab");
     }
   }
 }
@@ -263,10 +271,22 @@ export function IntegrationCardDisclosure({
     measure();
     const observer = new ResizeObserver(measure);
     if (content) observer.observe(content);
-    if (footerNode) observer.observe(footerNode);
+    // Inline emoji can replace a long shortcode without resizing the label.
+    // Attribute filters exclude inert and tabindex changes from measure().
+    const footerChanges = footerNode && new MutationObserver(measure);
+    if (footerNode) {
+      observer.observe(footerNode);
+      footerChanges?.observe(footerNode, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributeFilter: ["class", "style", "src", "hidden"],
+      });
+    }
     if (isAndroid && content) window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
+      footerChanges?.disconnect();
       mutations.disconnect();
       if (isAndroid && content) window.removeEventListener("resize", measure);
     };
@@ -342,6 +362,7 @@ export function IntegrationCardDisclosure({
       {(footer || footerIcon) && (
         <div
           className="published-card-footer"
+          data-with-icon={footerIcon ? true : undefined}
           id={`${id}-footer`}
           ref={footerIcon ? undefined : foot}
           data-published-card-part="footer"

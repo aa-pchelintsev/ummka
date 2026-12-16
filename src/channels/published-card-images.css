@@ -16,8 +16,12 @@
   block-size: 56px;
   border-radius: 5px;
 }
-.published-card-author:has(.published-card-authorIcon),
-.published-card-footer:has(.published-card-footerIcon) {
+.published-card-author:has(.published-card-authorIcon) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.published-card-footer[data-with-icon] {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -44,7 +48,7 @@
   visibility: hidden;
 }
 .published-card-footer-label {
-  min-inline-size: 0;
+  min-width: 0;
 }
 .published-card-footer:not([data-expanded]) .published-card-footer-label {
   overflow: hidden;
