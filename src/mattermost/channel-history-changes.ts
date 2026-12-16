@@ -43,6 +43,7 @@ export type QuoteSourceRead = {
 };
 type Departure = (channelId?: string) => void;
 type Audience = {
+  sidebars: Map<string, Set<string>>;
   departures: Set<Departure>;
   teams?: Set<string>;
   channels: Map<string, Map<Listener, Subscription>>;
@@ -58,6 +59,7 @@ export function createChannelHistoryChanges(account?: string) {
   const audience: Audience = (account && audiences.get(account)) || {
     channels: new Map<string, Map<Listener, Subscription>>(),
     handles: 0,
+    sidebars: new Map<string, Set<string>>(),
     departures: new Set<Departure>(),
     quoteSources: new Map<string, QuoteSource>(),
   };
@@ -170,12 +172,33 @@ export function createChannelHistoryChanges(account?: string) {
       const previous = audience.teams;
       const ids = new Set(teams.map((team) => team.id));
       audience.teams = ids;
+      for (const teamId of audience.sidebars.keys())
+        if (!ids.has(teamId)) audience.sidebars.delete(teamId);
       if (previous && [...previous].some((team) => !ids.has(team)))
         for (const listener of audience.departures) listener();
     },
+    sidebar(
+      teamId: string,
+      channels: readonly { id: string; deleteAt?: number }[],
+      seed = false,
+    ) {
+      const previous = audience.sidebars.get(teamId);
+      if (closed || (seed && previous)) return;
+      const ids = new Set(
+        channels.filter((row) => !row.deleteAt).map((row) => row.id),
+      );
+      audience.sidebars.set(teamId, ids);
+      if (previous)
+        for (const id of previous)
+          if (!ids.has(id))
+            for (const listener of audience.departures) listener(id);
+    },
     teamLeft(teamId?: string) {
       if (closed) return;
-      if (teamId) audience.teams?.delete(teamId);
+      if (teamId) {
+        audience.teams?.delete(teamId);
+        audience.sidebars.delete(teamId);
+      }
       for (const listener of audience.departures) listener();
     },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {

@@ -29,11 +29,22 @@ function hasInlineStructure(node: Inline): boolean {
   );
 }
 
-export function hasVisibleParagraph(children: readonly Inline[]) {
+function hasVisibleParagraph(children: readonly Inline[]) {
   return (
     children.some(hasInlineStructure) ||
     Boolean(publishedInlineText(children).trim())
   );
+}
+
+export function visibleMessageBlocks(message?: string, inlineMath = false) {
+  if (!message?.trim()) return [];
+  const blocks = publishedPostDocument({ message }, "channels", inlineMath);
+  return blocks.some(
+    (block) =>
+      block.kind !== "paragraph" || hasVisibleParagraph(block.children),
+  )
+    ? blocks
+    : [];
 }
 
 function hasNonTextContent(block: Document[number]): boolean {

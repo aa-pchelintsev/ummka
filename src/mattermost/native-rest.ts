@@ -993,8 +993,14 @@ export async function openAccountRestConnection(
       preferred,
       channels,
     });
-  const readTeamSidebar = (teamId: string) =>
-    invoke<StoredTeamSidebar | null>("read_team_sidebar", { rid, teamId });
+  const readTeamSidebar = async (teamId: string) => {
+    const cached = await invoke<StoredTeamSidebar | null>("read_team_sidebar", {
+      rid,
+      teamId,
+    });
+    if (cached) historyChanges.sidebar(teamId, cached.data.channels, true);
+    return cached;
+  };
   function refreshTeamSidebar(
     teamId: string,
     signal?: AbortSignal,
@@ -1040,6 +1046,7 @@ export async function openAccountRestConnection(
             load,
             data,
           });
+          if (stored) historyChanges.sidebar(teamId, data.channels);
           if (stored && !active.aborted) {
             let snapshot: ReturnType<typeof readTeamSidebar> | undefined;
             const readStored = () => (snapshot ??= readTeamSidebar(teamId));

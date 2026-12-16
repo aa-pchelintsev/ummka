@@ -19,6 +19,12 @@ import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
 import { initials } from "./profile-initials.ts";
+import {
+  integrationCardBody,
+  integrationCardFields,
+  integrationCardHeading,
+  visibleMessageBlocks,
+} from "./published-post-summary.ts";
 import { useTimelinePostFormat } from "./TimelinePost.tsx";
 
 import { isTimelineAtEnd } from "./timeline-viewport.ts";
@@ -89,20 +95,18 @@ export function privateMessages() {
       const cards = receivedAttachmentCards(event.attachments).filter(
         (card) =>
           card.authorName?.trim() ||
-          card.title?.trim() ||
-          card.text?.trim() ||
-          card.pretext?.trim() ||
+          integrationCardHeading(card).text ||
+          integrationCardBody(card).visible ||
+          visibleMessageBlocks(card.pretext).length ||
           card.footer?.trim() ||
-          card.fields.some(
-            (field) => field.title?.trim() || field.value?.trim(),
-          ) ||
+          integrationCardFields(card).length ||
           card.actions?.length,
       );
 
       // Image-only replies have no row. Keep only the address and times
       // so a later edit can supply text without reviving dismissed content.
       places.set(postId, { room, at, updatedAt: event.at });
-      if (!event.message.trim() && !cards.length) {
+      if (!cards.length && !visibleMessageBlocks(event.message).length) {
         if (previous)
           publish(
             room,
@@ -252,7 +256,10 @@ export function usePrivateMessageWindow(
     return () => pane?.removeEventListener("scroll", update);
   }, [latest, room, liveFeed, store, threshold]);
   const receipt = messages
-    .filter((notice) => notice.text !== "" && notice.controls == null)
+    .filter(
+      (notice) =>
+        !notice.personal && notice.text !== "" && notice.controls == null,
+    )
     .at(-1);
   const fresh = receipt && receipt.id > threshold.id ? receipt : undefined;
   const active = messages.find((notice) => notice.controls != null);

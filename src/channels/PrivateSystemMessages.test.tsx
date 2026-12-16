@@ -345,7 +345,11 @@ test("personal integration replies may gain supported text until dismissed or wi
     message: "",
     at: 500,
     attachments: [
-      { image_url: "https://site.test/a.png", fields: [{ value: "  " }] },
+      {
+        pretext: "[unused]: https://example.test",
+        image_url: "https://site.test/a.png",
+        fields: [{ value: "  " }],
+      },
     ],
   };
   store.receive(hidden);
@@ -367,4 +371,33 @@ test("personal integration replies may gain supported text until dismissed or wi
   store.discardPersonal("room");
   store.receive({ ...show, at: 1000 });
   expect(store.read(place)).toHaveLength(0);
+});
+
+test("personal integration replies never hide a local refusal in history", () => {
+  const store = privateMessages(),
+    place = { channelId: "room" };
+  const view = render(
+    <PrivateMessages value={store}>
+      <History place={place} />
+    </PrivateMessages>,
+  );
+  const page = within(view.container);
+  act(() => {
+    store.add(place, "Refused");
+  });
+  const event = {
+    kind: "personalPost" as const,
+    change: "created" as const,
+    ...place,
+    rootId: null,
+    postId: "other",
+    username: null,
+    userId: null,
+    message: "Status",
+    at: 500,
+    attachments: [],
+  };
+  act(() => store.receive(event));
+  expect(page.getByText("Status")).toBeTruthy();
+  expect(page.getByText("Refused")).toBeTruthy();
 });

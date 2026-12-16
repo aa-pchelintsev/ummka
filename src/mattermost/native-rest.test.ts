@@ -8614,3 +8614,34 @@ test("closing the inline edit during a clipboard read stops the batch before nat
     await account.close();
   }
 });
+
+test("only an accepted sidebar loss clears cached channel memberships", async () => {
+  ipc.mockResolvedValueOnce(7);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "h".repeat(26),
+  );
+  const teamId = "t".repeat(26),
+    id = "c".repeat(26);
+  const removed = vi.fn();
+  const stop = account.subscribeToDepartures(removed);
+  const read = vi
+    .spyOn(directory, "loadTeamDirectory")
+    .mockResolvedValue({ teamId, channels: [], categories: [] });
+  try {
+    ipc.mockResolvedValueOnce({
+      data: { channels: [{ id }, { id: "x".repeat(26) }] },
+    });
+    await account.readTeamSidebar(teamId);
+    ipc.mockResolvedValueOnce(11).mockResolvedValueOnce(false);
+    await account.refreshTeamSidebar(teamId);
+    expect(removed).not.toHaveBeenCalled();
+    ipc.mockResolvedValueOnce(12).mockResolvedValueOnce(true);
+    await account.refreshTeamSidebar(teamId);
+    expect(removed).toHaveBeenCalledWith(id);
+  } finally {
+    stop();
+    read.mockRestore();
+    await account.close();
+  }
+});
