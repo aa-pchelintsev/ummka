@@ -4207,9 +4207,10 @@ export async function openAccountRestConnection(
       postId: string,
       actionId: string,
       selectedOption?: string,
+      cookie?: string,
     ) {
       return readWhileOpen(() =>
-        executeCardAction(posts, postId, actionId, selectedOption),
+        executeCardAction(posts, postId, actionId, selectedOption, cookie),
       );
     },
     executeServerCommand(

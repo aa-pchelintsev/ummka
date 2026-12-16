@@ -1,5 +1,6 @@
 export interface DoPostActionRequest {
     selectedOption?: string;
+    cookie?: string;
 }
 export declare function instanceOfDoPostActionRequest(value: object): value is DoPostActionRequest;
 export declare function DoPostActionRequestFromJSON(json: any): DoPostActionRequest;

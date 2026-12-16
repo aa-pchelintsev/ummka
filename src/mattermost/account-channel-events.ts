@@ -3,6 +3,7 @@ import { isMobile } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import type { ChannelPostChange, postActivity } from "./channel-post-event.ts";
 import type { PostReactionAddress } from "./live-post-reactions.ts";
+import { takePersonalActions } from "./personal-card-actions.ts";
 
 // The server sorts usernames independently from IDs. Match through a profile.
 export type OutsideMentions = {
@@ -152,6 +153,7 @@ export type ChannelEventNotice =
       at: number;
       message: string;
       attachments: Record<string, unknown>[];
+      commands?: ReturnType<typeof takePersonalActions>;
       outsideMentions?: OutsideMentions;
     }
   | {
@@ -361,6 +363,10 @@ async function observe(
     const attempt = new AbortController();
     current = { receipt: packet.receipt, attempt };
     const wire = packet.notice;
+    if (wire.kind === "personalPost" && wire.change !== "deleted") {
+      const commands = takePersonalActions(wire.postId, wire.attachments);
+      if (commands) wire.commands = commands;
+    }
     // The WebView can suspend channel callbacks after Rust sends the packet.
     const notice: ChannelEventNotice =
       wire.kind === "typing"

@@ -76,8 +76,8 @@ fn outside_mentions(post: &Value, account_user: &str) -> Option<Box<OutsideMenti
     Some(Box::new(members))
 }
 
-// Project only display data. In particular, do not forward raw props, actions,
-// plugin context or cookies through a generic channel event.
+// Never forward arbitrary properties, integration URLs or plugin context.
+// The account reader takes action cookies out of the wire payload before delivery.
 fn strings(object: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
     keys.iter()
         .filter_map(|&name| {
@@ -85,6 +85,43 @@ fn strings(object: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
             Some((name.to_owned(), Value::from(value)))
         })
         .collect()
+}
+
+fn personal_action(raw: &Value) -> Option<Value> {
+    let obj = raw.as_object()?;
+    let id = obj.get("id")?.as_str()?;
+    if id.is_empty() {
+        return None;
+    }
+    let mut action = strings(
+        obj,
+        &[
+            "id",
+            "name",
+            "type",
+            "style",
+            "tooltip",
+            "default_option",
+            "data_source",
+            "cookie",
+        ],
+    );
+    if let Some(disabled) = obj.get("disabled").and_then(Value::as_bool) {
+        action.insert("disabled".into(), disabled.into());
+    }
+    if let Some(options) = obj.get("options").and_then(Value::as_array) {
+        let options = options
+            .iter()
+            .filter_map(|item| {
+                Some(Value::Object(strings(
+                    item.as_object()?,
+                    &["text", "value"],
+                )))
+            })
+            .collect();
+        action.insert("options".into(), Value::Array(options));
+    }
+    Some(Value::Object(action))
 }
 
 fn visible_card(raw: &Value) -> Option<Value> {
@@ -124,6 +161,12 @@ fn visible_card(raw: &Value) -> Option<Value> {
             })
             .collect();
         card.insert("fields".into(), Value::Array(rows));
+    }
+    if let Some(raw) = obj.get("actions").and_then(Value::as_array) {
+        let actions: Vec<_> = raw.iter().filter_map(personal_action).collect();
+        if !actions.is_empty() {
+            card.insert("actions".into(), Value::Array(actions));
+        }
     }
     Some(Value::Object(card))
 }
@@ -235,6 +278,25 @@ mod tests {
     fn wire(event: &ServerEvent) -> Value {
         serde_json::to_value(Notice::PersonalPost(event.personal_post(USER).unwrap())).unwrap()
     }
+    #[test]
+    fn personal_actions_keep_only_control_data_and_the_opaque_command_cookie() {
+        let mut p = post();
+        p["props"]["attachments"][0]["actions"] = json!([{
+            "id":"stage", "type":"select","name":"Stage","cookie":"opaque","disabled":false,
+            "options":[{"text":"QA","value":"qa","extra":"private"}],
+            "integration":{"url":"private","context":{"test":"private"}},"secret":"private"
+        }]);
+        let notice = wire(&frame("ephemeral_message", &p, CHANNEL));
+        assert_eq!(
+            notice["attachments"][0]["actions"],
+            json!([{
+                "id":"stage","type":"select","name":"Stage","cookie":"opaque","disabled":false,
+                "options":[{"text":"QA","value":"qa"}]
+            }])
+        );
+        assert!(!notice.to_string().contains("private"));
+    }
+
     #[test]
     fn deliveries_are_account_local_and_not_history_changes() {
         for (name, change, at) in [

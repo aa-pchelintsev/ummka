@@ -2,7 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import { type Fields, object } from "./objects.ts";
 
 // Both pins omit the body and document only StatusOK. Published posts
-// resolve the integration by ID, without an ephemeral action cookie.
+// resolve the integration by ID. Personal replies require an action cookie.
+// https://github.com/mattermost/mattermost/blob/v10.10.1/server/public/model/integration_action.go#L44-L47
+// https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/integration_action.go#L126-L129
 // https://github.com/mattermost/mattermost/blob/v10.10.1/server/channels/api4/integration_action.go#L24-L75
 // https://github.com/mattermost/mattermost/blob/v12.1.0/server/public/model/integration_action.go#L446-L450
 export function correctPostAction(operation: Fields, newer: Fields) {
@@ -39,7 +41,10 @@ export function correctPostAction(operation: Fields, newer: Fields) {
             type: "object",
             additionalProperties: false,
             "x-typescript-fetch-closed-string-body": true,
-            properties: { selected_option: { type: "string", minLength: 1 } },
+            properties: {
+              selected_option: { type: "string", minLength: 1 },
+              cookie: { type: "string", minLength: 1 },
+            },
           },
         },
       },

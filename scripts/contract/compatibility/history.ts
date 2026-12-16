@@ -2705,6 +2705,7 @@ await checkChannelArchive(
 );
 await checkIntegrationCards(
   base,
+  (body) => create("posts/ephemeral", body, token),
   { ...reader, token: readerToken },
   team.id,
   channelId,
