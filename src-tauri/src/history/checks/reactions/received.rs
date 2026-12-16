@@ -1053,6 +1053,25 @@ fn signed_search_uses_dispatch_order_and_never_opens_a_channel_window() -> Resul
         .unwrap()
     };
     let empty = |id| serde_json::from_value(post(id, 11, Some(json!([])))).unwrap();
+    view.write(|tx| {
+        tx.execute(
+            "UPDATE sidebar_channel SET delete_at=5 WHERE channel_id=?1",
+            [CHANNEL],
+        )
+    })?;
+    let before_join = view.begin_reaction_search(TEAM.into())?;
+    view.write(|tx| {
+        tx.execute(
+            "UPDATE sidebar_channel SET delete_at=0 WHERE channel_id=?1",
+            [CHANNEL],
+        )
+    })?;
+    let skipped = view.store_reaction_search(before_join, vec![own()])?;
+    assert!(matches!(
+        skipped.get(CHANNEL),
+        Some(crate::history::posts::PostEventWrite::Superseded)
+    ));
+    assert!(view.read_post(REPLY)?.is_none());
     let first = view.begin_reaction_search(TEAM.into())?;
     view.store_reaction_search(first, vec![own(), empty(ROOT)])?;
     assert!(view.read_latest_window(CHANNEL, false, 30)?.is_none());

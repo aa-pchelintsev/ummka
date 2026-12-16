@@ -80,8 +80,10 @@ type Store = {
   ): Promise<string[]>;
 };
 type Owner = {
+  probeReaction(row: ReactionWork, signal: AbortSignal): Promise<boolean>;
   reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
-  initializeActivity(teamId: string): Promise<void>;
+  captureActivity(teamId: string): Promise<number | undefined>;
+  initializeActivity(teamId: string, through: number): Promise<void>;
   catalog(signal: AbortSignal): Promise<Catalog>;
   isMember(
     teamId: string,
@@ -545,6 +547,8 @@ export function accountHistorySync(
   }
   // A catalog sweep refreshes heads; a signed live head only needs its unread continuation.
   const work = new Map<string, UnreadContinuation | null | undefined>();
+  // Keep the first snapshot across interruptions of this account sweep.
+  const baseline = new Map<string, number>();
   async function drain(signal: AbortSignal) {
     while (requested) {
       signal.throwIfAborted();
@@ -608,11 +612,41 @@ export function accountHistorySync(
         }
       }
       const state = catalog;
+      if (checking) {
+        const teams = new Set(state.channels.values());
+        for (const teamId of baseline.keys())
+          if (!teams.has(teamId)) baseline.delete(teamId);
+        for (const teamId of teams) {
+          if (baseline.has(teamId)) continue;
+          signal.throwIfAborted();
+          const through = await owner.captureActivity(teamId);
+          if (through !== undefined) baseline.set(teamId, through);
+        }
+      }
       for (const id of [...refreshRoots]) {
         refreshRoots.delete(id);
         const address = state.threads.get(id);
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
+      }
+      async function recoverReaction(row: ReactionWork) {
+        if (row.action === "body" && (await owner.probeReaction(row, signal)))
+          return;
+        signal.throwIfAborted();
+        try {
+          await owner.reaction(row, signal);
+        } catch (error) {
+          if (
+            !(error instanceof ResponseError) ||
+            ![403, 404].includes(error.response.status)
+          )
+            throw error;
+          await releaseErrorBody(error);
+          // Access could have changed again between the two reads. A visible
+          // post without a complete snapshot still needs its journal entry.
+          if (!(await owner.probeReaction(row, signal)))
+            throw new PostObservationSuperseded();
+        }
       }
       async function drainReactions() {
         const checked = new Set<string>();
@@ -648,7 +682,7 @@ export function accountHistorySync(
                     break;
                   }
                 }
-                await owner.reaction(row, signal);
+                await recoverReaction(row);
               }
               signal.throwIfAborted();
               await store.finishReaction(row);
@@ -880,9 +914,10 @@ export function accountHistorySync(
       }
       if (failure) throw failure.cause;
       if (checking && !recover) {
-        for (const teamId of new Set(state.channels.values())) {
+        for (const [teamId, through] of baseline) {
           signal.throwIfAborted();
-          await owner.initializeActivity(teamId);
+          await owner.initializeActivity(teamId, through);
+          baseline.delete(teamId);
         }
       }
     }

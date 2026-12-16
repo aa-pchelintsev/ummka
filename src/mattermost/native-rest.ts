@@ -1471,6 +1471,7 @@ export async function openAccountRestConnection(
   const queueReactionReads = queueLiveReactionReads(
     readAndPublishPostReactions,
     accountLifetime.signal,
+    !isAndroid,
   );
   async function confirmAccountReaction(
     address: PostReactionAddress,
@@ -5221,26 +5222,24 @@ export async function openAccountRestConnection(
         });
         return page?.posts[0]?.id;
       },
-      async initializeActivity(teamId) {
-        await api.initializeReactionActivity(teamId);
+      async captureActivity(teamId) {
+        return (await api.readReactionActivity(teamId, true)).baseline;
+      },
+      async initializeActivity(teamId, through) {
+        await api.initializeReactionActivity(teamId, through);
         historyChanges.activityChanged();
       },
-      async reaction({ channelId, postId, action }, signal) {
-        const probe = () =>
-          backgroundPage(signal, () =>
-            refreshStoredPost(channelId, postId, signal, undefined, true),
-          );
-        if (action === "body" && (await probe())) return;
-        signal.throwIfAborted();
-        const address = { channelId, postId };
-        try {
-          await confirmAccountReaction(address, signal, action !== "dirty");
-        } catch (error) {
-          if (!(error instanceof ResponseError) || !deniesPost(error))
-            throw error;
-          await releaseErrorBody(error);
-          await probe();
-        }
+      probeReaction({ channelId, postId }, signal) {
+        return backgroundPage(signal, () =>
+          refreshStoredPost(channelId, postId, signal, undefined, true),
+        );
+      },
+      reaction({ channelId, postId, action }, signal) {
+        return confirmAccountReaction(
+          { channelId, postId },
+          signal,
+          action !== "dirty",
+        );
       },
       async verifyPost(channelId, postId, signal) {
         await backgroundPage(signal, () =>

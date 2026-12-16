@@ -1,5 +1,4 @@
 import type { Reaction } from "../../vendor/mattermost/index.js";
-import { isAndroid } from "../build-platform.ts";
 import { withAbortSignals } from "../device/abort-signal.ts";
 import type { LocalChannelWindow, LocalPost } from "./local-history.ts";
 
@@ -77,6 +76,7 @@ export function queueLiveReactionReads(
     exact: boolean,
   ) => Promise<unknown>,
   lifetime: AbortSignal,
+  allowHiddenAccountReads = true,
 ) {
   const jobs = new Map<string, Job>();
 
@@ -92,7 +92,7 @@ export function queueLiveReactionReads(
           next.scope.aborted ||
           (!next.exact &&
             ((document.visibilityState === "hidden" &&
-              (!next.account || isAndroid)) ||
+              (!next.account || !allowHiddenAccountReads)) ||
               !navigator.onLine))
         )
           return;

@@ -104,7 +104,9 @@ function fixture(initial: number | null = null) {
     ),
   };
   const owner = {
+    probeReaction: vi.fn(async () => false),
     reaction: vi.fn(async () => {}),
+    captureActivity: vi.fn(async () => 10),
     initializeActivity: vi.fn(async () => {}),
     isMember: vi.fn(
       async (_team: string, _channel: string, _signal: AbortSignal) => true,
@@ -2288,7 +2290,10 @@ test("resumes durable reactions and checks missing bodies once per channel befor
     .mockResolvedValueOnce([{ ...missing, action: "done" }, other, known]);
   sync.online(true);
   await vi.waitFor(() =>
-    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId),
+    expect(owner.initializeActivity).toHaveBeenCalledWith(teamId, 10),
+  );
+  expect(owner.captureActivity.mock.invocationCallOrder[0]).toBeLessThan(
+    owner.reaction.mock.invocationCallOrder[0],
   );
   expect(store.finishReaction).toHaveBeenCalledTimes(3);
   expect(owner.reaction).toHaveBeenCalledTimes(2);
@@ -2321,3 +2326,37 @@ test("resumes durable reactions and checks missing bodies once per channel befor
   expect(store.queue).not.toHaveBeenCalled();
   lifetime.abort();
 });
+
+test.each([403, 404])(
+  "a %i on an exact reaction read and an incomplete body probe keep the revision pending",
+  async (status) => {
+    const { sync, owner, store, channelId, rootId, lifetime } = fixture(200);
+    const row: ReactionWork = {
+      channelId,
+      postId: rootId,
+      revision: "1",
+      action: "exact",
+    };
+    store.pendingReactions.mockResolvedValueOnce([row]);
+    owner.reaction.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status })),
+    );
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.probeReaction).toHaveBeenCalledOnce());
+    expect(store.finishReaction).not.toHaveBeenCalled();
+    expect(owner.initializeActivity).not.toHaveBeenCalled();
+    sync.online(false);
+    store.pendingReactions.mockResolvedValueOnce([row]);
+    owner.reaction.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status })),
+    );
+    owner.probeReaction.mockResolvedValueOnce(true);
+    sync.online(true);
+    await vi.waitFor(
+      () => expect(store.finishReaction).toHaveBeenCalledWith(row),
+      { timeout: 2500 },
+    );
+    expect(owner.captureActivity).toHaveBeenCalledOnce();
+    lifetime.abort();
+  },
+);

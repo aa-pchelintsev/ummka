@@ -87,7 +87,6 @@ impl ReactionSearch {
             };
             let channel = &post.channel_id;
             if post.user_id != self.owner.account.user_id()
-                || !self.revisions.contains_key(channel)
                 || !present.exists(params![self.team, channel])?
                 || channel_post_revoked(tx, channel, &post.id, post.root_id.as_deref())?
                 || (post.reactions.as_ref().is_some_and(Vec::is_empty)
@@ -100,9 +99,14 @@ impl ReactionSearch {
         by_channel
             .into_iter()
             .map(|(channel_id, changes)| {
+                let Some(&revision) = self.revisions.get(&channel_id) else {
+                    // The channel entered the catalog after dispatch. Only a
+                    // fresh search can reserve its deletion fence.
+                    return Ok((channel_id, PostEventWrite::Superseded));
+                };
                 let load = ChannelPostLoad {
                     owner: self.owner.clone(),
-                    revision: self.revisions[&channel_id],
+                    revision,
                     channel_id: channel_id.clone(),
                     observed_attachments: self.attachments,
                     observation_order: self.order,

@@ -194,7 +194,7 @@ test("hidden desktop accounts keep dirty reads, never treat skipped or supersede
     .fn<Parameters<typeof queueLiveReactionReads>[0]>()
     .mockResolvedValueOnce(null)
     .mockResolvedValueOnce("unavailable");
-  const queue = queueLiveReactionReads(read, scope);
+  const queue = queueLiveReactionReads(read, scope, !isAndroid);
   const account = { done: vi.fn(), failed: vi.fn() };
   const visibility = vi
     .spyOn(document, "visibilityState", "get")
