@@ -22202,6 +22202,52 @@ test("retrying a failed opening page confirms the visible thread once", async ()
   );
 });
 
+test("recovering a read from a channel refreshes the badge without loading Threads", async () => {
+  const account = mount(true);
+  await screen.findByRole("button", {
+    name: /^Threads, unread discussions: 1/,
+  });
+  account.readFollowedThreadTotals.mockResolvedValue({
+    total: 2,
+    totalUnreadThreads: 0,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  });
+  const initial = {
+    id: root.id,
+    lastViewedAt: 150,
+    unreadReplies: 1,
+    unreadMentions: 0,
+    following: true as const,
+  };
+  account.readFollowedThreadState
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValue({ ...initial, lastViewedAt: 250, unreadReplies: 0 });
+  account.readThreadPage.mockImplementation(async ({ direction }) => ({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: direction === "down" ? [{ ...reply, userId: foreign }] : [],
+  }));
+  account.markFollowedThreadRead.mockImplementationOnce(
+    async (_team, _root, _at, _signal, sent) => {
+      sent?.();
+      throw new TypeError("Lost receipt");
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /Open thread, 1 reply/ }),
+  );
+  const check = await screen.findByRole("button", {
+    name: "Check read status",
+  });
+  fireEvent.focus(window);
+  await waitFor(() => expect(check.isConnected).toBe(false));
+  await screen.findByRole("button", { name: "Threads" });
+  expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(2);
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+});
+
 test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
   const account = mount(true);
   account.readFollowedThreadState.mockResolvedValue({

@@ -1089,12 +1089,23 @@ export function openThreadInbox(
     });
   }
   function observeRead(mark: Read) {
-    const changed = tabs.some((filter) =>
-      pages[filter].rows?.some(
-        (row) => row.id === mark.id && !sameRead(row, mark),
-      ),
-    );
-    if (changed) void confirmRead(mark);
+    let listed = false;
+    for (const filter of tabs) {
+      const row = pages[filter].rows?.find((row) => row.id === mark.id);
+      if (!row) continue;
+      if (!sameRead(row, mark)) {
+        void confirmRead(mark);
+        return;
+      }
+      listed = true;
+    }
+    // A channel can open a thread before its inbox page has ever loaded.
+    // Replace any totals request that could still include the lost write.
+    if (!listed && mark.unreadReplies === 0) {
+      pending.get("totals")?.cancel();
+      pending.delete("totals");
+      void refreshTotals();
+    }
   }
   function refreshReadState(delivery?: AbortSignal) {
     if (closed || delivery?.aborted) return Promise.resolve();
