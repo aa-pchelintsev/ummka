@@ -29,6 +29,7 @@ import {
   useVisibleCardImages,
 } from "./PublishedCardImages.tsx";
 import { CodeCopy, CodePreview } from "./PublishedCodeReader.tsx";
+import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { PublishedDiagram } from "./PublishedDiagram.tsx";
 import {
   formulaLabels,
@@ -62,6 +63,7 @@ import {
   publishedInlineText,
   publishedPostDocument,
 } from "./published-post-document.ts";
+import { compactPostText } from "./published-post-excerpt.ts";
 import {
   integrationCardBody,
   integrationCardFields,
@@ -669,7 +671,9 @@ function PublishedIntegrationCard({
   const author = card.authorName?.trim();
   const heading = integrationCardHeading(card);
   const body = integrationCardBody(card, inlineMath);
-  const footer = card.footer?.trim();
+  const footer = card.footer?.trim()
+    ? compactPostText(publishedPostDocument({ message: card.footer }))
+    : undefined;
   const fields = integrationCardFields(card, inlineMath);
   const color =
     card.color && /^#[a-f\d]{6}$/iu.test(card.color) ? card.color : undefined;
@@ -700,7 +704,7 @@ function PublishedIntegrationCard({
       heading.text ||
       body.visible ||
       fields.length ||
-      footer ||
+      footer?.text ||
       authorIcon ||
       thumbnail ||
       image ||
@@ -777,7 +781,11 @@ function PublishedIntegrationCard({
               ) : undefined
             }
             controls={controls}
-            footer={footer}
+            footer={
+              footer?.text ? (
+                <PublishedCompactText content={footer} interactive={locale} />
+              ) : undefined
+            }
             footerIcon={footerIcon}
           >
             {body.visible

@@ -801,7 +801,7 @@ function ThreadContent({
   manual?: ReturnType<typeof useThreadPaneRead>["manual"];
   confirmView?: ReturnType<typeof useThreadPaneRead>["confirmView"];
   readVisit?: ThreadReadVisit;
-  checkView?: (signal: AbortSignal, onRevoked: () => void) => Promise<void>;
+  checkView?: ReturnType<typeof useThreadPaneRead>["checkView"];
   reader: Reader;
   following?: Following;
   retained?: ThreadVisitPlace;
@@ -939,38 +939,77 @@ function ThreadContent({
   const checkRequest = useRef<{
     visit: ThreadReadVisit;
     controller: AbortController;
+    result: ReturnType<NonNullable<typeof checkView>>;
   } | null>(null);
   const readAction = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    if (!online) {
+      setCheckingVisit(undefined);
+      return;
+    }
+    return () => {
       const pending = checkRequest.current;
       if (pending && pending.visit === readVisit) {
         pending.controller.abort();
         checkRequest.current = null;
       }
-    },
-    [readVisit],
-  );
-  function focusHeading() {
+    };
+  }, [readVisit, online]);
+  const focusHeading = useCallback(() => {
     readAction.current
       ?.closest("aside")
       ?.querySelector<HTMLElement>(".thread-heading h2")
       ?.focus({ preventScroll: true });
-  }
+  }, []);
+  const recoveryWindow = useEffectEvent(() => {
+    const window = reader.readReceiptWindow();
+    return {
+      ...window,
+      atEnd: Boolean(
+        window.atEnd &&
+          online &&
+          reading?.visible &&
+          opened === reader &&
+          !state.unavailable &&
+          state.isFollowing !== false &&
+          !reader.pendingTailCursor() &&
+          document.hasFocus() &&
+          feedRef.current?.isReadingAtEnd(),
+      ),
+    };
+  });
+  const attachReadAction = useCallback(
+    (button: HTMLButtonElement | null) => {
+      readAction.current = button;
+      return () => {
+        if (button && button === document.activeElement) focusHeading();
+        readAction.current = null;
+      };
+    },
+    [focusHeading],
+  );
   async function verifyView() {
-    if (!checkView || !readVisit || checkRequest.current) return;
-    const request = { visit: readVisit, controller: new AbortController() };
-    checkRequest.current = request;
-    setCheckingVisit(readVisit);
-    try {
-      await checkView(request.controller.signal, () => {
+    if (!online || !checkView || !readVisit) return;
+    if (checkRequest.current) return checkRequest.current.result;
+    const controller = new AbortController();
+    const result = checkView(
+      controller.signal,
+      () => {
         if (
           readAction.current
             ?.closest(".thread-window")
             ?.contains(document.activeElement)
         )
           focusHeading();
-      });
+      },
+      recoveryWindow,
+      reader.verifyEnd,
+    );
+    const request = { visit: readVisit, controller, result };
+    checkRequest.current = request;
+    setCheckingVisit(readVisit);
+    try {
+      return await result;
     } finally {
       if (checkRequest.current === request) {
         checkRequest.current = null;
@@ -978,6 +1017,50 @@ function ThreadContent({
       }
     }
   }
+  const recover = useEffectEvent(verifyView);
+  const uncertainty = review && readVisit?.getUncertainty();
+  const wasOffline = useRef(!online);
+  const visible = reading?.visible && opened === reader && !state.unavailable;
+  const endId = reachedEnd?.id;
+  useEffect(() => {
+    const reconnect = wasOffline.current;
+    wasOffline.current = !online;
+    if (!online || !visible || uncertainty?.action !== "auto" || !readVisit)
+      return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stopped = false;
+    let delay = 2000;
+    async function check() {
+      clearTimeout(timer);
+      if (
+        document.visibilityState !== "visible" ||
+        !document.hasFocus() ||
+        readVisit?.getUncertainty() !== uncertainty
+      )
+        return;
+      // Focus, viewport and network events share the server's cooldown.
+      const remaining = (uncertainty?.recovery?.checkAfter ?? 0) - Date.now();
+      if (remaining > 0) {
+        timer = setTimeout(check, remaining);
+        return;
+      }
+      if ((await recover()) && !stopped) {
+        clearTimeout(timer);
+        timer = setTimeout(check, delay);
+        delay = Math.min(30000, delay * 2);
+      }
+    }
+    // Let the reconnect refresh reserve its inbox order before the point read.
+    timer = setTimeout(check, reconnect || endId ? 0 : 1500);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [online, visible, uncertainty, readVisit, endId]);
   const retryRead = useRef<(() => void) | null>(null);
   const marked = useRef<string>(undefined);
   const readTarget = replyToRead?.id ?? "entry";
@@ -1448,7 +1531,10 @@ function ThreadContent({
           online={online}
           locale={locale}
           onEnd={
-            lastViewedAt !== undefined && confirmView ? setReached : undefined
+            (lastViewedAt !== undefined && confirmView) ||
+            uncertainty?.action === "auto"
+              ? setReached
+              : undefined
           }
           openingPreview={openingPreview}
           membershipAt={lastReplyAt}
@@ -1619,14 +1705,14 @@ function ThreadContent({
               <span>{statusText}</span>
               {review?.kind === "observed" &&
                 readVisit?.getUncertainty()?.action === "auto" && (
-                  <small>{text.personalLate}</small>
+                  <small> {text.personalLate}</small>
                 )}
             </span>
             {(needsCheck || readFailed) && (
               <button
                 aria-busy={checking}
                 aria-disabled={checking}
-                ref={readAction}
+                ref={attachReadAction}
                 type="button"
                 onClick={() => {
                   if (needsCheck) void verifyView();
@@ -1921,7 +2007,7 @@ type FeedProps = {
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
-  onEnd?: (id: string) => void;
+  onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
   membershipAt?: number;
   outgoingTail: boolean;
@@ -2647,6 +2733,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
             }
             if (movement && !this.centering.pending) {
               this.markUserScroll();
+              if (this.props.onEnd && !this.isReadingAtEnd())
+                this.props.onEnd(undefined);
               if (this.props.openingPreview === undefined)
                 approachThreadEdge(
                   pane,

@@ -519,7 +519,8 @@ pub struct PreviewAccess {
     pub bodies: HashMap<String, Option<StoredPost>>,
 }
 
-pub(super) const WITHHELD_BODIES: &str = "SELECT b.post_id FROM history_post cached
+pub(super) const WITHHELD_BODIES: &str =
+    "SELECT b.post_id FROM history_post cached INDEXED BY history_post_by_channel
      JOIN history_body_access b ON b.post_id=cached.id
      WHERE cached.channel_id=?1 AND b.denied_at=?2 AND NOT EXISTS
        (SELECT 1 FROM history_visible_post p WHERE p.id=b.post_id)
@@ -780,15 +781,25 @@ pub(crate) struct QuoteReference {
     source_team: Option<String>,
 }
 
-fn read_permitted_post(
+pub(super) fn post_permitted(
+    tx: &Transaction<'_>,
+    id: &str,
+    member_channel: Option<&str>,
+    source_team: Option<&str>,
+) -> rusqlite::Result<bool> {
+    Ok(post_address_permitted(tx, id, member_channel, source_team)?
+        && super::read_access::visible(tx, id)?)
+}
+
+fn post_address_permitted(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
     member_channel: Option<&str>,
     source_team: Option<&str>,
-) -> rusqlite::Result<Option<StoredPost>> {
+) -> rusqlite::Result<bool> {
     if let Some(name) = source_team {
         let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)? else {
-            return Ok(None);
+            return Ok(false);
         };
         if tx
             .prepare_cached(
@@ -797,15 +808,70 @@ fn read_permitted_post(
             )?
             .exists(params![team, id])?
         {
-            return Ok(None);
+            return Ok(false);
         }
     }
     if let Some(channel) = member_channel
         && channel_post_revoked(tx, channel, id, None)?
     {
-        return Ok(None);
+        return Ok(false);
     }
-    if !super::read_access::visible(tx, id)? {
+    Ok(true)
+}
+
+// A signed reply can arrive without a cached root. A newer point observation
+// can lift a body denial without ever inserting the root in the timeline.
+pub(super) fn reaction_root_permitted(
+    tx: &Transaction<'_>,
+    root: &str,
+    channel: &str,
+    team: &str,
+) -> rusqlite::Result<bool> {
+    let (deleted,cached,denied):(bool,bool,bool)=tx.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM history_post_deletion WHERE channel_id=?2 AND post_id=?1),
+                EXISTS(SELECT 1 FROM history_post WHERE id=?1 AND channel_id=?2),
+                EXISTS(SELECT 1 FROM history_body_access WHERE post_id=?1 AND denied_at IS NOT NULL)"
+    )?.query_row(params![root,channel],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+    if deleted {
+        return Ok(false);
+    }
+    if cached {
+        return post_permitted(tx, root, Some(channel), Some(team));
+    }
+    if channel_post_revoked(tx, channel, root, None)? {
+        return Ok(false);
+    }
+    let Some(team_id) = super::departure::joined_permalink_team(tx, Some(channel), team)? else {
+        return Ok(false);
+    };
+    let departure: Option<i64> = tx
+        .prepare_cached("SELECT observation FROM permalink_team_departure WHERE team_id=?1")?
+        .query_row([team_id], |row| row.get(0))
+        .optional()?;
+    let cutoff = tx
+        .prepare_cached(KNOWN_CUTOFF)?
+        .query_row([channel], |row| row.get(0))
+        .optional()?
+        .unwrap_or(0);
+    if !denied && cutoff == 0 && departure.is_none() {
+        return Ok(true);
+    }
+    super::read_access::signed_root_is_visible(
+        tx,
+        root,
+        channel,
+        cutoff,
+        membership_revision(tx, channel)?.max(departure),
+    )
+}
+
+fn read_permitted_post(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    member_channel: Option<&str>,
+    source_team: Option<&str>,
+) -> rusqlite::Result<Option<StoredPost>> {
+    if !post_permitted(tx, id, member_channel, source_team)? {
         return Ok(None);
     }
     tx.prepare_cached(READ)?

@@ -9,7 +9,7 @@ const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PostReaction {
-    user_id: String,
+    pub(super) user_id: String,
     post_id: String,
     channel_id: String,
     emoji_name: String,
@@ -17,6 +17,20 @@ pub(crate) struct PostReaction {
     update_at: i64,
     delete_at: i64,
     remote_id: Option<String>,
+}
+
+// Match the first appearance of each emoji on the original post, even if
+// the author started a group that other people joined later.
+pub(super) fn retain_peer_badges(rows: &mut Vec<PostReaction>, author: &str) {
+    if !rows.iter().any(|r| r.user_id == author) {
+        return;
+    }
+    let mut order = std::collections::HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        order.entry(row.emoji_name.clone()).or_insert(index);
+    }
+    rows.retain(|r| r.user_id != author);
+    rows.sort_by_key(|r| order[&r.emoji_name]);
 }
 
 // The verified parent supplies the post and channel IDs. All stored reactions are active.

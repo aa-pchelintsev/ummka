@@ -13,6 +13,14 @@ Ummka saves messages it has fetched from Mattermost. A post body answers “what
 | Reading place | The workspace inbox owns the anchor ID, neighboring IDs, pixel offset, end position and focus. | Within the current connection, team and mode. |
 | Draft and read mark | The draft store owns unsent text. Mattermost owns the user's read mark. | Independent of the reader's scroll position. |
 
+**Received reactions** use the signed post snapshot. Format 99 adds a partial index per channel on the latest active reaction from someone other than the owner, ordered by update time and post ID. Format 100 fills it from existing snapshots. Writers attach reactions after saving the body. The same SQLite trigger runs on snapshot replacement and changes of author or origin. [The reader](../src-tauri/src/history/received.rs) verifies current team, channel, root and body access before counting a row toward the page. Only the returned copy omits the owner's reactions.
+
+A channel cutoff removes hidden keys from the ordered index. Replies use the earlier of their own creation time and the cached root time. Inserting, moving or removing a root updates its replies through the root index. Triggers use the sparse creation index to change only keys in the affected interval, keeping their timestamps for a later restoration. The page and activity probe always seek in reaction order. The first activity capture seeks by channel and update time above the confirmed version.
+
+[Query checks](../src-tauri/src/history/checks/reactions/received.rs) measure SQLite VM steps before and after `ANALYZE`. Reverse creation and reaction order for 5,000 visible posts and place either 32 or 5,000 newer keys below the cutoff. Repeat with replies above the cutoff and their root below it. Check page order, continuation and the quiet probe after all visible keys are seen. For an upgraded cache, confirm that a checkpoint covering 5,000 versions skips them without a temporary sort and a newer signed version advances the boundary.
+
+Format 101 remembers the last viewed reaction time and compact activity tab independently per team. Initialize once after recovery. The indicator probes the same index and access checks without decoding messages. Only leaving a displayed list advances the time to the newest reaction shown. A team departure or new login clears the corresponding preference and time.
+
 The Rust host opens an installation-specific SQLite file and binds access to the current account owner. A Tauri resource ID (RID) identifies an open account connection. The native operation checks the owner before serving data. Opening another connection for the same owner can reuse committed history. [Account history](../src-tauri/src/history.rs) · [Native history commands](../src-tauri/src/rest_ipc/history.rs)
 
 ## Reading a conversation

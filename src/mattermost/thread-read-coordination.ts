@@ -11,6 +11,7 @@ type Transport = Pick<
   | "markFollowedThreadRead"
   | "markThreadUnreadFromPost"
   | "readFollowedThreadState"
+  | "threadWriteRevision"
 >;
 type Membership = Awaited<ReturnType<Transport["readFollowedThreadState"]>>;
 type CheckBeforeRead = Parameters<Transport["markFollowedThreadRead"]>[5];
@@ -24,10 +25,22 @@ export type ThreadReadWindow = {
   rows: readonly ThreadReadReply[];
   through: number;
   readAt?: number;
+  previousViewedAt?: number;
+  hasEarlier?: boolean;
+  earlierUnread?: { before: number; count: number };
 };
 type Action = "auto" | "read" | "unread";
 export type ThreadMarkPost = ThreadPost & { createAt: number };
-type Unknown = Readonly<{ action: Action; post?: ThreadMarkPost }>;
+type Unknown = Readonly<{
+  action: Action;
+  post?: ThreadMarkPost;
+  previousViewedAt?: number;
+  recovery?: {
+    through?: number;
+    checkAfter?: number;
+    earlierUnread?: ThreadReadWindow["earlierUnread"];
+  };
+}>;
 type Manual =
   | { kind: "read" }
   | {
@@ -70,9 +83,20 @@ type Root = {
   autoWrite?: Promise<Outcome>;
   unknown?: Unknown;
   checked?: Unknown;
+  checkedRevision?: number;
   autoReview?: AutoReadReview;
 };
 const cancelled = Symbol("Thread read operation cancelled");
+
+// Deleting the last unread reply can clear the count without moving the timestamp.
+export function sameUnreadBoundary(
+  attempt: Unknown,
+  mark: Pick<ReadState, "unreadReplies" | "lastViewedAt">,
+) {
+  return (
+    mark.unreadReplies > 0 && mark.lastViewedAt === attempt.previousViewedAt
+  );
+}
 
 function notSent(reason: NotSent["reason"], error?: unknown): NotSent {
   return {
@@ -228,6 +252,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                   reply?: ThreadReadReply;
                   prepareWindow?: () => ThreadReadWindow;
                   checkBeforeRead?: CheckBeforeRead;
+                  retryOf?: Unknown;
                 }
               | Manual,
             observer?: AbortSignal,
@@ -261,6 +286,23 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             });
             observer?.addEventListener("abort", stopObserving, { once: true });
             const onSend = () => {
+              // Native preparation is asynchronous. Recheck the live viewport
+              // and membership before committing to the prepared timestamp.
+              if (
+                command.kind === "auto" &&
+                command.retryOf &&
+                (!available() ||
+                  root.unknown !== command.retryOf ||
+                  !dispatchedWindow ||
+                  command.prepareWindow?.().readAt !== dispatchedWindow.readAt)
+              )
+                throw new DOMException(
+                  "Thread recovery superseded",
+                  "AbortError",
+                );
+              // Spend the single retry only when native preparation succeeded.
+              if (command.kind === "auto" && command.retryOf?.recovery)
+                command.retryOf.recovery.through = undefined;
               if (!operation.sent) startDeadline();
               operation.sent = true;
             };
@@ -327,6 +369,10 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               signal.throwIfAborted();
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
               if (mark && command.kind === "auto") {
+                if (command.retryOf) {
+                  if (!operation.sent && mark.unreadReplies > 0) manual = true;
+                  setUncertainty();
+                }
                 entryConfirmed = true;
                 if (command.reply) covered.add(command.reply.id);
                 for (const row of dispatchedWindow?.rows ?? [])
@@ -359,7 +405,18 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               ) {
                 outcome = { kind: "refused", error };
               } else {
-                const attempt = { action: command.kind, post: markedPost };
+                const attempt: Unknown = {
+                  action: command.kind,
+                  post: markedPost,
+                  ...(command.kind === "auto" &&
+                    dispatchedWindow && {
+                      previousViewedAt: dispatchedWindow.previousViewedAt,
+                      recovery: command.retryOf?.recovery ?? {
+                        through: dispatchedWindow.through,
+                        earlierUnread: dispatchedWindow.earlierUnread,
+                      },
+                    }),
+                };
                 setUncertainty(attempt);
                 outcome = { kind: "unknown", attempt, error };
               }
@@ -395,6 +452,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
             },
             async observe(signal?: AbortSignal) {
               const revision = root.revision;
+              const writes = connection.threadWriteRevision();
               const unknown = root.unknown;
               const active = signal
                 ? AbortSignal.any([lifetime.signal, signal])
@@ -438,6 +496,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 publishAutoReview({ kind: "observed", mark: state });
               if (unknown && unknown === root.unknown) {
                 root.checked = unknown;
+                root.checkedRevision = writes;
                 if (unknown.action !== "auto") {
                   const post = unknown.post;
                   const selected =
@@ -455,11 +514,30 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               }
               return state;
             },
+            resolveAuto(attempt: Unknown, mark: ReadState) {
+              if (
+                !available() ||
+                root.active ||
+                root.waiting ||
+                manual ||
+                root.unknown !== attempt ||
+                root.checked !== attempt ||
+                attempt.action !== "auto"
+              )
+                return false;
+              // A different unread boundary can be a manual mark on another device.
+              if (sameUnreadBoundary(attempt, mark)) return false;
+              manual = mark.unreadReplies > 0;
+              entryConfirmed = true;
+              setUncertainty();
+              return true;
+            },
             async auto(
               observer: AbortSignal,
               reply?: ThreadReadReply,
               prepareWindow?: () => ThreadReadWindow,
               checkBeforeRead?: CheckBeforeRead,
+              retryOf?: Unknown,
             ): Promise<Outcome> {
               // A newer reply may arrive while the previous receipt is in flight.
               // Only the still-mounted observer for the latest delivery may continue.
@@ -473,15 +551,39 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 }
               }
               if (!available() || observer.aborted) return notSent("cancelled");
-              if (root.unknown) return blocked();
+              if (
+                root.unknown !== retryOf ||
+                (retryOf &&
+                  (root.checked !== retryOf ||
+                    retryOf.action !== "auto" ||
+                    !retryOf.recovery?.through))
+              )
+                return blocked();
               if (
                 manual ||
-                (reply ? covered.has(reply.id) : entryConfirmed) ||
+                (!retryOf &&
+                  (reply ? covered.has(reply.id) : entryConfirmed)) ||
                 root.active
               )
                 return notSent("busy");
               const pending = write(
-                { kind: "auto", reply, prepareWindow, checkBeforeRead },
+                {
+                  kind: "auto",
+                  reply,
+                  prepareWindow,
+                  // A write can leave the queue while the GET is in flight.
+                  checkBeforeRead:
+                    retryOf && checkBeforeRead
+                      ? (signal, queued) =>
+                          checkBeforeRead(
+                            signal,
+                            queued ||
+                              root.checkedRevision !==
+                                connection.threadWriteRevision(),
+                          )
+                      : checkBeforeRead,
+                  retryOf,
+                },
                 observer,
               );
               root.autoWrite = pending;
@@ -500,12 +602,16 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 (root.active && root.active.action !== "auto")
               )
                 return Promise.resolve(notSent("busy"));
+              const checked = root.checked === afterUnknown;
               if (command.kind === "unread") manual = true;
               if (root.unknown) {
                 // Consuming the permission to proceed does not settle the old write.
                 setUncertainty({ action: root.unknown.action });
               }
               if (!root.active) return write(command);
+              // This command can pass only the receipt it already checked.
+              // A lost retry replaces it and requires another observation.
+              const admitted = checked ? root.unknown : undefined;
               const pendingAuto = root.active;
               return new Promise((resolve) => {
                 function cancel(outcome: NotSent) {
@@ -521,13 +627,14 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 root.waiting = {
                   cancel,
                   settle(outcome) {
-                    if (root.unknown) cancel(blocked());
-                    else if (
+                    if (
                       accessRefused(outcome) ||
                       (outcome.kind === "not-sent" &&
                         outcome.reason === "access")
                     )
                       cancel(notSent("access"));
+                    else if (root.unknown && root.unknown !== admitted)
+                      cancel(blocked());
                     else if (!canFinish()) ownerClosed();
                     else {
                       root.waiting = undefined;

@@ -15,7 +15,12 @@ import {
 } from "../mattermost/local-history.ts";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
+import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
+import {
+  capturePublishedReadingOrigin,
+  publishedOriginLink,
+} from "./published-reading-history.ts";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
@@ -306,6 +311,8 @@ test("returning to a card after a failed verification still requires only a read
   await screen.findByText("Check card");
   view.unmount();
   expect(commands.state(bot.id)?.target).toEqual({
+    createAt: bot.createAt,
+    rootId: bot.rootId,
     id: bot.id,
     channelId: bot.channelId,
     updateAt: bot.updateAt,
@@ -1072,31 +1079,42 @@ test("choosing from a matching older projection preserves the latest committed o
   expect(commands.selection(restored, stage.id)).toBe(2);
 });
 
-test("the first open picker closes on a committed edit before the row catches up", async () => {
-  const fixture = setup();
-  const post = { ...withStage(), cardRevision: { updateAt: 41, dispatch: 1 } };
-  const view = render(<Timeline fixture={fixture} post={post} />);
-  const trigger = screen.getByRole("button", { name: "Stage" });
-  fireEvent.click(trigger);
-  expect(screen.getByRole("option", { name: "Live" })).toBeTruthy();
-  const edited = {
-    ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
-    cardRevision: { updateAt: 41, dispatch: 2 },
-  };
-  act(() =>
-    fixture.changes.notify(post.channelId, undefined, [
-      { ...edited, kind: "save" },
-    ]),
-  );
-  expect(screen.queryByRole("listbox")).toBeNull();
-  expect(document.activeElement).toBe(trigger);
-  expect(trigger.getAttribute("aria-disabled")).toBe("true");
-  await fixture.commands.send(post, stage.id, true, 2);
-  expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
-  view.rerender(<Timeline fixture={fixture} post={edited} />);
-  fireEvent.click(trigger);
-  expect(screen.getAllByRole("option")).toHaveLength(2);
-});
+test.each([false, true])(
+  "the open card picker closes on a committed edit before the row catches up (prior receipt: %s)",
+  async (prior) => {
+    const fixture = setup();
+    const post = {
+      ...withStage(),
+      cardRevision: { updateAt: 41, dispatch: 1 },
+    };
+    const view = render(<Timeline fixture={fixture} post={post} />);
+    if (prior) {
+      fixture.account.readPermalinkPost.mockResolvedValue(post);
+      await act(async () => fixture.commands.send(post, stage.id, true, 0));
+      fixture.account.executeCardAction.mockClear();
+    }
+    const trigger = screen.getByRole("button", { name: /^Stage/ });
+    fireEvent.click(trigger);
+    expect(screen.getByRole("option", { name: "Live" })).toBeTruthy();
+    const edited = {
+      ...withStage({ ...stage, options: stage.options.slice(0, 2) }),
+      cardRevision: { updateAt: 41, dispatch: 2 },
+    };
+    act(() =>
+      fixture.changes.notify(post.channelId, undefined, [
+        { ...edited, kind: "save" },
+      ]),
+    );
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-disabled")).toBe("true");
+    await fixture.commands.send(post, stage.id, true, 2);
+    expect(fixture.account.executeCardAction).not.toHaveBeenCalled();
+    view.rerender(<Timeline fixture={fixture} post={edited} />);
+    fireEvent.click(trigger);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  },
+);
 
 test("an edit and restoration in one turn invalidate the open choice before React renders", async () => {
   const fixture = setup();
@@ -1806,3 +1824,520 @@ test("a server ignoring the page offset cannot start an unbounded directory read
   expect(account.readCardDirectory).toHaveBeenCalledTimes(3);
   expect(account.executeCardAction).not.toHaveBeenCalled();
 });
+
+test.each(["https://ci.example.org/log?a=1&amp;b=2", "/team/pl/log"])(
+  "only opens a returned address on explicit activation after a read retry (%s)",
+  async (gotoLocation) => {
+    const fixture = setup();
+    const { account } = fixture;
+    const open = vi.fn();
+    const serverUrl = "https://chat.example.test";
+    const address = new URL(gotoLocation, serverUrl).href;
+    account.executeCardAction.mockResolvedValue({
+      kind: "accepted",
+      gotoLocation,
+    });
+    account.readPermalinkPost.mockRejectedValueOnce(new Error("network"));
+    render(
+      <PublishedLinkNavigation value={{ serverUrl, open }}>
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    const retry = await screen.findByRole("button", { name: "Check card" });
+    expect(document.querySelector(".published-command-note a")).toBeNull();
+    fireEvent.click(retry);
+    const link = await screen.findByRole("link", { name: address });
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(link);
+    expect(open).toHaveBeenCalledWith(address, link);
+    expect(account.executeCardAction).toHaveBeenCalledTimes(1);
+  },
+);
+test.each([
+  "//elsewhere.test",
+  "mailto:test@example.org",
+  "https://name@example.org",
+  "https:/bad.test",
+  "javascript:void(0)",
+  "example.org",
+  "https://ok.test/\\foo",
+])("keeps an invalid command address inert (%s)", async (gotoLocation) => {
+  const fixture = setup();
+  fixture.account.executeCardAction.mockResolvedValue({
+    kind: "accepted",
+    gotoLocation,
+  });
+  render(
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+    >
+      <Timeline fixture={fixture} />
+    </PublishedLinkNavigation>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  await screen.findByText("The bot accepted the command.");
+  expect(document.querySelector(".published-command-note a")).toBeNull();
+});
+test("an integration failure remains uncertain even after a successful read retry", async () => {
+  const fixture = setup();
+  const { account } = fixture;
+  account.executeCardAction.mockResolvedValue({
+    kind: "unconfirmed",
+    integrationError: true,
+  });
+  account.readPermalinkPost.mockRejectedValueOnce(new Error("network"));
+  render(<Timeline fixture={fixture} />);
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Check card" }));
+  await screen.findByText(/Integration error.*Pressing again/);
+  expect(account.executeCardAction).toHaveBeenCalledTimes(1);
+  expect(account.readPermalinkPost).toHaveBeenCalledTimes(2);
+});
+
+test.each(["missing", "no cards", "aborted"])(
+  "drops the result link when the source is %s",
+  async (reason) => {
+    const fixture = setup();
+    const { account, owner, commands } = fixture;
+    const open = vi.fn();
+    account.executeCardAction.mockResolvedValue({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    account.readPermalinkPost.mockImplementation(async () => {
+      if (reason === "aborted") owner.abort();
+      return reason === "missing"
+        ? null
+        : reason === "no cards"
+          ? { ...bot, cards: undefined }
+          : bot;
+    });
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+    await act(async () => commands.send(bot, button.id, true));
+    expect(account.readPermalinkPost).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".published-command-note a")).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+  },
+);
+
+test("returning after the confirming read retains the result and its reading origin", async () => {
+  const geometry = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, 320, 480));
+  onTestFinished(() => {
+    geometry.mockRestore();
+  });
+  const fixture = setup();
+  const open = vi.fn();
+  const href = "https://chat.example.test/team/pl/" + "j".repeat(26);
+  const source = () =>
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+  fixture.account.executeCardAction.mockResolvedValue({
+    kind: "accepted",
+    gotoLocation: href,
+  });
+  let finish!: (post: LocalPost) => void;
+  fixture.account.readPermalinkPost.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const first = source();
+  fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+  await waitFor(() =>
+    expect(fixture.account.readPermalinkPost).toHaveBeenCalledOnce(),
+  );
+  first.unmount();
+  await act(async () => finish(bot));
+  const second = source();
+  const link = screen.getByRole<HTMLAnchorElement>("link", { name: href });
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(open).toHaveBeenCalledWith(href, link);
+  const origin = capturePublishedReadingOrigin(link, {
+    teamId: "team",
+    channelId: bot.channelId,
+    threadRootId: null,
+  });
+  if (!origin) throw Error("Missing command result origin");
+  second.unmount();
+  source();
+  const returned = screen.getByRole<HTMLAnchorElement>("link", { name: href });
+  const row = returned.closest<HTMLElement>("[data-post-id]");
+  if (!row) throw Error("Missing source");
+  expect(publishedOriginLink(row, origin.link)).toEqual({ link: returned });
+  expect(fixture.account.executeCardAction).toHaveBeenCalledOnce();
+});
+
+test.each(["save", "remove"] as const)(
+  "drops the result link during another send after %s without cards",
+  async (kind) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    const post = {
+      ...bot,
+      cardRevision: { updateAt: bot.updateAt, dispatch: 1 },
+    };
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    account.readPermalinkPost
+      .mockResolvedValueOnce(post)
+      .mockResolvedValueOnce(null);
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} post={post} />
+      </PublishedLinkNavigation>,
+    );
+    await act(async () => commands.send(post, button.id, true));
+    const link = () => document.querySelector(".published-command-note a");
+    expect(link()).toBeTruthy();
+    let finish!: () => void;
+    account.executeCardAction.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ kind: "accepted" });
+        }),
+    );
+    let sending!: Promise<void>;
+    act(() => {
+      sending = commands.send(post, button.id, true);
+    });
+    expect(link()).toBeTruthy();
+    act(() =>
+      changes.notify(post.channelId, undefined, [
+        kind === "remove"
+          ? { kind, id: post.id, channelId: post.channelId }
+          : {
+              ...post,
+              kind,
+              cards: [],
+              cardRevision: { updateAt: post.updateAt, dispatch: 2 },
+            },
+      ]),
+    );
+    expect(link()).toBeNull();
+    await act(async () => {
+      finish();
+      await sending;
+    });
+    expect(link()).toBeNull();
+  },
+);
+
+test.each(["body", "unavailable", "cutoff"] as const)(
+  "drops the result link on committed %s access loss",
+  async (kind) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+    await act(async () => commands.send(bot, button.id, true));
+    const link = () => document.querySelector(".published-command-note a");
+    expect(link()).toBeTruthy();
+    act(() =>
+      changes.notifyAccess(bot.channelId, undefined, {
+        kind: "body",
+        postId: "other",
+      }),
+    );
+    expect(link()).toBeTruthy();
+    act(() =>
+      changes.notifyAccess(
+        bot.channelId,
+        undefined,
+        kind === "cutoff"
+          ? { kind, time: bot.createAt }
+          : { kind, postId: bot.id },
+      ),
+    );
+    expect(link()).toBeNull();
+  },
+);
+
+test.each(["body", "remove"] as const)(
+  "drops the result link when a confirming snapshot arrives after %s",
+  async (kind) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    let finish!: (post: LocalPost) => void;
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    account.readPermalinkPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} />
+      </PublishedLinkNavigation>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    act(() => {
+      if (kind === "body")
+        changes.notifyAccess(bot.channelId, undefined, {
+          kind,
+          postId: bot.id,
+        });
+      else
+        changes.notify(bot.channelId, undefined, [
+          { kind, channelId: bot.channelId, id: bot.id },
+        ]);
+    });
+    await act(async () => finish(bot));
+    expect(document.querySelector(".published-command-note a")).toBeNull();
+    expect(commands.blocked(bot)).toBe(true);
+    expect(account.executeCardAction).toHaveBeenCalledOnce();
+  },
+);
+
+test("an integration failure preserves both pending names and the side-effect warning", async () => {
+  const fixture = setup();
+  const other = { ...button, id: "other", name: "Nikita" };
+  const post = { ...bot, cards: [{ fields: [], actions: [button, other] }] };
+  fixture.account.readPermalinkPost.mockResolvedValue(post);
+  fixture.account.executeCardAction
+    .mockResolvedValueOnce({ kind: "unconfirmed" })
+    .mockResolvedValueOnce({ kind: "unconfirmed", integrationError: true });
+  render(<Timeline fixture={fixture} post={post} />);
+  for (const id of [button.id, other.id])
+    await act(async () => fixture.commands.send(post, id, true));
+  const warning = screen.getByText(/Integration error/).textContent;
+  expect(warning).toContain("Anna");
+  expect(warning).toContain("Nikita");
+  expect(warning).toContain("The bot may have run");
+  expect(warning?.match(/Pressing again/g)).toHaveLength(1);
+});
+
+test("shows the returned address when a newer commit restores the source before verification", async () => {
+  const fixture = setup();
+  const { account, commands, changes } = fixture;
+  let finish!: () => void;
+  const version = (dispatch: number, cards = bot.cards) => ({
+    ...bot,
+    cards,
+    cardRevision: { updateAt: bot.updateAt, dispatch },
+  });
+  account.executeCardAction.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            kind: "accepted",
+            gotoLocation: "https://ci.example.org/log",
+          });
+      }),
+  );
+  account.readPermalinkPost.mockResolvedValue(version(3));
+  const scene = (dispatch: number) => (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+    >
+      <Timeline fixture={fixture} post={version(dispatch)} />
+    </PublishedLinkNavigation>
+  );
+  const view = render(scene(1));
+  let sending!: Promise<void>;
+  act(() => {
+    sending = commands.send(version(1), button.id, true);
+  });
+  act(() => {
+    for (const post of [version(2, []), version(3)])
+      changes.notify(bot.channelId, undefined, [{ ...post, kind: "save" }]);
+  });
+  view.rerender(scene(3));
+  await act(async () => {
+    finish();
+    await sending;
+  });
+  expect(document.querySelector(".published-command-note a")).toBeTruthy();
+  expect(account.readPermalinkPost).toHaveBeenCalledOnce();
+});
+
+test.each([true, false])(
+  "keeps the returned address when a newer edit still has cards before snapshot delivery (empty snapshot %s)",
+  async (empty) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    let finish!: (post: LocalPost) => void;
+    const version = (dispatch: number) => ({
+      ...bot,
+      cards: [{ title: String(dispatch), fields: [], actions: [button] }],
+      cardRevision: { updateAt: bot.updateAt, dispatch },
+    });
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: "https://ci.example.org/log",
+    });
+    account.readPermalinkPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const show = (dispatch: number) => (
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} post={version(dispatch)} />
+      </PublishedLinkNavigation>
+    );
+    const view = render(show(1));
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    act(() =>
+      changes.notify(bot.channelId, undefined, [
+        { ...version(2), kind: "save" },
+      ]),
+    );
+    view.rerender(show(2));
+    await act(async () =>
+      finish(empty ? { ...version(1), cards: [] } : version(1)),
+    );
+    expect(document.querySelector(".published-command-note a")).toBeTruthy();
+    expect(commands.blocked(version(1))).toBe(true);
+    expect(commands.blocked(version(2))).toBe(false);
+  },
+);
+
+test.each(["accepted", "unconfirmed"] as const)(
+  "a newer observation settles a late %s picker receipt against the visible card",
+  async (kind) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    let finish!: (post: LocalPost) => void;
+    const first = {
+      ...withStage(),
+      cardRevision: { updateAt: bot.updateAt, dispatch: 1 },
+    };
+    const latest = {
+      ...(kind === "accepted"
+        ? withStage()
+        : withStage({ ...stage, defaultOption: "dev" })),
+      cardRevision: { updateAt: bot.updateAt, dispatch: 2 },
+    };
+    account.executeCardAction.mockResolvedValueOnce({ kind });
+    account.readPermalinkPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const show = (post: LocalPost) => (
+      <Timeline fixture={fixture} post={post} />
+    );
+    const view = render(show(first));
+    fireEvent.click(screen.getByRole("button", { name: "Stage" }));
+    fireEvent.click(screen.getByRole("option", { name: "Live" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    act(() =>
+      changes.notify(bot.channelId, undefined, [{ ...latest, kind: "save" }]),
+    );
+    view.rerender(show(latest));
+    await act(async () => finish(first));
+    if (kind === "accepted") {
+      expect(commands.selection(latest, stage.id)).toBe(2);
+      expect(screen.getByRole("button", { name: /Stage/ }).textContent).toBe(
+        "Stage: Live",
+      );
+    } else {
+      expect(screen.getByText(/The card changed/)).toBeTruthy();
+      expect(commands.blocked(first)).toBe(true);
+    }
+  },
+);
+
+test.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  "drops the result after loss of access (pending %s, leave and return %s)",
+  async (pending, leave) => {
+    const fixture = setup();
+    const { account, commands, changes } = fixture;
+    const post = { ...bot, rootId: "r".repeat(26) };
+    const href = "https://ci.example.org/log?a=1&b=2";
+    account.executeCardAction.mockResolvedValueOnce({
+      kind: "accepted",
+      gotoLocation: href,
+    });
+    let finish!: () => void;
+    account.readPermalinkPost.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(post);
+        }),
+    );
+    render(
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.test", open: vi.fn() }}
+      >
+        <Timeline fixture={fixture} post={post} />
+      </PublishedLinkNavigation>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Anna" }));
+    await waitFor(() =>
+      expect(account.readPermalinkPost).toHaveBeenCalledOnce(),
+    );
+    if (!pending) {
+      await act(async () => finish());
+      expect(screen.getByRole("link", { name: href })).toBeTruthy();
+    }
+    if (leave)
+      act(() => {
+        changes.sourceChanged(post.channelId, { kind: "left" });
+        changes.sourceChanged(post.channelId, { kind: "joined" });
+      });
+    else
+      act(() =>
+        changes.notify(post.channelId, undefined, [
+          { kind: "remove", id: post.rootId, channelId: post.channelId },
+        ]),
+      );
+    if (pending) await act(async () => finish());
+    expect(screen.queryByRole("link", { name: href })).toBeNull();
+    if (leave) expect(commands.state(post.id)).toBeUndefined();
+    else expect(commands.blocked(post)).toBe(true);
+  },
+);

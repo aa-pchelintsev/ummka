@@ -8,19 +8,83 @@ import {
   useSyncExternalStore,
 } from "react";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import type {
-  AccountThreadReads,
-  ThreadMarkPost,
-  ThreadReadReply,
-  ThreadReadVisit,
-  ThreadReadWindow,
+import {
+  type AccountThreadReads,
+  sameUnreadBoundary,
+  type ThreadMarkPost,
+  type ThreadReadReply,
+  type ThreadReadVisit,
+  type ThreadReadWindow,
 } from "../mattermost/thread-read-coordination.ts";
+import { retryDelay } from "./read-state-checks.ts";
 import type { openThreadFollowControl } from "./thread-follow-control.ts";
 import type { ThreadOpeningMark as Mark } from "./thread-inbox.ts";
 import type { ThreadInboxModel } from "./use-workspace-thread-inbox.ts";
-import { mayKeepCache, workspaceFailure } from "./workspace-data.ts";
+import {
+  mayKeepCache,
+  temporaryHistoryFailure,
+  workspaceFailure,
+} from "./workspace-data.ts";
 
 type Following = ReturnType<typeof openThreadFollowControl>;
+
+type Attempt = NonNullable<ReturnType<ThreadReadVisit["getUncertainty"]>>;
+type VisibleWindow = ThreadReadWindow & { atEnd: boolean };
+
+function sameReadPosition(a: Mark, b: Mark) {
+  return (
+    a.lastViewedAt === b.lastViewedAt && a.unreadReplies === b.unreadReplies
+  );
+}
+
+// A jump to the latest page leaves earlier unread replies outside the window.
+// Only the original signed count can account for that prefix. Never increase
+// it from a recovery GET: a new reply can share the last visible timestamp.
+function earlierUnread(mark: Mark | undefined, window: ThreadReadWindow) {
+  const first = window.rows[0];
+  if (
+    !mark ||
+    !window.hasEarlier ||
+    !first ||
+    first.createAt <= mark.lastViewedAt ||
+    mark.lastReplyAt !== window.through ||
+    mark.unreadReplies <= window.rows.length
+  )
+    return;
+  return {
+    before: first.createAt,
+    count: mark.unreadReplies - window.rows.length,
+  };
+}
+
+function coversUnread(attempt: Attempt, mark: Mark, window: ThreadReadWindow) {
+  const prefix = attempt.recovery?.earlierUnread;
+  const verified = window.rows.filter(
+    (row) =>
+      row.createAt > mark.lastViewedAt &&
+      (!prefix || row.createAt >= prefix.before),
+  ).length;
+  return (
+    (mark.lastReplyAt ?? 0) <= window.through &&
+    verified + (prefix?.count ?? 0) >= mark.unreadReplies
+  );
+}
+
+function canRepeatView(
+  attempt: Attempt,
+  mark: Mark | undefined,
+  window: VisibleWindow,
+) {
+  return Boolean(
+    mark &&
+      sameUnreadBoundary(attempt, mark) &&
+      attempt.recovery?.through &&
+      window.atEnd &&
+      window.through >= attempt.recovery?.through &&
+      window.through > mark.lastViewedAt &&
+      coversUnread(attempt, mark, window),
+  );
+}
 
 export function useThreadActionState(
   reads: AccountThreadReads | undefined,
@@ -191,8 +255,9 @@ export function useThreadPaneRead(
 
   async function confirmView(
     signal: AbortSignal,
-    readWindow: () => ThreadReadWindow & { atEnd: boolean },
+    readWindow: () => VisibleWindow,
     reply?: ThreadReadReply,
+    recovery?: Attempt,
   ) {
     if (!inbox || !visit || !online || inbox.isRootUnavailable(rootId)) return;
     let through: number | undefined;
@@ -221,14 +286,27 @@ export function useThreadPaneRead(
           : undefined;
         previous?.();
       }
+      const previousViewedAt = membership?.lastViewedAt;
+      if (recovery) {
+        // The account queue may have waited for a bulk read or a different view.
+        if (!canRepeatView(recovery, membership, window))
+          throw new DOMException("Thread recovery superseded", "AbortError");
+        return { ...window, previousViewedAt, readAt: next + 1 };
+      }
       const latest = membership?.lastReplyAt;
       return !window.atEnd || (latest !== undefined && latest > next)
-        ? { ...window, readAt: next }
-        : window;
+        ? { ...window, previousViewedAt, readAt: next }
+        : {
+            ...window,
+            previousViewedAt,
+            earlierUnread: earlierUnread(membership, window),
+          };
     };
-    const checkBeforeRead = async (active: AbortSignal) => {
-      // The account runs this check after any earlier thread or team write.
-      let membership = inbox.currentMembership(rootId);
+    const checkBeforeRead = async (active: AbortSignal, queued: boolean) => {
+      // A late PUT or bulk write can settle after the recovery GET. Observe
+      // again inside the queue before choosing a timestamp for the retry.
+      let membership =
+        recovery && queued ? undefined : inbox.currentMembership(rootId);
       while (!membership) {
         const accept = inbox.beginMembershipRead();
         const observed = await visit.observe(active);
@@ -237,7 +315,11 @@ export function useThreadPaneRead(
           throw new DOMException("Thread visit ended", "AbortError");
         accept(observed);
         membership = inbox.currentMembership(rootId);
+        if (recovery && membership && !sameReadPosition(membership, observed))
+          membership = undefined;
       }
+      if (recovery && !sameUnreadBoundary(recovery, membership))
+        return membership;
       const visibleThrough = Math.max(
         reply?.createAt ?? 0,
         readWindow().through,
@@ -260,6 +342,7 @@ export function useThreadPaneRead(
         reply,
         prepareWindow,
         checkBeforeRead,
+        recovery,
       );
       if (outcome.kind === "confirmed" && !inbox.isRootUnavailable(rootId)) {
         if (finishPreview) finishPreview(outcome.mark, through);
@@ -271,6 +354,7 @@ export function useThreadPaneRead(
             previewMembership,
           );
         const accepted = inbox.latestMembership(rootId) ?? outcome.mark;
+        if (recovery && through === undefined) setObservation(outcome.mark);
         setCommandMark(accepted);
         return accepted;
       }
@@ -344,7 +428,12 @@ export function useThreadPaneRead(
     }
   }
 
-  async function checkView(signal: AbortSignal, onRevoked: () => void) {
+  async function checkView(
+    signal: AbortSignal,
+    onRevoked: () => void,
+    visibleWindow: () => VisibleWindow,
+    verifyEnd: () => Promise<void> | undefined,
+  ) {
     if (
       !visit ||
       (!visit.getUncertainty() && !visit.getAutoReview()) ||
@@ -352,6 +441,8 @@ export function useThreadPaneRead(
       inbox.isRootUnavailable(rootId)
     )
       return;
+    const attempt = visit.getUncertainty();
+    let preparingRetry = false;
     try {
       const accept = inbox.beginMembershipRead();
       const answer = await visit.observe(signal);
@@ -368,9 +459,56 @@ export function useThreadPaneRead(
         )
           setManual({ status: "checked", mark });
         setCommandMark(mark);
+        if (
+          attempt?.action !== "auto" ||
+          attempt !== visit.getUncertainty() ||
+          manualPending.current
+        )
+          return;
+        // A later list request won the inbox race. Resolve contradictory
+        // snapshots with another point read before considering a write.
+        if (!sameReadPosition(mark, answer)) return true;
+        if (visit.resolveAuto(attempt, mark)) {
+          setObservation(mark);
+          return;
+        }
+        const window = visibleWindow();
+        if (
+          attempt.recovery?.through &&
+          window.atEnd &&
+          !coversUnread(attempt, mark, window)
+        ) {
+          await verifyEnd();
+          // Let the refreshed replies render before checking the viewport again.
+          return (
+            !signal.aborted && coversUnread(attempt, mark, visibleWindow())
+          );
+        }
+        if (canRepeatView(attempt, mark, window)) {
+          preparingRetry = true;
+          await confirmView(signal, visibleWindow, undefined, attempt);
+        }
       }
     } catch (error) {
-      if (!signal.aborted) handleError(error, visit, onRevoked);
+      if (!signal.aborted) {
+        handleError(error, visit, onRevoked);
+        // A signed refresh can supersede an unsent retry during native
+        // preparation. Observe that boundary before dismissing the notice.
+        const latest = inbox.currentMembership(rootId);
+        const superseded =
+          preparingRetry &&
+          attempt?.recovery?.through &&
+          visit.isCurrent() &&
+          visit.getUncertainty() === attempt &&
+          (!latest ||
+            !sameUnreadBoundary(attempt, latest) ||
+            !coversUnread(attempt, latest, visibleWindow()));
+        if (superseded || temporaryHistoryFailure(error)) {
+          if (attempt?.recovery)
+            attempt.recovery.checkAfter = Date.now() + retryDelay(error, 0);
+          return true;
+        }
+      }
     }
   }
   const missing = manual?.status === "checked" && !manual.mark;
@@ -378,8 +516,8 @@ export function useThreadPaneRead(
   const mark = missing
     ? undefined
     : (manual?.mark ??
-      listed ??
       (typeof observation === "object" ? observation : undefined) ??
+      listed ??
       (!online || visit?.getAutoReview() ? cached : undefined));
   const membership = useSyncExternalStore(
     useCallback(

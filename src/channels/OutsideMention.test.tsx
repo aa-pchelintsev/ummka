@@ -645,6 +645,6 @@ test("a retained warning in an archived channel never links a new owner of the h
   );
   expect(screen.queryByText("@Different")).toBeNull();
   expect(screen.queryByRole("button", { name: /^@/ })).toBeNull();
-  expect(screen.queryByText(addLabel)).toBeNull();
+  expect(screen.queryByText("Add to channel")).toBeNull();
   expect(account.changeChannelMember).not.toHaveBeenCalled();
 });

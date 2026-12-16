@@ -146,6 +146,8 @@
     "allow-read-cached-pdf-page-size",
     "allow-render-cached-pdf-region",
     "allow-close-cached-pdf",
+    "allow-reaction-activity",
+    "allow-read-received-reactions",
     "allow-check-thread-previews",
     "allow-read-channel-window",
     "allow-read-thread-window",

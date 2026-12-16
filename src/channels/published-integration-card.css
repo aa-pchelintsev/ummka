@@ -104,9 +104,30 @@
 .published-card-fields dd {
   margin: 0;
 }
+[data-card-disclosure-clipped] {
+  pointer-events: none;
+}
+.published-card-footer:not([data-expanded]) code {
+  white-space: nowrap;
+}
+.published-card-footer a[href] {
+  color: var(--inline-link);
+  text-decoration: underline;
+}
+.published-card-footer[data-expanded],
+.published-card-footer[data-expanded] code {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.published-integration-card .published-card-footer[data-expanded] {
+  align-items: flex-start;
+}
 .published-card-footer:not([data-expanded]) {
   overflow: hidden;
   white-space: nowrap;
+}
+.published-card-footer:not([data-expanded]):not([data-measuring-links]) {
   text-overflow: ellipsis;
 }
 
@@ -167,6 +188,15 @@
 .published-command-note {
   color: var(--muted);
   font-size: 0.8rem;
+}
+.published-command-note[data-integration-error] {
+  color: var(--error);
+}
+.published-post .published-command-note a[href] {
+  color: var(--message-link);
+  text-decoration: underline;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 .published-command-note + .published-command {
   display: block;

@@ -1095,6 +1095,13 @@ export function openThreadInbox(
       ),
     );
     if (changed) void confirmRead(mark);
+    else if (mark.unreadReplies === 0) {
+      // The list and the badge load independently. Even a matching row
+      // cannot confirm a total requested before the point observation.
+      pending.get("totals")?.cancel();
+      pending.delete("totals");
+      void refreshTotals();
+    }
   }
   function refreshReadState(delivery?: AbortSignal) {
     if (closed || delivery?.aborted) return Promise.resolve();

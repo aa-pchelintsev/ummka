@@ -87,7 +87,9 @@ export function useDisclosureTransition(
             ).find(
               (control) =>
                 control.closest(`[${clipping.clipped}]`) &&
-                control.tabIndex >= 0 &&
+                // Older WebViews hold clipped controls at -1 until expansion.
+                (control.tabIndex >= 0 ||
+                  Number(control.dataset.disclosureTab) >= 0) &&
                 !control.matches(":disabled") &&
                 !control.closest(
                   `[inert]:not([${clipping.clipped}]), [hidden]`,

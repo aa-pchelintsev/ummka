@@ -3480,6 +3480,10 @@ test("a modal prevents confirmation only until the target is uncovered", async (
   act(() => enqueue("first", href(root.id)));
   await waitFor(() => expect(held).toBe(true));
   fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  // The dialog loads on demand. Keep its import outside the DOM query deadline.
+  await act(async () => {
+    await import("./WorkspaceSettings.tsx");
+  });
   const appearance = await screen.findByRole("dialog", { name: "Settings" });
   await act(async () => ready.resolve());
   await waitFor(() => expect(blockedFocus).toHaveBeenCalled());

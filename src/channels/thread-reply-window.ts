@@ -1887,6 +1887,7 @@ export function openThreadReplyWindow(
           state.down.status === "end" &&
           rows.at(-1)?.id === state.replies.at(-1)?.id,
         rows,
+        hasEarlier: state.up.status === "ready",
         through: rows.reduce((time, row) => Math.max(time, row.createAt), 0),
       };
     },

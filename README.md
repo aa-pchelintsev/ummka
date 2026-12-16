@@ -22,7 +22,7 @@ Currently **in alpha**.
 - Preview images, CSV files, Markdown, and PDFs
 - Open Mermaid diagrams in messages and Markdown files
 
-Client-side Mattermost plugins are outside the project scope.
+Ummka supports buttons and menus in classic Mattermost attachments. Client-side plugins, interactive dialogs (including those opened by slash commands), and MM Blocks are outside the project scope.
 
 ## Installation
 

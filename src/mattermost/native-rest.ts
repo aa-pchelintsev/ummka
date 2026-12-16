@@ -1745,12 +1745,19 @@ export async function openAccountRestConnection(
           withheldBodies(committed.archived),
         );
       }
+      // An older denial can lose to a newer signed observation. Only a
+      // membership-checked permalink read may use the winning stored body.
+      if (denied)
+        return (
+          !requestedFile &&
+          committed.kind === "applied" &&
+          !committed.archived?.includes(postId)
+        );
       return (
-        !denied &&
-        (!requestedFile ||
-          (ids.includes(requestedFile) &&
-            committed.kind === "applied" &&
-            committed.confirmed.includes(postId)))
+        !requestedFile ||
+        (ids.includes(requestedFile) &&
+          committed.kind === "applied" &&
+          committed.confirmed.includes(postId))
       );
     });
   }
@@ -2532,6 +2539,29 @@ export async function openAccountRestConnection(
     },
     (address, signal) => historySync.reconcileVisit(address, signal),
   );
+  function reactionActivity(
+    teamId: string,
+    operation:
+      | { kind: "read" | "capture" }
+      | { kind: "seen"; through: number; membership: string }
+      | {
+          kind: "initialize";
+          captured: number;
+          recovered: number;
+          membership: string;
+        }
+      | { kind: "select"; tab: "mentions" | "reactions"; membership: string },
+  ) {
+    return readWhileOpen(() =>
+      invoke<{
+        membership: string;
+        baseline?: number;
+        seenThrough: number | null;
+        hasNew: boolean;
+        compactTab: "mentions" | "reactions";
+      }>("reaction_activity", { rid, teamId, operation }),
+    );
+  }
   const api = {
     ...connection,
     imageSources,
@@ -4802,6 +4832,35 @@ export async function openAccountRestConnection(
           ? cached()
           : null;
       }, signal);
+    },
+    readReactionActivity: (teamId: string, capture = false) =>
+      reactionActivity(teamId, { kind: capture ? "capture" : "read" }),
+    initializeReactionActivity: (
+      teamId: string,
+      snapshot: { captured: number; recovered: number; membership: string },
+    ) => reactionActivity(teamId, { kind: "initialize", ...snapshot }),
+    markReactionActivitySeen: (
+      teamId: string,
+      through: number,
+      membership: string,
+    ) => reactionActivity(teamId, { kind: "seen", membership, through }),
+    setCompactActivityTab: (
+      teamId: string,
+      tab: "mentions" | "reactions",
+      membership: string,
+    ) => reactionActivity(teamId, { kind: "select", membership, tab }),
+    readReceivedReactions(
+      teamId: string,
+      before: { at: number; id: string } | null = null,
+      limit = 30,
+    ) {
+      return readWhileOpen(() =>
+        invoke<{
+          membership: string;
+          items: { at: number; post: LocalPost }[];
+          next: { at: number; id: string } | null;
+        }>("read_received_reactions", { rid, teamId, before, limit }),
+      );
     },
     readSavedPost(channelId: string, postId: string) {
       return readWhileOpen(() =>

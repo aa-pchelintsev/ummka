@@ -314,6 +314,7 @@ export function fixture({
     readFollowedThreads: vi
       .fn<Account["readFollowedThreads"]>()
       .mockResolvedValue({ items: [], nextBefore: null }),
+    threadWriteRevision: () => 0,
     readFollowedThreadState: vi
       .fn<Account["readFollowedThreadState"]>()
       .mockRejectedValue(
