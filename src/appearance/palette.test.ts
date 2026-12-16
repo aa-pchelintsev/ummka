@@ -107,6 +107,31 @@ test("uses the unrounded sRGB contrast ratio on either side of the threshold", (
   ).toThrow(new PaletteError("presence", "navigation-hover"));
 });
 
+test.each([
+  ["light", auroraColors.light, "#9da8b8", "#7a899f"],
+  ["dark", auroraColors.dark, "#86909c", "#667282"],
+  [
+    "dark",
+    {
+      navigation: "#ffffff",
+      selected: "#061839",
+      presence: "#22706a",
+      notification: "#172941",
+    },
+    "#6c778a",
+    "#8c95a4",
+  ],
+] as const)(
+  "keeps muted rows legible on $1.navigation",
+  (mode, colors, text, icon) => {
+    const palette = resolvePalette(mode, colors);
+    expect(palette["navigation-quiet"]).toBe(text);
+    expect(palette["navigation-quiet-icon"]).toBe(icon);
+    expect(contrast(text, palette.navigation)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(icon, palette.navigation)).toBeGreaterThanOrEqual(3);
+  },
+);
+
 test("keeps sidebar presence readable against its navigation edge on selected rows", () => {
   const palettes = [
     resolvePalette("light"),

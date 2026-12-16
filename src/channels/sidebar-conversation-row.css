@@ -23,9 +23,23 @@
 .sidebar-conversation-row[data-unread] {
   --sidebar-conversation-weight: 730;
 }
+[data-sidebar-drop-area]:not([data-sidebar-drop="category"])
+  li:not(
+    :hover,
+    [data-sidebar-drag-source],
+    :has(:focus-visible, [aria-expanded="true"])
+  )
+  > .sidebar-conversation-row[data-muted]:not(
+    [aria-current="page"],
+    [data-unread],
+    [data-picked]
+  ) {
+  --sidebar-label: var(--navigation-quiet);
+  --sidebar-icon: var(--navigation-quiet-icon);
+}
 .sidebar-conversation-row__icon {
   flex: none;
-  color: var(--navigation-muted);
+  color: var(--sidebar-icon, var(--navigation-muted));
 }
 .sidebar-conversation-row[aria-current="page"] .sidebar-conversation-row__icon {
   color: inherit;
@@ -79,7 +93,7 @@
     [data-picked]
   )
   .sidebar-conversation-row__label {
-  color: var(--navigation-muted);
+  color: var(--sidebar-label, var(--navigation-muted));
 }
 .sidebar-conversation-row__count {
   flex: none;

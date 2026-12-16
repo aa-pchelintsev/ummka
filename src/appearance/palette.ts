@@ -130,6 +130,19 @@ function mix(color: string, weight: number, base: string) {
   return `#${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
+function quietNavigationColor(
+  text: string,
+  background: string,
+  minimum: number,
+) {
+  // The regular read color at 78% already passes on every accepted navigation.
+  for (let percent = 30; percent < 78; percent++) {
+    const color = mix(text, percent / 100, background);
+    if (contrast(color, background) >= minimum) return color;
+  }
+  return mix(text, 0.78, background);
+}
+
 function navigationPresence(color: string, backgrounds: string[], ink: string) {
   const legible = (fill: string) =>
     backgrounds.every((background) => contrast(fill, background) >= 3);
@@ -163,6 +176,8 @@ function colorsFor(
     "on-navigation": navText,
     "on-topbar": white,
     "navigation-muted": mix(navText, 0.78, navigation),
+    "navigation-quiet": quietNavigationColor(navText, navigation, 4.5),
+    "navigation-quiet-icon": quietNavigationColor(navText, navigation, 3),
     "navigation-hover": navigationHover,
     "navigation-picked": navigationPicked,
     "navigation-presence-away": navigationPresence(

@@ -2132,6 +2132,11 @@ test("the header and sidebar share a pending mute and the confirmed setting", as
   await act(async () => held.release());
   expect(blocked.disabled).toBe(false);
   fireEvent.click(rowMenu.getByRole("button", { name: "Close" }));
+  const muted = screen.getByRole("button", { name: "Home Muted" });
+  expect(muted.hasAttribute("data-muted")).toBe(true);
+  expect(
+    muted.querySelectorAll(".sidebar-conversation-row__icon"),
+  ).toHaveLength(1);
   fireEvent.click(opener);
   fireEvent.click(screen.getByRole("menuitem", { name: "Unmute" }));
   expect(
@@ -2146,6 +2151,7 @@ test("the header and sidebar share a pending mute and the confirmed setting", as
   expect(
     (await menu("Home")).getByRole("button", { name: "Mute" }),
   ).toBeTruthy();
+  expect(muted.hasAttribute("data-muted")).toBe(false);
 });
 
 test.runIf(isMobile).each([true, false])(
