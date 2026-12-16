@@ -983,6 +983,12 @@ test("personal events bypass a busy desktop snapshot, respect cancellation and f
           seen.push("cancelled");
           return;
         }
+        if (notice.postId === "j".repeat(26)) {
+          await new Promise<void>((resolve) =>
+            delivery.addEventListener("abort", () => resolve(), { once: true }),
+          );
+          delivery.throwIfAborted();
+        }
         seen.push(notice.change);
         if (notice.change === "deleted") await removal.promise;
       }
@@ -1031,7 +1037,18 @@ test("personal events bypass a busy desktop snapshot, respect cancellation and f
     snapshot.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(seen).toHaveLength(3);
+    const detached = receive(
+      {
+        ...personal,
+        postId: "j".repeat(26),
+        change: "created",
+        attachments: [],
+      },
+      lifetime,
+    );
+    await vi.advanceTimersByTimeAsync(0);
     mounted.abort();
+    await detached;
     await watching;
     await lease.close();
     pool.close();
