@@ -11,6 +11,26 @@ import {
   openChannelEventFixture,
 } from "./open-channel-event-fixture.ts";
 
+test("the signed command receipt waits for the browser WebSocket", async () => {
+  const fixture = openChannelEventFixture();
+  const reply = fixture.commandReply();
+  const req = new IncomingMessage(new Socket());
+  req.url = "/browser-action-check/api/v4/websocket";
+  req.headers = {
+    authorization: "Bearer fixture-browser-action",
+    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+  };
+  const socket = new PassThrough();
+  const chunks: Buffer[] = [];
+  socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+  assert(fixture.upgrade(req, socket));
+  await reply;
+  const output = Buffer.concat(chunks).toString();
+  assert.match(output, /"event":"hello".*"event":"ephemeral_message"/su);
+  assert.match(output, /The fixture received the confirmed repeat\./u);
+  socket.destroy();
+});
+
 test("signed typing counts a superseded reconnect read whether or not its abort beats HTTP", () => {
   const cancelled = { outcome: "cancelled" };
   const completed = { outcome: "completed" };

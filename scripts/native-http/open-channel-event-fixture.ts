@@ -233,10 +233,11 @@ export function openChannelEventFixture(
     removedAt.set(post.id, post.create_at);
     rows.delete(post.id);
   }
-  async function until(check: () => boolean, detail: string | (() => string)) {
-    const until = Date.now() + 5000;
-    while (!check()) {
-      if (Date.now() >= until)
+  async function until<T>(check: () => T, detail: string | (() => string)) {
+    const deadline = Date.now() + 5000;
+    for (let result = check(); ; result = check()) {
+      if (result) return result;
+      if (Date.now() >= deadline)
         assert.fail(typeof detail === "function" ? detail() : detail);
       await new Promise((resolve) => setTimeout(resolve, 8));
     }
@@ -267,9 +268,9 @@ export function openChannelEventFixture(
     };
   }
   return {
-    commandReply() {
-      assert(
-        browserSocket && !browserSocket.destroyed,
+    async commandReply() {
+      const peer = await until(
+        () => (browserSocket?.writable ? browserSocket : undefined),
         "Missing signed browser channel socket",
       );
       const user_id = "f".repeat(26),
@@ -283,7 +284,7 @@ export function openChannelEventFixture(
         message: "The fixture received the confirmed repeat.",
         props: {},
       };
-      browserSocket.write(
+      peer.write(
         eventTextFrame(
           JSON.stringify({
             event: "ephemeral_message",

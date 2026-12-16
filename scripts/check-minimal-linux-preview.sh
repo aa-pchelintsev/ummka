@@ -123,7 +123,8 @@ elif [ -n "$gtk_test" ]; then
     docker cp "$gtk_test" "$desktop:/tmp/gtk-test"
 fi
 docker exec "$desktop" sh -ec '
-    apt-get update -qq
+    sed -i "s|http://security\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|" /etc/apt/sources.list.d/ubuntu.sources
+    apt-get --error-on=any update -qq || { sleep 5; apt-get --error-on=any update -qq; }
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     update-ca-certificates
 '

@@ -2888,6 +2888,7 @@ export function webviewServers(
       {
         joinedPublicRoom: visits.includes("directory-join"),
         exerciseQuickSwitch: !!androidIme,
+        signedEvents: !!androidIme,
         maxFileSize: androidIme ? undefined : "8192",
         directoryQueryPurpose: visits.includes("directory-query")
           ? "Updated release announcements"
@@ -2900,7 +2901,7 @@ export function webviewServers(
     );
     if (workspace) {
       if (workspace === "live-window-command-repeat")
-        eventWindow.commandReply();
+        await eventWindow.commandReply();
       if (workspace === "live-roles" && reconnectingDesignRoles) {
         const reads = visits.filter(
           (visit) => visit === "design-reconnect-profile",
@@ -5492,6 +5493,16 @@ export function webviewServers(
       // foreground read, and check the shape of the additional catalog sweeps.
       const extraReads = (name: string) =>
         count(visits, name) - count(expected, name);
+      if (platform === "android") {
+        // The socket can refresh the signed workspace policy after a resume.
+        const policy = ["live-config/client", "live-license/client"];
+        const [config, license] = policy.map(extraReads);
+        assert(
+          config === license && config >= 0 && config <= 1,
+          `Unexpected Android workspace policy refreshes: ${config},${license}`,
+        );
+        if (config === 1) expected.push(...policy);
+      }
       const accountRoster = [
         "users/me/teams",
         "users/me/teams/members",
@@ -5519,8 +5530,15 @@ export function webviewServers(
         "live-members",
         "live-categories",
       ];
-      for (const group of [accountRoster, peerCatalog, primaryCatalog])
+      const [teams, memberships, preferences] = accountRoster;
+      for (const group of [[teams, memberships], peerCatalog, primaryCatalog])
         checkSweep(group);
+      // Composer recovery can read preferences independently of the team roster.
+      assert(
+        extraReads(preferences) >=
+          Math.max(0, Math.min(extraReads(teams), extraReads(memberships)) - 1),
+        "Missing signed preferences in the extra account catalog sweeps",
+      );
       const sharedReads = [
         ...accountRoster,
         ...peerCatalog,

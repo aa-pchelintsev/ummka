@@ -3,8 +3,11 @@ FROM rust:1.95.0-slim-bookworm AS rust
 
 FROM ubuntu:24.04 AS toolchain
 # Track Noble security updates and scan the resolved packages in check-appimage-container.
+# Use the main Ubuntu archive for both pockets so the indexes and packages share a mirror.
 # hadolint ignore=DL3008
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+RUN sed -i 's|http://security\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|' /etc/apt/sources.list.d/ubuntu.sources \
+    && (apt-get --error-on=any update || { sleep 5; apt-get --error-on=any update; }) \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential ca-certificates file patchelf pkg-config jq perl gcc-13 cmake ninja-build curl patch mpg123 libavcodec-dev libavutil-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev zsync desktop-file-utils \
     libayatana-appindicator3-dev librsvg2-common librsvg2-dev libwebkit2gtk-4.1-dev \
     gstreamer1.0-libav gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
