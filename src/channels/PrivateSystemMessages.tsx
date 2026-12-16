@@ -93,7 +93,9 @@ export function privateMessages() {
           card.text?.trim() ||
           card.pretext?.trim() ||
           card.footer?.trim() ||
-          card.fields.length ||
+          card.fields.some(
+            (field) => field.title?.trim() || field.value?.trim(),
+          ) ||
           card.actions?.length,
       );
 

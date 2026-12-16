@@ -450,7 +450,7 @@ function mount(
     subscribeToDepartures: changes.subscribeToDepartures,
     notifyChannelHistoryChanged: changes.notify,
     notifySourceChanged: changes.sourceChanged,
-    reconcileSources: changes.reconcileSources,
+    roster: changes.roster,
     getSavedPostPresentation: saved.getPresentation,
     getSavedPostState: saved.get,
     isSavedPostPending: saved.isPending,

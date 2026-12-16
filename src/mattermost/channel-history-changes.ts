@@ -44,7 +44,7 @@ export type QuoteSourceRead = {
 type Departure = (channelId?: string) => void;
 type Audience = {
   departures: Set<Departure>;
-  teams?: ReadonlySet<string>;
+  teams?: Set<string>;
   channels: Map<string, Map<Listener, Subscription>>;
   handles: number;
   quoteSources: Map<string, QuoteSource>;
@@ -164,13 +164,21 @@ export function createChannelHistoryChanges(account?: string) {
       for (const listener of channels.get(channelId)?.values() ?? [])
         listener.sourceChanged?.(change);
     },
+    // Link previews use team names. Membership comparisons need stable IDs.
+    roster(teams: readonly { id: string }[], seed = false) {
+      if (closed || (seed && audience.teams)) return;
+      const previous = audience.teams;
+      const ids = new Set(teams.map((team) => team.id));
+      audience.teams = ids;
+      if (previous && [...previous].some((team) => !ids.has(team)))
+        for (const listener of audience.departures) listener();
+    },
+    teamLeft(teamId: string) {
+      if (closed) return;
+      audience.teams?.delete(teamId);
+      for (const listener of audience.departures) listener();
+    },
     reconcileSources(change: SourceChange = { kind: "reconcile" }) {
-      if (change.kind === "roster") {
-        const previous = audience.teams;
-        audience.teams = change.teams;
-        if (previous && [...previous].some((team) => !change.teams.has(team)))
-          for (const listener of audience.departures) listener();
-      }
       audience.quoteSources.clear();
       for (const listeners of channels.values())
         for (const listener of listeners.values())

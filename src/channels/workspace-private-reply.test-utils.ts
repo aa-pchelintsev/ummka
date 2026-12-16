@@ -17,7 +17,7 @@ type Answer = Awaited<ReturnType<Connection["submitDraftCommand"]>>;
 export async function checkClosedThreadReply(
   account: {
     accountConnection: Connection;
-    reconcileSources(change: { kind: "roster"; teams: Set<string> }): void;
+    roster(teams: { id: string }[], seed?: boolean): void;
     notifySourceChanged(channel: string, change: { kind: "left" }): void;
     readDraft: Mock<Connection["readDraft"]>;
     deliverAccountNotice(notice: ChannelEventNotice): Promise<void>;
@@ -31,10 +31,8 @@ export async function checkClosedThreadReply(
     .mockReturnValue(response.promise);
   account.accountConnection.submitDraftCommand = execute;
   const roster = (...teams: string[]) =>
-    act(() =>
-      account.reconcileSources({ kind: "roster", teams: new Set(teams) }),
-    );
-  roster("original");
+    act(() => account.roster(teams.map((id) => ({ id }))));
+  account.roster([{ id: "original" }], true);
   const open = () =>
     fireEvent.click(
       screen.getByRole("button", { name: /Open thread, 1 reply/ }),
@@ -118,7 +116,6 @@ export async function checkClosedThreadReply(
   if (settlement === "saved")
     act(() => account.notifySourceChanged(general, { kind: "left" }));
   else {
-    roster("original", "another");
     expect(screen.getByText("Deployment receipt")).toBeTruthy();
     roster("another");
     roster("original", "another");

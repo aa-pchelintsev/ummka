@@ -79,3 +79,19 @@ test("a reply's root is checked against changes committed before SQLite returned
   expect(kept()).toBe(false);
   history.close();
 });
+
+test("team departures compare IDs across cached, signed and destination reads", () => {
+  const history = createChannelHistoryChanges();
+  const lost = vi.fn();
+  history.subscribeToDepartures(lost);
+  history.roster([{ id: "a" }, { id: "b" }], true);
+  history.roster([{ id: "b" }]);
+  expect(lost).toHaveBeenCalledOnce();
+  history.roster([{ id: "a" }, { id: "b" }], true);
+  history.roster([{ id: "b" }, { id: "c" }]);
+  history.teamLeft("c");
+  history.reconcileSources({ kind: "roster", teams: new Set(["renamed"]) });
+  history.roster([{ id: "b" }]);
+  expect(lost).toHaveBeenCalledTimes(2);
+  history.close();
+});

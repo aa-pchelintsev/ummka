@@ -344,7 +344,9 @@ test("personal integration replies may gain supported text until dismissed or wi
     userId: null,
     message: "",
     at: 500,
-    attachments: [{ image_url: "https://site.test/a.png" }],
+    attachments: [
+      { image_url: "https://site.test/a.png", fields: [{ value: "  " }] },
+    ],
   };
   store.receive(hidden);
   expect(store.read(place)).toHaveLength(0);
