@@ -272,6 +272,7 @@ fn main() {
         "read_cached_pdf_page_size",
         "render_cached_pdf_region",
         "close_cached_pdf",
+        "read_received_reactions",
         "check_thread_previews",
         "read_channel_window",
         "read_thread_window",

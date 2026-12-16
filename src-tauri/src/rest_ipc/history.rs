@@ -612,6 +612,21 @@ pub(crate) async fn store_live_reactions<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn read_received_reactions<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    team_id: String,
+    before: Option<crate::history::received::Cursor>,
+    limit: usize,
+) -> Result<crate::history::received::Page, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |view| {
+            view.read_received_reactions(&team_id, before, limit)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn check_thread_previews<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,

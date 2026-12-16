@@ -11,6 +11,8 @@ use crate::history::{
 use rusqlite::params;
 use serde_json::{Value, json};
 
+mod received;
+
 const BASE: &str = "https://history.example.test/reactions";
 const REPLY: &str = "pppppppppppppppppppppppppp";
 const OTHER_CHANNEL: &str = "eeeeeeeeeeeeeeeeeeeeeeeeee";

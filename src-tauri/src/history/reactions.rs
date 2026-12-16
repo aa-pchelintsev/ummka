@@ -9,7 +9,7 @@ const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PostReaction {
-    user_id: String,
+    pub(super) user_id: String,
     post_id: String,
     channel_id: String,
     emoji_name: String,

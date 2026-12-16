@@ -780,7 +780,7 @@ pub(crate) struct QuoteReference {
     source_team: Option<String>,
 }
 
-fn read_permitted_post(
+pub(super) fn read_permitted_post(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
     member_channel: Option<&str>,

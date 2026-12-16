@@ -4749,6 +4749,18 @@ export async function openAccountRestConnection(
           : null;
       }, signal);
     },
+    readReceivedReactions(
+      teamId: string,
+      before: { at: number; id: string } | null = null,
+      limit = 30,
+    ) {
+      return readWhileOpen(() =>
+        invoke<{
+          items: { at: number; post: LocalPost }[];
+          next: { at: number; id: string } | null;
+        }>("read_received_reactions", { rid, teamId, before, limit }),
+      );
+    },
     readSavedPost(channelId: string, postId: string) {
       return readWhileOpen(() =>
         invoke<LocalPost | null>("read_saved_post", { rid, channelId, postId }),
