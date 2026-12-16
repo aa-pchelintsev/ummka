@@ -159,7 +159,14 @@ async function checkFooterLinks(
   host: HTMLElement,
   view: ReturnType<typeof createRoot>,
 ) {
-  for (const label of ["plain", "strong", "space", "mono", "code"]) {
+  for (const label of [
+    "plain",
+    "strong",
+    "space",
+    "mono",
+    "code",
+    "code-space",
+  ]) {
     let opened = false;
     flushSync(() =>
       view.render(
@@ -178,10 +185,13 @@ async function checkFooterLinks(
               >
                 {label === "strong" ? (
                   <strong>Report</strong>
-                ) : label === "code" ? (
-                  <code style={{ padding: "0 3px", border: "1px solid" }}>
-                    Report
-                  </code>
+                ) : label.startsWith("code") ? (
+                  <>
+                    <code style={{ padding: "0 3px", border: "1px solid" }}>
+                      Report
+                    </code>
+                    {label === "code-space" ? " " : null}
+                  </>
                 ) : label === "space" ? (
                   "Report "
                 ) : (
@@ -224,7 +234,7 @@ async function checkFooterLinks(
         )
           throw Error("Unexpected footer link visibility");
       });
-      if (!clipped && label === "code") {
+      if (!clipped && label.startsWith("code")) {
         report.focus();
         report.click();
         if (document.activeElement !== report || !opened || report.tabIndex < 0)

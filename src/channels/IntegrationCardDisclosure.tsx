@@ -95,14 +95,17 @@ function ellipsisWidth(label: HTMLElement) {
 function footerControlBounds(control: Element) {
   // Measure the last glyph, excluding a trailing separator or the right
   // border and padding of inline code at the edge of the ellipsis.
-  let tail: Node = control;
-  while (tail.lastChild) tail = tail.lastChild;
-  if (tail instanceof Text) {
-    const end = tail.data.search(/[ \t\r\n]+$/u);
-    if (end >= 0 || tail.parentElement?.closest("code")) {
+  if (/\s$/u.test(control.textContent ?? "") || control.querySelector("code")) {
+    const text = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+    let tail: Text | undefined;
+    while (text.nextNode()) {
+      if (/\S/u.test(text.currentNode.textContent ?? ""))
+        tail = text.currentNode as Text;
+    }
+    if (tail) {
       const content = document.createRange();
       content.selectNodeContents(control);
-      content.setEnd(tail, end >= 0 ? end : tail.length);
+      content.setEnd(tail, tail.data.replace(/[ \t\r\n]+$/u, "").length);
       return content.getBoundingClientRect();
     }
   }
