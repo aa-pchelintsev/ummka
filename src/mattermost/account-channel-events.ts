@@ -221,7 +221,7 @@ type Apply = (
 ) => Promise<void>;
 
 // Both supported Mattermost versions retain at most 128 sent events for replay.
-const REMINDER_RECEIPT_LIMIT = 256;
+const RECENT_RECEIPT_LIMIT = 256;
 
 function available() {
   return (
@@ -234,7 +234,7 @@ async function observe(
   rid: number,
   apply: Apply,
   signal: AbortSignal,
-  reminderReceipts: Set<string>,
+  recentReceipts: Set<string>,
   sender: PersonalSender | undefined,
   onSocket?: (socket: string | null) => void,
   onAudience?: (change: ChannelAudienceChange, revision: number) => void,
@@ -268,7 +268,6 @@ async function observe(
       channelId: string;
       rootId: string | null;
       at: number;
-      revision: string;
       retire: () => void;
     }
   >();
@@ -388,7 +387,10 @@ async function observe(
     const attempt = new AbortController();
     current = { receipt: packet.receipt, attempt };
     const wire = packet.notice;
-    let replay = false;
+    // A resumed queue can replay several same-time edits, even after
+    // dismissal. Remember completed deliveries separately from live handles.
+    let personalRevision: string | undefined;
+    if (wire.kind === "reconcile" && wire.joinedTeams) revoke();
     if (wire.kind === "ownChannelMembership" && wire.change === "left")
       revoke(wire.channelId);
     if (wire.kind === "personalPost") {
@@ -397,14 +399,11 @@ async function observe(
       if (wire.change === "deleted") previous?.retire();
       else {
         const { channelId, rootId, at } = wire;
-        // A resumed queue may replay an edit. Equal timestamps alone
-        // cannot distinguish a duplicate from a replacement credential.
-        const revision = hash(
+        personalRevision = hash(
           new TextEncoder().encode(JSON.stringify(wire)),
         ).join(".");
-        replay = previous?.revision === revision;
         const replace =
-          !replay &&
+          !recentReceipts.has(personalRevision) &&
           (!previous ||
             (wire.change === "edited" &&
               previous.channelId === channelId &&
@@ -427,7 +426,6 @@ async function observe(
             channelId,
             rootId,
             at,
-            revision,
             retire: commands.retire,
           });
         }
@@ -460,7 +458,7 @@ async function observe(
           const receiptId =
             notice.kind === "ownPostReminderReceipt"
               ? notice.receiptId
-              : undefined;
+              : personalRevision;
           if (
             history &&
             liveActivity === "workspace" &&
@@ -482,8 +480,7 @@ async function observe(
               liveActivity === "workspace" &&
               notice.kind === "followedThreadsChanged"
             ) &&
-            !replay &&
-            (receiptId === undefined || !reminderReceipts.has(receiptId))
+            (receiptId === undefined || !recentReceipts.has(receiptId))
           ) {
             if (
               notice.kind === "personalPost" &&
@@ -507,10 +504,10 @@ async function observe(
               delivery,
             );
             if (!delivery.aborted && receiptId !== undefined) {
-              reminderReceipts.add(receiptId);
-              if (reminderReceipts.size > REMINDER_RECEIPT_LIMIT) {
-                const oldest = reminderReceipts.values().next().value;
-                if (oldest !== undefined) reminderReceipts.delete(oldest);
+              recentReceipts.add(receiptId);
+              if (recentReceipts.size > RECENT_RECEIPT_LIMIT) {
+                const oldest = recentReceipts.values().next().value;
+                if (oldest !== undefined) recentReceipts.delete(oldest);
               }
             }
           }
@@ -565,7 +562,7 @@ export function accountChannelEvents(rid: number, sender?: PersonalSender) {
   let appliedAudienceRevision = 0;
   let current: { signal: AbortSignal; done: Promise<void> } | undefined;
   // Keep recent applications across an observer restart for this signed window.
-  const reminderReceipts = new Set<string>();
+  const recentReceipts = new Set<string>();
   function observeChannelEvents(
     apply: Apply,
     signal: AbortSignal,
@@ -591,7 +588,7 @@ export function accountChannelEvents(rid: number, sender?: PersonalSender) {
         rid,
         apply,
         signal,
-        reminderReceipts,
+        recentReceipts,
         sender,
         (socket) => {
           activeSocket = socket;

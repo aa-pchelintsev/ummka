@@ -2156,22 +2156,24 @@ test("an edit replay keeps a pending personal action until a replacement queue r
     1,
     owner.executeCardAction,
   ).observeChannelEvents(apply, stop.signal);
-  const edit = () => ({
+  const edit = (cookie = "private") => ({
     ...personal,
     change: "edited" as const,
-    attachments: [{ actions: [{ id: "go", cookie: "private" }] }],
+    attachments: [{ actions: [{ id: "go", cookie }] }],
   });
   try {
     await native.send("1", "initial", personal);
+    await native.send("1", "older", edit("earlier"));
     await native.send("1", "edit", edit());
     await vi.waitFor(() => expect(native.acknowledgements).toContain("edit"));
     const handle = apply.mock.calls.at(-1)?.[0].commands;
     const first = handle.send(owner, "go");
+    await native.send("1", "older-again", edit("earlier"));
     await native.send("1", "replay", edit());
     await vi.waitFor(() => expect(native.acknowledgements).toContain("replay"));
     finish();
     expect((await first).kind).toBe("accepted");
-    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenCalledTimes(3);
     const second = handle.send(owner, "go");
     native.replaceQueue();
     finish();
@@ -2183,3 +2185,58 @@ test("an edit replay keeps a pending personal action until a replacement queue r
     await observing;
   }
 });
+
+test.each(["dismiss", "deletion", "roster"] as const)(
+  "a replay after %s cannot issue a replacement command",
+  async (kind) => {
+    const native = fixture(),
+      stop = new AbortController(),
+      apply = vi.fn().mockResolvedValue(undefined);
+    const owner = {
+      executeCardAction: vi.fn().mockResolvedValue({ kind: "accepted" }),
+    };
+    const observing = accountChannelEvents(
+      1,
+      owner.executeCardAction,
+    ).observeChannelEvents(apply, stop.signal);
+    const create = () => ({
+      ...personal,
+      attachments: [{ actions: [{ id: "go", cookie: "token" }] }],
+    });
+    try {
+      await native.send("1", "first", create());
+      await vi.waitFor(() =>
+        expect(native.acknowledgements).toContain("first"),
+      );
+      const handle = apply.mock.calls[0][0].commands;
+      if (kind === "dismiss") handle.retire();
+      else {
+        await native.send(
+          "1",
+          "end",
+          kind === "roster"
+            ? { kind: "reconcile", joinedTeams: [] }
+            : {
+                kind: "personalPost",
+                change: "deleted",
+                postId: personal.postId,
+              },
+        );
+        await vi.waitFor(() =>
+          expect(native.acknowledgements).toContain("end"),
+        );
+      }
+      expect((await handle.send(owner, "go")).kind).toBe("unavailable");
+      apply.mockClear();
+      await native.send("1", "again", create());
+      await vi.waitFor(() =>
+        expect(native.acknowledgements).toContain("again"),
+      );
+      expect(apply).not.toHaveBeenCalled();
+      expect(owner.executeCardAction).not.toHaveBeenCalled();
+    } finally {
+      stop.abort();
+      await observing;
+    }
+  },
+);
