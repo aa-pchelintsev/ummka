@@ -25,14 +25,15 @@
 
 .sidebar-favorite-trigger {
   position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: 2px;
-  display: grid;
+  top: 50%;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 26px;
   height: 26px;
   padding: 0;
   transform: translateY(-50%);
-  place-content: center;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -54,7 +55,7 @@
 }
 
 .sidebar-conversation-actions .sidebar-conversation-row {
-  padding-inline-end: var(--sidebar-row-end, 9px);
+  padding-right: var(--sidebar-row-end, 9px);
 }
 
 .sidebar-conversation-row__count,

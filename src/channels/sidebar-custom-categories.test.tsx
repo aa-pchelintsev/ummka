@@ -2081,10 +2081,10 @@ test("the heading keeps mute and leave unavailable offline", async () => {
   expect(account.changeOwnMembership).not.toHaveBeenCalled();
 });
 
-function startMute(width = 1180, applied = true) {
-  const { account } = start({ width });
+function startMute(width = 1180, applied = true, initiallyMuted = false) {
+  const { account, resize } = start({ width });
   const held = deferred();
-  let muted = false;
+  let muted = initiallyMuted;
   const baseRead = account.readTeamSidebar.getMockImplementation();
   if (!baseRead) throw Error("No sidebar fixture");
   account.readTeamSidebar.mockImplementation(async (id) => {
@@ -2107,8 +2107,25 @@ function startMute(width = 1180, applied = true) {
       if (applied) muted = changes.markUnread === "mention";
     },
   );
-  return { account, held };
+  return { account, held, resize };
 }
+
+test("removing a focused menu button restores the muted row on resize", async () => {
+  const { resize } = startMute(1180, true, true);
+  await draft();
+  fireEvent.click(await screen.findByRole("button", { name: "Design" }));
+  const row = await screen.findByRole("button", { name: "Home Muted" });
+  row.focus();
+  await userEvent.setup().tab();
+  const opener = screen.getByRole("button", { name: "Actions for Home" });
+  expect(document.activeElement).toBe(opener);
+  expect(row.closest("li")?.dataset.sidebarFocus).toBe("menu");
+  resize(700);
+  expect(opener.isConnected).toBe(false);
+  resize(1180);
+  const restored = await screen.findByRole("button", { name: "Home Muted" });
+  expect(restored.closest("li")?.dataset.sidebarFocus).toBeUndefined();
+});
 
 test("the header and sidebar share a pending mute and the confirmed setting", async () => {
   const { account, held } = startMute();

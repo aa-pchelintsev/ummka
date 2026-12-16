@@ -46,6 +46,12 @@ type Menu = {
 } & ({ kind: "category" | "row" } | { kind: "move"; rooms: readonly string[] });
 type MoveMenu = Extract<Menu, { kind: "move" }>;
 
+// Removing a focused trigger on resize does not dispatch React's blur event.
+function clearMenuFocus(row: HTMLLIElement | null) {
+  if (row?.dataset.sidebarFocus === "menu")
+    row.removeAttribute("data-sidebar-focus");
+}
+
 export function WorkspaceSidebar({
   sections,
   choose,
@@ -609,6 +615,7 @@ export function WorkspaceSidebar({
                 return (
                   <li
                     key={item.id}
+                    ref={hasActions ? undefined : clearMenuFocus}
                     data-sidebar-menu-open={expanded || undefined}
                     onFocus={(event) => {
                       event.currentTarget.dataset.sidebarFocus =
