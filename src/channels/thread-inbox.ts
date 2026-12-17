@@ -360,19 +360,20 @@ export function openThreadInbox(
       },
     };
   }
+  const emptyUnread = (filter: ThreadInboxTab) =>
+    filter === "unread" && pages.unread.status === "idle" && noUnreads();
   const snapshot = () => ({
     tab,
     awaitingEarlier: requestedEarlier.has(tab),
     previewUnread,
     previewReads,
-    page:
-      tab === "unread" && pages.unread.status === "idle" && noUnreads()
-        ? {
-            rows: withObservedRoots(pages.unread.rows ?? [], "unread"),
-            nextBefore: null,
-            status: "ready" as const,
-          }
-        : pages[tab],
+    page: emptyUnread(tab)
+      ? {
+          rows: withObservedRoots(pages.unread.rows ?? [], "unread"),
+          nextBefore: null,
+          status: "ready" as const,
+        }
+      : pages[tab],
     totals: projectedTotals(),
     closed,
   });
@@ -988,7 +989,9 @@ export function openThreadInbox(
       revisit &&
       (counts.status !== "ready" ||
         refreshNeeded.has(filter) ||
-        (pages[filter].status !== "ready" && !pending.has(filter)))
+        (pages[filter].status !== "ready" &&
+          !emptyUnread(filter) &&
+          !pending.has(filter)))
     )
       void refreshTotals();
     if (tab !== filter) {
@@ -1041,7 +1044,7 @@ export function openThreadInbox(
     counts = { ...counts, status: "idle" };
     pruneRoots();
     publish();
-    if (visibility !== "visible" && (interrupted || refreshNeeded.has(tab)))
+    if ((visibility !== "visible" && interrupted) || refreshNeeded.has(tab))
       return refreshReadState();
     return visibility === "visible" ? show(tab) : refreshTotals();
   }
@@ -1121,7 +1124,10 @@ export function openThreadInbox(
           if (mark.id !== selectedId) return null;
           // The selected row stays in its local slot, but no longer
           // belongs to the server page or its continuation.
-          if (visibility !== "visible" && row.unreadReplies > 0)
+          if (
+            row.unreadReplies > 0 &&
+            (visibility !== "visible" || pages[filter].nextBefore)
+          )
             refreshNeeded.add(filter);
           retainedRead = { id: mark.id, mark };
         } else if (retainedRead?.id === mark.id) retainedRead = null;

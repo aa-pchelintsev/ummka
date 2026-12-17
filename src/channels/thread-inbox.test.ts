@@ -109,6 +109,55 @@ test("startup totals that settle during a visit retain the page on leave", async
   expect(account.readFollowedThreads).toHaveBeenCalledOnce();
 });
 
+test("a quiet return to an empty Unread tab reuses its signed zero", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...totals,
+    totalUnreadThreads: 0,
+  });
+  await view.refreshTotals();
+  await view.show("unread");
+  view.hide();
+  await view.refreshReadState();
+  expect(view.getSnapshot().page).toEqual({
+    status: "ready",
+    rows: [],
+    nextBefore: null,
+  });
+  await view.show("unread", true);
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(2);
+});
+
+test("leaving before the read count settles replaces the retained unread cursor", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([b], true))
+    .mockResolvedValueOnce(page([c]));
+  await view.show("unread");
+  view.select(a.id);
+  const count = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(count.promise);
+  const confirmation = view.confirmRead({
+    ...a,
+    lastViewedAt: a.lastReplyAt,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  await Promise.resolve();
+  view.hide();
+  count.resolve(totals);
+  await confirmation;
+  await view.show("unread", true);
+  expect(view.getSnapshot().page.rows).toEqual([b]);
+  await view.loadMore();
+  expect(account.readFollowedThreads.mock.calls.map(([q]) => q.before)).toEqual(
+    [undefined, undefined, b.id],
+  );
+  expect(view.getSnapshot().page.rows).toEqual([b, c]);
+});
+
 test("a hidden zero clears obsolete unread pages after following", async () => {
   const { account, view } = setup();
   account.readFollowedThreads
@@ -874,6 +923,7 @@ test("only the already loaded selected read row survives until the next selectio
   const { account, view } = setup();
   account.readFollowedThreads
     .mockResolvedValueOnce(page([a, b], true))
+    .mockResolvedValueOnce(page([b], true))
     .mockResolvedValueOnce(page([c]));
   await view.show("unread");
   view.select(a.id);
@@ -1435,6 +1485,7 @@ test("dropping the retained row does not erase a newer observation of a missing 
   const older = deferred<Page>();
   account.readFollowedThreads
     .mockResolvedValueOnce(page([visibleA, b], true))
+    .mockResolvedValueOnce(page([b], true))
     .mockReturnValueOnce(older.promise)
     .mockResolvedValueOnce(page([a]));
   await view.show("unread");
