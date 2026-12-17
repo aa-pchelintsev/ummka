@@ -202,7 +202,7 @@ export function CreateTeamChannelDialog({
     <WindowDialog
       presentation="screen"
       ref={dialog}
-      className="directory-join-dialog create-channel-dialog"
+      className="window-form create-channel-dialog"
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();
@@ -212,7 +212,7 @@ export function CreateTeamChannelDialog({
       <header>
         <h2 id={id}>{text.create}</h2>
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={text.close}
           onClick={close}
         />

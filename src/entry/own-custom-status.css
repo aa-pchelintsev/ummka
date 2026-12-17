@@ -99,9 +99,6 @@
 .own-status-editor .own-profile-actions {
   flex-wrap: wrap;
 }
-.own-status-editor button:disabled {
-  opacity: 0.55;
-}
 .own-status-editor[data-platform] .own-status-input > button {
   min-width: 44px;
   min-height: 44px;

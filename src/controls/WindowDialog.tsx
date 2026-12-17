@@ -9,6 +9,7 @@ import {
 import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import "./window-dialog.css";
+import "./window-form.css";
 
 type Presentation = "task" | "actions" | "alert" | "screen" | "popover";
 type DialogProps = ComponentProps<"dialog">;

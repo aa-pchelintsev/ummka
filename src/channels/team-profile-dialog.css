@@ -98,7 +98,7 @@
 }
 .team-profile-dialog[data-presentation="screen"]
   :is(
-    .directory-join-close,
+    .window-form-close,
     footer button,
     input:not([type="checkbox"]),
     .team-icon-editor__controls > button

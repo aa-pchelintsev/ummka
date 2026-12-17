@@ -421,7 +421,7 @@ export function OwnProfileEditor({
         inert={confirm || undefined}
         presentation="screen"
         ref={dialog}
-        className="directory-join-dialog own-profile-dialog modal-layout"
+        className="window-form own-profile-dialog modal-layout"
         aria-labelledby={id}
         onCancel={(event) => {
           event.preventDefault();
@@ -529,7 +529,7 @@ function DiscardProfileChanges({
     <PromptDialog
       ref={dialog}
       presentation="alert"
-      className="directory-join-dialog own-profile-discard"
+      className="window-form own-profile-discard"
       aria-labelledby={title}
       heading={<h2 id={title}>{copy.discard}</h2>}
       onCancel={(event) => {

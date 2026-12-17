@@ -59,7 +59,7 @@ export function CloseConversationPrompt({
     <WindowDialog
       presentation="alert"
       ref={dialog}
-      className="directory-join-dialog create-channel-dialog archive-channel-dialog close-conversation-confirmation"
+      className="window-form create-channel-dialog archive-channel-dialog close-conversation-confirmation"
       aria-labelledby={id}
       aria-describedby={`${id}-detail`}
       onCancel={(event) => {
@@ -69,7 +69,7 @@ export function CloseConversationPrompt({
     >
       <header>
         <button
-          className="directory-join-close"
+          className="window-form-close"
           type="button"
           aria-label={text.back}
           onClick={() => finish(cancel)}
@@ -90,7 +90,7 @@ export function CloseConversationPrompt({
         </button>
         <h2 id={id}>{text.title}</h2>
         <button
-          className="directory-join-close"
+          className="window-form-close"
           type="button"
           aria-label={text.dismiss}
           onClick={() => finish(dismiss)}

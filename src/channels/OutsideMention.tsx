@@ -393,10 +393,10 @@ function ConfirmInvitation({
       id={dialogId}
       ref={dialog}
       presentation="alert"
-      className="directory-join-dialog outside-mention-dialog"
+      className="window-form outside-mention-dialog"
       close={
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={ru ? "Закрыть" : "Close"}
           onClick={cancel}
         />
@@ -432,7 +432,7 @@ function ConfirmInvitation({
         </button>
       }
     >
-      <div className="directory-join-body modal-scroll">
+      <div className="window-form-body modal-scroll">
         <p id={note}>
           {room.private
             ? ru

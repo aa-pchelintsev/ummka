@@ -614,7 +614,7 @@ export function TeamProfileDialog({
     <WindowDialog
       ref={dialog}
       presentation="screen"
-      className="directory-join-dialog create-channel-dialog team-profile-dialog window-dialog--navigation-insets"
+      className="window-form create-channel-dialog team-profile-dialog window-dialog--navigation-insets"
       data-team-icon={icon ? "true" : undefined}
       aria-labelledby={id}
       onKeyDownCapture={(event) => {
@@ -636,7 +636,7 @@ export function TeamProfileDialog({
         {compact && hasAccess && active && (
           <button
             ref={backButton}
-            className="directory-join-close team-profile-back"
+            className="window-form-close team-profile-back"
             type="button"
             aria-label={text.back}
             disabled={!canDismiss}
@@ -649,7 +649,7 @@ export function TeamProfileDialog({
           {compact && hasAccess && active ? text[active] : text.title}
         </h2>
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={text.close}
           disabled={!canDismiss}
           onClick={dismiss}

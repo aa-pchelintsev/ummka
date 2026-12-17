@@ -1,7 +1,7 @@
-.close-conversation-confirmation .directory-join-close {
+.close-conversation-confirmation .window-form-close {
   position: relative;
 }
-.close-conversation-confirmation .directory-join-close::before {
+.close-conversation-confirmation .window-form-close::before {
   position: absolute;
   inset: -6px;
   content: "";

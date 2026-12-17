@@ -220,7 +220,7 @@
 .bookmark-editor footer {
   padding: 12px 20px 16px;
 }
-.directory-join-dialog.bookmark-editor footer .bookmark-delete:last-child {
+.window-form.bookmark-editor footer .bookmark-delete:last-child {
   background: var(--danger-fill);
   color: var(--on-danger);
   font-weight: 600;

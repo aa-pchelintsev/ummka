@@ -383,7 +383,7 @@ export function OwnCustomStatusEditor({
     <WindowDialog
       ref={dialog}
       presentation="screen"
-      className="directory-join-dialog create-channel-dialog own-profile-dialog own-status-editor modal-layout"
+      className="window-form create-channel-dialog own-profile-dialog own-status-editor modal-layout"
       aria-labelledby={id}
       onClickCapture={(event) => {
         if (event.target !== event.currentTarget)

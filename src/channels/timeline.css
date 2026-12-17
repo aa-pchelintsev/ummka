@@ -755,7 +755,7 @@
 .outside-mention-action:hover:not([aria-disabled]) {
   text-decoration: underline;
 }
-.directory-join-dialog.outside-mention-dialog {
+.window-form.outside-mention-dialog {
   width: min(440px, calc(100vw - 24px));
 }
 .outside-mention-dialog .recipient-picker__row {

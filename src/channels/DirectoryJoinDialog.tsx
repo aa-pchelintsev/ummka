@@ -184,13 +184,13 @@ export function DirectoryJoinDialog({
   return (
     <PromptDialog
       ref={dialog}
-      className="directory-join-dialog"
+      className="window-form"
       aria-labelledby={id}
       heading={<h2 id={id}>{text.confirm}</h2>}
       close={
         <button
           type="button"
-          className="directory-join-close"
+          className="window-form-close"
           aria-label={text.dismiss}
           disabled={phase === "sending"}
           onClick={close}
@@ -237,7 +237,7 @@ export function DirectoryJoinDialog({
     >
       <section
         ref={content}
-        className="directory-join-body modal-scroll"
+        className="window-form-body modal-scroll"
         aria-labelledby={id}
         tabIndex={isMobile ? 0 : undefined}
       >

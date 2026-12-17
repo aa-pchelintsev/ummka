@@ -11,7 +11,6 @@ import type { EntryLanguage } from "../entry/language.ts";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
-import "./channel-directory.css";
 
 export type Bookmark = Extract<
   Awaited<ReturnType<WorkspaceConnection["readChannelBookmarks"]>>,
@@ -243,7 +242,7 @@ export function BookmarkEditor({
     <WindowDialog
       presentation="screen"
       ref={dialog}
-      className="directory-join-dialog bookmark-editor modal-layout"
+      className="window-form bookmark-editor modal-layout"
       aria-labelledby={id}
       onBackdropDismiss={dismiss}
       onCancel={(e) => {
@@ -255,7 +254,7 @@ export function BookmarkEditor({
         {existing && (
           <button
             type="button"
-            className="directory-join-close"
+            className="window-form-close"
             aria-label={t.back}
             onClick={back}
           >
@@ -264,7 +263,7 @@ export function BookmarkEditor({
         )}
         <h2 id={id}>{removing ? t.confirm : existing ? t.change : t.add}</h2>
         <button
-          className="directory-join-close"
+          className="window-form-close"
           type="button"
           aria-label={t.close}
           onClick={dismiss}

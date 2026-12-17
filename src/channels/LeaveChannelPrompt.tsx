@@ -28,7 +28,7 @@ export function LeaveChannelPrompt({
     <PromptDialog
       ref={dialog}
       presentation="alert"
-      className="directory-join-dialog archive-channel-dialog"
+      className="window-form archive-channel-dialog"
       aria-labelledby={title}
       aria-describedby={title + "-detail"}
       heading={

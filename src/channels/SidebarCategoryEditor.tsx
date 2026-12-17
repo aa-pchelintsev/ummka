@@ -76,7 +76,7 @@ export function SidebarCategoryEditor({
       ref={dialog}
       aria-labelledby={id}
       aria-describedby={create || receipt ? undefined : `${id}-note`}
-      className="directory-join-dialog create-channel-dialog sidebar-category-editor modal-layout"
+      className="window-form create-channel-dialog sidebar-category-editor modal-layout"
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) dismiss(true);
@@ -88,7 +88,7 @@ export function SidebarCategoryEditor({
       <header>
         <button
           type="button"
-          className="directory-join-close"
+          className="window-form-close"
           aria-label={text.back}
           onClick={() => dismiss(true)}
         >
@@ -109,7 +109,7 @@ export function SidebarCategoryEditor({
         <h2 id={id}>{heading}</h2>
         <button
           type="button"
-          className="directory-join-close"
+          className="window-form-close"
           aria-label={text.close}
           onClick={() => dismiss(false)}
         >

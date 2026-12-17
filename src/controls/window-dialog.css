@@ -73,8 +73,7 @@
 .window-dialog[data-presentation="alert"] button {
   min-height: 44px;
 }
-.window-dialog[data-presentation="alert"] header button,
-.own-profile-dialog[data-presentation="screen"] .directory-join-close {
+.window-dialog[data-presentation="alert"] header button {
   min-width: 48px;
   min-height: 48px;
   margin: -6px;

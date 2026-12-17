@@ -160,7 +160,7 @@ export function ArchiveTeamChannelDialog({
   return (
     <WindowDialog
       presentation="alert"
-      className="directory-join-dialog create-channel-dialog archive-channel-dialog"
+      className="window-form create-channel-dialog archive-channel-dialog"
       ref={dialog}
       aria-labelledby={id}
       aria-describedby={`${id}-note`}
@@ -172,7 +172,7 @@ export function ArchiveTeamChannelDialog({
       <header>
         <h2 id={id}>{words.title(channel.displayName || channel.name)}</h2>
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={text.close}
           onClick={close}
         />

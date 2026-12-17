@@ -194,7 +194,7 @@ export function EditTeamChannelDialog({
   return (
     <WindowDialog
       presentation="screen"
-      className="directory-join-dialog create-channel-dialog"
+      className="window-form create-channel-dialog"
       ref={dialog}
       aria-labelledby={id}
       onCancel={(event) => {
@@ -205,7 +205,7 @@ export function EditTeamChannelDialog({
       <header>
         <h2 id={id}>{text.edit}</h2>
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={labels.close}
           onClick={close}
         />
