@@ -136,6 +136,7 @@ import {
   replyNotification,
   root,
   secondRoot,
+  type ThreadReadWrite,
   team,
   userId,
   visitReadThread,
@@ -423,16 +424,7 @@ function mount(
     ...(options.additionalProfiles ?? []),
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
-  const writeThreadRead =
-    vi.fn<
-      (
-        team: string,
-        root: string,
-        through?: number,
-        signal?: AbortSignal,
-        sent?: () => void,
-      ) => ReturnType<Connection["markFollowedThreadRead"]>
-    >();
+  const writeThreadRead = vi.fn<ThreadReadWrite>();
   const connection = {
     prepareOpeningPosts: vi.fn<Connection["prepareOpeningPosts"]>(
       async (posts) => posts,
@@ -21197,6 +21189,8 @@ test("a channel still mounted under another channel's inbox thread observes a re
 
 test.each([
   "notification",
+  "seen fits",
+  "seen scroll",
   "saved",
   "inbox",
   "late reply",
@@ -21221,7 +21215,12 @@ test.each([
     const incoming = { ...reply, userId: foreign };
     const late =
       entry !== "notification" && entry !== "saved" && entry !== "inbox";
-    const { state, mark } = notificationMembership(account, post, incoming);
+    const { state, mark } = notificationMembership(
+      account,
+      post,
+      incoming,
+      entry,
+    );
     const receipt = deferred<void>();
     write.mockImplementation(async () => {
       await receipt.promise;
@@ -21230,24 +21229,12 @@ test.each([
     });
     const { threads, row, pane } = await visitReadThread();
 
-    state.unreadReplies = 1;
+    const seen = entry.startsWith("seen");
+    if (!seen) state.unreadReplies = 1;
     const deliver =
       entry !== "inbox"
         ? notificationHistory(account, post, incoming, entry, target)
         : undefined;
-    if (entry === "partial" || entry === "lost fits")
-      write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
-        sent?.();
-        if (entry === "partial")
-          account.readFollowedThreadState.mockResolvedValue({
-            ...mark(),
-            lastViewedAt: 200,
-            lastReplyAt: 300,
-            unreadReplies: 1,
-            following: true,
-          });
-        throw new TypeError("Lost receipt");
-      });
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
@@ -21257,7 +21244,7 @@ test.each([
     expect(write).not.toHaveBeenCalled();
     const feed = (await pane()).getByRole("region", { name: "Replies" });
     if (late) {
-      if (!entry.startsWith("fits") && entry !== "lost fits")
+      if (!seen && !entry.startsWith("fits") && entry !== "lost fits")
         state.unreadReplies = 2;
       Object.defineProperties(feed, {
         clientHeight: { value: 400 },
@@ -21265,6 +21252,20 @@ test.each([
       });
     }
     await act(async () => membership.resolve({ ...mark(), following: true }));
+    if (seen) {
+      expect(write).not.toHaveBeenCalled();
+      await act(async () => deliver?.());
+      await (await pane()).findByText("Later reply");
+      if (entry === "seen scroll") {
+        expect(write).not.toHaveBeenCalled();
+        feed.scrollTop = 800;
+        fireEvent.scroll(feed);
+      }
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      expect(write.mock.calls[0][2]).toBe(300);
+      await act(async () => receipt.resolve());
+      return;
+    }
     if (entry !== "inbox") {
       if (entry === "partial" || entry === "lost fits") {
         const check = await (await pane()).findByRole("button", {

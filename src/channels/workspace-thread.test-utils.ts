@@ -108,6 +108,7 @@ export function notificationHistory(
   let late =
     entry !== "notification" &&
     entry !== "saved" &&
+    !entry.startsWith("seen") &&
     entry !== "lost fits" &&
     !entry.startsWith("fits");
   let retry = entry.endsWith("retry");
@@ -124,7 +125,7 @@ export function notificationHistory(
       : [later];
   let replies = [incoming];
   // The permalink saves the body. The two adjacent pages exclude their cursor.
-  if (entry !== "saved")
+  if (entry !== "saved" && !entry.startsWith("seen"))
     account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
   account.readThreadWindow.mockImplementation(async () => ({
     kind: "ready" as const,
@@ -235,6 +236,14 @@ export async function visitReadThread() {
   return { threads, row, pane };
 }
 
+export type ThreadReadWrite = (
+  team: string,
+  root: string,
+  through?: number,
+  signal?: AbortSignal,
+  sent?: () => void,
+) => ReturnType<Connection["markFollowedThreadRead"]>;
+
 export function notificationMembership(
   account: {
     [K in
@@ -243,9 +252,10 @@ export function notificationMembership(
       | "readThreadPage"
       | "readPostAnchor"
       | "readPostDestination"]: Mock<Connection[K]>;
-  },
+  } & { markFollowedThreadRead: Mock<ThreadReadWrite> },
   post: LocalPost,
   incoming: typeof reply,
+  entry: string,
 ) {
   const state = { unreadReplies: 0 };
   const mark = () => ({
@@ -271,5 +281,20 @@ export function notificationMembership(
     root: { ...root, isFollowing: true },
     replies: state.unreadReplies ? [incoming] : [],
   }));
+  if (entry === "partial" || entry === "lost fits")
+    account.markFollowedThreadRead.mockImplementationOnce(
+      async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        if (entry === "partial")
+          account.readFollowedThreadState.mockResolvedValue({
+            ...mark(),
+            lastViewedAt: 200,
+            lastReplyAt: 300,
+            unreadReplies: 1,
+            following: true,
+          });
+        throw new TypeError("Lost receipt");
+      },
+    );
   return { state, mark };
 }

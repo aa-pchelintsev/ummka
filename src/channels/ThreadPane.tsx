@@ -1563,7 +1563,8 @@ function ThreadContent({
           locale={locale}
           measureLinkedEnd={boundedLink && !linkedEnd}
           onEnd={
-            (lastViewedAt !== undefined && confirmView) ||
+            ((lastViewedAt !== undefined || (boundedLink && liveReply)) &&
+              confirmView) ||
             uncertainty?.action === "auto"
               ? setReached
               : undefined
