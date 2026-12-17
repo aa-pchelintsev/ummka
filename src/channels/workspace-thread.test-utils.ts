@@ -1,4 +1,5 @@
-import { type Mock, vi } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expect, type Mock, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -104,7 +105,10 @@ export function notificationHistory(
   entry: string,
   target: () => OpenEventTarget,
 ) {
-  let late = entry !== "notification" && !entry.startsWith("fits");
+  let late =
+    entry !== "notification" &&
+    entry !== "lost fits" &&
+    !entry.startsWith("fits");
   let retry = entry.endsWith("retry");
   const later = {
     ...incoming,
@@ -162,7 +166,7 @@ export function notificationHistory(
   return deliver;
 }
 
-export function notificationDestination(
+function notificationDestination(
   account: {
     [K in "readPostDestination" | "readPostAnchor"]: Mock<Connection[K]>;
   },
@@ -211,4 +215,60 @@ export function localRoot(): LocalPost {
       participantIds: null,
     },
   };
+}
+
+export async function visitReadThread() {
+  const threads = () => screen.getByRole("button", { name: /^Threads/ });
+  const row = () => screen.findByRole("button", { name: /Original question/ });
+  const pane = async () =>
+    within(await screen.findByRole("complementary", { name: "Thread" }));
+  await screen.findByRole("button", { name: /^Threads/ });
+  fireEvent.click(threads());
+  fireEvent.click(await row());
+  await (await pane()).findByText(root.message);
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("complementary", { name: "Thread" })).toBeNull(),
+  );
+
+  return { threads, row, pane };
+}
+
+export function notificationMembership(
+  account: {
+    [K in
+      | "readFollowedThreads"
+      | "readFollowedThreadState"
+      | "readThreadPage"
+      | "readPostAnchor"
+      | "readPostDestination"]: Mock<Connection[K]>;
+  },
+  post: LocalPost,
+  incoming: typeof reply,
+) {
+  const state = { unreadReplies: 0 };
+  const mark = () => ({
+    id: post.id,
+    lastReplyAt: incoming.createAt,
+    lastViewedAt: state.unreadReplies
+      ? incoming.createAt - 1
+      : incoming.createAt,
+    unreadReplies: state.unreadReplies,
+    unreadMentions: 0,
+  });
+  account.readFollowedThreads.mockImplementation(async () => ({
+    items: [{ ...inboxItem(post), ...mark() }],
+    nextBefore: null,
+  }));
+  notificationDestination(account, post);
+  account.readFollowedThreadState.mockImplementation(async () => ({
+    ...mark(),
+    following: true,
+  }));
+  account.readThreadPage.mockImplementation(async () => ({
+    ...page,
+    root: { ...root, isFollowing: true },
+    replies: state.unreadReplies ? [incoming] : [],
+  }));
+  return { state, mark };
 }

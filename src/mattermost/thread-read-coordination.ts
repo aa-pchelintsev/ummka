@@ -37,6 +37,7 @@ type Unknown = Readonly<{
   previousViewedAt?: number;
   recovery?: {
     through?: number;
+    readAt?: number;
     checkAfter?: number;
     earlierUnread?: ThreadReadWindow["earlierUnread"];
   };
@@ -95,6 +96,14 @@ export function sameUnreadBoundary(
 ) {
   return (
     mark.unreadReplies > 0 && mark.lastViewedAt === attempt.previousViewedAt
+  );
+}
+
+// An exact partial receipt can leave later replies unread without
+// indicating that someone deliberately moved the boundary back.
+function manualBoundary(attempt: Unknown, mark: ReadState) {
+  return (
+    mark.unreadReplies > 0 && mark.lastViewedAt !== attempt.recovery?.readAt
   );
 }
 
@@ -370,7 +379,8 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
               if (mark && command.kind === "auto") {
                 if (command.retryOf) {
-                  if (!operation.sent && mark.unreadReplies > 0) manual = true;
+                  if (!operation.sent && manualBoundary(command.retryOf, mark))
+                    manual = true;
                   setUncertainty();
                 }
                 entryConfirmed = true;
@@ -413,6 +423,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                       previousViewedAt: dispatchedWindow.previousViewedAt,
                       recovery: command.retryOf?.recovery ?? {
                         through: dispatchedWindow.through,
+                        readAt: dispatchedWindow.readAt,
                         earlierUnread: dispatchedWindow.earlierUnread,
                       },
                     }),
@@ -527,7 +538,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 return false;
               // A different unread boundary can be a manual mark on another device.
               if (sameUnreadBoundary(attempt, mark)) return false;
-              manual = mark.unreadReplies > 0;
+              manual = manualBoundary(attempt, mark);
               entryConfirmed = true;
               setUncertainty();
               return true;

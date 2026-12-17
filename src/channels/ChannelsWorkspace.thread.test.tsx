@@ -129,8 +129,8 @@ import {
   liveReply,
   liveRoot,
   localRoot,
-  notificationDestination,
   notificationHistory,
+  notificationMembership,
   page,
   reply,
   replyNotification,
@@ -138,6 +138,7 @@ import {
   secondRoot,
   team,
   userId,
+  visitReadThread,
 } from "./workspace-thread.test-utils.ts";
 
 function mockPointerHit(hit: () => Element) {
@@ -21202,6 +21203,9 @@ test.each([
   "fits",
   "fits pair",
   "live fits",
+  "lost fits",
+  "partial",
+  "tie fits",
   "retry",
   "tie",
   "tie retry",
@@ -21215,55 +21219,33 @@ test.each([
     const post = localRoot();
     const incoming = { ...reply, userId: foreign };
     const late = entry !== "notification" && entry !== "inbox";
-    let unreadReplies = 0;
-    const mark = () => ({
-      id: post.id,
-      lastReplyAt: incoming.createAt,
-      lastViewedAt: unreadReplies ? incoming.createAt - 1 : incoming.createAt,
-      unreadReplies,
-      unreadMentions: 0,
-    });
-    account.readFollowedThreads.mockImplementation(async () => ({
-      items: [{ ...inboxItem(post), ...mark() }],
-      nextBefore: null,
-    }));
-    notificationDestination(account, post);
-    account.readFollowedThreadState.mockImplementation(async () => ({
-      ...mark(),
-      following: true,
-    }));
-    account.readThreadPage.mockImplementation(async () => ({
-      ...page,
-      root: { ...root, isFollowing: true },
-      replies: unreadReplies ? [incoming] : [],
-    }));
+    const { state, mark } = notificationMembership(account, post, incoming);
     const receipt = deferred<void>();
     write.mockImplementation(async () => {
       await receipt.promise;
-      unreadReplies = 0;
+      state.unreadReplies = 0;
       return mark();
     });
-    const threads = () => screen.getByRole("button", { name: /^Threads/ });
-    const row = () =>
-      screen.findByRole("button", { name: /Original question/ });
-    const pane = async () =>
-      within(await screen.findByRole("complementary", { name: "Thread" }));
-    await screen.findByRole("button", { name: /^Threads/ });
-    fireEvent.click(threads());
-    fireEvent.click(await row());
-    await (await pane()).findByText(root.message);
-    fireEvent.click(screen.getByRole("button", { name: "General" }));
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("complementary", { name: "Thread" }),
-      ).toBeNull(),
-    );
+    const { threads, row, pane } = await visitReadThread();
 
-    unreadReplies = 1;
+    state.unreadReplies = 1;
     const deliver =
       entry !== "inbox"
         ? notificationHistory(account, post, incoming, entry, target)
         : undefined;
+    if (entry === "partial" || entry === "lost fits")
+      write.mockImplementationOnce(async (_team, _root, _at, _signal, sent) => {
+        sent?.();
+        if (entry === "partial")
+          account.readFollowedThreadState.mockResolvedValue({
+            ...mark(),
+            lastViewedAt: 200,
+            lastReplyAt: 300,
+            unreadReplies: 1,
+            following: true,
+          });
+        throw new TypeError("Lost receipt");
+      });
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
@@ -21273,7 +21255,8 @@ test.each([
     expect(write).not.toHaveBeenCalled();
     const feed = (await pane()).getByRole("region", { name: "Replies" });
     if (late) {
-      if (!entry.startsWith("fits")) unreadReplies = 2;
+      if (!entry.startsWith("fits") && entry !== "lost fits")
+        state.unreadReplies = 2;
       Object.defineProperties(feed, {
         clientHeight: { value: 400 },
         scrollHeight: { value: entry.includes("fits") ? 400 : 1200 },
@@ -21281,6 +21264,24 @@ test.each([
     }
     await act(async () => membership.resolve({ ...mark(), following: true }));
     if (entry !== "inbox") {
+      if (entry === "partial" || entry === "lost fits") {
+        const check = await (await pane()).findByRole("button", {
+          name: "Check read status",
+        });
+        await act(async () => receipt.resolve());
+        fireEvent.click(check);
+        await waitFor(() => expect(check.isConnected).toBe(false));
+        if (entry === "partial") {
+          feed.scrollTop = 800;
+          fireEvent.scroll(feed);
+        }
+        await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+        expect(write.mock.calls.map((call) => call[2])).toEqual([
+          200,
+          entry === "partial" ? 300 : 200,
+        ]);
+        return;
+      }
       if (entry.endsWith("retry")) {
         const retry = await (await pane()).findByRole("button", {
           name: /Try again/i,
@@ -21291,7 +21292,7 @@ test.each([
       const tied = entry.startsWith("tie");
       if (late && !entry.startsWith("fits"))
         await (await pane()).findByText("Later reply");
-      if (tied) {
+      if (tied && entry !== "tie fits") {
         expect(write).not.toHaveBeenCalled();
         feed.scrollTop = 800;
         fireEvent.scroll(feed);

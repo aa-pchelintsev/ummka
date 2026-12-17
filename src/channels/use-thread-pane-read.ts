@@ -292,7 +292,11 @@ export function useThreadPaneRead(
         // The account queue may have waited for a bulk read or a different view.
         if (!canRepeatView(recovery, membership, window))
           throw new DOMException("Thread recovery superseded", "AbortError");
-        return { ...window, previousViewedAt, readAt: next + 1 };
+        return {
+          ...window,
+          previousViewedAt,
+          readAt: recovery.recovery?.readAt ?? next + 1,
+        };
       }
       const latest = membership?.lastReplyAt;
       return !window.atEnd || (latest !== undefined && latest > next)
