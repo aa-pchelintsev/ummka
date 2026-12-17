@@ -823,10 +823,23 @@ export async function openAccountRestConnection(
       (load) => invoke<void>("cancel_composer_preferences_read", { rid, load }),
     );
   }
-  async function confirmRecentScheduleWrite(
+  async function writeRecentSchedule(
     reservation: number,
+    choice: RecentSchedulePreference,
     active: AbortSignal,
   ) {
+    const outcome = await readWhileOpen(
+      () =>
+        updateRecentSchedulePreference(
+          config,
+          userId,
+          choice,
+          active,
+          reservation,
+        ),
+      active,
+    );
+    if (outcome !== "confirmed") return outcome;
     const settled = await readWhileOpen(
       () => invoke<boolean>("store_composer_preference", { rid, reservation }),
       active,
@@ -838,6 +851,7 @@ export async function openAccountRestConnection(
       );
       active.throwIfAborted();
     }
+    return outcome;
   }
 
   function synchronizeRecentSchedule(
@@ -850,22 +864,8 @@ export async function openAccountRestConnection(
         if (typeof lease === "number" || lease.action === "readBeforeWrite")
           throw new TypeError("Unexpected recent schedule lease");
         const { reservation, choice, action } = lease;
-        if (action === "write") {
-          const outcome = await readWhileOpen(
-            () =>
-              updateRecentSchedulePreference(
-                config,
-                userId,
-                choice,
-                active,
-                reservation,
-              ),
-            active,
-          );
-          if (outcome === "confirmed")
-            await confirmRecentScheduleWrite(reservation, active);
-          return outcome;
-        }
+        if (action === "write")
+          return writeRecentSchedule(reservation, choice, active);
         const preferences = await readWhileOpen(
           () => readComposerPreferences(active),
           active,
@@ -916,21 +916,7 @@ export async function openAccountRestConnection(
       );
       if (!authorized) return;
       sending = true;
-      void (async () => {
-        const outcome = await readWhileOpen(
-          () =>
-            updateRecentSchedulePreference(
-              config,
-              userId,
-              choice,
-              active,
-              reservation,
-            ),
-          active,
-        );
-        if (outcome === "confirmed")
-          await confirmRecentScheduleWrite(reservation, active);
-      })()
+      void writeRecentSchedule(reservation, choice, active)
         .finally(() => releaseComposerPreference(reservation))
         .catch(() => undefined);
     } finally {
