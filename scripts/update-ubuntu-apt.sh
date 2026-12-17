@@ -27,11 +27,12 @@ apt-get --error-on=any update "$@" || { sleep 5; apt-get --error-on=any update "
 
 [ -d /ummka-apt ] || exit 0
 rm -f /etc/apt/apt.conf.d/docker-clean
-apt-cache dumpavail > /tmp/ummka-packages
+# Include every version in the signed lists, even when APT prefers an update.
+/usr/lib/apt/apt-helper cat-file /var/lib/apt/lists/*_Packages* > /tmp/ummka-packages
 awk '
     /^Package:/ { path = "" }
     /^Filename: pool\// { path = $2 }
-    /^SHA256:/ && path { print $2, path }
+    /^SHA256:/ && path && !seen[path]++ { print $2, path }
 ' /tmp/ummka-packages > /tmp/ummka-index
 rm /tmp/ummka-packages
 test -s /tmp/ummka-index

@@ -162,7 +162,7 @@ jobs:
         run: |
           echo "key=linux-deb-pool-v1-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
           echo "UMMKA_APT_CACHE=$RUNNER_TEMP/ubuntu-pool" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/ubuntu-pool"
+          install -d -m 0755 "$RUNNER_TEMP/ubuntu-pool"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: apt-cache
         with:
