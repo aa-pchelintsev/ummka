@@ -25300,7 +25300,10 @@ test("bulk thread reading names its scope, handles a lost receipt and only check
   expect(
     prompt.getByText(/direct and group messages across all teams/),
   ).toBeTruthy();
-  fireEvent.click(prompt.getByRole("button", { name: "Cancel" }));
+  const cancel = prompt.getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(cancel);
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(all);
   expect(account.markTeamThreadsRead).not.toHaveBeenCalled();
   fireEvent.click(all);
   account.markTeamThreadsRead.mockRejectedValueOnce(Error("Lost receipt"));
