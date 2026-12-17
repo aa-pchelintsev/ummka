@@ -1,9 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { createNotificationSoundPlayer } from "./notification-sound-player.ts";
 import {
   notificationSounds,
   notificationSoundUrl,
-} from "../device/notification-sounds.ts";
-import { createNotificationSoundPreview } from "./notification-sound-preview.ts";
+} from "./notification-sounds.ts";
 
 // This suite exercises the HTML Audio backend. Web Audio has its own Linux tests.
 vi.mock("../build-platform.ts", () => ({ targetPlatform: "darwin" }));
@@ -30,7 +30,7 @@ function setup() {
   }
   vi.stubGlobal("Audio", AudioStub);
   return {
-    preview: createNotificationSoundPreview(),
+    preview: createNotificationSoundPlayer(),
     created: AudioStub.created,
   };
 }

@@ -8,8 +8,8 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { stubPlayback } from "../device/notification-playback.test-utils.ts";
 import { ChannelNotificationsDialog } from "./ChannelNotificationsDialog.tsx";
-import { stubPlayback } from "./notification-playback.test-utils.ts";
 import "./workspace-dom.test-utils.ts";
 
 type Props = ComponentProps<typeof ChannelNotificationsDialog>;
