@@ -182,7 +182,27 @@ export function useConversationOutgoing({
     };
     const unsubscribe = connection.subscribeToPostActivity(
       { channelId, rootId },
-      changed,
+      (accepted) => {
+        if (!accepted) return changed();
+        // The signed response can precede both the history row and SQLite's
+        // delivery receipt. Keep the attempt active until persistence settles.
+        setSlice((previous) => ({
+          ...previous,
+          records: previous.records.map((row) =>
+            row.pendingId === accepted.pendingId &&
+            row.attempt === accepted.attempt &&
+            row.state.kind === "sending"
+              ? {
+                  ...row,
+                  state: {
+                    ...row.state,
+                    attempt: { ...row.state.attempt, postId: accepted.postId },
+                  },
+                }
+              : row,
+          ),
+        }));
+      },
     );
     window.addEventListener("focus", changed);
     window.addEventListener("online", changed);

@@ -238,6 +238,7 @@ export function accountDelivery(
         post,
         local,
         attempt.requestSettled,
+        attempt.accepted,
       );
       if (result.kind === "accepted" && result.post.id)
         confirmed(post.pendingId, result.post.id);

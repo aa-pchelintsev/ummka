@@ -1,4 +1,8 @@
-export type ActivePostAttempt = { startedAt: number; finished: AbortSignal };
+export type ActivePostAttempt = {
+  startedAt: number;
+  finished: AbortSignal;
+  postId?: string;
+};
 
 type Attempt = { pendingId: string; attempt: number };
 type Conversation = { channelId: string; rootId?: string | null };
@@ -15,7 +19,12 @@ function conversationKey({ channelId, rootId }: Conversation) {
 export function createPostActivity() {
   const active = new Map<
     string,
-    { topic: string; startedAt: number; controller: AbortController }
+    {
+      topic: string;
+      startedAt: number;
+      controller: AbortController;
+      postId?: string;
+    }
   >();
   let events: EventTarget | undefined = new EventTarget();
 
@@ -26,16 +35,21 @@ export function createPostActivity() {
         entry && {
           startedAt: entry.startedAt,
           finished: entry.controller.signal,
+          postId: entry.postId,
         }
       );
     },
     isSending(attempt: Attempt) {
       return active.has(attemptKey(attempt));
     },
-    subscribe(location: Conversation, changed: () => void) {
+    subscribe(
+      location: Conversation,
+      changed: (accepted?: Attempt & { postId: string }) => void,
+    ) {
       const target = events;
       const topic = conversationKey(location);
-      const listener = () => changed();
+      const listener = (event: Event) =>
+        changed(event instanceof CustomEvent ? event.detail : undefined);
       target?.addEventListener(topic, listener);
       return () => target?.removeEventListener(topic, listener);
     },
@@ -49,6 +63,20 @@ export function createPostActivity() {
       }
       return {
         requestSettled: () => controller.abort(),
+        accepted(postId: string) {
+          const entry = active.get(key);
+          if (entry?.controller !== controller) return;
+          entry.postId = postId;
+          events?.dispatchEvent(
+            new CustomEvent(topic, {
+              detail: {
+                pendingId: post.pendingId,
+                attempt: post.attempt,
+                postId,
+              },
+            }),
+          );
+        },
         release() {
           controller.abort();
           if (active.get(key)?.controller !== controller) return;

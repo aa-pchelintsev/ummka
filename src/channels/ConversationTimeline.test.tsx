@@ -350,13 +350,12 @@ test("opens the bounded tail and reads an earlier page only on request", async (
   expect(screen.queryByText("No history saved on this device yet.")).toBeNull();
 });
 
-test("a server response before the clock deadline stays quiet during receipt persistence", async () => {
-  vi.useFakeTimers();
+async function holdDelivery(rootId: string | null) {
   const confirmed = {
     id: "p".repeat(26),
     userId: "me",
     channelId: "general",
-    rootId: "",
+    rootId: rootId ?? "",
     deleteAt: 0,
   };
   let respond!: (post: typeof confirmed) => void;
@@ -370,28 +369,35 @@ test("a server response before the clock deadline stays quiet during receipt per
     }),
   );
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke: write });
+  const local = pending(1, { rootId, message: "Accepted by server" });
+  const store = account([local], true);
+  const delivery = accountDelivery(
+    1,
+    (fn) => fn(),
+    { createPost: () => response },
+    "me",
+    createPostActivity(),
+    vi.fn(),
+    vi.fn(),
+  );
+  store.connection.getOutgoingPostState = delivery.getOutgoingPostState;
+  store.connection.subscribeToPostActivity.mockImplementation(
+    delivery.subscribeToPostActivity,
+  );
+  const send = await delivery.submitStagedDraft(async () => ({
+    kind: "created",
+    post: local,
+    draft: { message: "", revision: "sent" },
+  }));
+  if (send.kind !== "sending") throw Error("Expected an active request");
+  return { local, store, delivery, send, write, respond, confirmed, commit };
+}
+
+test("a server response before the clock deadline stays quiet during receipt persistence", async () => {
+  vi.useFakeTimers();
   try {
-    const local = pending(1, { message: "Accepted by server" });
-    const store = account([local], true);
-    const delivery = accountDelivery(
-      1,
-      (fn) => fn(),
-      { createPost: () => response },
-      "me",
-      createPostActivity(),
-      vi.fn(),
-      vi.fn(),
-    );
-    store.connection.getOutgoingPostState = delivery.getOutgoingPostState;
-    store.connection.subscribeToPostActivity.mockImplementation(
-      delivery.subscribeToPostActivity,
-    );
-    const send = await delivery.submitStagedDraft(async () => ({
-      kind: "created",
-      post: local,
-      draft: { message: "", revision: "sent" },
-    }));
-    if (send.kind !== "sending") throw Error("Expected an active request");
+    const { local, store, delivery, send, write, respond, confirmed, commit } =
+      await holdDelivery(null);
     await act(async () => {
       render(
         <ConversationTimeline
@@ -420,6 +426,62 @@ test("a server response before the clock deadline stays quiet during receipt per
     vi.useRealTimers();
   }
 });
+
+test.each([null, "r".repeat(26)])(
+  "a server response joins history during receipt persistence (root %s)",
+  async (rootId) => {
+    const { local, store, delivery, send, respond, confirmed, commit } =
+      await holdDelivery(rootId);
+    const props = {
+      channelId: local.channelId,
+      rootId: rootId ?? undefined,
+      connection: store.connection,
+      userId: "me",
+      history: [server("prior", 0, { rootId })],
+      placement: "timeline" as const,
+      locale: "en" as const,
+      sessionIssue: vi.fn(),
+    };
+    const hook = renderHook(useConversationOutgoing, { initialProps: props });
+    await act(async () => {});
+    expect(hook.result.current.messages.at(-1)?.id).toBe(local.pendingId);
+    await act(async () => respond(confirmed));
+    const published = server(confirmed.id, 2, {
+      rootId,
+      message: local.message,
+    });
+    const independent = server("another", 2, {
+      rootId,
+      message: local.message,
+    });
+    hook.rerender({ ...props, history: [independent, published] });
+    const shown = () =>
+      hook.result.current.messages.map((row) => [row.id, row.localId]);
+    const expected = [
+      [published.id, local.pendingId],
+      [independent.id, undefined],
+    ];
+    expect(shown()).toEqual(expected);
+    expect(store.connection.retireDeliveredPosts).not.toHaveBeenCalled();
+    const first = server("earlier", 1, {
+      rootId,
+      pendingPostId: local.pendingId,
+    });
+    hook.rerender({ ...props, history: [published, first] });
+    expect(shown()).toEqual([
+      [first.id, local.pendingId],
+      [published.id, undefined],
+    ]);
+    hook.rerender({ ...props, history: [independent, published] });
+    store.saved[0] = { ...local, confirmedPostId: confirmed.id };
+    await act(async () => {
+      commit(true);
+      await send.completion;
+    });
+    expect(delivery.isPostSending(local)).toBe(false);
+    expect(shown()).toEqual(expected);
+  },
+);
 
 test.each(["quick", "slow", "refused"] as const)(
   "shows a clock only after three seconds of an active request (%s)",
