@@ -112,7 +112,6 @@ import {
 } from "./ConversationTimeline.tsx";
 import { CreateTeamChannelDialog } from "./CreateTeamChannelDialog.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
-import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
 import { channelDraftActions } from "./channel-draft-actions.ts";
 import {
@@ -259,6 +258,7 @@ import {
   ChannelEventTargetContext,
   type OpenEventTarget,
 } from "./use-account-post-observer.ts";
+import { useChannelArchiveDialog } from "./use-channel-archive-dialog.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
@@ -719,31 +719,8 @@ export function ChannelsWorkspace({
     opener: HTMLButtonElement;
   } | null>(null);
   const [editUnavailable, setEditUnavailable] = useState<string | null>(null);
-  const [archiveDialog, setArchiveDialog] = useState<{
-    channel: TeamSidebar["data"]["channels"][number];
-    scope: string;
-    selection: string | undefined;
-    requestId: number | undefined;
-    opener: HTMLButtonElement;
-    action: ArchiveAction;
-  } | null>(null);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
   const focusAfterClose = useRef<HTMLButtonElement | null>(null);
-  useLayoutEffect(() => {
-    const target = focusAfterClose.current;
-    if (
-      notification ||
-      propertyEditor ||
-      archiveDialog ||
-      !target ||
-      (infoChannel && target === infoButton.current)
-    )
-      return;
-    focusAfterClose.current = null;
-    (target.isConnected ? target : infoButton.current)?.focus({
-      preventScroll: true,
-    });
-  }, [notification, infoChannel, propertyEditor, archiveDialog]);
   function closeInfo() {
     focusAfterClose.current = infoChannel?.opener ?? null;
     setInfoChannel(null);
@@ -4349,68 +4326,41 @@ export function ChannelsWorkspace({
   );
   const editableChannel =
     channelManagement.editProperties === "allowed" ? manageableChannel : null;
-  type TeamChannel = TeamSidebar["data"]["channels"][number];
-  function currentArchiveMember(room: TeamChannel | null) {
-    if (!room || directoryDenied || historyDenied) return undefined;
-    return publishedChannels?.find(
-      ({ id, kind }) => id === room.id && kind === room.kind,
-    );
-  }
-  function availableArchiveAction(
-    member: TeamChannel | undefined,
-    originalDeleteAt?: number,
-  ): ArchiveAction | null {
-    if (!member) return null;
-    const access = channelManagementAccess(permission, {
-      ...member,
-      deleteAt: originalDeleteAt ?? member.deleteAt,
-    });
-    if (access.archive === "allowed") return "archive";
-    if (access.restore === "allowed" && archivePolicy !== false)
-      return "restore";
-    return null;
-  }
-  // The transient reading handoff can open the channel before this team's
-  // signed membership is published. Both controls use the published row.
-  const archiveMember = currentArchiveMember(manageableChannel);
-  const archiveAction = availableArchiveAction(archiveMember);
   const requestId = position?.request.requestId;
-  const ownedArchive =
-    archiveDialog &&
-    archiveDialog.scope === directoryScope &&
-    archiveDialog.selection === selectedChannelId &&
-    archiveDialog.requestId === requestId &&
-    !directoryOpen &&
-    !inbox.visible
-      ? archiveDialog
-      : null;
-  // The member can already have the new archive state while the dialog
-  // confirms the action that was shown when it opened.
-  const archiveAllowed =
-    ownedArchive !== null &&
-    availableArchiveAction(
-      currentArchiveMember(ownedArchive.channel),
-      ownedArchive.channel.deleteAt,
-    ) === ownedArchive.action;
+  const archive = useChannelArchiveDialog({
+    scope: directoryScope,
+    selection: selectedChannelId,
+    requestId,
+    visible: !directoryOpen && !inbox.visible,
+    channel: manageableChannel,
+    members: directoryDenied || historyDenied ? undefined : publishedChannels,
+    permission,
+    archivePolicy,
+  });
+  const ownedArchive = archive.dialog;
   useLayoutEffect(() => {
-    if (archiveDialog && !ownedArchive) setArchiveDialog(null);
-  }, [archiveDialog, ownedArchive]);
+    const target = focusAfterClose.current;
+    if (
+      notification ||
+      propertyEditor ||
+      ownedArchive ||
+      !target ||
+      (infoChannel && target === infoButton.current)
+    )
+      return;
+    focusAfterClose.current = null;
+    (target.isConnected ? target : infoButton.current)?.focus({
+      preventScroll: true,
+    });
+  }, [notification, infoChannel, propertyEditor, ownedArchive]);
   useLayoutEffect(() => {
     if (archiveNotice && (directoryOpen || inbox.visible))
       setArchiveNotice(null);
   }, [archiveNotice, directoryOpen, inbox.visible]);
   function openChannelArchive(opener: HTMLButtonElement) {
-    if (!archiveAction || !archiveMember) return;
     setArchiveNotice(null);
     setChannelMenuOpen(null);
-    setArchiveDialog({
-      channel: archiveMember,
-      scope: directoryScope,
-      selection: selectedChannelId,
-      requestId,
-      opener,
-      action: archiveAction,
-    });
+    archive.open(opener);
   }
   function closeChannelArchive(reason: "cancel" | "missing" | "changed") {
     if (!ownedArchive) return;
@@ -4419,7 +4369,7 @@ export function ChannelsWorkspace({
       reason === "changed" &&
       ownedArchive.action === "archive" &&
       archivePolicy === false;
-    setArchiveDialog(null);
+    archive.close();
     if (reason === "missing" || hide) {
       closeChannel(
         ownedArchive.opener,
@@ -6108,7 +6058,7 @@ export function ChannelsWorkspace({
                           : undefined
                       }
                       onArchive={
-                        archiveAction === "archive"
+                        archive.action === "archive"
                           ? openChannelArchive
                           : undefined
                       }
@@ -6127,7 +6077,7 @@ export function ChannelsWorkspace({
                           : undefined
                       }
                       onRestore={
-                        archiveAction === "restore"
+                        archive.action === "restore"
                           ? openChannelArchive
                           : undefined
                       }
@@ -7262,7 +7212,7 @@ export function ChannelsWorkspace({
           channel={ownedArchive.channel}
           action={ownedArchive.action}
           archiveVisible={archivePolicy}
-          allowed={archiveAllowed}
+          allowed={archive.allowed}
           state={directory.state}
           online={online}
           refresh={directory.retry}

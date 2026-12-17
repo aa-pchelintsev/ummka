@@ -906,6 +906,14 @@ test("archive requires the open team's joined channel and is revoked by a denied
   await act(async () => joined.resolve());
   await viewed.promise;
   fireEvent.click(await screen.findByRole("menuitem", archive));
+  const first = await screen.findByRole("dialog", {
+    name: "Archive channel “Design”?",
+  });
+  fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+  expect(document.activeElement).toBe(menuTrigger);
+  expect(account.changeTeamChannelArchive).not.toHaveBeenCalled();
+  fireEvent.click(menuTrigger);
+  fireEvent.click(await screen.findByRole("menuitem", archive));
   const dialog = await screen.findByRole("dialog", {
     name: "Archive channel “Design”?",
   });
