@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { type ComponentProps, createRef, useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, type MockInstance, test, vi } from "vitest";
 import * as platform from "../build-platform.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { rememberComposerText } from "../mattermost/composer-text-history.ts";
@@ -1039,15 +1039,23 @@ test("a late tone ACK from the previous editor owner cannot change the new signe
   expect(second.rememberRecentEmoji).not.toHaveBeenCalled();
 });
 
-function submitWithEnter(
+async function submitWithEnter(
   input: HTMLTextAreaElement,
   buttonName: string,
+  route: MockInstance,
   ctrlKey = false,
 ) {
-  const native = fireEvent.keyDown(input, { key: "Enter", ctrlKey });
-  expect(native).toBe(platform.isMobile);
-  if (platform.isMobile)
-    fireEvent.click(screen.getByRole("button", { name: buttonName }));
+  await act(async () => {
+    const native = fireEvent.keyDown(input, { key: "Enter", ctrlKey });
+    expect(native).toBe(platform.isMobile);
+  });
+  if (!platform.isMobile) return;
+  expect(route).not.toHaveBeenCalled();
+  const button = screen.getByRole<HTMLButtonElement>("button", {
+    name: buttonName,
+  });
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
 }
 
 test("Submitting a quick emoji in a thread reacts to its latest reply and clears only that editor", async () => {
@@ -1155,7 +1163,11 @@ test("Submitting a quick emoji in a thread reacts to its latest reply and clears
     });
     input.focus();
     fireEvent.change(input, { target: { value: message } });
-    submitWithEnter(input, "Send message");
+    await submitWithEnter(
+      input,
+      "Send message",
+      vi.spyOn(sendContext, "route"),
+    );
     await waitFor(() =>
       expect(connection.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
         reply.id,
@@ -1519,7 +1531,12 @@ test.each(["button", "the Enter key flow"])(
       fireEvent.click(
         screen.getByRole("button", { name: "Отправить сообщение" }),
       );
-    else submitWithEnter(input, "Отправить сообщение");
+    else
+      await submitWithEnter(
+        input,
+        "Отправить сообщение",
+        props.sendContext.route,
+      );
     await waitFor(() =>
       expect(connection.submitDraft).toHaveBeenCalledExactlyOnceWith({
         channelId: "A",
@@ -2004,7 +2021,12 @@ test("Submitting after Ctrl+Enter executes a slash command unchanged through the
   input.focus();
   typeCommand(input, "/HELP");
   expect(slashOptions()).toHaveLength(1);
-  submitWithEnter(input, "Выполнить команду", true);
+  await submitWithEnter(
+    input,
+    "Выполнить команду",
+    props.sendContext.route,
+    true,
+  );
   await waitFor(() =>
     expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
   );
@@ -2292,7 +2314,12 @@ test.each(["channel button", "reply editor"] as const)(
       name: "Отправить сообщение",
     });
     expect(send.disabled).toBe(false);
-    if (rootId) submitWithEnter(input, "Отправить сообщение");
+    if (rootId)
+      await submitWithEnter(
+        input,
+        "Отправить сообщение",
+        props.sendContext.route,
+      );
     else fireEvent.click(send);
     await waitFor(() =>
       expect(connection.submitDraft).toHaveBeenCalledExactlyOnceWith({
