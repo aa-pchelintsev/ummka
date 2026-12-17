@@ -43,6 +43,7 @@ import {
   type EdgeResult,
   type HistoryPageFailure,
   historyPageFailure,
+  mayKeepCache,
   observeWorkspaceRead,
   readTimelineEdge,
   type StartedHistoryRead,
@@ -1195,12 +1196,54 @@ export function createTimelineReader(
           publish({ ...empty("offline"), notice: "forbidden" });
           return;
         }
-        const refresh = online
-          ? await account.refreshChannelHistory(
+        // A background sync can have advanced SQLite beyond the parked end.
+        // Check the local page without delaying the signed refresh.
+        let refresh:
+          | Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>
+          | undefined;
+        if (online) {
+          const preview =
+            returnPlace?.atBottom &&
+            state.latest &&
+            !needsProof &&
+            !confirmedCutoff
+              ? new AbortController()
+              : undefined;
+          if (preview) {
+            const active = AbortSignal.any([signal, preview.signal]);
+            const current = () =>
+              !active.aborted &&
+              snapshotRevision === historyRevision &&
+              !confirmedCutoff &&
+              (!pane?.clientHeight || position(pane) === "latest");
+            void readCommittedTimeline(account, scope, "latest", active)
+              .then(async ({ page }) => {
+                if (page?.newer.kind !== "end" || !current()) return;
+                const prepared = await preparePage(page, active, current);
+                if (!current()) return;
+                confirmedCutoff = prepared.firstInaccessiblePostTime;
+                publish({
+                  ...state,
+                  page: prepared,
+                  firstInaccessiblePostTime: confirmedCutoff,
+                });
+              })
+              .catch((error) => {
+                const failure = workspaceFailure(error, "storage");
+                if (active.aborted || mayKeepCache(failure)) return;
+                operation.abort();
+                clearPage(failure);
+              });
+          }
+          try {
+            refresh = await account.refreshChannelHistory(
               { ...scope, kind: "latest", perPage: channelPageSize },
               signal,
-            )
-          : undefined;
+            );
+          } finally {
+            preview?.abort();
+          }
+        }
         if (signal.aborted) return;
         if (needsProof && refresh?.kind === "superseded") {
           clearPage("superseded", confirmedCutoff);

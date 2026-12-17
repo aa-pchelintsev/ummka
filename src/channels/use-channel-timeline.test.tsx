@@ -1740,6 +1740,60 @@ function retained(
   };
 }
 
+test.each(["local", "remote", "denied", "scrolled", "local denial"] as const)(
+  "a warm channel end races the background commit against a %s result",
+  async (winner) => {
+    const native = account();
+    const response =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const saved = deferred<LocalChannelWindow>();
+    const latest = (...posts: LocalPost[]) => ({
+      ...page(...posts),
+      newer: { kind: "end" as const },
+      firstInaccessiblePostTime: 0,
+    });
+    const previous = latest(root);
+    const updated = latest(newer, root);
+    const fresh = latest(
+      { ...newer, message: "server edit", updateAt: 200 },
+      root,
+    );
+    native.refreshChannelHistory.mockReturnValueOnce(response.promise);
+    native.readChannelWindow
+      .mockReturnValueOnce(saved.promise)
+      .mockResolvedValue(fresh);
+    const view = open(native, { request: retained(previous, []) });
+    expect(view.result.current.page).toBe(previous);
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+    expect(native.readChannelWindow).toHaveBeenCalledOnce();
+    if (winner === "scrolled") {
+      view.result.current.viewport.current = viewport([root.id]);
+      await act(async () => saved.resolve(updated));
+      expect(view.result.current.page).toBe(previous);
+      return;
+    }
+    if (winner === "local denial") {
+      await act(async () => saved.reject(denied(403)));
+      expect(view.result.current.page).toBeNull();
+      await act(async () => response.resolve({ kind: "applied" }));
+      expect(view.result.current.page).toBeNull();
+      return;
+    }
+    if (winner === "local") {
+      await act(async () => saved.resolve(updated));
+      expect(view.result.current.page).toEqual(updated);
+    }
+    await act(async () => {
+      if (winner === "denied") response.reject(denied(403));
+      else response.resolve({ kind: "applied" });
+    });
+    const expected = winner === "denied" ? null : fresh;
+    expect(view.result.current.page).toEqual(expected);
+    await act(async () => saved.resolve(updated));
+    expect(view.result.current.page).toEqual(expected);
+  },
+);
+
 test("returns the same local rows before either refresh finishes and updates around the saved post", async () => {
   const native = account();
   const response =
