@@ -31,6 +31,11 @@ import {
   publishedOriginLink,
 } from "./published-reading-history.ts";
 
+import {
+  isReadingLinkExpanded,
+  revealReadingLink,
+} from "./reading-disclosure.ts";
+
 const serverUrl = "https://chat.example.org/";
 const url = `${serverUrl}sever/pl/target`;
 const watches = new Set<() => void>();
@@ -669,6 +674,17 @@ test("uses the last complete line, exposes buried links, and keeps the post and 
   expect(document.activeElement).toBe(
     within(first).getByRole("button", { name: "Show full card: First" }),
   );
+
+  if (!link) throw Error("Missing card link");
+  expect(isReadingLinkExpanded(link)).toBe(false);
+  act(() => {
+    expect(revealReadingLink(link)).toBe(true);
+  });
+  expect(isReadingLinkExpanded(link)).toBe(true);
+  expect(link.closest("[inert]")).toBeNull();
+  expect(revealReadingLink(link, true)).toBe(false);
+  expect(otherAction.getAttribute("aria-expanded")).toBe("false");
+  expect(postAction.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("remeasures the Android card after a height-only resize and keeps whole lines", () => {

@@ -194,7 +194,6 @@ import {
   type QuoteDraft,
   usePostActionScope,
 } from "./post-action-scope.ts";
-import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
@@ -202,11 +201,11 @@ import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
   type PublishedReadingOrigin,
-  publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
+import { restoreReadingLink } from "./restore-reading-link.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import {
   SidebarActionIcon,
@@ -242,17 +241,19 @@ import type {
   RemovedThreadRoot,
 } from "./thread-reply-window.ts";
 import {
+  channelPositionVisible,
+  focusedPostPosition,
+  type LinkDestinationPosition,
+  timelinePostPosition,
+} from "./timeline-link-position.ts";
+import {
   type ChannelHistoryAccess,
   confirmHistoryBodies,
   firstChannelUnread,
   type RetainedChannelWindow,
   type TimelineRequest,
 } from "./timeline-reader.ts";
-import {
-  measureTimeline,
-  setTimelineScrollTop,
-  type TimelinePlace,
-} from "./timeline-viewport.ts";
+import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
 import {
   ChannelEventTargetContext,
@@ -418,90 +419,6 @@ function Notice({
     </div>
   );
 }
-function focusedPostRow(control: HTMLElement) {
-  // A link in the destination can receive focus before its first visible frame.
-  return control.matches("a[href]")
-    ? control.closest<HTMLElement>("[data-post-id]")
-    : control;
-}
-
-type LinkDestinationPosition = "absent" | "positioned" | "visible";
-
-function targetPostRow(
-  request: SystemPostRequest,
-  scene: HTMLElement,
-  control: HTMLElement,
-  inThread: boolean,
-) {
-  const row = focusedPostRow(control);
-  if (
-    row?.dataset.postId === request.target.postId &&
-    scene.contains(row) &&
-    Boolean(row.closest(".thread-feed")) === inThread
-  )
-    return row;
-}
-
-function intersectsVisibleWindow(bounds: DOMRect[]) {
-  return (
-    Math.min(window.innerWidth, ...bounds.map((rect) => rect.right)) >
-      Math.max(0, ...bounds.map((rect) => rect.left)) &&
-    Math.min(window.innerHeight, ...bounds.map((rect) => rect.bottom)) >
-      Math.max(0, ...bounds.map((rect) => rect.top))
-  );
-}
-
-function postPositionVisible(row: HTMLElement, control = row) {
-  const pane = row.closest(".timeline-scroll")?.getBoundingClientRect();
-  const workspace = row.closest(".channels-panes")?.getBoundingClientRect();
-  const frame = row.closest(".timeline-frame")?.getBoundingClientRect();
-  if (!pane || !workspace || !frame) return false;
-  const box = row.getBoundingClientRect();
-  const focus = control === row ? box : control.getBoundingClientRect();
-  return intersectsVisibleWindow([pane, frame, workspace, box, focus]);
-}
-
-function confirmVisiblePost(
-  request: SystemPostRequest,
-  scene: HTMLElement,
-  control: HTMLElement,
-  inThread: boolean,
-  onVisible?: () => void,
-) {
-  if (
-    request.signal.aborted ||
-    document.visibilityState !== "visible" ||
-    !document.hasFocus()
-  )
-    return;
-  const row = targetPostRow(request, scene, control, inThread);
-  if (row?.dataset.postId && postPositionVisible(row, control)) {
-    onVisible?.();
-    request.shown(row.dataset.postId);
-  }
-}
-
-function channelPositionVisible(scene: HTMLElement, channelId: string) {
-  if (document.querySelector("dialog[open]")) return false;
-  const feed = scene.querySelector<HTMLElement>(
-    ".channels-conversation .timeline-scroll",
-  );
-  if (
-    feed?.dataset.channelId !== channelId ||
-    feed.closest("[inert], [hidden]")
-  )
-    return false;
-  const workspace = feed.closest(".channels-panes")?.getBoundingClientRect();
-  return Boolean(
-    workspace &&
-      intersectsVisibleWindow([
-        feed.getBoundingClientRect(),
-        workspace,
-        scene.getBoundingClientRect(),
-      ]),
-  );
-}
-
 function signedChannelPage(
   rows: readonly ChannelPostChange[],
   order?: readonly string[],
@@ -5151,25 +5068,9 @@ export function ChannelsWorkspace({
           (inThread && timeline.focus.focusedReply !== panePost)
         )
           return "absent";
-        const pane = inThread
-          ? ".channels-thread .thread-feed"
-          : ".channels-conversation .timeline-scroll";
-        const row = scene.querySelector<HTMLElement>(
-          `${pane} [data-post-id="${CSS.escape(destinationId)}"]`,
-        );
-        if (
-          !row ||
-          row.closest("[inert], [hidden]") ||
-          getComputedStyle(row).visibility !== "visible"
-        )
-          return "absent";
-        return postPositionVisible(row) ? "visible" : "positioned";
+        return timelinePostPosition(scene, destinationId, inThread);
       }
-      const focused = document.activeElement;
-      if (!(focused instanceof HTMLElement)) return "absent";
-      const row = targetPostRow(request, scene, focused, inThread);
-      if (!row) return "absent";
-      return postPositionVisible(row, focused) ? "visible" : "positioned";
+      return focusedPostPosition(scene, destinationId, inThread);
     };
     const check = () => {
       if (
@@ -5297,14 +5198,19 @@ export function ChannelsWorkspace({
           scene &&
           request?.publishedFromTeam &&
           timeline.focus &&
-          (!timeline.focus.focusedReply || confirmedThread === request)
-        )
-          confirmVisiblePost(
-            request,
+          (!timeline.focus.focusedReply || confirmedThread === request) &&
+          !request.signal.aborted &&
+          document.visibilityState === "visible" &&
+          document.hasFocus() &&
+          request.target.postId &&
+          focusedPostPosition(
             scene,
-            anchor,
+            request.target.postId,
             Boolean(timeline.focus.focusedReply),
-          );
+            anchor,
+          ) === "visible"
+        )
+          request.shown(request.target.postId);
         let collection: PublishedReadingOrigin["collection"];
         if (position?.saved && focusRequest) {
           collection = {
@@ -5404,115 +5310,10 @@ export function ChannelsWorkspace({
     )
       return;
     const id = focusRequest.requestId;
-    const origin = linkPlacement.origin;
-    let frame: number;
-    let revealed = false;
-    let checkedResize = false;
-    let clear: (() => void) | undefined;
-    const focus = () => {
-      const pane = host.current?.querySelector<HTMLElement>(
-        origin.rootId
-          ? ".thread-feed"
-          : ".channels-conversation .timeline-scroll",
-      );
-      const row = pane?.querySelector<HTMLElement>(
-        `[data-post-id="${CSS.escape(origin.postId)}"]`,
-      );
-      if (!pane || !row || row.closest("[inert], [hidden]")) return;
-      const destination = publishedOriginLink(row, origin.link);
-      const link = "link" in destination ? destination.link : undefined;
-      const disclosure =
-        !revealed &&
-        link &&
-        (origin.link.expanded ||
-          link.closest(
-            "[data-post-disclosure-clipped], [data-card-disclosure-clipped]",
-          )) &&
-        link
-          .closest("[data-published-disclosure]")
-          ?.querySelector<HTMLButtonElement>(
-            "[data-published-disclosure-action][aria-expanded=false]",
-          );
-      if (disclosure) {
-        revealed = true;
-        disclosure.click();
-        frame = requestAnimationFrame(focus);
-        return;
-      }
-      const offset = origin.reading.anchors[0]?.offset;
-      if (offset !== undefined)
-        setTimelineScrollTop(
-          pane,
-          pane.scrollTop +
-            row.getBoundingClientRect().top -
-            pane.getBoundingClientRect().top -
-            offset,
-        );
-      const visibleLink =
-        link && !link.closest("[inert], [hidden]") ? link : null;
-      if (visibleLink) {
-        const linkBounds = visibleLink.getBoundingClientRect();
-        const paneBounds = pane.getBoundingClientRect();
-        const shift =
-          origin.link.offsetInPost === undefined
-            ? 0
-            : linkBounds.top -
-              row.getBoundingClientRect().top -
-              origin.link.offsetInPost;
-        // The thread viewport is clipped by its frame while its ResizeObserver
-        // is still applying the new height after the return bar changes.
-        const frameBounds = pane
-          .closest(".timeline-frame")
-          ?.getBoundingClientRect();
-        const top = Math.max(
-          paneBounds.top,
-          frameBounds?.top ?? paneBounds.top,
-        );
-        const bottom = Math.min(
-          paneBounds.bottom,
-          frameBounds?.bottom ?? paneBounds.bottom,
-        );
-        const outside = linkBounds.bottom <= top || linkBounds.top >= bottom;
-        const partlyHidden = linkBounds.top < top || linkBounds.bottom > bottom;
-        if (outside || (partlyHidden && Math.abs(shift) > 1)) {
-          const targetTop =
-            pane.scrollTop +
-            (linkBounds.top < top
-              ? Math.floor(linkBounds.top - top)
-              : Math.ceil(linkBounds.bottom - bottom));
-          setTimelineScrollTop(pane, targetTop);
-          if (
-            !checkedResize &&
-            paneBounds.bottom > bottom + 1 &&
-            pane.scrollTop < targetTop - 1
-          ) {
-            // At the end of a thread, the previous feed height can still limit
-            // the scroll range. Give its size observer one rendering step.
-            checkedResize = true;
-            frame = requestAnimationFrame(focus);
-            return;
-          }
-        }
-      } else {
-        row.tabIndex = -1;
-      }
-      (visibleLink ?? row).focus({ preventScroll: true });
+    return restoreReadingLink(host, linkPlacement.origin, (notice) => {
       landedReading.current = id;
-      clear = showPostArrival(row);
-      reportReadingLanding(
-        id,
-        "notice" in destination
-          ? destination.notice
-          : visibleLink
-            ? undefined
-            : "unmatchedLink",
-      );
-    };
-    frame = requestAnimationFrame(focus);
-    return () => {
-      cancelAnimationFrame(frame);
-      clear?.();
-    };
+      reportReadingLanding(id, notice);
+    });
   }, [focusRequest, linkPlacement, readingReady]);
   const restoredReadingCollection = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
