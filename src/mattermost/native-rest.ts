@@ -4959,7 +4959,7 @@ export async function openAccountRestConnection(
       signal: AbortSignal,
       sourceTeam?: string,
     ) {
-      return withAccountLifetime(async (active) => {
+      return runAccountRequest(async (active) => {
         const cached = () =>
           invoke<LocalPost | null>("read_saved_post", {
             rid,
