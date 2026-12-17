@@ -149,6 +149,36 @@ test("a local receipt replacing the hidden totals still warms the first page", a
   expect(account.readFollowedThreads).toHaveBeenCalledOnce();
 });
 
+test.each(["followed", "unread"] as const)(
+  "a hidden %s removal refreshes its first page and continuation",
+  async (tab) => {
+    const { account, view } = setup();
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([a], true))
+      .mockResolvedValueOnce(page([a], true))
+      .mockResolvedValueOnce(page([b], true))
+      .mockResolvedValueOnce(page([c]));
+    await view.show(tab);
+    view.hide();
+    await view.refreshReadState();
+    if (tab === "followed") await view.confirmUnfollow(a.id);
+    else
+      await view.confirmRead({
+        ...a,
+        lastViewedAt: 60,
+        unreadReplies: 0,
+        unreadMentions: 0,
+      });
+    expect(view.getSnapshot().page.rows).toEqual([b]);
+    await view.show(tab);
+    await view.loadMore();
+    expect(
+      account.readFollowedThreads.mock.calls.map(([q]) => q.before),
+    ).toEqual([undefined, undefined, undefined, b.id]);
+    expect(view.getSnapshot().page.rows).toEqual([b, c]);
+  },
+);
+
 test("following from Channels refreshes the loaded depth with new cursors", async () => {
   const { account, view } = setup();
   account.readFollowedThreads

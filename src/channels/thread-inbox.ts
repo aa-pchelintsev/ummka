@@ -1018,21 +1018,21 @@ export function openThreadInbox(
     change: (row: Row, filter: ThreadInboxTab) => Row | null,
   ) {
     if (closed) return Promise.resolve();
-    const interrupted =
-      !showing && (pending.has(tab) || refreshNeeded.has(tab));
+    const interrupted = pending.has(tab);
     cancelReads();
     for (const filter of tabs) {
       const page = pages[filter];
-      if (page.rows)
-        pages[filter] = {
-          ...page,
-          rows: page.rows.flatMap((row) => change(row, filter) ?? []),
-        };
+      if (!page.rows) continue;
+      const rows = page.rows.flatMap((row) => change(row, filter) ?? []);
+      if (!showing && rows.length !== page.rows.length)
+        refreshNeeded.add(filter);
+      pages[filter] = { ...page, rows };
     }
     counts = { ...counts, status: "idle" };
     pruneRoots();
     publish();
-    if (interrupted) return refreshReadState();
+    if (!showing && (interrupted || refreshNeeded.has(tab)))
+      return refreshReadState();
     return showing ? show(tab) : refreshTotals();
   }
   function confirmRead(
@@ -1145,6 +1145,7 @@ export function openThreadInbox(
             closed ||
             showing ||
             delivery?.aborted ||
+            counts.status === "idle" ||
             pending.has("totals") ||
             !refreshNeeded.has(tab)
           )
@@ -1420,6 +1421,12 @@ export function openThreadInbox(
     },
     refreshTotals,
     refreshReadState,
+    disconnect() {
+      if (closed) return;
+      // Local receipts can replace the request that owned the online signal.
+      cancelReads();
+      publish();
+    },
     confirmRead,
     observeRead,
     observeMissingMembership(id: string) {

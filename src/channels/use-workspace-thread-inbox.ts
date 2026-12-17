@@ -294,6 +294,7 @@ export function useWorkspaceThreadInbox(
     return () => {
       followedUpdate.current = undefined;
       owner.abort();
+      inbox.disconnect();
     };
   }, [online, inbox]);
   useEffect(() => {

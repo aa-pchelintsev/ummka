@@ -84,6 +84,42 @@ test("reopening Threads reuses the hidden list and its membership together", asy
   expect(result.current.model?.hasCurrentMembership(row)).toBe(true);
 });
 
+test("disconnect cancels the hidden page started by a local follow", async () => {
+  const read = vi.fn().mockResolvedValue({ items: [], nextBefore: null });
+  const totals = vi.fn().mockResolvedValue({
+    total: 1,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  });
+  const account = {
+    publishFollowedThreads,
+    readFollowedThreads: read,
+    readFollowedThreadTotals: totals,
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  const issue = vi.fn();
+  const { result, rerender } = renderHook(
+    (online: boolean) =>
+      useWorkspaceThreadInbox(account, team, true, online, issue),
+    { initialProps: true },
+  );
+  await waitFor(() => expect(result.current.state?.page.status).toBe("ready"));
+  let finish!: (value: unknown) => void;
+  read.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await act(async () => result.current.confirmFollowing(row.id, true));
+  expect(read).toHaveBeenCalledTimes(2);
+  const signal = read.mock.calls[1][1];
+  rerender(false);
+  expect(signal.aborted).toBe(true);
+  await act(async () => finish({ items: [row], nextBefore: null }));
+  expect(result.current.state?.page.rows).toEqual([]);
+});
+
 test.each(["account", "team"])(
   "offline return retains the active scope and a new %s has no previous rows",
   async (boundary) => {
