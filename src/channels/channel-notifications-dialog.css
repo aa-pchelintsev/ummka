@@ -58,14 +58,9 @@
   padding: 0;
   border: 0;
 }
-.channel-notifications-dialog .notify-fields {
-  display: grid;
-  gap: var(--form-gap);
-}
-@supports not (display: grid) {
-  .channel-notifications-dialog .notify-fields > :not(:last-child) {
-    margin-bottom: var(--form-gap);
-  }
+/* Older WebViews ignore grid layout on fieldsets. */
+.channel-notifications-dialog .notify-fields > :not(:last-child) {
+  margin-bottom: var(--form-gap);
 }
 .channel-notifications-dialog legend {
   font-size: 0.84rem;

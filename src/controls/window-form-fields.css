@@ -9,12 +9,18 @@
 }
 .window-form-fields {
   display: grid;
-  gap: var(--form-gap);
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--form-gap) var(--dialog-inset);
+}
+.window-form-fields[data-confirmation] {
+  padding-top: 8px;
+}
+/* Early Grid implementations ignore gap. Use the same spacing on every WebView. */
+.window-form-fields > :not(:last-child) {
+  margin-bottom: var(--form-gap);
 }
 /* Standalone fields share typography and controls without the dialog grid. */
 .window-form-fields label,
@@ -33,9 +39,6 @@
   .window-form-fields > span,
   .form-field {
     display: block;
-  }
-  .window-form-fields > :not(:last-child) {
-    margin-bottom: var(--form-gap);
   }
 }
 /* Keep separate selectors for Android WebViews without :is(). */
