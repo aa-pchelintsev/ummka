@@ -1,5 +1,8 @@
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import { channelLeaveAction } from "./channel-leave-action.ts";
+import {
+  channelLeaveAction,
+  channelLeaveRestriction,
+} from "./channel-leave-action.ts";
 import type { SidebarCommandContext } from "./SidebarCommands.tsx";
 import { previewChannel, verifyChannelMute } from "./use-sidebar-actions.ts";
 
@@ -17,8 +20,7 @@ export function channelMenuCommands(
     pendingMute.keys.length === 1;
   const muteDisabled = !online || Boolean(pendingMute && !muteNeedsCheck);
   const pending = actions.blocked([`leave:${id}`]);
-  const canLeave =
-    teamChannel && channel.name !== "town-square" && !channel.groupConstrained;
+  const canLeave = teamChannel && !channelLeaveRestriction(channel);
   return {
     id,
     mute: {

@@ -23,13 +23,15 @@ export function suggestChannelAddress(title: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-export function isChannelAddress(value: string): boolean {
-  return (
-    value.length > 0 &&
-    value.length <= 64 &&
+export type ChannelAddressIssue = "empty" | "reserved" | "invalid";
+
+export function channelAddressIssue(value: string): ChannelAddressIssue | null {
+  if (!value) return "empty";
+  if (/^.{26}__.{26}$/.test(value)) return "reserved";
+  return value.length <= 64 &&
     /^[a-z0-9]/.test(value) &&
     /[a-z0-9]$/.test(value) &&
-    !/[^a-z0-9_-]/.test(value) &&
-    !/^.{26}__.{26}$/.test(value)
-  );
+    !/[^a-z0-9_-]/.test(value)
+    ? null
+    : "invalid";
 }

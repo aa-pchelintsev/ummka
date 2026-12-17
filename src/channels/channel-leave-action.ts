@@ -7,6 +7,14 @@ import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import type { SidebarActions } from "./use-sidebar-actions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
+export function channelLeaveRestriction(channel: {
+  name: string;
+  groupConstrained?: boolean;
+}) {
+  if (channel.name === "town-square") return "default";
+  return channel.groupConstrained ? "group" : null;
+}
+
 export function channelLeaveAction(
   connection: WorkspaceConnection,
   teamId: string,

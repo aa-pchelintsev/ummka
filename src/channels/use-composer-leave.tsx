@@ -5,7 +5,10 @@ import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.t
 import { WriteSuperseded } from "../mattermost/mutation-error.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import { channelLeaveAction } from "./channel-leave-action.ts";
+import {
+  channelLeaveAction,
+  channelLeaveRestriction,
+} from "./channel-leave-action.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { LeaveChannelPrompt } from "./LeaveChannelPrompt.tsx";
 import { PrivateMessages } from "./PrivateSystemMessages.tsx";
@@ -119,12 +122,14 @@ export function useComposerLeave(
     const chat = channel.kind === "D" || channel.kind === "G";
     const refusal = (room: Channel) => {
       if (chat) return;
-      if (room.name === "town-square")
+      const restriction = channelLeaveRestriction(room);
+      if (restriction === "default")
         return ru
           ? "Из общего канала нельзя выйти: в нём состоят все участники команды."
           : "You can’t leave Town Square. All team members belong to this channel.";
       if (
-        room.groupConstrained ||
+        // The slash command also refuses guests locally. Menus allow confirmation.
+        restriction === "group" ||
         current.current.guest ||
         room.roles?.split(" ").includes("channel_guest")
       )
