@@ -37,7 +37,7 @@ import {
   type PublishedFile,
 } from "./post-attachment-cards.ts";
 import { useImageAddress } from "./use-image-address.ts";
-import "./draft-attachments.css";
+import "./message-media.css";
 
 function serverFileId(file: DraftAttachment) {
   if (!("upload" in file)) return file.id;

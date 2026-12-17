@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
-import "./media-viewer.css";
+import "./message-media.css";
 
 export const MediaDownloads = createContext(true);
 

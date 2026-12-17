@@ -36,7 +36,7 @@ import type { InlineIllustration } from "./published-post-document.ts";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import "./published-card-images.css";
+import "./message-media.css";
 
 type Connection = Pick<WorkspaceConnection, "openCardImageView">;
 type NativeView = Awaited<ReturnType<Connection["openCardImageView"]>>;

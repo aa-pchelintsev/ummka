@@ -44,7 +44,7 @@ import { publishedLinkTarget } from "./published-link-target.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import "./message-link-preview.css";
+import "./message-media.css";
 
 export const PermalinkAccount = createContext<{
   connection: Pick<
