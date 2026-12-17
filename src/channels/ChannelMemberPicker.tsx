@@ -159,7 +159,7 @@ export function ChannelMemberPicker({
     <WindowDialog
       ref={dialog}
       presentation="screen"
-      className="modal-layout recipient-picker"
+      className="modal-layout recipient-picker window-dialog--navigation-insets"
       aria-labelledby={title}
       onCancel={(event) => {
         event.preventDefault();

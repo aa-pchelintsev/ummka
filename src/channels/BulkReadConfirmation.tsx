@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef } from "react";
-import { PromptDialog } from "../controls/WindowDialog.tsx";
+import { useId, useRef } from "react";
+import { PromptDialog, useModalDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 
@@ -73,12 +73,7 @@ export function BulkReadConfirmation({
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    cancelButton.current?.focus({ preventScroll: true });
-    return () => node?.close();
-  }, []);
+  useModalDialog(dialog, cancelButton, { preventScroll: true });
   function finish(action: () => void) {
     dialog.current?.close();
     opener.focus({ preventScroll: true });

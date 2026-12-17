@@ -4,6 +4,21 @@
   --window-dialog-safe-bottom: env(safe-area-inset-bottom);
   --window-dialog-safe-left: env(safe-area-inset-left);
 }
+.window-dialog--navigation-insets[data-platform="android"][data-presentation="screen"],
+.window-dialog--navigation-insets[data-platform="android"][data-presentation="task"] {
+  --window-dialog-safe-bottom: var(
+    --android-navigation-bottom,
+    env(safe-area-inset-bottom)
+  );
+  --window-dialog-safe-left: var(
+    --android-navigation-left,
+    env(safe-area-inset-left)
+  );
+  --window-dialog-safe-right: var(
+    --android-navigation-right,
+    env(safe-area-inset-right)
+  );
+}
 /* Shared actions for settings and profile forms. */
 .window-dialog .form-action {
   display: inline-flex;

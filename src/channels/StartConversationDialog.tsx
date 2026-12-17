@@ -291,7 +291,7 @@ export function StartConversationDialog({
     <WindowDialog
       presentation="screen"
       ref={dialog}
-      className="modal-layout recipient-picker"
+      className="modal-layout recipient-picker window-dialog--navigation-insets"
       aria-labelledby={title}
       aria-describedby={origin ? description : undefined}
       data-group-picker={origin ? true : undefined}

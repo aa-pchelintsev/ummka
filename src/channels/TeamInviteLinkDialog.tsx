@@ -106,7 +106,7 @@ export function TeamInviteLinkDialog({
   return (
     <PromptDialog
       ref={dialog}
-      className="team-invite-link-dialog"
+      className="team-invite-link-dialog window-dialog--navigation-insets"
       aria-labelledby={title}
       aria-describedby={teamLabel}
       onCancel={(event) => {

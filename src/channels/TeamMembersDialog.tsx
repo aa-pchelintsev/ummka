@@ -356,7 +356,7 @@ export function TeamMembersDialog({
       <WindowDialog
         ref={dialog}
         presentation={compact ? "screen" : "popover"}
-        className="modal-layout recipient-picker team-member-picker"
+        className="modal-layout recipient-picker team-member-picker window-dialog--navigation-insets"
         aria-labelledby={title}
         onCancel={(event) => {
           event.preventDefault();
