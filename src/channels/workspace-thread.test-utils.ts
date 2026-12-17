@@ -1,4 +1,10 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { expect, type Mock, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
@@ -115,7 +121,11 @@ export function notificationHistory(
   const later = {
     ...incoming,
     id: "v".repeat(26),
-    createAt: entry.startsWith("tie") ? incoming.createAt : 300,
+    createAt: entry.startsWith("tie")
+      ? incoming.createAt
+      : entry === "partial manual"
+        ? 201
+        : 300,
     updateAt: 300,
     message: "Later reply",
   };
@@ -281,15 +291,15 @@ export function notificationMembership(
     root: { ...root, isFollowing: true },
     replies: state.unreadReplies ? [incoming] : [],
   }));
-  if (entry === "partial" || entry === "lost fits")
+  if (entry.startsWith("partial") || entry === "lost fits")
     account.markFollowedThreadRead.mockImplementationOnce(
       async (_team, _root, _at, _signal, sent) => {
         sent?.();
-        if (entry === "partial")
+        if (entry.startsWith("partial"))
           account.readFollowedThreadState.mockResolvedValue({
             ...mark(),
             lastViewedAt: 200,
-            lastReplyAt: 300,
+            lastReplyAt: entry === "partial manual" ? 201 : 300,
             unreadReplies: 1,
             following: true,
           });
@@ -297,4 +307,29 @@ export function notificationMembership(
       },
     );
   return { state, mark };
+}
+
+export async function checkSeenArrival(
+  entry: string,
+  deliver: (() => Promise<void>) | undefined,
+  feed: HTMLElement,
+  write: Mock<ThreadReadWrite>,
+) {
+  expect(write).not.toHaveBeenCalled();
+  await act(async () => deliver?.());
+  await within(feed).findByText("Later reply");
+  if (entry === "seen scroll") {
+    expect(write).not.toHaveBeenCalled();
+    feed.scrollTop = 800;
+    fireEvent.scroll(feed);
+  }
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  expect(write.mock.calls[0][2]).toBe(300);
+}
+
+export function sizeNotificationFeed(feed: HTMLElement, entry: string) {
+  Object.defineProperties(feed, {
+    clientHeight: { value: 400 },
+    scrollHeight: { value: entry.includes("fits") ? 400 : 1200 },
+  });
 }

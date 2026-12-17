@@ -99,11 +99,15 @@ export function sameUnreadBoundary(
   );
 }
 
-// An exact partial receipt can leave later replies unread without
-// indicating that someone deliberately moved the boundary back.
+// Mattermost marks a reply unread at createAt - 1. Only extend a lost
+// partial receipt when the sole remaining reply rules out that boundary.
 function manualBoundary(attempt: Unknown, mark: ReadState) {
+  if (!mark.unreadReplies) return false;
   return (
-    mark.unreadReplies > 0 && mark.lastViewedAt !== attempt.recovery?.readAt
+    mark.lastViewedAt !== attempt.recovery?.readAt ||
+    mark.unreadReplies !== 1 ||
+    mark.lastReplyAt === undefined ||
+    mark.lastReplyAt <= mark.lastViewedAt + 1
   );
 }
 

@@ -122,6 +122,7 @@ import {
   startPrivateCommand,
 } from "./workspace-private-reply.test-utils.ts";
 import {
+  checkSeenArrival,
   design,
   foreign,
   general,
@@ -136,6 +137,7 @@ import {
   replyNotification,
   root,
   secondRoot,
+  sizeNotificationFeed,
   type ThreadReadWrite,
   team,
   userId,
@@ -21200,6 +21202,7 @@ test.each([
   "live fits",
   "lost fits",
   "partial",
+  "partial manual",
   "tie fits",
   "retry",
   "tie",
@@ -21208,6 +21211,7 @@ test.each([
   "a reply opened after a previous read respects the visible boundary (%s)",
   async (entry) => {
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
     const { account, target } = liveWorkspace();
     const write = account.markFollowedThreadRead;
     account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
@@ -21231,6 +21235,8 @@ test.each([
 
     const seen = entry.startsWith("seen");
     if (!seen) state.unreadReplies = 1;
+    if (entry === "saved")
+      await act(() => opened.mock.results.at(-1)?.value.refreshTotals());
     const deliver =
       entry !== "inbox"
         ? notificationHistory(account, post, incoming, entry, target)
@@ -21246,37 +21252,29 @@ test.each([
     if (late) {
       if (!seen && !entry.startsWith("fits") && entry !== "lost fits")
         state.unreadReplies = 2;
-      Object.defineProperties(feed, {
-        clientHeight: { value: 400 },
-        scrollHeight: { value: entry.includes("fits") ? 400 : 1200 },
-      });
+      sizeNotificationFeed(feed, entry);
     }
     await act(async () => membership.resolve({ ...mark(), following: true }));
     if (seen) {
-      expect(write).not.toHaveBeenCalled();
-      await act(async () => deliver?.());
-      await (await pane()).findByText("Later reply");
-      if (entry === "seen scroll") {
-        expect(write).not.toHaveBeenCalled();
-        feed.scrollTop = 800;
-        fireEvent.scroll(feed);
-      }
-      await waitFor(() => expect(write).toHaveBeenCalledOnce());
-      expect(write.mock.calls[0][2]).toBe(300);
+      await checkSeenArrival(entry, deliver, feed, write);
       await act(async () => receipt.resolve());
       return;
     }
     if (entry !== "inbox") {
-      if (entry === "partial" || entry === "lost fits") {
+      if (entry.startsWith("partial") || entry === "lost fits") {
         const check = await (await pane()).findByRole("button", {
           name: "Check read status",
         });
         await act(async () => receipt.resolve());
         fireEvent.click(check);
         await waitFor(() => expect(check.isConnected).toBe(false));
-        if (entry === "partial") {
+        if (entry.startsWith("partial")) {
           feed.scrollTop = 800;
-          fireEvent.scroll(feed);
+          await act(async () => fireEvent.scroll(feed));
+          if (entry === "partial manual") {
+            expect(write).toHaveBeenCalledOnce();
+            return;
+          }
         }
         await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
         expect(write.mock.calls.map((call) => call[2])).toEqual([
@@ -21324,7 +21322,11 @@ test.each([
         expect(write.mock.calls[1][2]).toBe(300);
       }
       if (late) return;
+      if (entry === "saved")
+        account.readFollowedThreadTotals.mockReturnValue(new Promise(() => {}));
       await act(async () => receipt.resolve());
+      if (entry === "saved")
+        expect(threads().getAttribute("aria-label")).toBe("Threads");
     } else {
       expect(write).not.toHaveBeenCalled();
       focus.mockReturnValue(true);

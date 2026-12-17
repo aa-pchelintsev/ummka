@@ -1896,8 +1896,8 @@ export function openThreadReplyWindow(
       const through = rows.at(-1)?.createAt ?? 0;
       return {
         ...(throughId && { readAt: through }),
+        // The timestamp limit and coverage of the signed end are independent.
         atEnd:
-          !throughId &&
           state.down.status === "end" &&
           rows.at(-1)?.id === state.replies.at(-1)?.id,
         rows,
