@@ -156,3 +156,83 @@ test("a completed formatting refusal retains its signed status and message", asy
     await account.close();
   }
 });
+
+test.each(["follow-up GET", "recovery PUT"])(
+  "a failed %s cannot leak its exchange or change the accepted result",
+  async (failure) => {
+    const choice = {
+      scheduledAt: 1_940_000_000_000,
+      updatedAt: 1_780_000_000_001,
+    };
+    const recover = failure === "recovery PUT";
+    const chunks = [
+      await Response.json(recover ? [] : { status: "OK" }).arrayBuffer(),
+      new ArrayBuffer(0),
+    ];
+    let request = 0;
+    ipc.mockImplementation(async (command, args) => {
+      switch (command) {
+        case "open_rest_connection":
+          return 9;
+        case "prepare_rest_request":
+          return ++request;
+        case "send_rest_request":
+          return {
+            status: request === 1 ? 200 : 500,
+            headers: [],
+            hasBody: true,
+          };
+        case "read_rest_body":
+          return chunks.shift();
+        case "begin_composer_preference_write":
+          return {
+            reservation: 31,
+            choice,
+            action: recover ? "readBeforeWrite" : "write",
+          };
+        case "begin_composer_preferences_read":
+          return 12;
+        case "store_composer_preferences_read":
+          return (args as { preferences: unknown }).preferences;
+        case "store_composer_preference":
+          return recover;
+        case "cancel_composer_preferences_read":
+        case "end_composer_preference_write":
+        case "cancel_rest_request":
+        case "close_rest_connection":
+          return;
+        default:
+          throw Error(command);
+      }
+    });
+    const account = await openAccountRestConnection(
+      "https://chat.example.test/team",
+      "a".repeat(26),
+    );
+    const caller = new AbortController();
+    try {
+      if (recover)
+        await expect(
+          account.refreshComposerPreferences(caller.signal),
+        ).resolves.toMatchObject({ recentSchedule: null });
+      else
+        await expect(
+          account.rememberRecentManualSchedule(choice, caller.signal),
+        ).resolves.toBe("confirmed");
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("end_composer_preference_write", {
+          rid: 9,
+          reservation: 31,
+        }),
+      );
+      expect(request).toBe(2);
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+        connection: 9,
+        exchange: 2,
+      });
+      expect(caller.signal.aborted).toBe(false);
+    } finally {
+      await account.close();
+    }
+  },
+);

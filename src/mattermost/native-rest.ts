@@ -832,6 +832,11 @@ export async function openAccountRestConnection(
       (load) => invoke<void>("cancel_composer_preferences_read", { rid, load }),
     );
   }
+  // These optional requests cannot change an already accepted result.
+  function discardScheduleError(error: unknown, active: AbortSignal) {
+    if (error instanceof ResponseError && error !== active.reason)
+      return releaseErrorBody(error);
+  }
   async function writeRecentSchedule(
     reservation: number,
     choice: RecentSchedulePreference,
@@ -855,8 +860,8 @@ export async function openAccountRestConnection(
     );
     if (!settled) {
       // Resolve an overlapping observation with a read after the ACK, without recovery.
-      await refreshPreferenceCatalog(active).catch(() =>
-        active.throwIfAborted(),
+      await refreshPreferenceCatalog(active).catch((error: unknown) =>
+        discardScheduleError(error, active),
       );
       active.throwIfAborted();
     }
@@ -926,6 +931,7 @@ export async function openAccountRestConnection(
       if (!authorized) return;
       sending = true;
       void writeRecentSchedule(reservation, choice, active)
+        .catch((error: unknown) => discardScheduleError(error, active))
         .finally(() => releaseComposerPreference(reservation))
         .catch(() => undefined);
     } finally {
