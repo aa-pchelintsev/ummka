@@ -11,6 +11,7 @@ import { AnchoredMenuLabel } from "../controls/AnchoredMenuLabel.tsx";
 import { observeAnchoredMenu } from "../controls/anchored-menu.ts";
 import { prefersActionSheet, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import {
   type Bookmark,
   type BookmarkEdit,
@@ -40,10 +41,7 @@ import {
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
-import {
-  AttachmentWindow,
-  ChannelFilePreview,
-} from "./PublishedAttachments.tsx";
+import { ChannelFilePreview } from "./PublishedAttachments.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import "./channel-bookmarks.css";
 import { useInfoRead } from "./use-info-read.ts";

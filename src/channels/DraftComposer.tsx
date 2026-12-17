@@ -50,8 +50,9 @@ import {
 import { composerMentionTerm } from "./composer-mention-choices.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
 import { parseComposerSubmission } from "./composer-submission.ts";
-import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { DraftAttachmentList } from "./DraftAttachmentList.tsx";
 import { DraftCommandResponse } from "./DraftCommandResponse.tsx";
+import { DraftFileIcon } from "./DraftFileIcon.tsx";
 import { DraftPostConfirmation } from "./DraftPostConfirmation.tsx";
 import { feedbackForDraft } from "./draft-action-feedback.ts";
 import { draftCopy } from "./draft-copy.ts";

@@ -24,13 +24,13 @@ import { CachedPdfError } from "../mattermost/cached-pdf.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import { pictureFormats } from "../mattermost/picture-formats.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { ChannelFilesPanel } from "./ChannelFilesPanel.tsx";
 import { ChannelTimeline } from "./ChannelTimeline.tsx";
 import { ImageStage, MediaDownloads } from "./MediaViewer.tsx";
 import type { ReaderConnection } from "./PdfReader.tsx";
 import { MediaPreferences } from "./PostImageDisclosure.tsx";
 import {
-  AttachmentWindow,
   ChannelFileCard,
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";

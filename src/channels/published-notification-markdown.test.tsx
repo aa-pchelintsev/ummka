@@ -2,7 +2,8 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { hasExplicitGroupMessageMention } from "../mattermost/explicit-group-message-mentions.ts";
-import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { PublishedPostCards } from "./PublishedPostCards.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
 

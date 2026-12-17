@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { type ComponentProps, createRef, useState } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, type MockInstance, test, vi } from "vitest";
 import * as platform from "../build-platform.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { rememberComposerText } from "../mattermost/composer-text-history.ts";
@@ -1039,7 +1039,26 @@ test("a late tone ACK from the previous editor owner cannot change the new signe
   expect(second.rememberRecentEmoji).not.toHaveBeenCalled();
 });
 
-test("Enter on a quick emoji in a thread reacts to its latest reply and clears only that editor", async () => {
+async function submitWithEnter(
+  input: HTMLTextAreaElement,
+  buttonName: string,
+  route: MockInstance,
+  ctrlKey = false,
+) {
+  await act(async () => {
+    const native = fireEvent.keyDown(input, { key: "Enter", ctrlKey });
+    expect(native).toBe(platform.isMobile);
+  });
+  if (!platform.isMobile) return;
+  expect(route).not.toHaveBeenCalled();
+  const button = screen.getByRole<HTMLButtonElement>("button", {
+    name: buttonName,
+  });
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+}
+
+test("Submitting a quick emoji in a thread reacts to its latest reply and clears only that editor", async () => {
   const { rows, connection: drafts } = storage();
   const channelId = "c".repeat(26);
   const userId = "u".repeat(26);
@@ -1144,7 +1163,11 @@ test("Enter on a quick emoji in a thread reacts to its latest reply and clears o
     });
     input.focus();
     fireEvent.change(input, { target: { value: message } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    await submitWithEnter(
+      input,
+      "Send message",
+      vi.spyOn(sendContext, "route"),
+    );
     await waitFor(() =>
       expect(connection.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
         reply.id,
@@ -1469,7 +1492,7 @@ test("retrying a failed refresh keeps an unresolved draft choice", async () => {
   expect(connection.saveDraft).not.toHaveBeenCalled();
 });
 
-test.each(["button", "enter"])(
+test.each(["button", "the Enter key flow"])(
   "submits the visible draft once using %s and clears it after staging",
   async (action) => {
     const { connection, rows } = storage();
@@ -1508,7 +1531,12 @@ test.each(["button", "enter"])(
       fireEvent.click(
         screen.getByRole("button", { name: "Отправить сообщение" }),
       );
-    else fireEvent.keyDown(input, { key: "Enter" });
+    else
+      await submitWithEnter(
+        input,
+        "Отправить сообщение",
+        props.sendContext.route,
+      );
     await waitFor(() =>
       expect(connection.submitDraft).toHaveBeenCalledExactlyOnceWith({
         channelId: "A",
@@ -1979,7 +2007,7 @@ test("a late exact suggestion from another editor or input cannot replace this d
   expect(props.sendContext.performOther).not.toHaveBeenCalled();
 });
 
-test("Ctrl+Enter executes a slash command unchanged through the existing submit path", async () => {
+test("Submitting after Ctrl+Enter executes a slash command unchanged through the existing submit path", async () => {
   const { connection } = storage();
   const props = {
     ...inputs(connection),
@@ -1993,7 +2021,12 @@ test("Ctrl+Enter executes a slash command unchanged through the existing submit 
   input.focus();
   typeCommand(input, "/HELP");
   expect(slashOptions()).toHaveLength(1);
-  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  await submitWithEnter(
+    input,
+    "Выполнить команду",
+    props.sendContext.route,
+    true,
+  );
   await waitFor(() =>
     expect(props.sendContext.performOther).toHaveBeenCalledOnce(),
   );
@@ -2256,11 +2289,11 @@ test.each(["saved", "storageUnavailable"] as const)(
   },
 );
 
-test.each(["channel button", "reply Enter"] as const)(
+test.each(["channel button", "reply editor"] as const)(
   "a restored attachment with empty text can be sent through the %s",
   async (entry) => {
     const { connection, rows } = storage();
-    const rootId = entry === "reply Enter" ? "r".repeat(26) : undefined;
+    const rootId = entry === "reply editor" ? "r".repeat(26) : undefined;
     const location = { channelId: "A", rootId };
     rows.set(["A", rootId ?? ""].join("/"), {
       message: "",
@@ -2281,7 +2314,12 @@ test.each(["channel button", "reply Enter"] as const)(
       name: "Отправить сообщение",
     });
     expect(send.disabled).toBe(false);
-    if (rootId) fireEvent.keyDown(input, { key: "Enter" });
+    if (rootId)
+      await submitWithEnter(
+        input,
+        "Отправить сообщение",
+        props.sendContext.route,
+      );
     else fireEvent.click(send);
     await waitFor(() =>
       expect(connection.submitDraft).toHaveBeenCalledExactlyOnceWith({

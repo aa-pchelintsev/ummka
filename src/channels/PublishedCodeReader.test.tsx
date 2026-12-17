@@ -12,7 +12,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import { MarkdownMath } from "./PublishedFormula.tsx";
-import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { PublishedPostCards } from "./PublishedPostCards.tsx";
 import {
   PublishedReaderWindow,
   PublishedTableScreen,

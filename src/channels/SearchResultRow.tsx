@@ -2,13 +2,13 @@ import { Fragment, useContext, useId, useMemo } from "react";
 import type { FileInfo } from "../../vendor/mattermost/index.js";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ReceivedResultPost } from "../mattermost/received-result-post.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { DisplayPreferences } from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { PostExcerptAction } from "./PostExcerptAction.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
 import {
-  AttachmentWindow,
   ChannelFilePreview,
   type FilePreviewList,
 } from "./PublishedAttachments.tsx";

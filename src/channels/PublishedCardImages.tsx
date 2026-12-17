@@ -21,7 +21,7 @@ import {
 } from "../mattermost/card-image-frame.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { DraftFileIcon } from "./DraftFileIcon.tsx";
 import {
   ImageStage,
   MediaDownloads,
@@ -36,7 +36,7 @@ import type { InlineIllustration } from "./published-post-document.ts";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
 import { setTimelineScrollTop } from "./timeline-viewport.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
-import "./published-card-images.css";
+import "./message-media.css";
 
 type Connection = Pick<WorkspaceConnection, "openCardImageView">;
 type NativeView = Awaited<ReturnType<Connection["openCardImageView"]>>;

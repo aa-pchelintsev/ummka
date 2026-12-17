@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   type CSSProperties,
-  createContext,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -23,6 +22,7 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { MEDIA_OPEN_TIMEOUT_MS } from "../mattermost/message-media-operation.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { FileOpenError } from "./FileOpenError.tsx";
 import { MediaDocument } from "./MediaDocument.tsx";
 import {
@@ -262,9 +262,6 @@ export function useAttachmentWindow(
     ],
   );
 }
-export const AttachmentWindow = createContext<ReturnType<
-  typeof useAttachmentWindow
-> | null>(null);
 
 type DetailState =
   | { kind: "loading" | "unavailable" | "failure" | "idle" | "denied" | "gone" }

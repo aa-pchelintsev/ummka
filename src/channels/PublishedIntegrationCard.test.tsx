@@ -1,14 +1,16 @@
 import {
   act,
   cleanup,
-  render,
+  render as renderView,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PostFromJSON } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
 import {
   type IntegrationCard,
   receivedIntegrationCards,
@@ -16,8 +18,13 @@ import {
 } from "../mattermost/integration-cards.ts";
 import { IntegrationCardDisclosure } from "./IntegrationCardDisclosure.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
-import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { PublishedPostCards } from "./PublishedPostCards.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import {
+  PublishedReaderWindow,
+  usePublishedReaderWindow,
+} from "./PublishedReaderWindow.tsx";
 import { publishedPostSummary } from "./published-post-summary.ts";
 import {
   capturePublishedReadingOrigin,
@@ -29,6 +36,20 @@ const url = `${serverUrl}sever/pl/target`;
 const watches = new Set<() => void>();
 const locale = "en";
 const authorName = "Bot";
+const codeBlock = isAndroid ? ".post-code-preview code" : "pre code";
+
+function Reader({ children }: { children: ReactNode }) {
+  const reader = usePublishedReaderWindow("channel", "# Release");
+  return (
+    <PublishedReaderWindow value={reader.value}>
+      {children}
+    </PublishedReaderWindow>
+  );
+}
+
+function render(view: ReactNode) {
+  return renderView(view, { wrapper: Reader });
+}
 
 beforeEach(() => {
   vi.stubGlobal("innerHeight", 1000);
@@ -345,7 +366,8 @@ test("nonempty introduction keeps its authored leading indentation", () => {
     />,
   );
   expect(
-    container.querySelector(".published-card-pretext pre code")?.textContent,
+    container.querySelector(`.published-card-pretext ${codeBlock}`)
+      ?.textContent,
   ).toContain("Example code");
 });
 
@@ -470,7 +492,7 @@ test("an introduction can show a Markdown rule and an empty fenced code block", 
   ).toBe("   ");
   expect(container.querySelector(".published-card-pretext hr")).toBeTruthy();
   expect(
-    container.querySelector(".published-card-pretext pre code"),
+    container.querySelector(`.published-card-pretext ${codeBlock}`),
   ).toBeTruthy();
 });
 
@@ -1000,7 +1022,7 @@ test.each([
         name: "Repeat",
       })[1];
     if (difference === "pretext") {
-      expect(introduction(0).querySelector("pre code")?.textContent).toBe(
+      expect(introduction(0).querySelector(codeBlock)?.textContent).toBe(
         "Build details",
       );
       expect(introduction(1).querySelector("p")?.textContent).toBe(
@@ -1045,6 +1067,14 @@ test("a card owns the text fragments inside highlighted code for disclosure", ()
       authorName={authorName}
     />,
   );
+  if (isAndroid) {
+    const preview = within(container).getByRole("button", {
+      name: /Open code/,
+    });
+    expect(preview.querySelector("code")?.textContent).toBe(source);
+    expect(preview.querySelector(".syntax-value")?.textContent).toBe("3");
+    return;
+  }
   const nodes = container.querySelectorAll(
     "pre code [data-card-text-fragment]",
   );

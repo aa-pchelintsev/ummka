@@ -12,7 +12,7 @@ import {
   type CompactPostText,
   compactTextRange,
 } from "./published-post-excerpt.ts";
-import "./published-compact-text.css";
+import "./message-media.css";
 
 const tags = {
   code: "code",

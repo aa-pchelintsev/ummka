@@ -1,3 +1,4 @@
+import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
   act,
   cleanup,
@@ -9,18 +10,21 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
 import { pictureFormats } from "../mattermost/picture-formats.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { ChannelBookmarksPanel } from "./ChannelBookmarksPanel.tsx";
 import { createChannelBookmarkWrites } from "./channel-bookmark-writes.ts";
 import type { BookmarkReading } from "./channel-list-reading.ts";
-import {
-  AttachmentWindow,
-  useAttachmentWindow,
-} from "./PublishedAttachments.tsx";
+import { useAttachmentWindow } from "./PublishedAttachments.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./workspace-dom.test-utils.ts";
+
+vi.mock("@tauri-apps/api/app", () => ({
+  onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
+}));
 
 const channel = "c".repeat(26),
   other = "o".repeat(26),
@@ -178,7 +182,13 @@ test("server ordering, scoped file preview, restricted files and the installatio
     fileId,
     expect.any(AbortSignal),
   );
-  fireEvent.click(details.getByRole("button", { name: "Close" }));
+  if (isAndroid) {
+    const listener = vi.mocked(onBackButtonPress).mock.lastCall;
+    if (!listener) throw new Error("Missing Android Back listener");
+    await act(async () => listener[0]({ canGoBack: false }));
+  } else fireEvent.click(details.getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog", { name: "manual.md" })).toBeNull();
+  expect(ctx.back).not.toHaveBeenCalled();
   fireEvent.click(rows[0]);
   fireEvent.click(
     await screen.findByRole("button", { name: "Open board in browser" }),

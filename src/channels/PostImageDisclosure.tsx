@@ -12,7 +12,7 @@ import { isMobile } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { imageDisclosure } from "../mattermost/image-disclosure.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { AttachmentWindow } from "./PublishedAttachments.tsx";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { canShowPicture, cardFiles } from "./post-attachment-cards.ts";
 
 export const MediaPreferences = createContext({

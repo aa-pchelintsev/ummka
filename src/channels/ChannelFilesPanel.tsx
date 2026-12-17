@@ -6,13 +6,14 @@ import {
   useRef,
 } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { ChannelListPosition } from "./ChannelListPosition.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { readChannelFilesPage } from "./channel-files-page.ts";
 import type { ChannelFile, PageReading } from "./channel-list-reading.ts";
 import { channelPanelBack } from "./context-panel-copy.ts";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
-import { AttachmentWindow, ChannelFileCard } from "./PublishedAttachments.tsx";
+import { ChannelFileCard } from "./PublishedAttachments.tsx";
 import { ResultIcon } from "./ResultIcon.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";

@@ -14,6 +14,7 @@ import type {
   ImageSources,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import type { DraftAttachment } from "./composer-attachments.ts";
 import {
   composerFileCopy,
@@ -29,19 +30,14 @@ import {
 } from "./composer-file-workspace.ts";
 import { DraftFileIcon } from "./DraftFileIcon.tsx";
 import { draftPreviewAccess } from "./draft-preview-access.ts";
-import {
-  AttachmentPreview,
-  AttachmentWindow,
-} from "./PublishedAttachments.tsx";
+import { AttachmentPreview } from "./PublishedAttachments.tsx";
 import {
   canShowPicture,
   isPicture,
   type PublishedFile,
 } from "./post-attachment-cards.ts";
 import { useImageAddress } from "./use-image-address.ts";
-import "./draft-attachments.css";
-
-export { DraftFileIcon } from "./DraftFileIcon.tsx";
+import "./message-media.css";
 
 function serverFileId(file: DraftAttachment) {
   if (!("upload" in file)) return file.id;
