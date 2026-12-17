@@ -44,7 +44,9 @@ export function createPostActivity() {
     },
     subscribe(
       location: Conversation,
-      changed: (accepted?: Attempt & { active: ActivePostAttempt }) => void,
+      changed: (
+        accepted?: Attempt & { active: ActivePostAttempt & { postId: string } },
+      ) => void,
     ) {
       const target = events;
       const topic = conversationKey(location);

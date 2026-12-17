@@ -36,14 +36,15 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {
-  retiredKeys: ReadonlyMap<string, string>;
+  // A null alias keeps the original server key when history arrived first.
+  publishedKeys: ReadonlyMap<string, string | null>;
   records: OutgoingRow[];
   more: boolean;
   pages: number;
   failed: boolean;
 };
 const emptySlice: Slice = {
-  retiredKeys: new Map(),
+  publishedKeys: new Map(),
   records: [],
   more: false,
   pages: 0,
@@ -93,7 +94,24 @@ export function useConversationOutgoing({
   const retry = useRef<(() => void) | null>(null);
   const [slice, setSlice] = useState(emptySlice);
   const copy = outgoingCopy[locale];
+  const visible = enabled ? slice : emptySlice;
+  const { messages, afterGap, matched } = useMemo(
+    () =>
+      conversationRows(
+        history,
+        visible.records,
+        channelId,
+        rootId ?? null,
+        userId,
+        placement,
+        visible.publishedKeys,
+      ),
+    [history, visible, channelId, rootId, userId, placement],
+  );
   const currentHistory = useEffectEvent(() => history);
+  const usesServerKey = useEffectEvent((id: string) =>
+    messages.some((row) => row.id === id && !row.outgoing && !row.localId),
+  );
   useEffect(() => {
     if (!enabled) {
       setSlice(emptySlice);
@@ -128,17 +146,21 @@ export function useConversationOutgoing({
           setSlice((previous) => {
             // Retiring a receipt must not remount the published article, lose
             // focus, or reset the disclosure of a long message.
-            const retiredKeys = new Map<string, string>();
+            const publishedKeys = new Map<string, string | null>();
             const visibleIds = new Set(published.map((post) => post.id));
-            for (const [id, key] of previous.retiredKeys)
-              if (visibleIds.has(id)) retiredKeys.set(id, key);
             for (const post of published)
               if (post.pendingPostId)
-                retiredKeys.set(post.id, post.pendingPostId);
+                publishedKeys.set(post.id, post.pendingPostId);
             for (const post of previous.records)
               if (post.confirmedPostId && visibleIds.has(post.confirmedPostId))
-                retiredKeys.set(post.confirmedPostId, post.pendingId);
-            return { ...result, records, retiredKeys };
+                publishedKeys.set(post.confirmedPostId, post.pendingId);
+            for (const [id, key] of previous.publishedKeys)
+              if (
+                visibleIds.has(id) &&
+                (key === null || !publishedKeys.has(id))
+              )
+                publishedKeys.set(id, key);
+            return { ...result, records, publishedKeys };
           });
           if (published.length && records.length) {
             const { matched } = conversationRows(
@@ -186,8 +208,13 @@ export function useConversationOutgoing({
         if (!accepted) return changed();
         // A retry keeps the pending ID. Its signed response may beat both
         // the refreshed outgoing list and the SQLite receipt.
+        const id = accepted.active.postId;
+        const keepServerKey = usesServerKey(id);
         setSlice((previous) => ({
           ...previous,
+          publishedKeys: keepServerKey
+            ? new Map(previous.publishedKeys).set(id, null)
+            : previous.publishedKeys,
           records: previous.records.map((row) =>
             row.pendingId === accepted.pendingId &&
             row.attempt <= accepted.attempt &&
@@ -223,20 +250,6 @@ export function useConversationOutgoing({
     };
   }, [connection, channelId, rootId, userId, pages, sessionIssue, enabled]);
 
-  const visible = enabled ? slice : emptySlice;
-  const { messages, afterGap, matched } = useMemo(
-    () =>
-      conversationRows(
-        history,
-        visible.records,
-        channelId,
-        rootId ?? null,
-        userId,
-        placement,
-        visible.retiredKeys,
-      ),
-    [history, visible, channelId, rootId, userId, placement],
-  );
   const hasMatchedReceipt = useEffectEvent(() => matched.length > 0);
   useEffect(() => {
     if (history.length && hasMatchedReceipt()) retry.current?.();

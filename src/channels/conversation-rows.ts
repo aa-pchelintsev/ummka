@@ -28,7 +28,7 @@ export function conversationRows(
   rootId: string | null,
   userId: string,
   placement: OutgoingPlacement,
-  retiredKeys?: ReadonlyMap<string, string>,
+  publishedKeys?: ReadonlyMap<string, string | null>,
 ) {
   const confirmed = new Map<string, PendingPost>();
   const scoped = pending.filter(
@@ -59,7 +59,8 @@ export function conversationRows(
   for (let i = history.length - 1; i >= 0; i--) {
     const post = history[i];
     const local = confirmed.get(post.id);
-    const localId = local?.pendingId ?? retiredKeys?.get(post.id);
+    const alias = publishedKeys?.get(post.id);
+    const localId = local?.pendingId ?? alias;
     if (
       localId &&
       post.userId === userId &&
@@ -73,7 +74,7 @@ export function conversationRows(
           matched.add(post.id);
         matchedAttempts.add(local.pendingId);
       }
-      saved.push({ ...post, localId });
+      saved.push(alias === null ? post : { ...post, localId });
     } else saved.push(post);
   }
   const messages: TimelineMessage[] = [];

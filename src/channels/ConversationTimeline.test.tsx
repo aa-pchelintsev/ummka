@@ -350,7 +350,10 @@ test("opens the bounded tail and reads an earlier page only on request", async (
   expect(screen.queryByText("No history saved on this device yet.")).toBeNull();
 });
 
-async function holdDelivery(rootId: string | null) {
+async function holdDelivery(
+  rootId: string | null,
+  message = "Accepted by server",
+) {
   const confirmed = {
     id: "p".repeat(26),
     userId: "me",
@@ -369,7 +372,7 @@ async function holdDelivery(rootId: string | null) {
     }),
   );
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke: write });
-  const local = pending(1, { rootId, message: "Accepted by server" });
+  const local = pending(1, { rootId, message });
   const store = account([local], true);
   const delivery = accountDelivery(
     1,
@@ -480,6 +483,54 @@ test.each([null, "r".repeat(26)])(
     });
     expect(delivery.isPostSending(local)).toBe(false);
     expect(shown()).toEqual(expected);
+  },
+);
+
+test.each(["history", "response"])(
+  "the focused link survives receipt persistence when %s arrives first",
+  async (first) => {
+    const url = "https://example.com/next";
+    const { local, store, send, respond, confirmed, commit } =
+      await holdDelivery(null, url);
+    const timeline = (...posts: LocalChannelWindow["posts"]) => (
+      <PublishedLinkNavigation
+        value={{ serverUrl: "https://chat.example.com", open: vi.fn() }}
+      >
+        <ConversationTimeline
+          {...view}
+          offline={false}
+          page={page(...posts)}
+          connection={store.connection}
+        />
+      </PublishedLinkNavigation>
+    );
+    const rendered = render(timeline());
+    const own = await screen.findByRole("link", { name: url });
+    const published = server(confirmed.id, 2, { message: local.message });
+    if (first === "history") rendered.rerender(timeline(published));
+    const link =
+      first === "history"
+        ? screen
+            .getAllByRole("link", { name: url })
+            .find((item) => item !== own)
+        : own;
+    if (!link) throw Error("Missing published link");
+    const article = link.closest("article");
+    link.focus();
+    await act(async () => respond(confirmed));
+    if (first === "response") rendered.rerender(timeline(published));
+    const check = () => {
+      expect(screen.getByRole("link", { name: url })).toBe(link);
+      expect(document.activeElement).toBe(link);
+      expect(link.closest("article")).toBe(article);
+    };
+    check();
+    store.saved[0] = { ...local, confirmedPostId: confirmed.id };
+    await act(async () => {
+      commit(true);
+      await send.completion;
+    });
+    check();
   },
 );
 
