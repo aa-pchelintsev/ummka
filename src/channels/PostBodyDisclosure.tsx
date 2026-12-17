@@ -170,6 +170,7 @@ export function PostBodyDisclosure({
   maxHeight?: number;
 }) {
   const id = useId();
+  const disclosure = useRef<HTMLDivElement>(null);
   const { permits, measure: measureMentions } = useDisclosureMentions();
   const viewport = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -191,9 +192,15 @@ export function PostBodyDisclosure({
   )
     setExpanded(true);
   useLayoutEffect(() => {
-    if (!outgoing || !pendingId || !expanded || !remembered || !body.current)
+    if (
+      !outgoing ||
+      !pendingId ||
+      !expanded ||
+      !remembered ||
+      !disclosure.current
+    )
       return;
-    remembered.set(pendingId, body.current);
+    remembered.set(pendingId, disclosure.current);
     return () => {
       remembered.delete(pendingId);
     };
@@ -329,7 +336,11 @@ export function PostBodyDisclosure({
   });
 
   return (
-    <div className="post-body-disclosure" data-published-disclosure="">
+    <div
+      ref={disclosure}
+      className="post-body-disclosure"
+      data-published-disclosure=""
+    >
       <div
         id={id}
         className="post-body-disclosure-viewport"

@@ -493,6 +493,8 @@ test.each([
   "expanded history",
   "collapsed history",
   "published collapse history",
+  "outgoing button history",
+  "retry leaves",
   "button next day",
   "move next day",
   "response",
@@ -502,11 +504,13 @@ test.each([
   "next day",
 ])("the focused link survives receipt persistence (%s)", async (first) => {
   const tomorrow = first.endsWith("next day");
-  const button = tomorrow && first !== "next day";
+  const button =
+    (tomorrow && first !== "next day") || first === "outgoing button history";
   const keepCollapsed = first === "published collapse history";
   const overflow =
     tomorrow ||
     first === "expanded history" ||
+    first === "outgoing button history" ||
     first === "collapsed history" ||
     keepCollapsed;
   const url = "https://example.com/next";
@@ -575,7 +579,11 @@ test.each([
     Object.defineProperty(screen.getByRole("region"), "clientHeight", {
       value: 400,
     });
-  if (first === "collapsed history" || keepCollapsed) {
+  if (
+    first === "outgoing button history" ||
+    first === "collapsed history" ||
+    keepCollapsed
+  ) {
     rendered.rerender(timeline(published));
     const action = screen.getByRole("button", { name: "Show full message" });
     fireEvent.click(action);
@@ -592,6 +600,23 @@ test.each([
   const region = screen.getByRole("region");
   if (first === "move next day") region.focus();
   await act(async () => {});
+  if (first === "retry leaves") {
+    store.saved[0] = { ...local, confirmedPostId: "original" };
+    await act(async () => {
+      commit(true);
+      await send.completion;
+      store.changed();
+    });
+    const outgoing = screen
+      .getAllByRole("link", { name: url })
+      .find((item) => item !== link);
+    expect(outgoing).toBeDefined();
+    link.focus();
+    rendered.rerender(timeline());
+    expect(screen.getByRole("link", { name: url }) === outgoing).toBe(true);
+    expect(document.activeElement === link).toBe(false);
+    return;
+  }
   if (first === "replaced") {
     const original = server("original", 1, {
       message: "https://example.com/original",

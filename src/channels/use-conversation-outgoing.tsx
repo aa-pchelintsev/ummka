@@ -92,10 +92,14 @@ function useArticleKeys(
     const reserved = new Set(previous.values());
     const identify = (row: TimelineMessage) => {
       if (row.userId !== userId) return row;
-      if (row.outgoing)
-        return reserved.has(row.id)
-          ? { ...row, articleKey: "outgoing-" + row.id }
-          : row;
+      if (row.outgoing) {
+        const alternate = "outgoing-" + row.id;
+        if (!reserved.has(row.id) && !reserved.has(alternate)) return row;
+        // Keep the alternate for the lifetime of this outgoing article,
+        // including the render that removes a published retry.
+        keys.set(alternate, alternate);
+        return { ...row, articleKey: alternate };
+      }
       const inherited =
         row.localId && !reserved.has(row.localId) ? row.localId : row.id;
       const key = previous.get(row.id) ?? inherited;
