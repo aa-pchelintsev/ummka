@@ -4,7 +4,11 @@ import { DialogCloseButton, WindowDialog } from "../controls/WindowDialog.tsx";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import { isChannelAddress, suggestChannelAddress } from "./channel-address.ts";
+import {
+  type ChannelAddressIssue,
+  channelAddressIssue,
+  suggestChannelAddress,
+} from "./channel-address.ts";
 import { openChannelManagementWrite } from "./channel-management-write.ts";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -26,7 +30,7 @@ type Props = {
 };
 type Kind = "O" | "P";
 type Phase = "editing" | "sending" | "checking" | "known" | "unknown";
-type Issue = "short" | "invalid" | "empty" | "reserved" | "taken";
+type Issue = ChannelAddressIssue | "short" | "taken";
 
 export function CreateTeamChannelDialog({
   account,
@@ -132,14 +136,9 @@ export function CreateTeamChannelDialog({
       setIssue("short");
       return;
     }
-    if (!isChannelAddress(address)) {
-      setIssue(
-        address === ""
-          ? "empty"
-          : /^.{26}__.{26}$/.test(address)
-            ? "reserved"
-            : "invalid",
-      );
+    const problem = channelAddressIssue(address);
+    if (problem) {
+      setIssue(problem);
       return;
     }
     if (issue === "taken" || submitted.current) return;

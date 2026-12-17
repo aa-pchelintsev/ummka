@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { isChannelAddress, suggestChannelAddress } from "./channel-address.ts";
+import {
+  channelAddressIssue,
+  suggestChannelAddress,
+} from "./channel-address.ts";
 
 test.each([
   ["  Café Déjà-Vu  ", "cafe-deja-vu"],
@@ -14,20 +17,21 @@ test.each([
 });
 
 test.each([
-  ["a", true],
-  ["0", true],
-  ["v2_api-ui", true],
-  ["a".repeat(64), true],
-  ["a".repeat(65), false],
-  [`${"a".repeat(26)}__${"b".repeat(26)}`, false],
-  ["ops__archive", true],
-  ["_a", false],
-  ["z-", false],
-  ["", false],
-  ["one\n", false],
-  ["A", false],
-  ["альфа", false],
-  ["a.b", false],
+  ["a", null],
+  ["0", null],
+  ["v2_api-ui", null],
+  ["a".repeat(64), null],
+  ["a".repeat(65), "invalid"],
+  [`${"a".repeat(26)}__${"b".repeat(26)}`, "reserved"],
+  [`${"A".repeat(26)}__${"b".repeat(26)}`, "reserved"],
+  ["ops__archive", null],
+  ["_a", "invalid"],
+  ["z-", "invalid"],
+  ["", "empty"],
+  ["one\n", "invalid"],
+  ["A", "invalid"],
+  ["альфа", "invalid"],
+  ["a.b", "invalid"],
 ])("validates the explicit channel address %s", (value, expected) => {
-  expect(isChannelAddress(value)).toBe(expected);
+  expect(channelAddressIssue(value)).toBe(expected);
 });
