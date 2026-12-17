@@ -485,8 +485,10 @@ try {
         const element = document.querySelector<HTMLButtonElement>(neutral);
         const selected = document.querySelector<HTMLButtonElement>(own);
         const count = selected?.lastElementChild;
+        const face = element?.querySelector('[data-face="standard"]');
         if (
           !element ||
+          !face ||
           !selected ||
           !count ||
           !/^\d+$/u.test(count.textContent ?? "")
@@ -507,6 +509,7 @@ try {
           neutralHovered: element.matches(":hover"),
           radius: css.borderTopLeftRadius,
           height: box.height,
+          emojiOverflow: getComputedStyle(face).overflowY,
           neutralBorder: css.borderColor,
           ownBorder: selectedCss.borderColor,
           ownCountColor: getComputedStyle(count).color,
@@ -746,7 +749,7 @@ try {
       [thread, "thread root"],
     ]) {
       await waitFor(
-        () => point(neutral(surface)),
+        () => point(`${neutral(surface)} [data-face="standard"]`),
         `${theme} ${label} reaction`,
       );
       await move(away);
@@ -782,6 +785,11 @@ try {
       assert.equal(check.neutralHovered, false);
       assert.equal(check.radius, "12px");
       assert.equal(check.height, 24);
+      assert.equal(
+        check.emojiOverflow,
+        "visible",
+        `${theme} ${label} must allow emoji to paint beyond the line box`,
+      );
       assert.equal(check.neutralBorder, "rgba(0, 0, 0, 0)");
       assert.notEqual(check.ownBorder, check.neutralBorder);
       assert.equal(check.pressed, "true");
