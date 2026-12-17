@@ -7,7 +7,7 @@ FROM ubuntu:24.04 AS toolchain
 RUN --mount=type=bind,source=scripts/update-ubuntu-apt.sh,target=/tmp/update-ubuntu-apt.sh \
     sh /tmp/update-ubuntu-apt.sh \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    build-essential ca-certificates file patchelf pkg-config jq perl gcc-13 cmake ninja-build curl patch mpg123 libavcodec-dev libavutil-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev zsync desktop-file-utils \
+    login passwd build-essential ca-certificates file patchelf pkg-config jq perl gcc-13 cmake ninja-build curl patch mpg123 libavcodec-dev libavutil-dev libseccomp-dev libpng-dev libjpeg-dev libexif-dev liblcms2-dev libwebp-dev libgif-dev zsync desktop-file-utils \
     libayatana-appindicator3-dev librsvg2-common librsvg2-dev libwebkit2gtk-4.1-dev \
     gstreamer1.0-libav gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
     && rm -rf /var/lib/apt/lists/*

@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
-  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -55,6 +54,7 @@ import {
   type PublishedFile,
   videoMime,
 } from "./post-attachment-cards.ts";
+import { postImageStyle } from "./post-image-style.ts";
 import { ResultIcon } from "./ResultIcon.tsx";
 import { useImageAddress } from "./use-image-address.ts";
 import { VideoPreview } from "./VideoPreview.tsx";
@@ -1263,15 +1263,6 @@ export function PublishedAttachments({
               ? (signal: AbortSignal) =>
                   window.saveOriginal(post.id, item, name, signal)
               : undefined;
-          const width = item.width && item.height ? item.width : 310;
-          const height = item.width && item.height ? item.height : 156;
-          const photoSize = gallery
-            ? undefined
-            : ({
-                width: Math.min(width, (320 * width) / height),
-                "--photo-height": (100 * height) / width + "%",
-                "--image-height-limit": `${Math.min(height, 320)}px`,
-              } as CSSProperties);
           const downloadOnly =
             canDownload && save && !filePreview(item, window.connection);
           const tile = (activate?: () => void, disabled = false) => (
@@ -1292,8 +1283,13 @@ export function PublishedAttachments({
               {onlyPictures ? (
                 <button
                   className="media-photo"
-                  style={photoSize}
-                  data-sized-photo={photoSize ? true : undefined}
+                  style={
+                    gallery
+                      ? undefined
+                      : item.width && item.height
+                        ? postImageStyle(item.width, item.height)
+                        : postImageStyle(310, 156)
+                  }
                   type="button"
                   data-file-id={item.id}
                   data-navigation-file={
