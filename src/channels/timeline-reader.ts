@@ -1210,8 +1210,10 @@ export function createTimelineReader(
             !confirmedCutoff
               ? new AbortController()
               : undefined;
+          const cancelPreview = () => preview?.abort();
           if (preview) {
-            const active = AbortSignal.any([signal, preview.signal]);
+            signal.addEventListener("abort", cancelPreview, { once: true });
+            const active = preview.signal;
             const current = () =>
               !active.aborted &&
               snapshotRevision === historyRevision &&
@@ -1245,7 +1247,8 @@ export function createTimelineReader(
               signal,
             );
           } finally {
-            preview?.abort();
+            signal.removeEventListener("abort", cancelPreview);
+            cancelPreview();
           }
         }
         if (signal.aborted) return;

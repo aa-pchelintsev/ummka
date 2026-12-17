@@ -1822,6 +1822,9 @@ test.each([
     });
     const expected = winner === "denied" ? null : fresh;
     expect(view.result.current.page).toEqual(expected);
+    expect(native.readChannelWindow.mock.calls[0][1]?.signal?.aborted).toBe(
+      true,
+    );
     await act(async () => saved.resolve(updated));
     expect(view.result.current.page).toEqual(expected);
   },
