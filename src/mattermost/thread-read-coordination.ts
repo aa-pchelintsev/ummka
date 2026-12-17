@@ -25,6 +25,7 @@ export type ThreadReadWindow = {
   rows: readonly ThreadReadReply[];
   through: number;
   readAt?: number;
+  nextReplyAt?: number;
   previousViewedAt?: number;
   hasEarlier?: boolean;
   earlierUnread?: { before: number; count: number };
@@ -38,6 +39,7 @@ type Unknown = Readonly<{
   recovery?: {
     through?: number;
     readAt?: number;
+    nextReplyAt?: number;
     checkAfter?: number;
     earlierUnread?: ThreadReadWindow["earlierUnread"];
   };
@@ -99,14 +101,16 @@ export function sameUnreadBoundary(
   );
 }
 
-// Mattermost marks a reply unread at createAt - 1. Only extend a lost
-// partial receipt when the sole remaining reply rules out that boundary.
+// A manual unread at createAt - 1 survives deletion of that reply. Only
+// extend a lost partial receipt if the first signed reply beyond it still
+// matches the sole unread reply and cannot explain the manual boundary.
 function manualBoundary(attempt: Unknown, mark: ReadState) {
   if (!mark.unreadReplies) return false;
   return (
     mark.lastViewedAt !== attempt.recovery?.readAt ||
     mark.unreadReplies !== 1 ||
     mark.lastReplyAt === undefined ||
+    mark.lastReplyAt !== attempt.recovery.nextReplyAt ||
     mark.lastReplyAt <= mark.lastViewedAt + 1
   );
 }
@@ -428,6 +432,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                       recovery: command.retryOf?.recovery ?? {
                         through: dispatchedWindow.through,
                         readAt: dispatchedWindow.readAt,
+                        nextReplyAt: dispatchedWindow.nextReplyAt,
                         earlierUnread: dispatchedWindow.earlierUnread,
                       },
                     }),

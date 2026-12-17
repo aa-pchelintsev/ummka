@@ -21203,6 +21203,7 @@ test.each([
   "lost fits",
   "partial",
   "partial manual",
+  "partial deleted",
   "tie fits",
   "retry",
   "tie",
@@ -21271,7 +21272,7 @@ test.each([
         if (entry.startsWith("partial")) {
           feed.scrollTop = 800;
           await act(async () => fireEvent.scroll(feed));
-          if (entry === "partial manual") {
+          if (entry !== "partial") {
             expect(write).toHaveBeenCalledOnce();
             return;
           }

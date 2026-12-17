@@ -132,7 +132,17 @@ export function notificationHistory(
   const following =
     entry === "fits pair"
       ? [later, { ...later, id: "w".repeat(26), message: "Same time" }]
-      : [later];
+      : entry === "partial deleted"
+        ? [
+            {
+              ...later,
+              id: "z".repeat(26),
+              createAt: 201,
+              message: "Marked unread",
+            },
+            later,
+          ]
+        : [later];
   let replies = [incoming];
   // The permalink saves the body. The two adjacent pages exclude their cursor.
   if (entry !== "saved" && !entry.startsWith("seen"))
