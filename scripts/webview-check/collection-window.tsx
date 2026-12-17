@@ -867,9 +867,24 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
       );
   }
   async function checkMentionsAndActions(trigger: HTMLElement) {
-    const mentions = ui.getByRole("button", { name: "Mentions" });
+    const compact = Boolean(
+      host.querySelector('.workspace-window[data-width-class="compact"]'),
+    );
+    const title = compact ? "Mentions and reactions" : "Mentions";
+    const mentions = await waitFor(() => {
+      const button = ui.getByRole<HTMLButtonElement>("button", {
+        name: compact ? /^Mentions and reactions(?:, New reactions)?$/ : title,
+      });
+      if (button.disabled || button.getAttribute("aria-disabled") === "true")
+        throw Error("The mentions opener is still disabled");
+      return button;
+    });
     click(mentions);
-    const mentionPane = await findPane("Mentions");
+    const activity = await findPane(title);
+    if (compact) click(await activity.findByRole("tab", { name: "Mentions" }));
+    const mentionPane = compact
+      ? within(await activity.findByRole("tabpanel", { name: "Mentions" }))
+      : activity;
     const mentioned = await mentionPane.findByRole<HTMLButtonElement>(
       "button",
       {
@@ -898,10 +913,9 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     click(mentioned);
     await (await findPane("Thread")).findByText(isTownThreadReply);
     await back("mentioned-reply");
-    const restoredMention = await (await findPane("Mentions")).findByRole(
-      "button",
-      { name: /for @reader/ },
-    );
+    const restoredMention = await (await findPane(title)).findByRole("button", {
+      name: /for @reader/,
+    });
     await waitFor(() => {
       if (document.activeElement !== restoredMention)
         throw Error("Lost mentioned reply on return");
@@ -909,7 +923,7 @@ export async function checkCollectionWindow(url: string, controlPort: string) {
     await back("mentions-list");
     await waitFor(() => {
       if (
-        ui.queryByRole("complementary", { name: "Mentions" }) ||
+        ui.queryByRole("complementary", { name: title }) ||
         document.activeElement !== mentions
       )
         throw Error(
