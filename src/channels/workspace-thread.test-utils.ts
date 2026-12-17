@@ -107,6 +107,7 @@ export function notificationHistory(
 ) {
   let late =
     entry !== "notification" &&
+    entry !== "saved" &&
     entry !== "lost fits" &&
     !entry.startsWith("fits");
   let retry = entry.endsWith("retry");
@@ -123,15 +124,15 @@ export function notificationHistory(
       : [later];
   let replies = [incoming];
   // The permalink saves the body. The two adjacent pages exclude their cursor.
-  account.readThreadWindow
-    .mockResolvedValueOnce({ kind: "missing" })
-    .mockImplementation(async () => ({
-      kind: "ready" as const,
-      root: post,
-      replies: replies.map((row) => ({ ...row, messageSource: null })),
-      up: { kind: "end" as const },
-      down: { kind: "end" as const },
-    }));
+  if (entry !== "saved")
+    account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
+  account.readThreadWindow.mockImplementation(async () => ({
+    kind: "ready" as const,
+    root: post,
+    replies: replies.map((row) => ({ ...row, messageSource: null })),
+    up: { kind: "end" as const },
+    down: { kind: "end" as const },
+  }));
   const deliver = () => {
     late = true;
     const current = target();

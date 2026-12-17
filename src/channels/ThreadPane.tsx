@@ -865,8 +865,13 @@ function ThreadContent({
   const verifiedEnd = reachedEnd && reader.isReplyVerified(reachedEnd.id);
   // Keep each receipt in a link visit bounded to a signed row. A live
   // event can identify a different reply in the same millisecond.
-  const [verifyingLink, setVerifyingLink] = useState(false);
-  const limit = verifyingLink
+  // A saved window can verify the target on its first refresh, before
+  // verifyEnd is needed. Remember the boundary for this reader only.
+  const [linkedReader, setLinkedReader] = useState<Reader>();
+  const boundedLink =
+    linkedReader === reader || Boolean(linkedEnd && reachedEnd);
+  if (boundedLink && linkedReader !== reader) setLinkedReader(reader);
+  const limit = boundedLink
     ? verifiedEnd
       ? reachedEnd.id
       : post.id
@@ -876,7 +881,7 @@ function ThreadContent({
       ? arrival
       : undefined;
   const replyToRead =
-    !verifyingLink && liveReply
+    !boundedLink && liveReply
       ? liveReply
       : verifiedEnd &&
           ((lastViewedAt !== undefined && reachedEnd.createAt > lastViewedAt) ||
@@ -919,17 +924,13 @@ function ThreadContent({
       review
     )
       return;
-    if (reader.verifyEnd()) {
-      checkingEnd.current = reachedEnd.id;
-      if (linkedEnd) setVerifyingLink(true);
-    }
+    if (reader.verifyEnd()) checkingEnd.current = reachedEnd.id;
   }, [
     online,
     confirmView,
     opened,
     reader,
     reachedEnd,
-    linkedEnd,
     verifiedEnd,
     state.down.status,
     lastViewedAt,
@@ -1560,7 +1561,7 @@ function ThreadContent({
           reader={reader}
           online={online}
           locale={locale}
-          measureLinkedEnd={verifyingLink && !linkedEnd}
+          measureLinkedEnd={boundedLink && !linkedEnd}
           onEnd={
             (lastViewedAt !== undefined && confirmView) ||
             uncertainty?.action === "auto"

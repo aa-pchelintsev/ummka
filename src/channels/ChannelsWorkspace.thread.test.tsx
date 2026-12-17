@@ -21197,6 +21197,7 @@ test("a channel still mounted under another channel's inbox thread observes a re
 
 test.each([
   "notification",
+  "saved",
   "inbox",
   "late reply",
   "live",
@@ -21218,7 +21219,8 @@ test.each([
     account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
     const post = localRoot();
     const incoming = { ...reply, userId: foreign };
-    const late = entry !== "notification" && entry !== "inbox";
+    const late =
+      entry !== "notification" && entry !== "saved" && entry !== "inbox";
     const { state, mark } = notificationMembership(account, post, incoming);
     const receipt = deferred<void>();
     write.mockImplementation(async () => {
