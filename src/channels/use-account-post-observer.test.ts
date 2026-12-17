@@ -68,6 +68,7 @@ test.each<ChannelEventNotice>([
   expect(apply).toHaveBeenCalledExactlyOnceWith(
     notice,
     expect.any(AbortSignal),
+    expect.any(AbortSignal),
   );
 });
 

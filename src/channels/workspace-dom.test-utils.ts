@@ -78,3 +78,63 @@ export function mockedProfileRefresh(initial: ChannelProfile[] = []) {
     },
   };
 }
+
+export function observePageMarkers() {
+  const intersections = new Map<Element, (visible?: boolean) => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private target?: Element;
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(target: Element) {
+        this.target = target;
+        intersections.set(target, (isIntersecting = true) =>
+          this.callback(
+            [{ target, isIntersecting } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver,
+          ),
+        );
+      }
+      disconnect() {
+        if (this.target) intersections.delete(this.target);
+      }
+    },
+  );
+  return intersections;
+}
+
+export function watchEditSizes() {
+  type Resize = (
+    entries?: Pick<ResizeObserverEntry, "target" | "contentRect">[],
+  ) => void;
+  const fits = new Map<Element, Resize>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: Resize) {}
+      observe(node: Element) {
+        fits.set(node, this.callback);
+      }
+      unobserve(node: Element) {
+        fits.delete(node);
+      }
+      disconnect() {
+        for (const [node, callback] of fits) {
+          if (callback === this.callback) fits.delete(node);
+        }
+      }
+    },
+  );
+  return fits;
+}
+
+export function fixtureClipboard() {
+  const writeText = vi
+    .fn<(text: string) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  vi.stubGlobal(
+    "navigator",
+    Object.create(navigator, { clipboard: { value: { writeText } } }),
+  );
+  return writeText;
+}

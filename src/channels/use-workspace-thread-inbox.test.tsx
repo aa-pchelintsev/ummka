@@ -48,6 +48,123 @@ const row: ThreadInboxRow = {
   isUrgent: false,
 };
 
+test("a paused inbox lets ordered delivery continue before the list returns", async () => {
+  const read = vi.fn().mockResolvedValue({ items: [row], nextBefore: null });
+  const account = {
+    publishFollowedThreads,
+    readFollowedThreads: read,
+    readFollowedThreadTotals: async () => ({
+      total: 1,
+      totalUnreadThreads: 1,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    }),
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  const issue = vi.fn();
+  const { result } = renderHook(() =>
+    useWorkspaceThreadInbox(account, team, true, true, issue),
+  );
+  await act(async () => {
+    result.current.show();
+  });
+  act(() => result.current.pause());
+  expect(result.current.visible).toBe(false);
+  const finished = vi.fn();
+  let release!: () => void;
+  read.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { items: [], nextBefore: null };
+  });
+  const delivery = new AbortController();
+  await act(async () => {
+    void result.current.model?.refreshReadState(delivery.signal).then(finished);
+  });
+  expect(finished).toHaveBeenCalledOnce();
+  await act(async () => release());
+  expect(result.current.state?.page.rows).toEqual([]);
+  expect(result.current.paused).toBe(true);
+});
+
+test.each(["pause", "close", "quiet return"] as const)(
+  "reopening Threads reuses the hidden list and its membership together after %s",
+  async (leave) => {
+    const read = vi.fn().mockResolvedValue({ items: [row], nextBefore: null });
+    const totals = vi.fn().mockResolvedValue({
+      total: 1,
+      totalUnreadThreads: 1,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    });
+    const account = {
+      publishFollowedThreads,
+      readFollowedThreads: read,
+      readFollowedThreadTotals: totals,
+      subscribeToChannelHistory: () => () => {},
+    } as unknown as WorkspaceConnection;
+    const issue = vi.fn();
+    const { result } = renderHook(() =>
+      useWorkspaceThreadInbox(account, team, true, true, issue),
+    );
+    await act(async () => {});
+    await act(async () => {
+      result.current.show();
+    });
+    act(() => result.current[leave === "quiet return" ? "close" : leave]());
+    if (leave !== "quiet return")
+      await act(async () => {
+        await result.current.model?.refreshReadState();
+      });
+    expect(result.current.model?.hasCurrentMembership(row)).toBe(true);
+    read.mockClear();
+    totals.mockClear();
+    await act(async () => {
+      result.current.show();
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(totals).not.toHaveBeenCalled();
+    expect(result.current.model?.hasCurrentMembership(row)).toBe(true);
+  },
+);
+
+test("disconnect cancels the hidden page started by a local follow", async () => {
+  const read = vi.fn().mockResolvedValue({ items: [], nextBefore: null });
+  const totals = vi.fn().mockResolvedValue({
+    total: 1,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  });
+  const account = {
+    publishFollowedThreads,
+    readFollowedThreads: read,
+    readFollowedThreadTotals: totals,
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  const issue = vi.fn();
+  const { result, rerender } = renderHook(
+    (online: boolean) =>
+      useWorkspaceThreadInbox(account, team, true, online, issue),
+    { initialProps: true },
+  );
+  await waitFor(() => expect(result.current.state?.page.status).toBe("ready"));
+  let finish!: (value: unknown) => void;
+  read.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await act(async () => result.current.confirmFollowing(row.id, true));
+  expect(read).toHaveBeenCalledTimes(2);
+  const signal = read.mock.calls[1][1];
+  rerender(false);
+  expect(signal.aborted).toBe(true);
+  await act(async () => finish({ items: [row], nextBefore: null }));
+  expect(result.current.state?.page.rows).toEqual([]);
+});
+
 test.each(["account", "team"])(
   "offline return retains the active scope and a new %s has no previous rows",
   async (boundary) => {

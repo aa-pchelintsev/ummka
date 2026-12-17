@@ -294,6 +294,7 @@ export function useWorkspaceThreadInbox(
     return () => {
       followedUpdate.current = undefined;
       owner.abort();
+      inbox.disconnect();
     };
   }, [online, inbox]);
   useEffect(() => {
@@ -333,6 +334,7 @@ export function useWorkspaceThreadInbox(
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     cancelOpening();
+    inbox?.pause();
     setPaused(true);
   }
   function resume(post: LocalPost, place: ThreadInboxPlace) {
@@ -345,6 +347,7 @@ export function useWorkspaceThreadInbox(
     setListReturn({ place, viewportApplied: false });
     if (
       !visible ||
+      paused ||
       selection?.id !== post.id ||
       inbox.getSnapshot().tab !== place.tab
     ) {
@@ -387,7 +390,6 @@ export function useWorkspaceThreadInbox(
     if (!inbox || (visible && !paused)) return false;
     if (paused) {
       closeThread();
-      inbox.hide();
       setPaused(false);
     }
     const present = () => {
@@ -405,8 +407,7 @@ export function useWorkspaceThreadInbox(
       present();
       inbox.select(null);
     }
-    if (visited.current) void inbox.refreshTotals();
-    void inbox.show(tab);
+    void inbox.show(tab, visited.current);
     visited.current = true;
     return Boolean(row?.post);
   }

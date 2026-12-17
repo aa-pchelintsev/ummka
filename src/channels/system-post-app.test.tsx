@@ -7687,8 +7687,8 @@ test.each([
     );
     account.readFollowedThreads.mockImplementation(async (query, signal) => {
       const { before } = query;
+      if (query.teamId !== winter) return { items: [], nextBefore: null };
       if (unread) {
-        if (query.teamId !== winter) return { items: [], nextBefore: null };
         if (!query.unread)
           return { items: following ? [followed] : [], nextBefore: null };
         if (large) {
@@ -7886,11 +7886,20 @@ test.each([
       );
     }
     if (!unread)
-      expect(account.readFollowedThreads).toHaveBeenCalledTimes(cross ? 3 : 1);
-    if (cross && !unread)
-      expect(account.readFollowedThreads).toHaveBeenLastCalledWith(
-        expect.objectContaining({ before: initial.id, teamId: winter }),
-        expect.any(AbortSignal),
+      expect(
+        account.readFollowedThreads.mock.calls.map(([{ teamId, before }]) => [
+          teamId,
+          before,
+        ]),
+      ).toEqual(
+        cross
+          ? [
+              [winter, undefined],
+              [summer, undefined],
+              [winter, undefined],
+              [winter, initial.id],
+            ]
+          : [[winter, undefined]],
       );
     expect(
       (await screen.findByRole<HTMLTextAreaElement>("textbox", replyField))

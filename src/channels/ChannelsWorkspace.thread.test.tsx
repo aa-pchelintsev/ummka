@@ -111,7 +111,10 @@ import * as channelHistoryReader from "./use-channel-timeline.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
 import {
+  fixtureClipboard,
   mockedProfileRefresh,
+  observePageMarkers,
+  watchEditSizes,
   workspaceCommandModifier,
 } from "./workspace-dom.test-utils.ts";
 import {
@@ -6844,17 +6847,6 @@ test.each([
   },
 );
 
-function fixtureClipboard() {
-  const writeText = vi
-    .fn<(text: string) => Promise<void>>()
-    .mockResolvedValue(undefined);
-  vi.stubGlobal(
-    "navigator",
-    Object.create(navigator, { clipboard: { value: { writeText } } }),
-  );
-  return writeText;
-}
-
 const pendingCopyPost: PendingPost = {
   pendingId: "local-device-id",
   channelId: general,
@@ -8950,7 +8942,7 @@ test("one inbox controller serves repeated entry and revisits to both ready tabs
 test.each([0, 1])(
   "keeps confirmed mention counts across a failed refresh (urgent %i)",
   async (urgent) => {
-    const account = mount(true);
+    const { account, teamRead } = liveWorkspace();
     const counts = {
       total: 4,
       totalUnreadThreads: 2,
@@ -8975,6 +8967,7 @@ test.each([0, 1])(
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(1);
     fireEvent.click(trigger);
+    await teamRead();
     const button = await screen.findByRole("button", {
       name: "Retry loading counts",
     });
@@ -9013,6 +9006,7 @@ test.each([0, 1])(
       totalUnreadUrgentMentions: 0,
     });
     fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await teamRead();
     fireEvent.click(trigger);
     await waitFor(() =>
       expect(trigger.getAttribute("aria-label")).toBe("Threads"),
@@ -9903,6 +9897,20 @@ function liveWorkspace(collapsed = true, second = false, viewer?: string) {
   return {
     account,
     target,
+    async teamRead() {
+      const current = target();
+      await act(() =>
+        current.apply(
+          {
+            kind: "ownReadChange",
+            scope: "teamThreads",
+            teamId: team.id,
+            timestamp: null,
+          },
+          current.signal,
+        ),
+      );
+    },
     async deliver(
       ...changes: Extract<
         Parameters<OpenEventTarget["apply"]>[0],
@@ -12090,30 +12098,6 @@ test("an additional reply stays eligible across two signed reconciliations with 
     targetRow,
   );
 });
-
-function observePageMarkers() {
-  const intersections = new Map<Element, (visible?: boolean) => void>();
-  vi.stubGlobal(
-    "IntersectionObserver",
-    class {
-      private target?: Element;
-      constructor(private readonly callback: IntersectionObserverCallback) {}
-      observe(target: Element) {
-        this.target = target;
-        intersections.set(target, (isIntersecting = true) =>
-          this.callback(
-            [{ target, isIntersecting } as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver,
-          ),
-        );
-      }
-      disconnect() {
-        if (this.target) intersections.delete(this.target);
-      }
-    },
-  );
-  return intersections;
-}
 
 test.each(["before", "after"] as const)(
   "an ordinary forward page verifies a reply whose address arrived %s the page",
@@ -17626,31 +17610,6 @@ test.each([
   },
 );
 
-function watchEditSizes() {
-  type Resize = (
-    entries?: Pick<ResizeObserverEntry, "target" | "contentRect">[],
-  ) => void;
-  const fits = new Map<Element, Resize>();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private callback: Resize) {}
-      observe(node: Element) {
-        fits.set(node, this.callback);
-      }
-      unobserve(node: Element) {
-        fits.delete(node);
-      }
-      disconnect() {
-        for (const [node, callback] of fits) {
-          if (callback === this.callback) fits.delete(node);
-        }
-      }
-    },
-  );
-  return fits;
-}
-
 test.each(["channel resize", "thread sample", "live post"])(
   "opening the keyboard reveals the edit caret until a %s detects scrolling",
   async (path) => {
@@ -21382,7 +21341,7 @@ test.each(["network", "missing", "read"] as const)(
   "a retained thread displays replies during a slow membership check and respects its %s result offline",
   async (result) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    const account = mount(true);
+    const { account, teamRead } = liveWorkspace();
     const post = unreadInbox(account);
     const threads = () => screen.getByRole("button", { name: /^Threads/ });
     const row = () =>
@@ -21402,6 +21361,7 @@ test.each(["network", "missing", "read"] as const)(
     const point =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValue(point.promise);
+    await teamRead();
     fireEvent.click(threads());
     fireEvent.click(await row());
     const pane = within(
@@ -21448,7 +21408,7 @@ test.each([
   "a late membership opens the first unread page before a %s visit can mark it",
   async (entry) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const account = mount(true);
+    const { account, teamRead } = liveWorkspace();
     const parked = entry.startsWith("parked recovery");
     const fromInbox = entry === "warm inbox" || parked;
     const post = fromInbox ? inboxRow(account) : localRoot();
@@ -21545,6 +21505,7 @@ test.each([
         .promise,
     );
     if (fromInbox) {
+      await teamRead();
       fireEvent.click(threads());
       fireEvent.click(await row());
     } else {
@@ -21797,7 +21758,7 @@ test.each([true, false])(
 
 test("a late unread mark before a saved window fetches the first unread without scrolling", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const account = mount(true);
+  const { account, teamRead } = liveWorkspace();
   const post = inboxRow(account);
   account.readFollowedThreads.mockResolvedValue({
     items: [{ ...inboxItem(post), unreadReplies: 0 }],
@@ -21867,6 +21828,7 @@ test("a late unread mark before a saved window fetches the first unread without 
   account.readFollowedThreads.mockReturnValue(
     deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>().promise,
   );
+  await teamRead();
   fireEvent.click(threads());
   fireEvent.click(await row());
   const pane = within(
@@ -21898,7 +21860,7 @@ test("a late unread mark before a saved window fetches the first unread without 
 });
 
 async function coldInboxVisit() {
-  const { account, deliver } = liveWorkspace();
+  const { account, deliver, teamRead } = liveWorkspace();
   const post = inboxRow(account);
   const threads = () => screen.getByRole("button", { name: /^Threads/ });
   const row = () => screen.findByRole("button", { name: /Review this build/ });
@@ -21911,6 +21873,7 @@ async function coldInboxVisit() {
   const point =
     deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
   account.readFollowedThreadState.mockReturnValue(point.promise);
+  await teamRead();
   fireEvent.click(threads());
   fireEvent.click(await row());
   const pane = within(
@@ -22378,7 +22341,7 @@ test("retrying a failed opening page confirms the visible thread once", async ()
   );
 });
 
-test("recovering a read from a channel refreshes the badge without loading Threads", async () => {
+test("channel read recovery refreshes the badge only", async () => {
   const account = mount(true);
   await screen.findByRole("button", {
     name: /^Threads, unread discussions: 1/,
@@ -22420,11 +22383,11 @@ test("recovering a read from a channel refreshes the badge without loading Threa
   await waitFor(() => expect(check.isConnected).toBe(false));
   await screen.findByRole("button", { name: "Threads" });
   expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(2);
-  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
   expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
 });
 
-test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
+test("a channel thread uses its signed unread boundary", async () => {
   const account = mount(true);
   account.readFollowedThreadState.mockResolvedValue({
     id: root.id,
@@ -22467,7 +22430,7 @@ test("opening a followed thread from its channel uses its signed unread boundary
   await waitFor(() =>
     expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
   );
-  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
   expect(pane.getByRole("separator", { name: "Unread replies" })).toBeTruthy();
 });
 
@@ -24547,7 +24510,7 @@ test.each([0, 1])(
       }),
     );
     expect(!!nav.querySelector(".workspace-unread")).toBe(Boolean(remaining));
-    expect(account.readFollowedThreads).not.toHaveBeenCalled();
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -24890,8 +24853,39 @@ test("a direct conversation stays open while a followed reply updates the Thread
   await updated();
   expect(nav.getAttribute("aria-label")).toBe("Threads");
   expect(channel.isConnected).toBe(true);
-  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(5);
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+});
+
+test("opening Threads joins the acknowledged team read", async () => {
+  const account = mount(true, true, { accountEvents: true });
+  await screen.findByText(root.message);
+  const page =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+  const read = account.readFollowedThreads
+    .mockClear()
+    .mockReturnValueOnce(page.promise);
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "ownReadChange",
+      scope: "teamThreads",
+      teamId: team.id,
+      timestamp: null,
+    }),
+  );
+  const signal = read.mock.calls[0][1];
+  fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+  expect(signal?.aborted).toBe(false);
+  await act(async () =>
+    page.resolve({
+      items: [inboxItem({ ...localRoot(), message: "Signed list" })],
+      nextBefore: null,
+    }),
+  );
+  expect(
+    await screen.findByRole("button", { name: /Signed list/ }),
+  ).toBeTruthy();
+  expect(read).toHaveBeenCalledOnce();
 });
 
 test.each(["thread", "teamThreads"] as const)(
