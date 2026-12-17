@@ -8863,6 +8863,78 @@ test("closing the inline edit during a clipboard read stops the batch before nat
   }
 });
 
+test("settled permalink reads detach from both owners on older WebViews", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  ipc.mockResolvedValueOnce(9);
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  try {
+    const owner = new AbortController();
+    const listeners = [account.lifetime, owner.signal].map((signal) => ({
+      add: vi.spyOn(signal, "addEventListener"),
+      remove: vi.spyOn(signal, "removeEventListener"),
+    }));
+    const read = () =>
+      account.readPermalinkPost(
+        "c".repeat(26),
+        "p".repeat(26),
+        false,
+        owner.signal,
+      );
+    for (const result of [null, null, Error("storage")]) {
+      if (result instanceof Error) {
+        ipc.mockRejectedValueOnce(result);
+        await expect(read()).rejects.toBe(result);
+      } else {
+        ipc.mockResolvedValueOnce(result);
+        await expect(read()).resolves.toBeNull();
+      }
+      for (const { add, remove } of listeners) {
+        expect(add).toHaveBeenCalled();
+        expect(remove.mock.calls).toEqual(add.mock.calls);
+      }
+    }
+  } finally {
+    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+    else Reflect.deleteProperty(AbortSignal, "any");
+    await account.close();
+  }
+});
+
+test.each(["preview", "account"])(
+  "a permalink read discards a cached post after closing the %s",
+  async (scope) => {
+    ipc.mockResolvedValueOnce(9);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const owner = new AbortController();
+    const channelId = "c".repeat(26);
+    const postId = "p".repeat(26);
+    ipc.mockImplementationOnce(async (command) => {
+      expect(command).toBe("read_saved_post");
+      if (scope === "account") await account.close();
+      else owner.abort("dismissed");
+      return { id: postId, channelId };
+    });
+    const read = account.readPermalinkPost(
+      channelId,
+      postId,
+      false,
+      owner.signal,
+    );
+    await expect(read).rejects.toBe(
+      scope === "account" ? "cancelled" : "dismissed",
+    );
+    if (scope === "preview") await account.close();
+  },
+);
+
 test.each([403, 404])(
   "a late permalink %s only hides a body when SQLite applied the denial",
   async (status) => {
