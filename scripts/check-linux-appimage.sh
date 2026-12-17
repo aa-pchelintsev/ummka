@@ -19,13 +19,6 @@ cleanup() {
     rm -rf "$fixture"
 }
 trap cleanup EXIT
-# A mapped window can disappear during the X11 scan or PID lookup.
-pid=$(timeout 45 sh <<'WAIT'
-until pid=$(xdotool search --onlyvisible --name '^Ummka$' getwindowpid %1) && [ -n "$pid" ]; do
-    sleep .1
-done
-printf '%s\n' "$pid"
-WAIT
-)
+pid=$(timeout 45 sh scripts/wait-for-appimage-pid.sh)
 timeout 45 gjs scripts/check-linux-entry-form.js "$pid"
 test -d "$XDG_DATA_HOME/${1:-muxx.ummka}"
