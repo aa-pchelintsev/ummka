@@ -48,6 +48,46 @@ const row: ThreadInboxRow = {
   isUrgent: false,
 };
 
+test("a paused inbox lets ordered delivery continue before the list returns", async () => {
+  const read = vi.fn().mockResolvedValue({ items: [row], nextBefore: null });
+  const account = {
+    publishFollowedThreads,
+    readFollowedThreads: read,
+    readFollowedThreadTotals: async () => ({
+      total: 1,
+      totalUnreadThreads: 1,
+      totalUnreadMentions: 0,
+      totalUnreadUrgentMentions: 0,
+    }),
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  const issue = vi.fn();
+  const { result } = renderHook(() =>
+    useWorkspaceThreadInbox(account, team, true, true, issue),
+  );
+  await act(async () => {
+    result.current.show();
+  });
+  act(() => result.current.pause());
+  expect(result.current.visible).toBe(false);
+  const finished = vi.fn();
+  let release!: () => void;
+  read.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { items: [], nextBefore: null };
+  });
+  const delivery = new AbortController();
+  await act(async () => {
+    void result.current.model?.refreshReadState(delivery.signal).then(finished);
+  });
+  expect(finished).toHaveBeenCalledOnce();
+  await act(async () => release());
+  expect(result.current.state?.page.rows).toEqual([]);
+  expect(result.current.paused).toBe(true);
+});
+
 test("reopening Threads reuses the hidden list and its membership together", async () => {
   const read = vi.fn().mockResolvedValue({ items: [row], nextBefore: null });
   const totals = vi.fn().mockResolvedValue({

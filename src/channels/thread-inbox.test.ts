@@ -71,6 +71,67 @@ test("the first visit joins a background list read without showing or selecting 
   expect(account.readFollowedThreads).toHaveBeenCalledOnce();
 });
 
+test("leaving before startup totals arrive still warms the first page", async () => {
+  const { account, view } = setup();
+  const first = deferred<typeof totals>();
+  const abandoned = deferred<Page>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(first.promise);
+  account.readFollowedThreads
+    .mockReturnValueOnce(abandoned.promise)
+    .mockResolvedValueOnce(page([b]));
+  const refresh = view.refreshReadState();
+  const opening = view.show("followed");
+  await Promise.resolve();
+  view.hide();
+  first.resolve(totals);
+  await refresh;
+  abandoned.resolve(page([a]));
+  await opening;
+  expect(view.getSnapshot().page.rows).toEqual([b]);
+  expect(view.hasCurrentMembership(b)).toBe(true);
+});
+
+test("a short visit does not cancel the team background read", async () => {
+  const { account, view } = setup();
+  const response = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(response.promise);
+  const refresh = view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce(),
+  );
+  const opening = view.show("followed");
+  view.hide();
+  response.resolve(page([a]));
+  await Promise.all([refresh, opening]);
+  expect(view.getSnapshot().page.rows).toEqual([a]);
+  await view.show("followed", true);
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+});
+
+test("marking an absent thread unread replaces the warm page before loading more", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([b], true))
+    .mockResolvedValueOnce(page([a]));
+  await view.show("unread");
+  view.hide();
+  await view.refreshReadState();
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...totals,
+    totalUnreadThreads: 5,
+  });
+  await view.confirmRead(b);
+  expect(view.getSnapshot().page.rows).toEqual([b]);
+  await view.show("unread", true);
+  await view.loadMore();
+  expect(account.readFollowedThreads.mock.calls.map(([q]) => q.before)).toEqual(
+    [undefined, undefined, undefined, b.id],
+  );
+  expect(view.getSnapshot().page.rows).toEqual([b, a]);
+});
+
 test.each(["followed", "unread"] as const)(
   "a hidden %s refresh updates order and read state before reopening",
   async (tab) => {

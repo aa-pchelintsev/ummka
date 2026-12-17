@@ -334,6 +334,7 @@ export function useWorkspaceThreadInbox(
     parkCurrent.current?.capture();
     parkCurrent.current = null;
     cancelOpening();
+    inbox?.pause();
     setPaused(true);
   }
   function resume(post: LocalPost, place: ThreadInboxPlace) {
@@ -346,6 +347,7 @@ export function useWorkspaceThreadInbox(
     setListReturn({ place, viewportApplied: false });
     if (
       !visible ||
+      paused ||
       selection?.id !== post.id ||
       inbox.getSnapshot().tab !== place.tab
     ) {

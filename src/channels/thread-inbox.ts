@@ -211,7 +211,7 @@ export function openThreadInbox(
 ) {
   let tab: ThreadInboxTab = "followed";
   let closed = false;
-  let showing = false;
+  let visibility: "hidden" | "paused" | "visible" = "hidden";
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
   let previewReads: readonly ReadPreview[] = [];
@@ -296,7 +296,7 @@ export function openThreadInbox(
   const historySubscriptions = new Map<string, () => void>();
   const pending = new Map<
     Key,
-    { request: Promise<void>; cancel: () => void }
+    { request: Promise<void>; background: boolean; cancel: () => void }
   >();
   const listeners = new Set<() => void>();
   const noUnreads = () =>
@@ -754,7 +754,7 @@ export function openThreadInbox(
           };
         else {
           pages[key] = { ...pages[key], status };
-          if (!showing) refreshNeeded.add(key);
+          if (visibility !== "visible") refreshNeeded.add(key);
         }
       }
       if (!signal.aborted) {
@@ -763,7 +763,7 @@ export function openThreadInbox(
         publish();
         if (
           key === "totals" &&
-          showing &&
+          visibility === "visible" &&
           tab === "unread" &&
           pages.unread.status === "idle" &&
           counts.status === "ready" &&
@@ -775,6 +775,7 @@ export function openThreadInbox(
     const previous = key === "totals" ? undefined : pages[key];
     pending.set(key, {
       request,
+      background: visibility !== "visible",
       cancel() {
         controller.abort();
         if (key === "totals") counts = { ...counts, status: "idle" };
@@ -882,7 +883,8 @@ export function openThreadInbox(
         let nextBefore = before;
         for (
           let index = 0;
-          index < depth || (!reachedEarlier && showing && tab === filter);
+          index < depth ||
+          (!reachedEarlier && visibility === "visible" && tab === filter);
           index++
         ) {
           const order = ++pageReadOrder;
@@ -972,7 +974,7 @@ export function openThreadInbox(
   }
   function show(filter: ThreadInboxTab, revisit = false) {
     if (closed) return Promise.resolve();
-    showing = true;
+    visibility = "visible";
     // A newer total would invalidate the membership of a warm page.
     if (
       revisit &&
@@ -1024,16 +1026,16 @@ export function openThreadInbox(
       const page = pages[filter];
       if (!page.rows) continue;
       const rows = page.rows.flatMap((row) => change(row, filter) ?? []);
-      if (!showing && rows.length !== page.rows.length)
+      if (visibility !== "visible" && rows.length !== page.rows.length)
         refreshNeeded.add(filter);
       pages[filter] = { ...page, rows };
     }
     counts = { ...counts, status: "idle" };
     pruneRoots();
     publish();
-    if (!showing && (interrupted || refreshNeeded.has(tab)))
+    if (visibility !== "visible" && (interrupted || refreshNeeded.has(tab)))
       return refreshReadState();
-    return showing ? show(tab) : refreshTotals();
+    return visibility === "visible" ? show(tab) : refreshTotals();
   }
   function confirmRead(
     mark: Read,
@@ -1088,6 +1090,12 @@ export function openThreadInbox(
     // of the preceding write have already been reconciled above.
     observedDuringPreview.delete(mark.id);
     observeMembership(mark, ++pageReadOrder);
+    if (
+      mark.unreadReplies > 0 &&
+      pages.unread.rows &&
+      !pages.unread.rows.some((row) => row.id === mark.id)
+    )
+      refreshNeeded.add("unread");
     return afterConfirmation((row, filter) => {
       if (row.id !== mark.id) return row;
       if (
@@ -1119,7 +1127,7 @@ export function openThreadInbox(
     else if (mark.unreadReplies === 0) {
       // The list and the badge load independently. Even a matching row
       // cannot confirm a total requested before the point observation.
-      if (!showing && refreshNeeded.has(tab)) {
+      if (visibility !== "visible" && refreshNeeded.has(tab)) {
         void refreshReadState();
         return;
       }
@@ -1136,25 +1144,26 @@ export function openThreadInbox(
     counts = { ...counts, status: "idle" };
     // A row can confirm the next visit only if requested after the team
     // total. A foreground visit can start the page sooner and check its mark.
-    const initial = showing ? loadTab(tab) : refreshTotals();
+    const initial = visibility === "visible" ? loadTab(tab) : refreshTotals();
     const owned = new Map(pending);
-    const request = showing
-      ? initial
-      : initial.then(() => {
-          if (
-            closed ||
-            showing ||
-            delivery?.aborted ||
-            counts.status === "idle" ||
-            pending.has("totals") ||
-            !refreshNeeded.has(tab)
-          )
-            return;
-          const page = loadTab(tab);
-          const task = pending.get(tab);
-          if (task) owned.set(tab, task);
-          return page;
-        });
+    const request =
+      visibility === "visible"
+        ? initial
+        : initial.then(() => {
+            if (
+              closed ||
+              visibility === "visible" ||
+              delivery?.aborted ||
+              counts.status === "idle" ||
+              pending.has("totals") ||
+              !refreshNeeded.has(tab)
+            )
+              return;
+            const page = loadTab(tab);
+            const task = pending.get(tab);
+            if (task) owned.set(tab, task);
+            return page;
+          });
     if (!delivery) return request;
     // A replacement delivery must not wait for an abandoned transport. Only
     // retire requests started here: a local read may already have replaced them.
@@ -1173,7 +1182,8 @@ export function openThreadInbox(
       if (changed) publish();
       release();
     };
-    const lifetime = showing ? delivery : forkAbortSignal(delivery);
+    const lifetime =
+      visibility === "visible" ? delivery : forkAbortSignal(delivery);
     lifetime.addEventListener("abort", abort, { once: true });
     if (lifetime.aborted) abort();
     // Keep cancellation attached through the hidden continuation, but let
@@ -1275,7 +1285,7 @@ export function openThreadInbox(
             !signal.aborted &&
             (pending.has("totals") ||
               (totalsNeedRecheck && pendingCoverage.size > 0) ||
-              (showing && pending.has(tab)))
+              (visibility === "visible" && pending.has(tab)))
           )
             return;
           listeners.delete(afterPublish);
@@ -1285,7 +1295,7 @@ export function openThreadInbox(
               !signal.aborted &&
               counts.status === "ready" &&
               !totalsNeedRecheck &&
-              (!showing || current.page.status === "ready"),
+              (visibility !== "visible" || current.page.status === "ready"),
           );
         }
         listeners.add(afterPublish);
@@ -1342,7 +1352,7 @@ export function openThreadInbox(
     beginRootRead() {
       const order = ++pageReadOrder;
       return (post: Root) => {
-        if (closed || !showing || !roots.has(post.id)) return;
+        if (closed || visibility !== "visible" || !roots.has(post.id)) return;
         observeRoot(post.id, post, order);
         updatePageRoots();
         publish();
@@ -1364,15 +1374,27 @@ export function openThreadInbox(
         publish();
       }
     },
+    pause() {
+      if (closed || visibility !== "visible") return;
+      visibility = "paused";
+      publish();
+    },
     hide(reopenId: string | null = null) {
-      if (closed || !showing) return;
-      showing = false;
+      if (closed || visibility === "hidden") return;
+      visibility = "hidden";
       requestedEarlier.clear();
       for (const filter of tabs) {
+        if (pending.get(filter)?.background) continue;
         pending.get(filter)?.cancel();
         pending.delete(filter);
-        if (pages[filter].rows) refreshNeeded.add(filter);
-        else pages[filter] = blank();
+        // An early visit can consume the pending background refresh
+        // before its totals arrive. Restore it when that visit is cancelled.
+        if (
+          pages[filter].rows ||
+          (filter === tab && pending.get("totals")?.background)
+        )
+          refreshNeeded.add(filter);
+        if (!pages[filter].rows) pages[filter] = blank();
       }
       clearRetainedRead();
       selectedId = reopenId;
@@ -1395,7 +1417,7 @@ export function openThreadInbox(
       if (changed) publish();
     },
     loadMore(transferFocus = false) {
-      if (!showing) return Promise.resolve();
+      if (visibility !== "visible") return Promise.resolve();
       const page = pages[tab];
       const active = pending.get(tab);
       if (active) return active.request;
@@ -1406,7 +1428,7 @@ export function openThreadInbox(
         : Promise.resolve();
     },
     retryPage(transferFocus = false) {
-      if (!showing) return Promise.resolve();
+      if (visibility !== "visible") return Promise.resolve();
       const page = pages[tab];
       return page.status === "ready" ||
         page.status === "idle" ||
