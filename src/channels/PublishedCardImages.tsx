@@ -21,7 +21,7 @@ import {
 } from "../mattermost/card-image-frame.ts";
 import type { IntegrationCard } from "../mattermost/integration-cards.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { DraftFileIcon } from "./DraftFileIcon.tsx";
 import {
   ImageStage,
   MediaDownloads,

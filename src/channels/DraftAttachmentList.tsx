@@ -41,8 +41,6 @@ import {
 import { useImageAddress } from "./use-image-address.ts";
 import "./draft-attachments.css";
 
-export { DraftFileIcon } from "./DraftFileIcon.tsx";
-
 function serverFileId(file: DraftAttachment) {
   if (!("upload" in file)) return file.id;
   return file.upload.kind === "ready" ? file.upload.id : undefined;

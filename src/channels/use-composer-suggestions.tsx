@@ -25,7 +25,7 @@ import {
   mentionChoiceCopy,
 } from "./composer-mention-choices.ts";
 import { DirectoryChannelIcon } from "./DirectoryChannelIcon.tsx";
-import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { DraftFileIcon } from "./DraftFileIcon.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { initials } from "./profile-initials.ts";

@@ -41,7 +41,8 @@ import {
 } from "./composer-file-copy.ts";
 import type { ComposerDraftFiles } from "./composer-file-workspace.ts";
 import { composerPostMentions } from "./composer-mentions.ts";
-import { DraftAttachmentList, DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { DraftAttachmentList } from "./DraftAttachmentList.tsx";
+import { DraftFileIcon } from "./DraftFileIcon.tsx";
 import {
   useAccountHourCycle,
   useAccountTimeZone,

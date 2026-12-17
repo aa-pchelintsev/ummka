@@ -3,7 +3,7 @@ import { isDesktop } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { ComposerFormat } from "./composer-format.ts";
 import { formattingNeedsRead } from "./composer-formatting-preferences.ts";
-import { DraftFileIcon } from "./DraftAttachmentList.tsx";
+import { DraftFileIcon } from "./DraftFileIcon.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";
 import { PublishedPostLink } from "./PublishedPostLink.tsx";
 import { publishedLinkTarget } from "./published-link-target.ts";
