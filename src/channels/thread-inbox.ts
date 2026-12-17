@@ -1,4 +1,5 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { forkAbortSignal, releaseAbortSignal } from "../device/abort-signal.ts";
 import type { accountFollowedThreads } from "../mattermost/account-followed-threads.ts";
 import type { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import {
@@ -864,13 +865,12 @@ export function openThreadInbox(
         pageRequests[filter] = { before, refreshing };
         // Revalidate the entire loaded portion before replacing the visible list.
         const earlier = before ? undefined : requestedEarlier.get(filter);
-        const depth =
-          refreshing || earlier
-            ? Math.max(
-                1,
-                cursors[filter].size + Number(!pages[filter].nextBefore),
-              ) + Number(Boolean(earlier))
-            : 1;
+        const depth = !before
+          ? Math.max(
+              1,
+              cursors[filter].size + Number(!pages[filter].nextBefore),
+            ) + Number(Boolean(earlier))
+          : 1;
         const nextCursors = before
           ? new Map(cursors[filter])
           : new Map<string, number>();
@@ -970,9 +970,17 @@ export function openThreadInbox(
       refreshing,
     );
   }
-  function show(filter: ThreadInboxTab) {
+  function show(filter: ThreadInboxTab, revisit = false) {
     if (closed) return Promise.resolve();
     showing = true;
+    // A newer total would invalidate the membership of a warm page.
+    if (
+      revisit &&
+      (counts.status !== "ready" ||
+        refreshNeeded.has(filter) ||
+        (pages[filter].status !== "ready" && !pending.has(filter)))
+    )
+      void refreshTotals();
     if (tab !== filter) {
       tab = filter;
       publish();
@@ -984,7 +992,11 @@ export function openThreadInbox(
     const rows =
       pending.get(filter)?.request ??
       (refreshNeeded.delete(filter)
-        ? fetchPage(filter, undefined, page.rows !== null)
+        ? fetchPage(
+            filter,
+            undefined,
+            page.rows !== null && page.status !== "idle",
+          )
         : page.status === "idle" || requestedEarlier.has(filter)
           ? fetchPage(filter)
           : undefined);
@@ -1160,13 +1172,15 @@ export function openThreadInbox(
       if (changed) publish();
       release();
     };
-    delivery.addEventListener("abort", abort, { once: true });
-    if (delivery.aborted) abort();
+    const lifetime = showing ? delivery : forkAbortSignal(delivery);
+    lifetime.addEventListener("abort", abort, { once: true });
+    if (lifetime.aborted) abort();
     // Keep cancellation attached through the hidden continuation, but let
     // ordered workspace events proceed as soon as the team total settles.
-    void Promise.race([request, retired]).finally(() =>
-      delivery.removeEventListener("abort", abort),
-    );
+    void Promise.race([request, retired]).finally(() => {
+      lifetime.removeEventListener("abort", abort);
+      if (lifetime !== delivery) releaseAbortSignal(lifetime);
+    });
     return Promise.race([initial, retired]);
   }
   return {
@@ -1421,14 +1435,11 @@ export function openThreadInbox(
     confirmFollow() {
       if (closed) return Promise.resolve();
       cancelReads();
-      for (const filter of tabs) {
-        pages[filter] = { ...pages[filter], status: "idle", nextBefore: null };
-        cursors[filter].clear();
-      }
-      counts = { ...counts, status: "idle" };
-      pruneRoots();
-      publish();
-      return showing ? show(tab) : refreshReadState();
+      // Keep the loaded depth until the replacement commits. A follow
+      // does not restore access to previously revoked roots.
+      for (const filter of tabs)
+        pages[filter] = { ...pages[filter], status: "idle" };
+      return refreshReadState();
     },
     reload() {
       if (closed) return Promise.resolve();

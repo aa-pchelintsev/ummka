@@ -48,6 +48,42 @@ const row: ThreadInboxRow = {
   isUrgent: false,
 };
 
+test("reopening Threads reuses the hidden list and its membership together", async () => {
+  const read = vi.fn().mockResolvedValue({ items: [row], nextBefore: null });
+  const totals = vi.fn().mockResolvedValue({
+    total: 1,
+    totalUnreadThreads: 1,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  });
+  const account = {
+    publishFollowedThreads,
+    readFollowedThreads: read,
+    readFollowedThreadTotals: totals,
+    subscribeToChannelHistory: () => () => {},
+  } as unknown as WorkspaceConnection;
+  const issue = vi.fn();
+  const { result } = renderHook(() =>
+    useWorkspaceThreadInbox(account, team, true, true, issue),
+  );
+  await act(async () => {
+    result.current.show();
+  });
+  act(() => result.current.close());
+  await act(async () => {
+    await result.current.model?.refreshReadState();
+  });
+  expect(result.current.model?.hasCurrentMembership(row)).toBe(true);
+  read.mockClear();
+  totals.mockClear();
+  await act(async () => {
+    result.current.show();
+  });
+  expect(read).not.toHaveBeenCalled();
+  expect(totals).not.toHaveBeenCalled();
+  expect(result.current.model?.hasCurrentMembership(row)).toBe(true);
+});
+
 test.each(["account", "team"])(
   "offline return retains the active scope and a new %s has no previous rows",
   async (boundary) => {

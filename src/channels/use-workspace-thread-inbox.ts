@@ -405,8 +405,7 @@ export function useWorkspaceThreadInbox(
       present();
       inbox.select(null);
     }
-    if (visited.current) void inbox.refreshTotals();
-    void inbox.show(tab);
+    void inbox.show(tab, visited.current);
     visited.current = true;
     return Boolean(row?.post);
   }

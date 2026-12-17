@@ -1,6 +1,10 @@
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
+  installAbortSignalMethods,
+  withAbortSignals,
+} from "../device/abort-signal.ts";
+import {
   type FollowedPageRead,
   publishFollowedThreads,
 } from "../mattermost/account-followed-threads.ts";
@@ -144,6 +148,57 @@ test("a local receipt replacing the hidden totals still warms the first page", a
   await view.show("followed");
   expect(account.readFollowedThreads).toHaveBeenCalledOnce();
 });
+
+test("following from Channels refreshes the loaded depth with new cursors", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([b]))
+    .mockResolvedValueOnce(page([c], true))
+    .mockResolvedValueOnce(page([a], true));
+  await view.show("followed");
+  await view.loadMore();
+  view.hide();
+  await view.confirmFollow();
+  await view.show("followed");
+  expect(account.readFollowedThreads.mock.calls.map(([q]) => q.before)).toEqual(
+    [undefined, a.id, undefined, c.id],
+  );
+  expect(view.getSnapshot().page.rows).toEqual([c, a]);
+  expect(view.getSnapshot().page.nextBefore).toBe(a.id);
+});
+
+test.each(["attempt", "workspace"] as const)(
+  "hidden reads still follow the %s after ordered delivery in older WebViews",
+  async (end) => {
+    const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    Reflect.deleteProperty(AbortSignal, "any");
+    const { account, view } = setup();
+    const held = deferred<Page>();
+    account.readFollowedThreads.mockReturnValueOnce(held.promise);
+    const attempt = new AbortController();
+    const workspace = new AbortController();
+    const owner = new AbortController();
+    try {
+      installAbortSignalMethods();
+      await withAbortSignals([owner.signal, attempt.signal], (delivery) =>
+        withAbortSignals([owner.signal, delivery, workspace.signal], (signal) =>
+          view.refreshReadState(signal),
+        ),
+      );
+      expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+      (end === "workspace" ? workspace : attempt).abort();
+      expect(account.readFollowedThreads.mock.calls[0][1]?.aborted).toBe(true);
+      held.resolve(page([a]));
+      await held.promise;
+      expect(view.getSnapshot().page.rows).toBeNull();
+    } finally {
+      view.close();
+      if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+      else Reflect.deleteProperty(AbortSignal, "any");
+    }
+  },
+);
 
 test("a background request cancelled on disconnect cannot overwrite the next visit", async () => {
   const { account, view } = setup();

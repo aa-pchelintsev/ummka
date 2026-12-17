@@ -1,7 +1,21 @@
-const detach = new WeakMap<AbortSignal, () => void>();
+const scopes = new WeakMap<
+  AbortSignal,
+  { release: () => void; signals: AbortSignal[] }
+>();
 
 export function releaseAbortSignal(signal: AbortSignal) {
-  detach.get(signal)?.();
+  scopes.get(signal)?.release();
+}
+
+// A background task can outlive several withAbortSignals callbacks. Link
+// directly to their original owners before those callbacks detach.
+export function forkAbortSignal(signal: AbortSignal) {
+  if (!scopes.has(signal)) return signal;
+  function owners(input: AbortSignal): AbortSignal[] {
+    const scope = scopes.get(input);
+    return scope ? scope.signals.flatMap(owners) : [input];
+  }
+  return AbortSignal.any([...new Set(owners(signal))]);
 }
 
 export async function withAbortSignals<T>(
@@ -42,13 +56,13 @@ export function installAbortSignalMethods() {
           function release() {
             for (const signal of signals)
               signal.removeEventListener("abort", abort);
-            detach.delete(owner.signal);
+            scopes.delete(owner.signal);
           }
           function abort(this: AbortSignal) {
             release();
             owner.abort(this.reason);
           }
-          detach.set(owner.signal, release);
+          scopes.set(owner.signal, { release, signals: [...signals] });
           for (const signal of signals) signal.addEventListener("abort", abort);
         }
         return owner.signal;
