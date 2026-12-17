@@ -184,19 +184,21 @@ export function useConversationOutgoing({
       { channelId, rootId },
       (accepted) => {
         if (!accepted) return changed();
-        // The signed response can precede both the history row and SQLite's
-        // delivery receipt. Keep the attempt active until persistence settles.
+        // A retry keeps the pending ID. Its signed response may beat both
+        // the refreshed outgoing list and the SQLite receipt.
         setSlice((previous) => ({
           ...previous,
           records: previous.records.map((row) =>
             row.pendingId === accepted.pendingId &&
-            row.attempt === accepted.attempt &&
-            row.state.kind === "sending"
+            row.attempt <= accepted.attempt &&
+            !row.confirmedPostId
               ? {
                   ...row,
+                  attempt: accepted.attempt,
                   state: {
-                    ...row.state,
-                    attempt: { ...row.state.attempt, postId: accepted.postId },
+                    kind: "sending",
+                    actions: {},
+                    attempt: accepted.active,
                   },
                 }
               : row,

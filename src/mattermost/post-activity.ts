@@ -44,7 +44,7 @@ export function createPostActivity() {
     },
     subscribe(
       location: Conversation,
-      changed: (accepted?: Attempt & { postId: string }) => void,
+      changed: (accepted?: Attempt & { active: ActivePostAttempt }) => void,
     ) {
       const target = events;
       const topic = conversationKey(location);
@@ -72,7 +72,11 @@ export function createPostActivity() {
               detail: {
                 pendingId: post.pendingId,
                 attempt: post.attempt,
-                postId,
+                active: {
+                  startedAt: entry.startedAt,
+                  finished: controller.signal,
+                  postId,
+                },
               },
             }),
           );

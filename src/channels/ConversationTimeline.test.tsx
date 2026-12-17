@@ -483,6 +483,70 @@ test.each([null, "r".repeat(26)])(
   },
 );
 
+test("a retry joins the older snapshot before the new attempt and receipt are read", async () => {
+  const local = pending(1, { message: "Same text" });
+  const retry = { ...local, attempt: 2 };
+  const { connection, saved } = account([local], true);
+  let commit!: (matched: boolean) => void;
+  const receipt = new Promise<boolean>((resolve) => {
+    commit = resolve;
+  });
+  const write = vi.fn().mockResolvedValueOnce(retry).mockReturnValue(receipt);
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: write });
+  const id = "p".repeat(26);
+  const delivery = accountDelivery(
+    1,
+    (fn) => fn(),
+    {
+      createPost: async () => ({
+        id,
+        userId: "me",
+        channelId: local.channelId,
+        rootId: "",
+        deleteAt: 0,
+      }),
+    },
+    "me",
+    createPostActivity(),
+    vi.fn(),
+    vi.fn(),
+  );
+  connection.getOutgoingPostState = delivery.getOutgoingPostState;
+  connection.subscribeToPostActivity.mockImplementation(
+    delivery.subscribeToPostActivity,
+  );
+  connection.resendPost.mockImplementation(delivery.resendPost);
+  render(
+    <ConversationTimeline
+      {...view}
+      offline={false}
+      page={page(
+        server(id, 2, { message: local.message }),
+        server("another", 2, { message: local.message }),
+      )}
+      connection={connection}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Send again" }));
+  let release!: (rows: PendingPost[]) => void;
+  connection.readPendingPosts.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send anyway" }));
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(connection.readPendingPosts).toHaveBeenCalledTimes(2);
+  expect(screen.getAllByText(local.message)).toHaveLength(2);
+  expect(connection.retireDeliveredPosts).not.toHaveBeenCalled();
+  saved[0] = retry;
+  await act(async () => release(saved));
+  expect(screen.getAllByText(local.message)).toHaveLength(2);
+  saved[0] = { ...retry, confirmedPostId: id };
+  await act(async () => commit(true));
+  expect(screen.getAllByText(local.message)).toHaveLength(2);
+});
+
 test.each(["quick", "slow", "refused"] as const)(
   "shows a clock only after three seconds of an active request (%s)",
   async (outcome) => {
