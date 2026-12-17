@@ -100,13 +100,14 @@ export function notificationHistory(
   },
   post: LocalPost,
   incoming: typeof reply,
-  late: boolean,
-  retry: boolean,
+  entry: string,
 ) {
+  const late = entry !== "notification";
+  let retry = entry.endsWith("retry");
   const later = {
     ...incoming,
-    id: "b".repeat(26),
-    createAt: 300,
+    id: "v".repeat(26),
+    createAt: entry.startsWith("tie") ? incoming.createAt : 300,
     updateAt: 300,
     message: "Later reply",
   };

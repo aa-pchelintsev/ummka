@@ -1884,16 +1884,25 @@ export function openThreadReplyWindow(
       const end = throughId
         ? state.replies.findIndex((row) => row.id === throughId) + 1
         : state.replies.length;
+      // Mattermost stores a timestamp, not a cursor. Never cut a group
+      // of replies from the same millisecond in half.
+      const next = state.replies[end];
       const rows = state.replies.filter(
-        (row, index) => index < end && verified.has(row.id),
+        (row, index) =>
+          index < end &&
+          (!next || row.createAt < next.createAt) &&
+          verified.has(row.id),
       );
+      const through = rows.at(-1)?.createAt ?? 0;
       return {
+        ...(throughId && { readAt: through }),
         atEnd:
+          !throughId &&
           state.down.status === "end" &&
           rows.at(-1)?.id === state.replies.at(-1)?.id,
         rows,
         hasEarlier: state.up.status === "ready",
-        through: rows.reduce((time, row) => Math.max(time, row.createAt), 0),
+        through,
       };
     },
     hasReadPage: () => readReplies,

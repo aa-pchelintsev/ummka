@@ -21225,14 +21225,21 @@ test("a channel still mounted under another channel's inbox thread observes a re
   expect(screen.queryByText(root.message)).toBeNull();
 });
 
-test.each(["notification", "inbox", "late reply", "retry"] as const)(
+test.each([
+  "notification",
+  "inbox",
+  "late reply",
+  "retry",
+  "tie",
+  "tie retry",
+] as const)(
   "a reply opened after a previous read respects the visible boundary (%s)",
   async (entry) => {
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const account = mount(true);
     const post = localRoot();
     const incoming = { ...reply, userId: foreign };
-    const late = entry === "late reply" || entry === "retry";
+    const late = entry !== "notification" && entry !== "inbox";
     let unreadReplies = 0;
     const mark = () => ({
       id: post.id,
@@ -21293,8 +21300,7 @@ test.each(["notification", "inbox", "late reply", "retry"] as const)(
     );
 
     unreadReplies = 1;
-    if (entry !== "inbox")
-      notificationHistory(account, post, incoming, late, entry === "retry");
+    if (entry !== "inbox") notificationHistory(account, post, incoming, entry);
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
@@ -21302,38 +21308,37 @@ test.each(["notification", "inbox", "late reply", "retry"] as const)(
     account.setPosition(replyNotification(account.rid, incoming));
     await (await pane()).findByText(incoming.message);
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    const feed = (await pane()).getByRole("region", { name: "Replies" });
     if (late) {
       unreadReplies = 2;
-      Object.defineProperties(
-        (await pane()).getByRole("region", { name: "Replies" }),
-        {
-          clientHeight: { value: 400 },
-          scrollHeight: { value: 1200 },
-        },
-      );
+      Object.defineProperties(feed, {
+        clientHeight: { value: 400 },
+        scrollHeight: { value: 1200 },
+      });
     }
     await act(async () => membership.resolve({ ...mark(), following: true }));
     if (entry !== "inbox") {
-      if (entry === "retry") {
+      if (entry.endsWith("retry")) {
         const retry = await (await pane()).findByRole("button", {
           name: /Try again/i,
         });
         expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
         fireEvent.click(retry);
       }
+      const tied = entry.startsWith("tie");
+      if (late) await (await pane()).findByText("Later reply");
+      if (tied) {
+        expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+        feed.scrollTop = 800;
+        fireEvent.scroll(feed);
+      }
       await waitFor(() =>
         expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
       );
-      if (late) {
-        expect((await pane()).getByText("Later reply")).toBeTruthy();
-        expect(account.markFollowedThreadRead.mock.calls[0][2]).toBe(
-          incoming.createAt,
-        );
-        return;
-      }
-      expect(account.markFollowedThreadRead.mock.calls[0][2]).toBeGreaterThan(
-        incoming.createAt,
-      );
+      const at = account.markFollowedThreadRead.mock.calls[0][2];
+      if (!tied) expect(at).toBe(incoming.createAt);
+      else expect(at).toBeGreaterThanOrEqual(incoming.createAt);
+      if (late) return;
       await act(async () => receipt.resolve());
     } else {
       expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
