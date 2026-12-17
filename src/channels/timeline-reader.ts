@@ -1217,11 +1217,13 @@ export function createTimelineReader(
           | Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>
           | undefined;
         if (online) {
+          const previewCutoff = confirmedCutoff;
+          // An offline return already projected SQLite before reconnecting.
           const preview =
             returnPlace?.atBottom &&
             state.latest &&
-            !needsProof &&
-            !confirmedCutoff
+            state.status === "loading" &&
+            !needsProof
               ? new AbortController()
               : undefined;
           const cancelPreview = () => preview?.abort();
@@ -1231,7 +1233,7 @@ export function createTimelineReader(
             const current = () =>
               !active.aborted &&
               snapshotRevision === historyRevision &&
-              !confirmedCutoff &&
+              confirmedCutoff === previewCutoff &&
               Boolean(pane?.clientHeight && position(pane) === "latest");
             void readCommittedTimeline(account, scope, "latest", active)
               .then(async ({ page }) => {

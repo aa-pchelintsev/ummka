@@ -1938,6 +1938,38 @@ test.each([true, false])(
   },
 );
 
+test.each([false, true])(
+  "a warm cutoff allows newer saved posts unless access changes during the read (%s)",
+  async (changed) => {
+    const native = account();
+    const previous = { ...end(root), firstInaccessiblePostTime: 50 };
+    const permitted = { ...newer, createAt: 200, updateAt: 200 };
+    const restricted = { ...old, createAt: 50, updateAt: 50 };
+    const saved = deferred<LocalChannelWindow>();
+    native.refreshChannelHistory.mockReturnValueOnce(new Promise(() => {}));
+    native.readChannelWindow.mockReturnValueOnce(saved.promise);
+    const view = open(native, { request: retained(previous, []) });
+    view.result.current.viewport.current = viewport([root.id], true);
+    if (changed)
+      act(() =>
+        view.result.current.restrictHistory({ kind: "cutoff", time: 75 }),
+      );
+    await act(async () =>
+      saved.resolve({
+        ...end(permitted, root, restricted),
+        firstInaccessiblePostTime: 0,
+      }),
+    );
+    expect(view.result.current.page?.posts).toEqual(
+      changed ? [root] : [permitted, root],
+    );
+    expect(view.result.current.firstInaccessiblePostTime).toBe(
+      changed ? 75 : 50,
+    );
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  },
+);
+
 test("returns the same local rows before either refresh finishes and updates around the saved post", async () => {
   const native = account();
   const response =
@@ -1972,22 +2004,29 @@ test("returns the same local rows before either refresh finishes and updates aro
   });
 });
 
-test("offline resume uses the current local window and refreshes the same place on reconnect", async () => {
-  const native = account();
-  const current = { ...page(root), newer: { kind: "end" } as const };
-  native.readChannelWindow.mockResolvedValue(current);
-  const request = retained(current, []);
-  const view = open(native, { request, online: false });
-  expect(view.result.current.page).toBe(current);
-  await waitFor(() => expect(view.result.current.status).toBe("offline"));
-  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
-  view.rerender({ request, online: true });
-  await waitFor(() => expect(view.result.current.status).toBe("ready"));
-  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
-  expect(
-    native.readChannelWindow.mock.calls.map(([query]) => query.kind),
-  ).toEqual(["latest", "latest"]);
-});
+test.each([0, 5])(
+  "offline resume uses the current local window and refreshes the same place on reconnect (cutoff %i)",
+  async (firstInaccessiblePostTime) => {
+    const native = account();
+    const current = {
+      ...page(root),
+      newer: { kind: "end" } as const,
+      firstInaccessiblePostTime,
+    };
+    native.readChannelWindow.mockResolvedValue(current);
+    const request = retained(current, []);
+    const view = open(native, { request, online: false });
+    expect(view.result.current.page).toBe(current);
+    await waitFor(() => expect(view.result.current.status).toBe("offline"));
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+    view.rerender({ request, online: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+    expect(
+      native.readChannelWindow.mock.calls.map(([query]) => query.kind),
+    ).toEqual(["latest", "latest"]);
+  },
+);
 
 test("a refused return cannot expose cached rows after a late response or a scope change", async () => {
   const native = account();
