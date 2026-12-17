@@ -30,19 +30,20 @@ export function checkPostLists(host: HTMLElement) {
     const text = checkbox?.nextSibling;
     if (!checkbox || !text) throw Error("Missing task marker or label");
 
-    const size = 0.95 * Number.parseFloat(getComputedStyle(task).fontSize);
+    const fontSize = Number.parseFloat(getComputedStyle(task).fontSize);
+    const size = 0.95 * fontSize;
     const { top, width, height } = checkbox.getBoundingClientRect();
     if (Math.abs(width - size) > 0.5 || Math.abs(height - size) > 0.5)
       throw Error("Task marker does not scale with its label");
 
-    // Measure the first line's x-height midpoint in the active WebView font.
+    // Measure the optical lift from the first line's x-height midpoint.
     const midpoint = document.createElement("span");
     midpoint.style.cssText = "display:inline-block;vertical-align:middle";
     checkbox.after(midpoint);
-    const expected = midpoint.getBoundingClientRect().top;
+    const expected = midpoint.getBoundingClientRect().top - 0.1 * fontSize;
     midpoint.remove();
-    if (Math.abs(top + height / 2 - expected) > 1)
-      throw Error("Task marker is off center on the first line");
+    if (Math.abs(top + height / 2 - expected) > 0.75)
+      throw Error("Task marker is vertically misaligned with the first line");
 
     const range = document.createRange();
     range.selectNodeContents(text);
