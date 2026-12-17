@@ -2,20 +2,18 @@
 set -eu
 
 # Export only repository packages, under the paths from the signed indexes.
-# APT verifies these again as downloads, unlike files in its archives directory.
 if [ "${1:-}" = --save ]; then
     [ -d /ummka-apt ] || exit 0
     set -- /var/cache/apt/archives/*.deb
     [ -f "$1" ] || exit 0
     sha256sum "$@" > /tmp/ummka-debs
-    apt-cache dumpavail | awk '
-        FILENAME != "-" { files[$1] = $2; next }
-        /^Package:/ { path = "" }
-        /^Filename: pool\// { path = $2 }
-        /^SHA256:/ && path && $2 in files { print files[$2], path }
-    ' /tmp/ummka-debs - | while read -r archive path; do
+    awk '
+        FILENAME == ARGV[1] { files[$1] = $2; next }
+        $1 in files { print files[$1], $2 }
+    ' /tmp/ummka-debs /tmp/ummka-index > /tmp/ummka-matches
+    while read -r archive path; do
         install -D -m 644 "$archive" "/ummka-apt/$path"
-    done
+    done < /tmp/ummka-matches
     exit 0
 fi
 
@@ -27,9 +25,27 @@ printf '%s\tpriority:%s\n' \
 sed -i 's|^URIs:.*$|URIs: mirror+file:/etc/apt/ummka-mirrors.txt|' /etc/apt/sources.list.d/ubuntu.sources
 apt-get --error-on=any update "$@" || { sleep 5; apt-get --error-on=any update "$@"; }
 
-if [ -d /ummka-apt ]; then
-    rm -f /etc/apt/apt.conf.d/docker-clean
-    if [ -d /ummka-apt/pool ]; then
-        printf 'file:/ummka-apt/\tpriority:1 type:deb\n' >> /etc/apt/ummka-mirrors.txt
-    fi
-fi
+[ -d /ummka-apt ] || exit 0
+rm -f /etc/apt/apt.conf.d/docker-clean
+apt-cache dumpavail > /tmp/ummka-packages
+awk '
+    /^Package:/ { path = "" }
+    /^Filename: pool\// { path = $2 }
+    /^SHA256:/ && path { print $2, path }
+' /tmp/ummka-packages > /tmp/ummka-index
+rm /tmp/ummka-packages
+test -s /tmp/ummka-index
+
+# Noble aborts on a hash mismatch but falls back to Ubuntu for missing files.
+# APT still verifies the local downloads against its own signed metadata.
+cd /ummka-apt
+[ -d pool ] || exit 0
+find pool -type f -name '*.deb' -exec sha256sum {} + > /tmp/ummka-cached
+awk '
+    FILENAME == ARGV[1] { hashes[$2] = $1; next }
+    $2 in hashes && hashes[$2] != $1 { print $2 }
+' /tmp/ummka-cached /tmp/ummka-index > /tmp/ummka-invalid
+while read -r path; do
+    rm -f "$path"
+done < /tmp/ummka-invalid
+printf 'file:/ummka-apt/\tpriority:1 type:deb\n' >> /etc/apt/ummka-mirrors.txt

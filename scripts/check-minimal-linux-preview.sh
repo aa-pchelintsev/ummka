@@ -124,8 +124,17 @@ if [ -n "$upgrade" ]; then
 elif [ -n "$gtk_test" ]; then
     docker cp "$gtk_test" "$desktop:/tmp/gtk-test"
 fi
+docker exec "$desktop" sh /tmp/update-ubuntu-apt.sh -qq
+if [ -n "${GITHUB_ACTIONS:-}" ] && [ -n "${UMMKA_APT_CACHE:-}" ]; then
+    # The preceding codec check seeded gdebi-core for each Ubuntu release.
+    # A missing file can log a local Get before falling back to HTTP.
+    docker exec -w /tmp "$desktop" apt-get download gdebi-core hello > "$fixture/downloads.log"
+    cat "$fixture/downloads.log"
+    grep -Eq '^Get:[0-9]+ file:/ummka-apt .* gdebi-core ' "$fixture/downloads.log"
+    if grep -Eq '^Get:[0-9]+ https?:.* gdebi-core ' "$fixture/downloads.log"; then exit 1; fi
+    grep -Eq '^Get:[0-9]+ https?:.* hello ' "$fixture/downloads.log"
+fi
 docker exec "$desktop" sh -ec '
-    sh /tmp/update-ubuntu-apt.sh -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
     sh /tmp/update-ubuntu-apt.sh --save
     update-ca-certificates
