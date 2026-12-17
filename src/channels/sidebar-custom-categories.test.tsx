@@ -2064,6 +2064,43 @@ test.each([
   },
 );
 
+test.each(["heading", "sidebar"])(
+  "a guest can open and cancel the leave prompt from the %s",
+  async (source) => {
+    const { account } = start();
+    account.readSavedTeamRoles.mockResolvedValue({
+      systemRoles: "system_guest",
+      definitions: [
+        {
+          name: "writer",
+          permissions: ["create_post", "read_channel_content"],
+        },
+      ],
+    });
+    await draft();
+    if (source === "heading") {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: isMobile ? "Channel actions" : "Channel menu, Home",
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole(isMobile ? "button" : "menuitem", {
+          name: "Leave channel",
+        }),
+      );
+    } else {
+      fireEvent.click(
+        (await menu("Home")).getByRole("button", { name: "Leave channel" }),
+      );
+    }
+    const prompt = screen.getByRole("dialog", { name: "Leave channel?" });
+    fireEvent.click(within(prompt).getByRole("button", { name: "Cancel" }));
+    expect(prompt.isConnected).toBe(false);
+    expect(account.changeOwnMembership).not.toHaveBeenCalled();
+  },
+);
+
 test("the heading keeps mute and leave unavailable offline", async () => {
   const { account } = start();
   await draft();
