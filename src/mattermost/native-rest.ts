@@ -689,7 +689,7 @@ export async function openAccountRestConnection(
       () => (latestDisplayLanguage ?? observation).observed.locale,
     );
   }
-  function readGuestChannelCatalog<T>(
+  function runWithStatusOnlyErrors<T>(
     read: (active: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) {
@@ -2215,13 +2215,13 @@ export async function openAccountRestConnection(
   const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
     config,
     userId,
-    runAccountRequest,
+    runWithStatusOnlyErrors,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
   );
   const scheduledPosts = accountScheduledPosts(
     config,
     userId,
-    runAccountRequest,
+    runWithStatusOnlyErrors,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
     async (signal) =>
       (await readWhileOpen(readWorkspaceSettings, signal)).server,
@@ -3455,7 +3455,7 @@ export async function openAccountRestConnection(
       );
     },
     readGuestInviteChannelPolicies(teamId: string, signal?: AbortSignal) {
-      return readGuestChannelCatalog(
+      return runWithStatusOnlyErrors(
         (active) => readGuestInviteChannelPolicies(channels, teamId, active),
         signal,
       );
@@ -3465,7 +3465,7 @@ export async function openAccountRestConnection(
       channelId: string,
       signal?: AbortSignal,
     ) {
-      return readGuestChannelCatalog(
+      return runWithStatusOnlyErrors(
         (active) =>
           readGuestInvitePublicChannelEligibility(
             channels,
@@ -3481,7 +3481,7 @@ export async function openAccountRestConnection(
       name: string,
       signal?: AbortSignal,
     ) {
-      return readGuestChannelCatalog(
+      return runWithStatusOnlyErrors(
         (active) => searchGuestInviteChannels(channels, teamId, name, active),
         signal,
       );

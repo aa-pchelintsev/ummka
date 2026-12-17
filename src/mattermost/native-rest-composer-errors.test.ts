@@ -1,0 +1,92 @@
+import { invoke } from "@tauri-apps/api/core";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { installAbortSignalMethods } from "../device/abort-signal.ts";
+import { openAccountRestConnection } from "./native-rest.ts";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+const ipc = vi.mocked(invoke);
+const any = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+const exchange = { connection: 9, exchange: 27 };
+
+beforeEach(() => {
+  Reflect.deleteProperty(AbortSignal, "any");
+  installAbortSignalMethods();
+  ipc.mockReset();
+});
+afterEach(() => {
+  if (any) Object.defineProperty(AbortSignal, "any", any);
+  else Reflect.deleteProperty(AbortSignal, "any");
+});
+
+function failedRequest(
+  status: number,
+  body: () => Promise<ArrayBuffer>,
+  release?: Promise<void>,
+) {
+  ipc.mockImplementation(async (command) => {
+    switch (command) {
+      case "open_rest_connection":
+        return exchange.connection;
+      case "prepare_rest_request":
+        return exchange.exchange;
+      case "send_rest_request":
+        return { status, headers: [], hasBody: true };
+      case "read_rest_body":
+        return body();
+      case "begin_composer_preference_write":
+      case "begin_server_draft_load":
+      case "begin_schedule_load":
+        return 12;
+      case "cancel_schedule_load":
+      case "cancel_server_draft_load":
+        return release;
+      case "end_composer_preference_write":
+      case "cancel_rest_request":
+      case "close_rest_connection":
+        return;
+      default:
+        throw Error(command);
+    }
+  });
+  return openAccountRestConnection(
+    "https://chat.example.test/team",
+    "a".repeat(26),
+  );
+}
+
+test.each(["schedule", "server_draft"])(
+  "closing a %s list during ticket cleanup releases the failed HTTP exchange",
+  async (list) => {
+    let finish!: () => void;
+    const release = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const body = vi.fn();
+    const account = await failedRequest(500, body, release);
+    const caller = new AbortController();
+    const teamId = "t".repeat(26);
+    const pending =
+      list === "schedule"
+        ? account.refreshStoredScheduledPosts(teamId, false, caller.signal)
+        : account.refreshStoredSyncedDrafts(teamId, caller.signal, {
+            installation: true,
+            published: vi.fn(),
+          });
+    try {
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith(`cancel_${list}_load`, {
+          rid: 9,
+          load: 12,
+        }),
+      );
+      caller.abort("closed");
+      finish();
+      await expect(pending).rejects.toBe("closed");
+      expect(body).not.toHaveBeenCalled();
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", exchange);
+    } finally {
+      finish();
+      await account.close();
+    }
+  },
+);
