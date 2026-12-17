@@ -614,7 +614,7 @@ export function TeamProfileDialog({
     <WindowDialog
       ref={dialog}
       presentation="screen"
-      className="directory-join-dialog create-channel-dialog team-profile-dialog"
+      className="directory-join-dialog create-channel-dialog team-profile-dialog window-dialog--navigation-insets"
       data-team-icon={icon ? "true" : undefined}
       aria-labelledby={id}
       onKeyDownCapture={(event) => {

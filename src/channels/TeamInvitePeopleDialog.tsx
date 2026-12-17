@@ -1425,7 +1425,7 @@ export function TeamInvitePeopleDialog({
   const picker = (
     <WindowDialog
       ref={dialog}
-      className="modal-layout invite-people-dialog recipient-picker"
+      className="modal-layout invite-people-dialog recipient-picker window-dialog--navigation-insets"
       presentation={isMobile ? "screen" : "popover"}
       aria-labelledby={id}
       aria-describedby={teamLabel}

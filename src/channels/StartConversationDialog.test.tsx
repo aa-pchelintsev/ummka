@@ -115,7 +115,9 @@ function groupSetup() {
 
 test("a phone leaves search unfocused when the group opens and after roster retry", async () => {
   const p = groupSetup();
-  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === "(max-width: 740px)",
+  }));
   p.origin.read.mockRejectedValueOnce(new TypeError("Incomplete profiles"));
   render(<StartConversationDialog {...p} />);
   const search = screen.getByRole("searchbox");

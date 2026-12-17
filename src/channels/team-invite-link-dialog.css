@@ -91,19 +91,6 @@
   }
 }
 .team-invite-link-dialog[data-platform="android"] {
-  --window-dialog-safe-bottom: var(
-    --android-navigation-bottom,
-    env(safe-area-inset-bottom)
-  );
-  --window-dialog-safe-left: var(
-    --android-navigation-left,
-    env(safe-area-inset-left)
-  );
-  --window-dialog-safe-right: var(
-    --android-navigation-right,
-    env(safe-area-inset-right)
-  );
-
   border: 0;
 }
 .team-invite-link-dialog[data-platform="android"] > .window-dialog__actions {
