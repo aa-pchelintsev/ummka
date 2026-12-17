@@ -21225,14 +21225,14 @@ test("a channel still mounted under another channel's inbox thread observes a re
   expect(screen.queryByText(root.message)).toBeNull();
 });
 
-test.each(["notification", "inbox", "late reply"] as const)(
+test.each(["notification", "inbox", "late reply", "retry"] as const)(
   "a reply opened after a previous read respects the visible boundary (%s)",
   async (entry) => {
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const account = mount(true);
     const post = localRoot();
     const incoming = { ...reply, userId: foreign };
-    const late = entry === "late reply";
+    const late = entry === "late reply" || entry === "retry";
     let unreadReplies = 0;
     const mark = () => ({
       id: post.id,
@@ -21293,7 +21293,8 @@ test.each(["notification", "inbox", "late reply"] as const)(
     );
 
     unreadReplies = 1;
-    if (entry !== "inbox") notificationHistory(account, post, incoming, late);
+    if (entry !== "inbox")
+      notificationHistory(account, post, incoming, late, entry === "retry");
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
@@ -21313,6 +21314,13 @@ test.each(["notification", "inbox", "late reply"] as const)(
     }
     await act(async () => membership.resolve({ ...mark(), following: true }));
     if (entry !== "inbox") {
+      if (entry === "retry") {
+        const retry = await (await pane()).findByRole("button", {
+          name: /Try again/i,
+        });
+        expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+        fireEvent.click(retry);
+      }
       await waitFor(() =>
         expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
       );

@@ -1,4 +1,5 @@
 import { type Mock, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { LocalPost } from "../mattermost/local-history.ts";
 
@@ -100,6 +101,7 @@ export function notificationHistory(
   post: LocalPost,
   incoming: typeof reply,
   late: boolean,
+  retry: boolean,
 ) {
   const later = {
     ...incoming,
@@ -121,6 +123,10 @@ export function notificationHistory(
     }));
   account.readThreadPage.mockImplementation(async ({ cursor }) => {
     const adjacent = cursor?.id === incoming.id;
+    if (!adjacent && retry) {
+      retry = false;
+      throw new ResponseError(new Response(null, { status: 503 }));
+    }
     if (!adjacent && late) replies = [incoming, later];
     return {
       ...page,
