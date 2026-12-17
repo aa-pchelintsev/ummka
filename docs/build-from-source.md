@@ -24,6 +24,8 @@ export UMMKA_APT_CACHE
 
 Repeat the package check. Look for a `Get:` from `file:/ummka-apt` without a subsequent `Ign:` or HTTP download for the same package and version. Unset the variable to skip the mirror. If Ubuntu reports a hash mismatch on a cached archive, discard that cache and repeat the check with the current indexes.
 
+Run `sh scripts/check-ubuntu-mirror-recovery.sh` to test same-size corruption and recovery on Ubuntu 24.04 and 26.04. It uses disposable mirrors and does not change your cache.
+
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh
