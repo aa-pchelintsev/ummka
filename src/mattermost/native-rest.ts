@@ -3959,13 +3959,13 @@ export async function openAccountRestConnection(
       );
     },
     readCustomEmojiPage(page: CustomEmojiPage, signal?: AbortSignal) {
-      return withAccountLifetime(
+      return runAccountRequest(
         (active) => readCustomEmojiPage(config, page, active),
         signal,
       );
     },
     searchCustomEmoji(term: string, signal?: AbortSignal) {
-      return withAccountLifetime(
+      return runAccountRequest(
         (active) => searchCustomEmoji(config, term, active),
         signal,
       );
