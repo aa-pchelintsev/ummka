@@ -2224,13 +2224,13 @@ export async function openAccountRestConnection(
   const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
     config,
     userId,
-    withAccountLifetime,
+    runAccountRequest,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
   );
   const scheduledPosts = accountScheduledPosts(
     config,
     userId,
-    withAccountLifetime,
+    runAccountRequest,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
     async (signal) =>
       (await readWhileOpen(readWorkspaceSettings, signal)).server,
@@ -2883,9 +2883,9 @@ export async function openAccountRestConnection(
     ...storedScheduledPosts(
       rid,
       scheduledPosts.readScheduledPosts,
-      withAccountLifetime,
+      runAccountRequest,
     ),
-    ...storedSyncedDrafts(rid, readListForStorage, withAccountLifetime),
+    ...storedSyncedDrafts(rid, readListForStorage, runAccountRequest),
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
