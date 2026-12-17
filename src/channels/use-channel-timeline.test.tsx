@@ -1745,6 +1745,7 @@ test.each([
   "remote",
   "denied",
   "scrolled",
+  "scrolled within outgoing",
   "covered",
   "local denial",
   "network",
@@ -1780,8 +1781,15 @@ test.each([
     expect(native.readChannelWindow).toHaveBeenCalledOnce();
     const pane = viewport([root.id], true);
     view.result.current.viewport.current = pane;
-    if (winner === "scrolled" || winner === "covered") {
+    if (winner.startsWith("scrolled") || winner === "covered") {
       pane.scrollTop = 80;
+      if (winner === "scrolled within outgoing") {
+        pane.scrollTop = 294;
+        const row = pane.querySelector("article");
+        if (!row) throw Error("Missing outgoing row");
+        row.dataset.outgoing = "sending";
+        row.getBoundingClientRect = () => new DOMRect(0, -300, 100, 406);
+      }
       if (winner === "covered") {
         view.result.current.viewport.current =
           document.createElement("section");

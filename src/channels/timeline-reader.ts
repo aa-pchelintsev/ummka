@@ -25,6 +25,7 @@ import {
   readRevisitedTimeline,
 } from "./timeline-reprojection.ts";
 import {
+  isReadingVisible,
   isTimelineAtEnd,
   measureTimeline,
   type ReadingPosition,
@@ -1254,7 +1255,11 @@ export function createTimelineReader(
               !active.aborted &&
               snapshotRevision === historyRevision &&
               confirmedCutoff === previewCutoff &&
-              Boolean(pane?.clientHeight && position(pane) === "latest");
+              Boolean(
+                pane?.clientHeight &&
+                  isReadingVisible(pane) &&
+                  isTimelineAtEnd(pane),
+              );
             previewRead = readCommittedTimeline(
               account,
               scope,
