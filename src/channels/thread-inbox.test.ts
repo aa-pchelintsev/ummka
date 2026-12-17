@@ -71,43 +71,31 @@ test("the first visit joins a background list read without showing or selecting 
   expect(account.readFollowedThreads).toHaveBeenCalledOnce();
 });
 
-test("leaving before startup totals arrive still warms the first page", async () => {
-  const { account, view } = setup();
-  const first = deferred<typeof totals>();
-  const abandoned = deferred<Page>();
-  account.readFollowedThreadTotals.mockReturnValueOnce(first.promise);
-  account.readFollowedThreads
-    .mockReturnValueOnce(abandoned.promise)
-    .mockResolvedValueOnce(page([b]));
-  const refresh = view.refreshReadState();
-  const opening = view.show("followed");
-  await Promise.resolve();
-  view.hide();
-  first.resolve(totals);
-  await refresh;
-  abandoned.resolve(page([a]));
-  await opening;
-  expect(view.getSnapshot().page.rows).toEqual([b]);
-  expect(view.hasCurrentMembership(b)).toBe(true);
-});
-
-test("startup totals that settle during a visit retain the page on leave", async () => {
-  const { account, view } = setup();
-  const first = deferred<typeof totals>();
-  const list = deferred<Page>();
-  account.readFollowedThreadTotals.mockReturnValueOnce(first.promise);
-  account.readFollowedThreads.mockReturnValueOnce(list.promise);
-  const refresh = view.refreshReadState(new AbortController().signal);
-  const open = view.show("followed");
-  first.resolve(totals);
-  await refresh;
-  view.hide();
-  list.resolve(page([a]));
-  await open;
-  expect(view.getSnapshot().page.rows).toEqual([a]);
-  await view.show("followed", true);
-  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
-});
+test.each(["before", "after", "stay"])(
+  "a visit during startup totals shares one page with current membership (leave: %s)",
+  async (leave) => {
+    const { account, view } = setup();
+    const first = deferred<typeof totals>();
+    const list = deferred<Page>();
+    account.readFollowedThreadTotals.mockReturnValueOnce(first.promise);
+    account.readFollowedThreads.mockReturnValueOnce(list.promise);
+    const refresh = view.refreshReadState(new AbortController().signal);
+    const open = view.show("followed");
+    await Promise.resolve();
+    expect(account.readFollowedThreads).not.toHaveBeenCalled();
+    if (leave === "before") view.hide();
+    first.resolve(totals);
+    await refresh;
+    if (leave === "after") view.hide();
+    list.resolve(page([a]));
+    await open;
+    await vi.waitFor(() => expect(view.hasCurrentMembership(a)).toBe(true));
+    expect(view.getSnapshot().page.rows).toEqual([a]);
+    await view.show("followed", true);
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+    expect(view.hasCurrentMembership(a)).toBe(true);
+  },
+);
 
 test("a quiet return to an empty Unread tab reuses its signed zero", async () => {
   const { account, view } = setup();
@@ -366,9 +354,14 @@ test("a local receipt replacing the hidden totals still warms the first page", a
   expect(account.readFollowedThreads).toHaveBeenCalledOnce();
 });
 
-test.each(["followed", "unread"] as const)(
-  "a hidden %s removal refreshes its first page and continuation",
-  async (tab) => {
+test.each([
+  ["followed", "visible"],
+  ["unread", "visible"],
+  ["followed", "hidden"],
+  ["unread", "hidden"],
+] as const)(
+  "%s removal while %s refreshes its first page and continuation",
+  async (tab, mode) => {
     const { account, view } = setup();
     account.readFollowedThreads
       .mockResolvedValueOnce(page([a], true))
@@ -378,6 +371,7 @@ test.each(["followed", "unread"] as const)(
     await view.show(tab);
     view.hide();
     await view.refreshReadState();
+    if (mode === "visible") await view.show(tab);
     if (tab === "followed") await view.confirmUnfollow(a.id);
     else
       await view.confirmRead({
@@ -386,6 +380,7 @@ test.each(["followed", "unread"] as const)(
         unreadReplies: 0,
         unreadMentions: 0,
       });
+    if (mode === "visible") view.hide();
     expect(view.getSnapshot().page.rows).toEqual([b]);
     await view.show(tab);
     await view.loadMore();
@@ -785,14 +780,26 @@ test("a confirmed zero supplies an empty unread tab, a newer positive total load
   await view.loadMore();
   expect(view.getSnapshot().page.rows).toEqual([b]);
 });
-test("a mark uses the server time predicate and a withdrawn cursor survives a late page", async () => {
+test("a mark uses the server time predicate and a late page cannot restore a withdrawn cursor", async () => {
   const { account, view } = setup();
   const late = deferred<Page>();
   account.readFollowedThreads
     .mockResolvedValueOnce(page([a, b], true))
     .mockResolvedValueOnce(page([a, b], true))
     .mockReturnValueOnce(late.promise)
-    .mockResolvedValueOnce(page([c]));
+    .mockResolvedValueOnce(page([b], true))
+    .mockResolvedValueOnce(page([c], true))
+    .mockResolvedValueOnce(page([d]))
+    .mockResolvedValueOnce(
+      page([
+        {
+          ...a,
+          lastViewedAt: a.lastReplyAt,
+          unreadReplies: 0,
+          unreadMentions: 1,
+        },
+      ]),
+    );
   await view.show("followed");
   await view.show("unread");
   const loading = view.loadMore();
@@ -810,12 +817,12 @@ test("a mark uses the server time predicate and a withdrawn cursor survives a la
   await loading;
   expect(view.getSnapshot().page).toEqual({
     status: "ready",
-    rows: [],
-    nextBefore: b.id,
+    rows: [c],
+    nextBefore: c.id,
   });
   await view.loadMore();
-  expect(account.readFollowedThreads.mock.calls.at(-1)?.[0].before).toBe(b.id);
-  expect(view.getSnapshot().page.rows).toEqual([c]);
+  expect(account.readFollowedThreads.mock.calls.at(-1)?.[0].before).toBe(c.id);
+  expect(view.getSnapshot().page.rows).toEqual([c, d]);
   await view.show("followed");
   expect(view.getSnapshot().page.rows).toEqual([
     { ...a, lastViewedAt: a.lastReplyAt, unreadReplies: 0, unreadMentions: 1 },
@@ -1082,11 +1089,12 @@ test("a persistently empty unread page and positive total do not cause rereads",
   expect(view.getSnapshot().totals.value).toEqual(totals);
 });
 
-test("a new positive total does not restart an unread page with a saved cursor", async () => {
+test("a new positive total does not restart an unread page with a refreshed cursor", async () => {
   const { account, view } = setup();
   account.readFollowedThreads
     .mockResolvedValueOnce(page([a], true))
-    .mockResolvedValueOnce(page([b]));
+    .mockResolvedValueOnce(page([b], true))
+    .mockResolvedValueOnce(page([c]));
   await view.show("unread");
   account.readFollowedThreadTotals.mockResolvedValueOnce({
     ...totals,
@@ -1097,13 +1105,13 @@ test("a new positive total does not restart an unread page with a saved cursor",
   await view.show("unread");
   expect(view.getSnapshot().page).toEqual({
     status: "ready",
-    rows: [],
-    nextBefore: a.id,
+    rows: [b],
+    nextBefore: b.id,
   });
-  expect(account.readFollowedThreads).toHaveBeenCalledTimes(1);
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
   await view.loadMore();
-  expect(account.readFollowedThreads.mock.calls[1]?.[0].before).toBe(a.id);
-  expect(view.getSnapshot().page.rows).toEqual([b]);
+  expect(account.readFollowedThreads.mock.calls[2]?.[0].before).toBe(b.id);
+  expect(view.getSnapshot().page.rows).toEqual([b, c]);
 });
 
 const observedRoot = {
@@ -1650,7 +1658,8 @@ test("re-follow refreshes both pages and counts without restoring revoked conten
   };
   account.readFollowedThreads
     .mockResolvedValueOnce(page([a, revoked], true))
-    .mockResolvedValueOnce(page([a, revoked]));
+    .mockResolvedValueOnce(page([a, revoked]))
+    .mockResolvedValueOnce(page([b], true));
   await view.show("followed");
   await view.show("unread");
   view.select(a.id);

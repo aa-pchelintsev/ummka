@@ -771,6 +771,7 @@ export function openThreadInbox(
           key === "totals" &&
           visibility === "visible" &&
           tab === "unread" &&
+          !refreshNeeded.has(tab) &&
           pages.unread.status === "idle" &&
           counts.status === "ready" &&
           counts.value?.totalUnreadThreads
@@ -998,6 +999,14 @@ export function openThreadInbox(
       tab = filter;
       publish();
     }
+    // A background reconciliation reads totals first. Joining it early must
+    // not start a page whose membership those totals will immediately expire.
+    const totals = pending.get("totals");
+    if (totals?.background && refreshNeeded.has(filter))
+      return totals.request.then(() => {
+        if (!closed && !totals.signal.aborted && tab === filter)
+          return loadTab(filter);
+      });
     return loadTab(filter);
   }
   function loadTab(filter: ThreadInboxTab) {
@@ -1032,18 +1041,25 @@ export function openThreadInbox(
   ) {
     if (closed) return Promise.resolve();
     const interrupted = pending.has(tab);
+    let removed = false;
     cancelReads();
     for (const filter of tabs) {
       const page = pages[filter];
       if (!page.rows) continue;
       const rows = page.rows.flatMap((row) => change(row, filter) ?? []);
-      if (visibility !== "visible" && rows.length !== page.rows.length)
+      if (
+        rows.length !== page.rows.length &&
+        (visibility !== "visible" || page.nextBefore)
+      ) {
         refreshNeeded.add(filter);
+        removed ||= filter === tab;
+      }
       pages[filter] = { ...page, rows };
     }
     counts = { ...counts, status: "idle" };
     pruneRoots();
     publish();
+    if (removed) return reconcilePages(true);
     if ((visibility !== "visible" && interrupted) || refreshNeeded.has(tab))
       return refreshReadState();
     return visibility === "visible" ? show(tab) : refreshTotals();
@@ -1162,42 +1178,43 @@ export function openThreadInbox(
     cancelReads();
     for (const filter of tabs)
       if (pages[filter].rows || tab === filter) refreshNeeded.add(filter);
+    return reconcilePages(visibility !== "visible", delivery, accountSignal);
+  }
+  function reconcilePages(
+    totalsFirst: boolean,
+    delivery?: AbortSignal,
+    accountSignal?: AbortSignal,
+  ) {
     counts = { ...counts, status: "idle" };
-    // A row can confirm the next visit only if requested after the team
-    // total. A foreground visit can start the page sooner and check its mark.
-    const initial = visibility === "visible" ? loadTab(tab) : refreshTotals();
+    // A row can confirm the next visit only if requested after the team total.
+    const initial = totalsFirst ? refreshTotals() : loadTab(tab);
     const owned = new Map(pending);
     // Reconciliation belongs to the team even when it starts in Threads.
     const foreground = owned.get(tab);
     if (foreground) foreground.background = true;
-    const request =
-      visibility === "visible"
-        ? initial
-        : initial.then(() => {
-            if (
-              closed ||
-              owned.get("totals")?.signal.aborted ||
-              delivery?.aborted ||
-              counts.status === "idle" ||
-              pending.has("totals")
-            )
-              return;
-            // A visit may have started the page while these totals were
-            // pending. Keep it with the team after that visit ends.
-            const joined = pending.get(tab);
-            if (
-              !joined &&
-              (visibility === "visible" || !refreshNeeded.has(tab))
-            )
-              return;
-            const page = joined?.request ?? loadTab(tab);
-            const task = pending.get(tab);
-            if (task) {
-              task.background = true;
-              owned.set(tab, task);
-            }
-            return page;
-          });
+    const total = owned.get("totals");
+    if (total && totalsFirst) total.background = true;
+    const request = !totalsFirst
+      ? initial
+      : initial.then(() => {
+          if (
+            closed ||
+            owned.get("totals")?.signal.aborted ||
+            delivery?.aborted ||
+            counts.status === "idle" ||
+            pending.has("totals")
+          )
+            return;
+          const joined = pending.get(tab);
+          if (!joined && !refreshNeeded.has(tab)) return;
+          const page = joined?.request ?? loadTab(tab);
+          const task = pending.get(tab);
+          if (task) {
+            task.background = true;
+            owned.set(tab, task);
+          }
+          return page;
+        });
     if (!delivery) return request;
     // A replacement delivery must not wait for an abandoned transport. Only
     // retire requests started here: a local read may already have replaced them.
@@ -1470,8 +1487,7 @@ export function openThreadInbox(
       const page = pages[tab];
       const active = pending.get(tab);
       if (active) return active.request;
-      if (requestedEarlier.has(tab) && refreshNeeded.delete(tab))
-        return fetchPage(tab, undefined, true);
+      if (refreshNeeded.has(tab)) return show(tab);
       return page.status === "ready" && page.nextBefore
         ? fetchPage(tab, page.nextBefore, false, transferFocus)
         : Promise.resolve();
@@ -1496,6 +1512,8 @@ export function openThreadInbox(
       if (closed) return;
       // Local receipts can replace the request that owned the online signal.
       cancelReads();
+      for (const filter of tabs)
+        if (pages[filter].rows) refreshNeeded.add(filter);
       publish();
     },
     confirmRead,
