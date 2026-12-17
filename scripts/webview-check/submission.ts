@@ -117,9 +117,16 @@ export async function checkSubmissions(
       throw Error(
         "The same saved row must reflect the request observed by its own connection",
       );
-    const updates: boolean[] = [];
-    const stop = owner.subscribeToPostActivity({ channelId }, () => {
-      updates.push(owner.isPostSending(started.post));
+    const updates: { sending: boolean; postId?: string }[] = [];
+    const stop = owner.subscribeToPostActivity({ channelId }, (receipt) => {
+      updates.push({
+        sending: owner.isPostSending(started.post),
+        postId:
+          receipt?.pendingId === started.post.pendingId &&
+          receipt.attempt === started.post.attempt
+            ? receipt.active.postId
+            : undefined,
+      });
     });
     const duplicate = await owner.resendPost(started.post, {
       kind: "despiteUnknownDelivery",
@@ -148,9 +155,15 @@ export async function checkSubmissions(
     await control("release-submission", "submit-post");
     const accepted = await started.completion;
     stop();
-    if (updates.length !== 1 || updates[0] !== false)
+    if (
+      updates.length !== 2 ||
+      !updates[0].sending ||
+      updates[0].postId !== rootId ||
+      updates[1].sending ||
+      updates[1].postId !== undefined
+    )
       throw Error(
-        "A newly mounted conversation did not observe the end of its request",
+        "A reopened conversation must observe the server ID before the request is released",
       );
     if (
       accepted.kind !== "accepted" ||

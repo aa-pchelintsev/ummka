@@ -403,6 +403,8 @@ test("a server response before the clock deadline stays quiet during receipt per
   try {
     const { local, store, delivery, send, write, respond, confirmed, commit } =
       await holdDelivery(null);
+    const updates = vi.fn(() => delivery.isPostSending(local));
+    const stop = delivery.subscribeToPostActivity(local, updates);
     await act(async () => {
       render(
         <ConversationTimeline
@@ -417,6 +419,14 @@ test("a server response before the clock deadline stays quiet during receipt per
     await act(async () => respond(confirmed));
     expect(write.mock.calls[0]?.[0]).toBe("confirm_post_delivery");
     expect(delivery.isPostSending(local)).toBe(true);
+    expect(updates).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        pendingId: local.pendingId,
+        attempt: local.attempt,
+        active: expect.objectContaining({ postId: confirmed.id }),
+      }),
+    );
+    expect(updates).toHaveLastReturnedWith(true);
     act(() => vi.advanceTimersByTime(3000));
     expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
@@ -425,6 +435,10 @@ test("a server response before the clock deadline stays quiet during receipt per
       commit(true);
       await send.completion;
     });
+    stop();
+    expect(updates).toHaveBeenCalledTimes(2);
+    expect(updates).toHaveBeenLastCalledWith(undefined);
+    expect(updates).toHaveLastReturnedWith(false);
     expect(delivery.isPostSending(local)).toBe(false);
     expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
   } finally {
