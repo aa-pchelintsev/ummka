@@ -7396,6 +7396,71 @@ test.skipIf(isMobile)(
   },
 );
 
+function overrideReadingBounds(
+  bounds: (element: HTMLElement) => DOMRect | undefined,
+) {
+  const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
+  const measure = rect.getMockImplementation();
+  if (!measure) throw Error("Missing timeline measurements");
+  rect.mockImplementation(function (this: HTMLElement) {
+    return bounds(this) ?? measure.call(this);
+  });
+}
+
+test("returning to an expanded reply reopens the message before focusing its link", async () => {
+  overrideReadingBounds((element) => {
+    if (element.matches(".post-body-disclosure-content"))
+      return new DOMRect(
+        0,
+        0,
+        400,
+        element.closest(`[data-post-id="${reply.id}"]`) ? 900 : 40,
+      );
+  });
+  publishedConversation(`[Open reply](${href(reply.id)})`);
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+  await waitForPublishedReceipt(reply.id);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Show full message" }),
+  );
+  fireEvent.click(screen.getByRole("link", { name: "Continue to the root" }));
+  await waitForPublishedReceipt(root.id);
+  fireEvent.click(await readingBack());
+  await waitFor(() => {
+    expect(document.activeElement?.textContent).toBe("Continue to the root");
+    expect(
+      screen
+        .getByRole("button", { name: "Collapse message" })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+  });
+});
+
+test("returning to a moved link scrolls the clipped edge into view", async () => {
+  let top = 30;
+  overrideReadingBounds((element) => {
+    if (element.matches("a") && element.textContent === "Open reply") {
+      const pane = element.closest(".timeline-scroll");
+      return new DOMRect(0, top - (pane?.scrollTop ?? 0), 120, 20);
+    }
+  });
+  publishedConversation(`[Open reply](${href(reply.id)})`);
+  await openSyntheticDesign();
+  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+  await waitForPublishedReceipt(reply.id);
+  top = 491;
+  fireEvent.click(await readingBack());
+  await waitFor(() => {
+    const link = screen.getByRole("link", { name: "Open reply" });
+    expect(document.activeElement).toBe(link);
+    // Scroll correction rounds outwards so the last pixel is visible.
+    const bottom = link.getBoundingClientRect().bottom;
+    expect(bottom).toBeLessThanOrEqual(500);
+    expect(bottom).toBeGreaterThan(499);
+  });
+});
+
 test("the reading action restores the reply and exact duplicate link, with both drafts", async () => {
   const destination = href(reply.id);
   const { account } = publishedConversation(
