@@ -201,7 +201,7 @@ function readPdf(name, online) {
 }
 
 function saveOriginal(name, destination, action = "Save file…") {
-  availableFileSave(action).do_action(0);
+  enabledButton(action).do_action(0);
   control(Atspi.Role.PUSH_BUTTON, "Save");
   const filename = waitFor(
     (node) => node.get_editable_text_iface() && hasText(node, name),
@@ -231,10 +231,10 @@ function saveOriginal(name, destination, action = "Save file…") {
       node.get_state_set().contains(Atspi.StateType.ACTIVE),
     "the active Ummka window after saving",
   );
-  availableFileSave(action);
+  enabledButton(action);
 }
 
-function availableFileSave(action = "Save file…") {
+function enabledButton(action) {
   return waitFor((node) => {
     if (
       node.get_role() !== Atspi.Role.PUSH_BUTTON ||
@@ -931,7 +931,7 @@ switch (ARGV[1]) {
     const clip = control(Atspi.Role.PUSH_BUTTON, "Attach a file");
     if (!clip.grab_focus()) throw new Error("Cannot focus the paperclip");
     key("Return");
-    const open = control(Atspi.Role.PUSH_BUTTON, "Open");
+    control(Atspi.Role.PUSH_BUTTON, "Open");
     key("alt+Home");
     const file = waitFor(
       (node) =>
@@ -958,7 +958,28 @@ switch (ARGV[1]) {
       () => file.get_state_set().contains(Atspi.StateType.SELECTED),
       "the selected photo in the GTK file chooser",
     );
-    if (!open.do_action(0)) throw new Error("Cannot open the selected photo");
+    const open = enabledButton("Open");
+    const buttonBounds = open.get_extents(Atspi.CoordType.SCREEN);
+    command(
+      "xdotool",
+      "mousemove",
+      String(buttonBounds.x + Math.floor(buttonBounds.width / 2)),
+      String(buttonBounds.y + Math.floor(buttonBounds.height / 2)),
+      "click",
+      "1",
+    );
+    waitFor(
+      (node) =>
+        node.get_role() === Atspi.Role.APPLICATION &&
+        !find(
+          node,
+          (child) =>
+            child.get_role() === Atspi.Role.PUSH_BUTTON &&
+            child.get_name() === "Open" &&
+            child.get_state_set().contains(Atspi.StateType.SHOWING),
+        ),
+      "the GTK file chooser to close after opening the photo",
+    );
     const button = control(Atspi.Role.PUSH_BUTTON, name);
     const root = Gdk.get_default_root_window();
     function screenshot(rect) {
@@ -1390,10 +1411,10 @@ switch (ARGV[1]) {
     pdfZoom(125);
     checkRotatedPage();
     saveOriginal("roadmap.pdf", "/tmp/saved-roadmap.pdf");
-    availableFileSave().do_action(0);
+    enabledButton("Save file…").do_action(0);
     control(Atspi.Role.PUSH_BUTTON, "Save");
     key("Escape");
-    availableFileSave();
+    enabledButton("Save file…");
     pdfZoom(125);
     closeAttachment("roadmap.pdf");
     readPdf("roadmap.pdf", false);
