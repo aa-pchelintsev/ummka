@@ -125,17 +125,26 @@ import {
   startPrivateCommand,
 } from "./workspace-private-reply.test-utils.ts";
 import {
+  checkSeenArrival,
   design,
   foreign,
   general,
+  inboxItem,
   liveReply,
   liveRoot,
+  localRoot,
+  notificationHistory,
+  notificationMembership,
   page,
   reply,
+  replyNotification,
   root,
   secondRoot,
+  sizeNotificationFeed,
+  type ThreadReadWrite,
   team,
   userId,
+  visitReadThread,
 } from "./workspace-thread.test-utils.ts";
 
 function mockPointerHit(hit: () => Element) {
@@ -420,16 +429,7 @@ function mount(
     ...(options.additionalProfiles ?? []),
   ];
   const profileRefresh = mockedProfileRefresh(storedProfiles);
-  const writeThreadRead =
-    vi.fn<
-      (
-        team: string,
-        root: string,
-        through?: number,
-        signal?: AbortSignal,
-        sent?: () => void,
-      ) => ReturnType<Connection["markFollowedThreadRead"]>
-    >();
+  const writeThreadRead = vi.fn<ThreadReadWrite>();
   const connection = {
     prepareOpeningPosts: vi.fn<Connection["prepareOpeningPosts"]>(
       async (posts) => posts,
@@ -913,16 +913,16 @@ function mount(
     scheduledPosts: createScheduledPostList(vi.fn()),
     workingDrafts: createWorkingDraftList(vi.fn()),
   };
-  const renderWorkspace = (online: boolean) => {
+  const renderWorkspace = (online: boolean, messages = workspace.messages) => {
     const content = options.accountEvents ? (
       <ObservedWorkspace
-        workspace={{ ...workspace, online }}
+        workspace={{ ...workspace, online, messages }}
         responses={options.privateReplies}
       />
     ) : (
       <ChannelsWorkspace
         teamVerifications={teamVerifications}
-        workspace={{ ...workspace, online }}
+        workspace={{ ...workspace, online, messages }}
         language="en"
       />
     );
@@ -1046,20 +1046,13 @@ function mount(
       >,
     ) {
       view.rerender(
-        <ChannelsWorkspace
-          teamVerifications={teamVerifications}
-          workspace={{
-            ...workspace,
-            messages: {
-              ...workspace.messages,
-              position: {
-                ...position,
-                sidebar: { selectedChannel: general, data },
-              },
-            },
-          }}
-          language="en"
-        />,
+        renderWorkspace(online, {
+          ...workspace.messages,
+          position: {
+            ...position,
+            sidebar: { selectedChannel: general, data },
+          },
+        }),
       );
     },
     disableThreads() {
@@ -7694,20 +7687,6 @@ test("a retained hidden inbox drops its mention registrations until reopened", a
   await waitFor(() => expect(lookups()).toBe(2));
 });
 
-function inboxItem(post: LocalPost) {
-  return {
-    id: post.id,
-    post,
-    participantIds: [],
-    replyCount: 2,
-    lastReplyAt: 202,
-    lastViewedAt: 200,
-    unreadReplies: 1,
-    unreadMentions: 0,
-    isUrgent: false,
-  };
-}
-
 function inboxRow(
   connection: ReturnType<typeof mount>,
   direct = false,
@@ -13116,35 +13095,7 @@ test.each(["notification", "Threads"] as const)(
     });
 
     if (entry === "notification") {
-      account.setPosition({
-        request: {
-          kind: "focus",
-          requestId: 1,
-          rid: account.rid,
-          teamId: team.id,
-          post: { ...target, messageSource: null },
-        },
-        membership: "",
-        system: {
-          deliveryId: "quick-reaction-notification",
-          target: {
-            kind: "permalink",
-            team: null,
-            postId: target.id,
-            serverUrl: "https://example.test",
-          },
-          signal: new AbortController().signal,
-          matchesUser: () => true,
-          conversationScope: {},
-          confirmedMembership: [],
-          rememberMembership: vi.fn(),
-          positioned: vi.fn(),
-          shown: vi.fn(),
-          showPendingActions: vi.fn(),
-          dismiss: vi.fn(),
-          stop: vi.fn(),
-        },
-      });
+      account.setPosition(replyNotification(account.rid, target));
     } else {
       account.readFollowedThreads.mockResolvedValue({
         items: [inboxItem(post)],
@@ -16210,19 +16161,6 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
   ).toBe(edited.message);
   expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
 });
-
-function localRoot(): LocalPost {
-  return {
-    ...root,
-    rootId: null,
-    messageSource: null,
-    threadSummary: {
-      replyCount: 1,
-      lastReplyAt: reply.createAt,
-      participantIds: null,
-    },
-  };
-}
 
 test("a profile opened from own edit history works without the posting permission", async () => {
   const own = channelProfile({
@@ -21210,115 +21148,147 @@ test("a channel still mounted under another channel's inbox thread observes a re
   expect(screen.queryByText(root.message)).toBeNull();
 });
 
-test.each(["notification", "inbox"] as const)(
-  "a reply opened in the %s marks a thread whose previously selected row was read",
+test.each([
+  "notification",
+  "seen fits",
+  "seen scroll",
+  "saved",
+  "inbox",
+  "late reply",
+  "live",
+  "fits",
+  "fits pair",
+  "live fits",
+  "lost fits",
+  "partial",
+  "partial manual",
+  "partial deleted",
+  "tie fits",
+  "retry",
+  "tie",
+  "tie retry",
+] as const)(
+  "a reply opened after a previous read respects the visible boundary (%s)",
   async (entry) => {
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const account = mount(true);
+    const opened = vi.spyOn(threadInbox, "openThreadInbox");
+    const { account, target } = liveWorkspace();
+    const write = account.markFollowedThreadRead;
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
     const post = localRoot();
     const incoming = { ...reply, userId: foreign };
-    let unreadReplies = 0;
-    const mark = () => ({
-      id: post.id,
-      lastViewedAt: unreadReplies ? incoming.createAt - 1 : incoming.createAt,
-      unreadReplies,
-      unreadMentions: 0,
-    });
-    account.readFollowedThreads.mockImplementation(async () => ({
-      items: [{ ...inboxItem(post), ...mark() }],
-      nextBefore: null,
-    }));
-    account.readPostDestination.mockResolvedValue({
-      postId: post.id,
-      channel: { id: general, displayName: "General", kind: "O", joined: true },
-      team: {
-        id: team.id,
-        displayName: team.displayName,
-        kind: "O",
-        joined: true,
-      },
-    });
-    account.readPostAnchor.mockResolvedValue({
-      postId: post.id,
-      channelId: general,
-      rootId: null,
+    const late =
+      entry !== "notification" && entry !== "saved" && entry !== "inbox";
+    const { state, mark } = notificationMembership(
+      account,
       post,
-    });
-    account.readFollowedThreadState.mockImplementation(async () => ({
-      ...mark(),
-      following: true,
-    }));
-    account.readThreadPage.mockImplementation(async () => ({
-      ...page,
-      root: { ...root, isFollowing: true },
-      replies: unreadReplies ? [incoming] : [],
-    }));
+      incoming,
+      entry,
+    );
     const receipt = deferred<void>();
-    account.markFollowedThreadRead.mockImplementation(async () => {
+    write.mockImplementation(async () => {
       await receipt.promise;
-      unreadReplies = 0;
+      state.unreadReplies = 0;
       return mark();
     });
-    const threads = () => screen.getByRole("button", { name: /^Threads/ });
-    const row = () =>
-      screen.findByRole("button", { name: /Original question/ });
-    const pane = async () =>
-      within(await screen.findByRole("complementary", { name: "Thread" }));
-    await screen.findByRole("button", { name: /^Threads/ });
-    fireEvent.click(threads());
-    fireEvent.click(await row());
-    await (await pane()).findByText(root.message);
-    fireEvent.click(screen.getByRole("button", { name: "General" }));
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("complementary", { name: "Thread" }),
-      ).toBeNull(),
-    );
+    const { threads, row, pane } = await visitReadThread();
 
-    unreadReplies = 1;
+    const seen = entry.startsWith("seen");
+    if (!seen) state.unreadReplies = 1;
+    if (entry === "saved")
+      await act(() => opened.mock.results.at(-1)?.value.refreshTotals());
+    const deliver =
+      entry !== "inbox"
+        ? notificationHistory(account, post, incoming, entry, target)
+        : undefined;
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
-    focus.mockReturnValue(entry === "notification");
-    account.setPosition({
-      request: {
-        kind: "focus",
-        requestId: 1,
-        rid: account.rid,
-        teamId: team.id,
-        post: { ...incoming, messageSource: null },
-      },
-      membership: "",
-      system: {
-        deliveryId: "reply-notification",
-        target: {
-          kind: "permalink",
-          team: null,
-          postId: incoming.id,
-          serverUrl: "https://example.test",
-        },
-        signal: new AbortController().signal,
-        matchesUser: () => true,
-        conversationScope: {},
-        confirmedMembership: [],
-        rememberMembership: vi.fn(),
-        positioned: vi.fn(),
-        shown: vi.fn(),
-        showPendingActions: vi.fn(),
-        dismiss: vi.fn(),
-        stop: vi.fn(),
-      },
-    });
+    focus.mockReturnValue(entry !== "inbox");
+    account.setPosition(replyNotification(account.rid, incoming));
     await (await pane()).findByText(incoming.message);
-    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    const feed = (await pane()).getByRole("region", { name: "Replies" });
+    if (late) {
+      if (!seen && !entry.startsWith("fits") && entry !== "lost fits")
+        state.unreadReplies = 2;
+      sizeNotificationFeed(feed, entry);
+    }
     await act(async () => membership.resolve({ ...mark(), following: true }));
-    if (entry === "notification") {
-      await waitFor(() =>
-        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-      );
+    if (seen) {
+      await checkSeenArrival(entry, deliver, feed, write);
       await act(async () => receipt.resolve());
+      return;
+    }
+    if (entry !== "inbox") {
+      if (entry.startsWith("partial") || entry === "lost fits") {
+        const check = await (await pane()).findByRole("button", {
+          name: "Check read status",
+        });
+        await act(async () => receipt.resolve());
+        fireEvent.click(check);
+        await waitFor(() => expect(check.isConnected).toBe(false));
+        if (entry.startsWith("partial")) {
+          feed.scrollTop = 800;
+          await act(async () => fireEvent.scroll(feed));
+          if (entry !== "partial") {
+            expect(write).toHaveBeenCalledOnce();
+            return;
+          }
+        }
+        await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+        expect(write.mock.calls.map((call) => call[2])).toEqual([
+          200,
+          entry === "partial" ? 300 : 200,
+        ]);
+        return;
+      }
+      if (entry.endsWith("retry")) {
+        const retry = await (await pane()).findByRole("button", {
+          name: /Try again/i,
+        });
+        expect(write).not.toHaveBeenCalled();
+        fireEvent.click(retry);
+      }
+      const tied = entry.startsWith("tie");
+      if (late && !entry.startsWith("fits"))
+        await (await pane()).findByText("Later reply");
+      if (tied && entry !== "tie fits") {
+        expect(write).not.toHaveBeenCalled();
+        feed.scrollTop = 800;
+        fireEvent.scroll(feed);
+      }
+      if (entry === "live fits") {
+        await act(async () => receipt.resolve());
+        await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+        expect(write.mock.calls.map((call) => call[2])).toEqual([200, 300]);
+        return;
+      }
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      const at = write.mock.calls[0][2];
+      if (!tied) expect(at).toBe(incoming.createAt);
+      else expect(at).toBeGreaterThanOrEqual(incoming.createAt);
+      if (entry === "live" || entry.startsWith("fits")) {
+        await act(async () => receipt.resolve());
+        expect(write).toHaveBeenCalledOnce();
+        if (entry.startsWith("fits")) {
+          await act(async () => deliver?.());
+          await (await pane()).findByText("Later reply");
+        } else {
+          feed.scrollTop = 800;
+          fireEvent.scroll(feed);
+        }
+        await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+        expect(write.mock.calls[1][2]).toBe(300);
+      }
+      if (late) return;
+      if (entry === "saved")
+        account.readFollowedThreadTotals.mockReturnValue(new Promise(() => {}));
+      await act(async () => receipt.resolve());
+      if (entry === "saved")
+        expect(threads().getAttribute("aria-label")).toBe("Threads");
     } else {
-      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
       focus.mockReturnValue(true);
     }
     fireEvent.click(threads());
@@ -21327,13 +21297,11 @@ test.each(["notification", "inbox"] as const)(
       await waitFor(() =>
         expect(selected.closest("[data-unread]")).not.toBeNull(),
       );
-      await waitFor(() =>
-        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-      );
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
       await act(async () => receipt.resolve());
     }
     await waitFor(() => expect(selected.closest("[data-unread]")).toBeNull());
-    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledOnce();
   },
 );
 

@@ -25,6 +25,8 @@ The Rust host opens an installation-specific SQLite file and binds access to the
 
 ## Reading a conversation
 
+When opening a link verifies the last reply, cap the receipt at that reply's timestamp even if the page reports the end. A reply posted between the page snapshot and the write must remain unread. Mattermost compares timestamps at millisecond precision. If the overlap places another reply from the same millisecond below the linked one, leave the group unread until the reader reaches it. Verify this with a delayed overlap and again after retrying a failed request.
+
 When a discussion covers the channel, suspend automatic channel view receipts. Keep the same visit and any manual unread mark set here or on another device. With default navigation, mark a channel message unread, wait for confirmation, then resize from 976 to 975 CSS pixels and back with the discussion open. The unread divider must remain and no channel view should be sent. Without a manual mark, a new channel post received behind the discussion becomes eligible for acknowledgement once the channel is visible again.
 
 SQLite window reads return raw history. Choose the rows to publish before preparing saved permalink quotes. Carry the navigation or paging signal through the window, quote and author reads. A history jump checks the destination again after quote preparation. If no eligible target remains, keep the current page and reading position. A saved reply page keeps the mounted root. A mounted channel can discard a recount result and read again at its current scroll anchors. Test both cases with links on discarded and visible rows and check the native command sequence.

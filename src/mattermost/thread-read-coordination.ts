@@ -25,6 +25,7 @@ export type ThreadReadWindow = {
   rows: readonly ThreadReadReply[];
   through: number;
   readAt?: number;
+  nextReplyAt?: number;
   previousViewedAt?: number;
   hasEarlier?: boolean;
   earlierUnread?: { before: number; count: number };
@@ -37,6 +38,8 @@ type Unknown = Readonly<{
   previousViewedAt?: number;
   recovery?: {
     through?: number;
+    readAt?: number;
+    nextReplyAt?: number;
     checkAfter?: number;
     earlierUnread?: ThreadReadWindow["earlierUnread"];
   };
@@ -95,6 +98,20 @@ export function sameUnreadBoundary(
 ) {
   return (
     mark.unreadReplies > 0 && mark.lastViewedAt === attempt.previousViewedAt
+  );
+}
+
+// A manual unread at createAt - 1 survives deletion of that reply. Only
+// extend a lost partial receipt if the first signed reply beyond it still
+// matches the sole unread reply and cannot explain the manual boundary.
+function manualBoundary(attempt: Unknown, mark: ReadState) {
+  if (!mark.unreadReplies) return false;
+  return (
+    mark.lastViewedAt !== attempt.recovery?.readAt ||
+    mark.unreadReplies !== 1 ||
+    mark.lastReplyAt === undefined ||
+    mark.lastReplyAt !== attempt.recovery.nextReplyAt ||
+    mark.lastReplyAt <= mark.lastViewedAt + 1
   );
 }
 
@@ -370,7 +387,8 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
               outcome = mark ? { kind: "confirmed", mark } : notSent("empty");
               if (mark && command.kind === "auto") {
                 if (command.retryOf) {
-                  if (!operation.sent && mark.unreadReplies > 0) manual = true;
+                  if (!operation.sent && manualBoundary(command.retryOf, mark))
+                    manual = true;
                   setUncertainty();
                 }
                 entryConfirmed = true;
@@ -413,6 +431,8 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                       previousViewedAt: dispatchedWindow.previousViewedAt,
                       recovery: command.retryOf?.recovery ?? {
                         through: dispatchedWindow.through,
+                        readAt: dispatchedWindow.readAt,
+                        nextReplyAt: dispatchedWindow.nextReplyAt,
                         earlierUnread: dispatchedWindow.earlierUnread,
                       },
                     }),
@@ -527,7 +547,7 @@ export function createThreadReadCoordination(deadlineMs = 15_000) {
                 return false;
               // A different unread boundary can be a manual mark on another device.
               if (sameUnreadBoundary(attempt, mark)) return false;
-              manual = mark.unreadReplies > 0;
+              manual = manualBoundary(attempt, mark);
               entryConfirmed = true;
               setUncertainty();
               return true;

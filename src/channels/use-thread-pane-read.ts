@@ -266,7 +266,8 @@ export function useThreadPaneRead(
     let finishPreview: ReturnType<typeof inbox.previewReadRow>;
     const prepareWindow = () => {
       const window = readWindow();
-      const next = Math.max(reply?.createAt ?? 0, window.through);
+      const next =
+        window.readAt ?? Math.max(reply?.createAt ?? 0, window.through);
       const membership = inbox.currentMembership(rootId);
       if (
         next !== through ||
@@ -291,7 +292,11 @@ export function useThreadPaneRead(
         // The account queue may have waited for a bulk read or a different view.
         if (!canRepeatView(recovery, membership, window))
           throw new DOMException("Thread recovery superseded", "AbortError");
-        return { ...window, previousViewedAt, readAt: next + 1 };
+        return {
+          ...window,
+          previousViewedAt,
+          readAt: recovery.recovery?.readAt ?? next + 1,
+        };
       }
       const latest = membership?.lastReplyAt;
       return !window.atEnd || (latest !== undefined && latest > next)
@@ -320,10 +325,14 @@ export function useThreadPaneRead(
       }
       if (recovery && !sameUnreadBoundary(recovery, membership))
         return membership;
-      const visibleThrough = Math.max(
-        reply?.createAt ?? 0,
-        readWindow().through,
-      );
+      const window = readWindow();
+      if (
+        window.readAt !== undefined &&
+        window.readAt <= membership.lastViewedAt
+      )
+        return membership;
+      const visibleThrough =
+        window.readAt ?? Math.max(reply?.createAt ?? 0, window.through);
       if (
         membership.lastReplyAt !== undefined &&
         membership.lastReplyAt > visibleThrough &&

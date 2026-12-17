@@ -855,23 +855,44 @@ function ThreadContent({
   );
   const [reached, setReached] = useState<string>();
   const last = state.replies.at(-1);
+  // A permalink can land directly on the last reply. Both adjacent pages
+  // exclude it, so verify that end just as we do after a scroll.
+  const linkedEnd = post.rootId && last?.id === post.id;
   const reachedEnd =
-    state.down.status === "end" && last && last.id === reached
+    state.down.status === "end" && last && (last.id === reached || linkedEnd)
       ? last
       : undefined;
   const verifiedEnd = reachedEnd && reader.isReplyVerified(reachedEnd.id);
-  const replyToRead =
+  // Keep each receipt in a link visit bounded to a signed row. A live
+  // event can identify a different reply in the same millisecond.
+  // A saved window can verify the target on its first refresh, before
+  // verifyEnd is needed. Remember the boundary for this reader only.
+  const [linkedReader, setLinkedReader] = useState<Reader>();
+  const boundedLink =
+    linkedReader === reader || Boolean(linkedEnd && reachedEnd);
+  if (boundedLink && linkedReader !== reader) setLinkedReader(reader);
+  const limit = boundedLink
+    ? verifiedEnd
+      ? reachedEnd.id
+      : post.id
+    : undefined;
+  const liveReply =
     arrival && readThrough !== undefined && arrival.createAt > readThrough
       ? arrival
+      : undefined;
+  const replyToRead =
+    !boundedLink && liveReply
+      ? liveReply
       : verifiedEnd &&
-          lastViewedAt !== undefined &&
-          reachedEnd.createAt > lastViewedAt
+          ((lastViewedAt !== undefined && reachedEnd.createAt > lastViewedAt) ||
+            liveReply)
         ? reachedEnd
         : undefined;
+  const checkingEnd = useRef<string>(undefined);
   const mark = useEffectEvent(async (signal: AbortSignal) => {
     const confirmed = await confirmView?.(
       signal,
-      reader.readReceiptWindow,
+      () => reader.readReceiptWindow(limit),
       replyToRead,
     );
     if (confirmed && readVisit)
@@ -888,7 +909,6 @@ function ThreadContent({
     (manual?.mark ?? observed)?.unreadReplies === 0
       ? null
       : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
-  const checkingEnd = useRef<string>(undefined);
   useEffect(() => {
     if (state.down.status === "error") checkingEnd.current = undefined;
     if (
@@ -923,6 +943,7 @@ function ThreadContent({
       !review &&
       opened === reader &&
       reader.hasReadPage() &&
+      (!linkedEnd || !reachedEnd || verifiedEnd) &&
       reader.pendingTailCursor() === undefined &&
       (post.rootId || verifiedEnd || position?.kind !== "pending") &&
       state.isFollowing !== false &&
@@ -1540,8 +1561,10 @@ function ThreadContent({
           reader={reader}
           online={online}
           locale={locale}
+          measureLinkedEnd={boundedLink && !linkedEnd}
           onEnd={
-            (lastViewedAt !== undefined && confirmView) ||
+            ((lastViewedAt !== undefined || (boundedLink && liveReply)) &&
+              confirmView) ||
             uncertainty?.action === "auto"
               ? setReached
               : undefined
@@ -2017,6 +2040,7 @@ type FeedProps = {
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
+  measureLinkedEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
   membershipAt?: number;
@@ -2263,7 +2287,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         this.props.onEnd &&
         !this.jumping &&
         last &&
-        this.userNavigated &&
+        (this.userNavigated ||
+          (this.props.measureLinkedEnd && pane.clientHeight > 0)) &&
         // At high zoom a few CSS pixels can exceed Android's physical
         // follow distance. A receipt must not pull the reader back down.
         this.lastViewport?.withinFollowDistance !== false &&
