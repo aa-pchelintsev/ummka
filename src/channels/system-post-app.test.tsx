@@ -20,6 +20,7 @@ import {
 } from "../build-platform.ts";
 import { measureFeedbackSafeArea } from "../controls/feedback-notice.test-utils.ts";
 import { tooltipText } from "../controls/tooltip-text.test-utils.ts";
+import { stubPlayback } from "../device/notification-playback.test-utils.ts";
 import { sessionText } from "../entry/session-text.ts";
 import { useSystemPermalink } from "../entry/use-system-permalink.tsx";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -7225,10 +7226,13 @@ test("the Settings gear reopens a confirmed notification choice while offline", 
     return dialog;
   }
   const first = await open();
+  const audio = stubPlayback();
   fireEvent.click(await first.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
   expect(write).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(audio.play).toHaveBeenCalledOnce());
   fireEvent.click(first.getByRole("button", { name: "Close" }));
+  expect(audio.pause).toHaveBeenCalledOnce();
   await act(async () => finish());
   online.mockReturnValue(false);
   act(() => window.dispatchEvent(new Event("offline")));
@@ -7239,6 +7243,7 @@ test("the Settings gear reopens a confirmed notification choice while offline", 
     ).getAttribute("aria-disabled"),
   ).toBe("true");
   expect(read).toHaveBeenCalledOnce();
+  expect(audio.urls).toEqual(["/sounds/notifications/ripple.mp3"]);
 });
 
 test.each(["Notifications", "Sign-in and security"] as const)(

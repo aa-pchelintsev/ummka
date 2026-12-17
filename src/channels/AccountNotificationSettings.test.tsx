@@ -68,6 +68,37 @@ test("only a changed account melody plays and No sound stops the preview", async
   ]);
 });
 
+test("No sound stops a preview after a refused selection without another write", async () => {
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => ({ desktopSound: "false" })),
+    updateOwnNotification: vi
+      .fn()
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      ),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  const button = await screen.findByRole("button", { name: "Sound No sound" });
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  await screen.findByText("Couldn’t save “Sound”.");
+  await waitFor(() => expect(audio.play).toHaveBeenCalledOnce());
+  expect(audio.pause).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sound No sound" }));
+  fireEvent.click(screen.getByRole("option", { name: "No sound" }));
+  expect(audio.pause).toHaveBeenCalledOnce();
+  expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
+  expect(screen.getByText("Couldn’t save “Sound”.")).toBeTruthy();
+});
+
 test("a local playback failure cannot reject a saved account melody", async () => {
   audio.play.mockImplementationOnce(() => {
     throw Error("audio unavailable");
