@@ -9554,7 +9554,7 @@ test("a second warm return keeps the confirmed timeline while refresh is still p
     account.readChannelWindow.mock.calls.filter(
       ([input]) => input.channelId === general,
     ),
-  ).toHaveLength(2);
+  ).toHaveLength(4);
   expect(
     account.refreshChannelHistory.mock.calls.filter(
       ([input]) => input.channelId === general,

@@ -1231,7 +1231,7 @@ function viewport(ids: string[], atBottom = false, scrollHeight = 400) {
   const pane = document.createElement("section");
   Object.defineProperties(pane, {
     scrollHeight: { value: scrollHeight },
-    clientHeight: { value: 100 },
+    clientHeight: { value: 100, configurable: true },
   });
   pane.scrollTop = atBottom ? scrollHeight - 100 : 80;
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
@@ -1740,6 +1740,381 @@ function retained(
   };
 }
 
+test.each([
+  "local",
+  "remote",
+  "denied",
+  "scrolled",
+  "scrolled within outgoing",
+  "covered",
+  "local denial",
+  "network",
+  "network after scroll",
+  "network with cutoff",
+  "cutoff before network",
+  "reaction",
+] as const)(
+  "a warm channel end races the background commit against a %s result",
+  async (winner) => {
+    const native = account();
+    const response =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const saved = deferred<LocalChannelWindow>();
+    const latest = (...posts: LocalPost[]) => ({
+      ...page(...posts),
+      newer: { kind: "end" as const },
+      firstInaccessiblePostTime: 0,
+    });
+    const previous = latest(root);
+    const updated = latest(newer, root);
+    const fresh = latest(
+      { ...newer, message: "server edit", updateAt: 200 },
+      root,
+    );
+    native.refreshChannelHistory.mockReturnValueOnce(response.promise);
+    native.readChannelWindow
+      .mockReturnValueOnce(saved.promise)
+      .mockResolvedValue(fresh);
+    const view = open(native, { request: retained(previous, []) });
+    expect(view.result.current.page).toBe(previous);
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+    expect(native.readChannelWindow).toHaveBeenCalledOnce();
+    const pane = viewport([root.id], true);
+    view.result.current.viewport.current = pane;
+    if (winner.startsWith("scrolled") || winner === "covered") {
+      pane.scrollTop = 80;
+      if (winner === "scrolled within outgoing") {
+        pane.scrollTop = 294;
+        const row = pane.querySelector("article");
+        if (!row) throw Error("Missing outgoing row");
+        row.dataset.outgoing = "sending";
+        row.getBoundingClientRect = () => new DOMRect(0, -300, 100, 406);
+      }
+      if (winner === "covered") {
+        view.result.current.viewport.current =
+          document.createElement("section");
+      }
+      await act(async () => saved.resolve(updated));
+      expect(view.result.current.page).toBe(previous);
+      return;
+    }
+    if (
+      winner === "network with cutoff" ||
+      winner === "cutoff before network"
+    ) {
+      if (winner === "network with cutoff")
+        await act(async () => response.reject(denied(503)));
+      await act(async () =>
+        saved.resolve({ ...latest(), firstInaccessiblePostTime: 110 }),
+      );
+      if (winner === "cutoff before network")
+        await act(async () => response.reject(denied(503)));
+      expect(view.result.current).toMatchObject({
+        status: "inaccessible",
+        firstInaccessiblePostTime: 110,
+        canRetry: false,
+        page: null,
+      });
+      return;
+    }
+    if (winner === "network" || winner === "network after scroll") {
+      await act(async () => response.reject(denied(503)));
+      if (winner === "network after scroll") pane.scrollTop = 80;
+      await act(async () => saved.resolve(updated));
+      expect(view.result.current.page).toEqual(
+        winner === "network" ? updated : previous,
+      );
+      expect(view.result.current.notice).toBe("network");
+      expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+      if (winner === "network") {
+        pane.scrollTop = 294;
+        await act(async () => native.notify(channelId));
+        expect(native.readChannelWindow.mock.calls.at(-1)?.[0].kind).toBe(
+          "latest",
+        );
+        expect(view.result.current.page?.posts[0].message).toBe("server edit");
+      }
+      return;
+    }
+    if (winner === "reaction") {
+      const current = new AbortController().signal;
+      act(() =>
+        native.notifyReaction(current, {
+          channelId,
+          postId: newer.id,
+          observation: "12",
+          reactions: [],
+        }),
+      );
+      await act(async () => saved.resolve(updated));
+      expect(view.result.current.page?.posts[0].reactionObservation).toBe("12");
+      await act(async () => response.resolve({ kind: "applied" }));
+      expect(view.result.current.page?.posts[0]).toMatchObject({
+        message: "server edit",
+        reactionObservation: "12",
+      });
+      return;
+    }
+    if (winner === "local denial") {
+      await act(async () => saved.reject(denied(403)));
+      expect(view.result.current.page).toBeNull();
+      await act(async () => response.resolve({ kind: "applied" }));
+      expect(view.result.current.page).toBeNull();
+      return;
+    }
+    if (winner === "local") {
+      await act(async () => saved.resolve(updated));
+      expect(view.result.current.page).toEqual(updated);
+    }
+    await act(async () => {
+      if (winner === "denied") response.reject(denied(403));
+      else response.resolve({ kind: "applied" });
+    });
+    const expected = winner === "denied" ? null : fresh;
+    expect(view.result.current.page).toEqual(expected);
+    expect(native.readChannelWindow.mock.calls[0][1]?.signal?.aborted).toBe(
+      true,
+    );
+    await act(async () => saved.resolve(updated));
+    expect(view.result.current.page).toEqual(expected);
+  },
+);
+
+function trackResize() {
+  let resized!: () => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  return () => resized();
+}
+
+test.each([
+  [true, "far"],
+  [false, "far"],
+  [true, "near"],
+  [true, "cutoff"],
+] as const)(
+  "a covered return checks anchors and keeps entering reactions after reveal (active: %s, %s)",
+  async (visible, scenario) => {
+    const cleared = scenario === "cutoff";
+    const native = account();
+    const response =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const saved = deferred<LocalChannelWindow>();
+    const entering = deferred<LocalChannelWindow>();
+    const previous = { ...end(root), firstInaccessiblePostTime: 0 };
+    native.refreshChannelHistory.mockReturnValueOnce(response.promise);
+    native.readChannelWindow
+      .mockReturnValueOnce(saved.promise)
+      .mockReturnValueOnce(entering.promise);
+    const resized = trackResize();
+    try {
+      const view = open(native, { request: retained(previous, []), visible });
+      const pane = viewport([root.id], true);
+      view.result.current.viewport.current = pane;
+      pane.scrollTop = scenario === "near" ? 294 : 80;
+      let height = 0;
+      Object.defineProperty(pane, "clientHeight", { get: () => height });
+      await act(async () => response.resolve({ kind: "applied" }));
+      expect(native.readChannelWindow).toHaveBeenCalledOnce();
+      expect(view.result.current.page).toBe(previous);
+      if (cleared) {
+        act(() =>
+          view.result.current.restrictHistory({
+            kind: "cutoff",
+            time: root.createAt,
+          }),
+        );
+        expect(view.result.current.page).toBeNull();
+      }
+      await act(async () => {
+        height = 100;
+        resized();
+      });
+      expect(native.readChannelWindow.mock.calls[1][0]).toMatchObject(
+        cleared
+          ? { kind: "latest" }
+          : {
+              kind: "around",
+              postId: root.id,
+            },
+      );
+      act(() =>
+        native.notifyReaction(new AbortController().signal, {
+          channelId,
+          postId: newer.id,
+          observation: "12",
+          reactions: [],
+        }),
+      );
+      await act(async () =>
+        entering.resolve({
+          ...end(
+            {
+              ...newer,
+              createAt: 200,
+              updateAt: 200,
+              reactions: [],
+              reactionObservation: "10",
+            },
+            root,
+          ),
+          firstInaccessiblePostTime: 0,
+        }),
+      );
+      expect(view.result.current.page?.posts[0].reactionObservation).toBe("12");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+test.each(["success", "storage"])(
+  "a covered return retains its bookmark across a visible saved event and recount (%s)",
+  async (outcome) => {
+    const native = account();
+    const response =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const recount =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const previous = { ...end(root, old), firstInaccessiblePostTime: 0 };
+    const saved = {
+      ...end(root, { ...newer, type: "system_displayname_change" }),
+      firstInaccessiblePostTime: 0,
+    };
+    native.refreshChannelHistory
+      .mockReturnValueOnce(response.promise)
+      .mockReturnValueOnce(recount.promise);
+    native.readChannelWindow
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue(saved);
+    const view = open(native, { request: retained(previous, []) });
+    const pane = viewport([root.id], true);
+    pane.scrollTop = 294;
+    view.result.current.viewport.current = pane;
+    await act(async () => response.resolve({ kind: "applied" }));
+    expect(view.result.current.status).toBe("ready");
+    expect(view.result.current.page?.posts).toEqual(saved.posts);
+    const resized = trackResize();
+    const projection = deferred<LocalChannelWindow>();
+    try {
+      if (outcome === "storage") {
+        native.readChannelWindow.mockReturnValueOnce(projection.promise);
+        act(() => native.notify(channelId));
+        expect(native.readChannelWindow.mock.calls.at(-1)?.[0]).toMatchObject({
+          kind: "around",
+          postId: root.id,
+        });
+      }
+      let height = 0;
+      Object.defineProperty(pane, "clientHeight", { get: () => height });
+      if (outcome === "storage") {
+        await act(async () => recount.reject("history_storage_unavailable"));
+        expect(view.result.current.notice).toBe("storage");
+        await act(async () => projection.resolve(saved));
+      } else {
+        native.refreshChannelHistory.mock.calls[1][2]?.(newer.id);
+        await act(async () => recount.resolve({ kind: "applied" }));
+      }
+      const reads = native.readChannelWindow.mock.calls.length;
+      await act(async () => {
+        height = 100;
+        resized();
+      });
+      expect(native.readChannelWindow.mock.calls[reads]?.[0]).toMatchObject({
+        kind: "around",
+        postId: root.id,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+test.each([true, false])(
+  "a warm recount cannot replace a different reading anchor (covered: %s)",
+  async (covered) => {
+    const native = account();
+    const response =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const recount =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const saved = deferred<LocalChannelWindow>();
+    const previous = { ...end(root, old), firstInaccessiblePostTime: 0 };
+    native.refreshChannelHistory
+      .mockReturnValueOnce(response.promise)
+      .mockReturnValueOnce(recount.promise);
+    native.readChannelWindow
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(saved.promise)
+      .mockResolvedValue(previous);
+    const view = open(native, { request: retained(previous, []) });
+    view.result.current.viewport.current = viewport([root.id]);
+    await act(async () => response.resolve({ kind: "applied" }));
+    expect(native.readChannelWindow.mock.calls[1][0]).toMatchObject({
+      kind: "around",
+      postId: root.id,
+    });
+    view.result.current.viewport.current = covered
+      ? document.createElement("section")
+      : viewport([old.id]);
+    await act(async () =>
+      saved.resolve({
+        ...end(root, { ...newer, type: "system_displayname_change" }),
+        firstInaccessiblePostTime: 0,
+      }),
+    );
+    expect(view.result.current.page).toBe(previous);
+    view.result.current.viewport.current = viewport([old.id]);
+    native.refreshChannelHistory.mock.calls[1][2]?.(newer.id);
+    await act(async () => recount.resolve({ kind: "applied" }));
+    expect(native.readChannelWindow.mock.calls.at(-1)?.[0]).toMatchObject({
+      kind: "around",
+      postId: old.id,
+    });
+    expect(view.result.current.page?.posts).toContain(old);
+  },
+);
+
+test.each([false, true])(
+  "a warm cutoff allows newer saved posts unless access changes during the read (%s)",
+  async (changed) => {
+    const native = account();
+    const previous = { ...end(root), firstInaccessiblePostTime: 50 };
+    const permitted = { ...newer, createAt: 200, updateAt: 200 };
+    const restricted = { ...old, createAt: 50, updateAt: 50 };
+    const saved = deferred<LocalChannelWindow>();
+    native.refreshChannelHistory.mockReturnValueOnce(new Promise(() => {}));
+    native.readChannelWindow.mockReturnValueOnce(saved.promise);
+    const view = open(native, { request: retained(previous, []) });
+    view.result.current.viewport.current = viewport([root.id], true);
+    if (changed)
+      act(() =>
+        view.result.current.restrictHistory({ kind: "cutoff", time: 75 }),
+      );
+    await act(async () =>
+      saved.resolve({
+        ...end(permitted, root, restricted),
+        firstInaccessiblePostTime: 0,
+      }),
+    );
+    expect(view.result.current.page?.posts).toEqual(
+      changed ? [root] : [permitted, root],
+    );
+    expect(view.result.current.firstInaccessiblePostTime).toBe(
+      changed ? 75 : 50,
+    );
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+  },
+);
+
 test("returns the same local rows before either refresh finishes and updates around the saved post", async () => {
   const native = account();
   const response =
@@ -1774,22 +2149,29 @@ test("returns the same local rows before either refresh finishes and updates aro
   });
 });
 
-test("offline resume uses the current local window and refreshes the same place on reconnect", async () => {
-  const native = account();
-  const current = { ...page(root), newer: { kind: "end" } as const };
-  native.readChannelWindow.mockResolvedValue(current);
-  const request = retained(current, []);
-  const view = open(native, { request, online: false });
-  expect(view.result.current.page).toBe(current);
-  await waitFor(() => expect(view.result.current.status).toBe("offline"));
-  expect(native.refreshChannelHistory).not.toHaveBeenCalled();
-  view.rerender({ request, online: true });
-  await waitFor(() => expect(view.result.current.status).toBe("ready"));
-  expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
-  expect(
-    native.readChannelWindow.mock.calls.map(([query]) => query.kind),
-  ).toEqual(["latest", "latest"]);
-});
+test.each([0, 5])(
+  "offline resume uses the current local window and refreshes the same place on reconnect (cutoff %i)",
+  async (firstInaccessiblePostTime) => {
+    const native = account();
+    const current = {
+      ...page(root),
+      newer: { kind: "end" } as const,
+      firstInaccessiblePostTime,
+    };
+    native.readChannelWindow.mockResolvedValue(current);
+    const request = retained(current, []);
+    const view = open(native, { request, online: false });
+    expect(view.result.current.page).toBe(current);
+    await waitFor(() => expect(view.result.current.status).toBe("offline"));
+    expect(native.refreshChannelHistory).not.toHaveBeenCalled();
+    view.rerender({ request, online: true });
+    await waitFor(() => expect(view.result.current.status).toBe("ready"));
+    expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+    expect(
+      native.readChannelWindow.mock.calls.map(([query]) => query.kind),
+    ).toEqual(["latest", "latest"]);
+  },
+);
 
 test("a refused return cannot expose cached rows after a late response or a scope change", async () => {
   const native = account();

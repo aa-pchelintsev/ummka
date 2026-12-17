@@ -25,6 +25,7 @@ import {
   readRevisitedTimeline,
 } from "./timeline-reprojection.ts";
 import {
+  isReadingVisible,
   isTimelineAtEnd,
   measureTimeline,
   type ReadingPosition,
@@ -43,6 +44,7 @@ import {
   type EdgeResult,
   type HistoryPageFailure,
   historyPageFailure,
+  mayKeepCache,
   observeWorkspaceRead,
   readTimelineEdge,
   type StartedHistoryRead,
@@ -318,8 +320,14 @@ export function createTimelineReader(
       if (changed && next) queueMicrotask(readChanges);
     },
   };
-  let projection: AbortController | undefined;
+  let projection:
+    | {
+        controller: AbortController;
+        reactions: Map<string, ReactionPublication>;
+      }
+    | undefined;
   let changed = false;
+  let deferredBookmark = false;
   let historyRevision = 0;
   let retryChange = false;
 
@@ -466,7 +474,7 @@ export function createTimelineReader(
     cutoff?: number,
   ) {
     changed = false;
-    projection?.abort();
+    projection?.controller.abort();
     checkingSavedCounts?.abort();
     pending?.controller.abort();
     pending = undefined;
@@ -605,6 +613,11 @@ export function createTimelineReader(
     );
   }
 
+  function deferBookmark() {
+    deferredBookmark = true;
+    changed = true;
+  }
+
   async function readChanges(extend?: TimelineDirection) {
     if (
       !changed ||
@@ -633,8 +646,15 @@ export function createTimelineReader(
     }
     changed = false;
     const operation = new AbortController();
-    projection = operation;
-    const before = position(pane, "commit");
+    const reactions = new Map<string, ReactionPublication>();
+    projection = { controller: operation, reactions };
+    // A covered opening still restores a bookmark. Only live updates
+    // should follow the end from within the wider follow distance.
+    const purpose =
+      returnPlace && (deferredBookmark || checkingSavedCounts)
+        ? "bookmark"
+        : "commit";
+    const before = position(pane, purpose);
     const wasLatestEnd =
       before !== "latest" &&
       !target &&
@@ -692,7 +712,7 @@ export function createTimelineReader(
         result.positionLost &&
         wasLatestEnd &&
         isTimelineAtEnd(pane) &&
-        sameReading(before, position(pane, "commit"))
+        sameReading(before, position(pane, purpose))
       ) {
         // A minimized reader keeps its visible anchors while they exist. If
         // they all disappear at the end, the same saved latest window remains usable.
@@ -708,7 +728,7 @@ export function createTimelineReader(
       }
       const moved = () =>
         !pane?.clientHeight ||
-        !sameReading(before, position(pane, "commit")) ||
+        !sameReading(before, position(pane, purpose)) ||
         (read !== before && !isTimelineAtEnd(pane));
       if (moved()) {
         changed = true;
@@ -734,6 +754,7 @@ export function createTimelineReader(
         changed = true;
         return;
       }
+      deferredBookmark = false;
       removedWhileHidden.clear();
       if (result.positionLost) {
         clearPage("positionLost");
@@ -741,17 +762,20 @@ export function createTimelineReader(
         paged ||=
           !keepsPlace &&
           (read !== "latest" || Boolean(page?.gapsBefore?.length));
-        publish({
-          ...state,
-          page,
-          status: online ? "ready" : "offline",
-          notice: null,
-          focus: page?.posts.some((post) => post.id === state.focus?.anchorId)
-            ? state.focus
-            : null,
-          latest: page?.newer.kind === "end",
-          firstInaccessiblePostTime: page?.firstInaccessiblePostTime ?? 0,
-        });
+        publish(
+          {
+            ...state,
+            page,
+            status: online ? "ready" : "offline",
+            notice: null,
+            focus: page?.posts.some((post) => post.id === state.focus?.anchorId)
+              ? state.focus
+              : null,
+            latest: page?.newer.kind === "end",
+            firstInaccessiblePostTime: page?.firstInaccessiblePostTime ?? 0,
+          },
+          reactions,
+        );
       }
       retryChange = false;
     } catch (error) {
@@ -763,7 +787,7 @@ export function createTimelineReader(
         } else clearPage(failure);
       }
     } finally {
-      if (projection === operation) projection = undefined;
+      if (projection?.controller === operation) projection = undefined;
       if (changed) void readChanges(extend);
     }
   }
@@ -807,8 +831,14 @@ export function createTimelineReader(
     )
       next = { ...next, focus: detached };
     // A page read dispatched before a durable reaction update can arrive later.
-    if (next.page && state.page && next.page !== state.page) {
-      const previous = new Map(state.page.posts.map((post) => [post.id, post]));
+    if (
+      next.page &&
+      (state.page || reactions?.size) &&
+      next.page !== state.page
+    ) {
+      const previous = new Map(
+        state.page?.posts.map((post) => [post.id, post]),
+      );
       const incoming = next.page.posts;
       const posts = incoming.map((post) => {
         const row = preserveReactions(post, previous.get(post.id));
@@ -965,10 +995,11 @@ export function createTimelineReader(
     // Reconcile it at the current anchors when the edge read settles.
     if (edge && projection) changed = true;
     retryChange = false;
-    projection?.abort();
+    projection?.controller.abort();
     const operation = new AbortController();
-    // A claimed page can gain reactions on rows outside the mounted window.
-    const reactions = edge ? new Map<string, ReactionPublication>() : undefined;
+    // A claimed page or warm return can gain reactions outside the mounted window.
+    const reactions =
+      edge || returnPlace ? new Map<string, ReactionPublication>() : undefined;
     pending = { controller: operation, request: edge ?? "channel", reactions };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
@@ -1038,9 +1069,14 @@ export function createTimelineReader(
         readCommittedEdge = read;
         snapshotRevision = historyRevision;
       },
-      async showSaved(saved: LocalChannelWindow) {
-        const eligible = (candidate: LocalChannelWindow) =>
-          !needsProof && canPublish(candidate);
+      async showSaved(saved: LocalChannelWindow, moved?: () => boolean) {
+        const eligible = (candidate: LocalChannelWindow) => {
+          if (needsProof || !canPublish(candidate)) return false;
+          if (!moved?.()) return true;
+          // Even if the event recount fails, revisit the current anchors.
+          deferBookmark();
+          return false;
+        };
         if (!eligible(saved)) return false;
         const page = await preparePage(saved, signal, eligible);
         if (!eligible(page)) return false;
@@ -1195,12 +1231,80 @@ export function createTimelineReader(
           publish({ ...empty("offline"), notice: "forbidden" });
           return;
         }
-        const refresh = online
-          ? await account.refreshChannelHistory(
+        // A background sync can have advanced SQLite beyond the parked end.
+        // Check the local page without delaying the signed refresh.
+        let refresh:
+          | Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>
+          | undefined;
+        if (online) {
+          const previewCutoff = confirmedCutoff;
+          // An offline return already projected SQLite before reconnecting.
+          const preview =
+            returnPlace?.atBottom &&
+            state.latest &&
+            state.status === "loading" &&
+            !needsProof
+              ? new AbortController()
+              : undefined;
+          let previewRead: Promise<void> | undefined;
+          const cancelPreview = () => preview?.abort();
+          if (preview) {
+            signal.addEventListener("abort", cancelPreview, { once: true });
+            const active = preview.signal;
+            const current = () =>
+              !active.aborted &&
+              snapshotRevision === historyRevision &&
+              confirmedCutoff === previewCutoff &&
+              Boolean(
+                pane?.clientHeight &&
+                  isReadingVisible(pane) &&
+                  isTimelineAtEnd(pane),
+              );
+            previewRead = readCommittedTimeline(
+              account,
+              scope,
+              "latest",
+              active,
+            )
+              .then(async ({ page }) => {
+                if (page?.newer.kind !== "end" || !current()) return;
+                const prepared = await preparePage(page, active, current);
+                if (!current()) return;
+                confirmedCutoff = prepared.firstInaccessiblePostTime;
+                publish(
+                  {
+                    ...state,
+                    page: prepared,
+                    firstInaccessiblePostTime: confirmedCutoff,
+                  },
+                  reactions,
+                );
+              })
+              .catch((error) => {
+                const failure = workspaceFailure(error, "storage");
+                if (active.aborted || mayKeepCache(failure)) return;
+                operation.abort();
+                clearPage(failure);
+              });
+          }
+          try {
+            refresh = await account.refreshChannelHistory(
               { ...scope, kind: "latest", perPage: channelPageSize },
               signal,
+            );
+          } catch (error) {
+            // A temporary failure leaves SQLite as the freshest usable page.
+            if (
+              !signal.aborted &&
+              mayKeepCache(workspaceFailure(error, "network"))
             )
-          : undefined;
+              await previewRead;
+            throw error;
+          } finally {
+            signal.removeEventListener("abort", cancelPreview);
+            cancelPreview();
+          }
+        }
         if (signal.aborted) return;
         if (needsProof && refresh?.kind === "superseded") {
           clearPage("superseded", confirmedCutoff);
@@ -1216,6 +1320,10 @@ export function createTimelineReader(
           }
         }
         const place = returnPlace;
+        // A compact thread can cover a channel scrolled away from its
+        // parked end. Reproject at the real anchors once it is measurable.
+        const covered = () => place?.atBottom && pane && !pane.clientHeight;
+        if (covered()) return deferBookmark();
         const saved: ReadingPosition =
           !place || (place.atBottom && state.latest)
             ? "latest"
@@ -1223,40 +1331,45 @@ export function createTimelineReader(
                 .filter(({ published }) => published)
                 .map(({ id }) => id);
         const before = place && pane?.clientHeight ? position(pane) : saved;
+        const moved = () =>
+          Boolean(
+            covered() ||
+              (place &&
+                pane?.clientHeight &&
+                !sameReading(before, position(pane))),
+          );
         const result = await readRevisitedTimeline(
           account,
           scope,
           before,
           signal,
           online,
-          revisit,
+          {
+            restrict: revisit.restrict,
+            showSaved: (page) => revisit.showSaved(page, moved),
+          },
         );
         if (signal.aborted || reprojectVisiblePage()) return;
-        const moved = () =>
-          place && pane?.clientHeight && !sameReading(before, position(pane));
-        if (moved()) {
-          changed = true;
-          return;
-        }
+        if (moved()) return deferBookmark();
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
           const page = await preparePage(result.page, signal);
           if (signal.aborted || reprojectVisiblePage()) return;
-          if (moved()) {
-            changed = true;
-            return;
-          }
+          if (moved()) return deferBookmark();
           confirmedCutoff = Math.max(
             confirmedCutoff,
             page.firstInaccessiblePostTime,
           );
           paged = before !== "latest";
-          publish({
-            ...empty(online ? "ready" : "offline", page.newer.kind === "end"),
-            page,
-            edges: state.edges,
-            firstInaccessiblePostTime: page.firstInaccessiblePostTime,
-          });
+          publish(
+            {
+              ...empty(online ? "ready" : "offline", page.newer.kind === "end"),
+              page,
+              edges: state.edges,
+              firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+            },
+            reactions,
+          );
         }
       } else if (restored) {
         const result = await readRevisitedTimeline(
@@ -1350,13 +1463,26 @@ export function createTimelineReader(
       if (signal.aborted) return;
       const failure = workspaceFailure(error, "network");
       if (failure === "network" || failure === "storage") {
+        // The parallel SQLite read may have confirmed a stricter cutoff.
+        if (state.status === "inaccessible") return;
         if (edge) failEdge(edge, historyPageFailure(error, online));
         else if (returnPlace || savedWasShown)
           publish({ ...state, notice: failure });
         else clearPage(failure);
       } else clearPage(failure);
     } finally {
-      if (checkingSavedCounts === operation) checkingSavedCounts = undefined;
+      if (checkingSavedCounts === operation) {
+        // The intermediate event page was ready before the recount. If the
+        // pane was covered, its deferred read still restores the bookmark.
+        if (
+          !edge &&
+          returnPlace &&
+          !signal.aborted &&
+          (changed || projection || retryChange)
+        )
+          deferredBookmark = true;
+        checkingSavedCounts = undefined;
+      }
       if (pending?.controller === operation) {
         pending = undefined;
       }
@@ -1411,8 +1537,8 @@ export function createTimelineReader(
               confirmedCutoff,
             );
           if (reaction) {
-            if (pending?.reactions)
-              retainNewestReaction(pending.reactions, reaction);
+            const reactions = pending?.reactions ?? projection?.reactions;
+            if (reactions) retainNewestReaction(reactions, reaction);
             applyReactions(reaction);
             return;
           }
@@ -1537,7 +1663,7 @@ export function createTimelineReader(
       changed = false;
       resize?.disconnect();
       resize = undefined;
-      projection?.abort();
+      projection?.controller.abort();
       checkingSavedCounts?.abort();
       pending?.controller.abort();
       pending = undefined;
@@ -1548,7 +1674,7 @@ export function createTimelineReader(
       savedEndCheck?.abort();
       changed = false;
       retryChange = false;
-      projection?.abort();
+      projection?.controller.abort();
       checkingSavedCounts?.abort();
       pending?.controller.abort();
       pending = undefined;
@@ -1586,7 +1712,7 @@ export function createTimelineReader(
       interruptPrefetch();
       checkingSavedCounts?.abort();
       pending?.controller.abort();
-      projection?.abort();
+      projection?.controller.abort();
       const operation = new AbortController();
       const cancel = () => {
         operation.abort();
@@ -1693,7 +1819,7 @@ export function createTimelineReader(
       const interrupted = pending?.request;
       pending?.controller.abort();
       pending = { controller: operation, request: "unread" };
-      projection?.abort();
+      projection?.controller.abort();
       if (typeof interrupted === "object") {
         const edges = { ...state.edges };
         delete edges[edgeKey(interrupted)];
