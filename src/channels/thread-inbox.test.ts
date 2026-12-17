@@ -227,6 +227,70 @@ test("ordered delivery finishes while a hidden continuation is still pending", a
   expect(account.readFollowedThreads).toHaveBeenCalledTimes(4);
 });
 
+test("retired totals cannot adopt a pending replacement after Follow", async () => {
+  const { account, view } = setup();
+  const first = deferred<typeof totals>();
+  const list = deferred<Page>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(first.promise);
+  account.readFollowedThreads.mockReturnValueOnce(list.promise);
+  const old = new AbortController();
+  const retired = view.refreshReadState(old.signal);
+  await Promise.resolve();
+  const fresh = view.confirmFollow();
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce(),
+  );
+  first.resolve(totals);
+  await retired;
+  old.abort();
+  expect(account.readFollowedThreads.mock.calls[0][1]?.aborted).toBe(false);
+  list.resolve(page([b]));
+  await fresh;
+  expect(view.getSnapshot().page.rows).toEqual([b]);
+});
+
+test("a foreground reconciliation continues after leaving Threads", async () => {
+  const { account, view } = setup();
+  const list = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a]))
+    .mockReturnValueOnce(list.promise);
+  await view.show("followed");
+  const pending = view.refreshReadState(new AbortController().signal);
+  await Promise.resolve();
+  view.hide();
+  list.resolve(page([b]));
+  await pending;
+  expect(view.getSnapshot().page.rows).toEqual([b]);
+  await view.show("followed", true);
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
+});
+
+test("reading the paused selection refills Unread before dropping the retained row", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([b], true))
+    .mockResolvedValueOnce(page([c]));
+  await view.show("unread");
+  view.select(a.id);
+  view.pause();
+  await view.confirmRead({
+    ...a,
+    lastViewedAt: a.lastReplyAt,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  view.select(null);
+  await view.show("unread", true);
+  expect(view.getSnapshot().page.rows).toEqual([b]);
+  await view.loadMore();
+  expect(account.readFollowedThreads.mock.calls.map(([q]) => q.before)).toEqual(
+    [undefined, undefined, b.id],
+  );
+  expect(view.getSnapshot().page.rows).toEqual([b, c]);
+});
+
 test("a local receipt replacing the hidden totals still warms the first page", async () => {
   const { account, view } = setup();
   const first = deferred<typeof totals>(),

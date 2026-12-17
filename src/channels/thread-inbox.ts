@@ -296,7 +296,12 @@ export function openThreadInbox(
   const historySubscriptions = new Map<string, () => void>();
   const pending = new Map<
     Key,
-    { request: Promise<void>; background: boolean; cancel: () => void }
+    {
+      request: Promise<void>;
+      signal: AbortSignal;
+      background: boolean;
+      cancel: () => void;
+    }
   >();
   const listeners = new Set<() => void>();
   const noUnreads = () =>
@@ -775,6 +780,7 @@ export function openThreadInbox(
     const previous = key === "totals" ? undefined : pages[key];
     pending.set(key, {
       request,
+      signal,
       background: visibility !== "visible",
       cancel() {
         controller.abort();
@@ -1113,6 +1119,10 @@ export function openThreadInbox(
       if (filter === "unread") {
         if (fullyRead) {
           if (mark.id !== selectedId) return null;
+          // The selected row stays in its local slot, but no longer
+          // belongs to the server page or its continuation.
+          if (visibility !== "visible" && row.unreadReplies > 0)
+            refreshNeeded.add(filter);
           retainedRead = { id: mark.id, mark };
         } else if (retainedRead?.id === mark.id) retainedRead = null;
       }
@@ -1148,12 +1158,16 @@ export function openThreadInbox(
     // total. A foreground visit can start the page sooner and check its mark.
     const initial = visibility === "visible" ? loadTab(tab) : refreshTotals();
     const owned = new Map(pending);
+    // Reconciliation belongs to the team even when it starts in Threads.
+    const foreground = owned.get(tab);
+    if (foreground) foreground.background = true;
     const request =
       visibility === "visible"
         ? initial
         : initial.then(() => {
             if (
               closed ||
+              owned.get("totals")?.signal.aborted ||
               delivery?.aborted ||
               counts.status === "idle" ||
               pending.has("totals")
