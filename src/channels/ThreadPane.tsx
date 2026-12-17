@@ -1557,6 +1557,7 @@ function ThreadContent({
           reader={reader}
           online={online}
           locale={locale}
+          liveEnd={verifyingLink && !linkedEnd ? arrival?.id : undefined}
           onEnd={
             (lastViewedAt !== undefined && confirmView) ||
             uncertainty?.action === "auto"
@@ -2034,6 +2035,7 @@ type FeedProps = {
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
+  liveEnd?: string;
   onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
   membershipAt?: number;
@@ -2280,7 +2282,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         this.props.onEnd &&
         !this.jumping &&
         last &&
-        this.userNavigated &&
+        (this.userNavigated ||
+          (this.props.liveEnd === last.id && pane.clientHeight > 0)) &&
         // At high zoom a few CSS pixels can exceed Android's physical
         // follow distance. A receipt must not pull the reader back down.
         this.lastViewport?.withinFollowDistance !== false &&

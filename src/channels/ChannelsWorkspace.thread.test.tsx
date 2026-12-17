@@ -21224,6 +21224,7 @@ test.each([
   "inbox",
   "late reply",
   "live",
+  "fits",
   "retry",
   "tie",
   "tie retry",
@@ -21232,6 +21233,7 @@ test.each([
   async (entry) => {
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const { account, target } = liveWorkspace();
+    const write = account.markFollowedThreadRead;
     account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
     const post = localRoot();
     const incoming = { ...reply, userId: foreign };
@@ -21259,7 +21261,7 @@ test.each([
       replies: unreadReplies ? [incoming] : [],
     }));
     const receipt = deferred<void>();
-    account.markFollowedThreadRead.mockImplementation(async () => {
+    write.mockImplementation(async () => {
       await receipt.promise;
       unreadReplies = 0;
       return mark();
@@ -21281,21 +21283,23 @@ test.each([
     );
 
     unreadReplies = 1;
-    if (entry !== "inbox")
-      notificationHistory(account, post, incoming, entry, target);
+    const deliver =
+      entry !== "inbox"
+        ? notificationHistory(account, post, incoming, entry, target)
+        : undefined;
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
     focus.mockReturnValue(entry !== "inbox");
     account.setPosition(replyNotification(account.rid, incoming));
     await (await pane()).findByText(incoming.message);
-    expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
     const feed = (await pane()).getByRole("region", { name: "Replies" });
     if (late) {
-      unreadReplies = 2;
+      if (entry !== "fits") unreadReplies = 2;
       Object.defineProperties(feed, {
         clientHeight: { value: 400 },
-        scrollHeight: { value: 1200 },
+        scrollHeight: { value: entry === "fits" ? 400 : 1200 },
       });
     }
     await act(async () => membership.resolve({ ...mark(), following: true }));
@@ -21304,35 +21308,37 @@ test.each([
         const retry = await (await pane()).findByRole("button", {
           name: /Try again/i,
         });
-        expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
         fireEvent.click(retry);
       }
       const tied = entry.startsWith("tie");
-      if (late) await (await pane()).findByText("Later reply");
+      if (late && entry !== "fits")
+        await (await pane()).findByText("Later reply");
       if (tied) {
-        expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+        expect(write).not.toHaveBeenCalled();
         feed.scrollTop = 800;
         fireEvent.scroll(feed);
       }
-      await waitFor(() =>
-        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-      );
-      const at = account.markFollowedThreadRead.mock.calls[0][2];
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      const at = write.mock.calls[0][2];
       if (!tied) expect(at).toBe(incoming.createAt);
       else expect(at).toBeGreaterThanOrEqual(incoming.createAt);
-      if (entry === "live") {
+      if (entry === "live" || entry === "fits") {
         await act(async () => receipt.resolve());
-        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
-        feed.scrollTop = 800;
-        fireEvent.scroll(feed);
-        await waitFor(() =>
-          expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
-        );
+        expect(write).toHaveBeenCalledOnce();
+        if (entry === "fits") {
+          await act(async () => deliver?.());
+          await (await pane()).findByText("Later reply");
+        } else {
+          feed.scrollTop = 800;
+          fireEvent.scroll(feed);
+        }
+        await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
       }
       if (late) return;
       await act(async () => receipt.resolve());
     } else {
-      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
       focus.mockReturnValue(true);
     }
     fireEvent.click(threads());
@@ -21341,13 +21347,11 @@ test.each([
       await waitFor(() =>
         expect(selected.closest("[data-unread]")).not.toBeNull(),
       );
-      await waitFor(() =>
-        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
-      );
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
       await act(async () => receipt.resolve());
     }
     await waitFor(() => expect(selected.closest("[data-unread]")).toBeNull());
-    expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledOnce();
   },
 );
 

@@ -104,7 +104,7 @@ export function notificationHistory(
   entry: string,
   target: () => OpenEventTarget,
 ) {
-  const late = entry !== "notification";
+  let late = entry !== "notification" && entry !== "fits";
   let retry = entry.endsWith("retry");
   const later = {
     ...incoming,
@@ -124,6 +124,14 @@ export function notificationHistory(
       up: { kind: "end" as const },
       down: { kind: "end" as const },
     }));
+  const deliver = () => {
+    late = true;
+    const current = target();
+    return current.apply(
+      { kind: "posts", changes: [{ ...liveReply, postId: later.id }] },
+      current.signal,
+    );
+  };
   account.readThreadPage.mockImplementation(async ({ cursor }) => {
     const adjacent = cursor?.id === incoming.id;
     if (!adjacent && retry) {
@@ -131,11 +139,7 @@ export function notificationHistory(
       throw new ResponseError(new Response(null, { status: 503 }));
     }
     if (!adjacent && entry === "live" && replies.length === 1) {
-      const current = target();
-      void current.apply(
-        { kind: "posts", changes: [{ ...liveReply, postId: later.id }] },
-        current.signal,
-      );
+      void deliver();
       // Let delivery join this request. It cannot settle until this page is released.
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
@@ -146,6 +150,7 @@ export function notificationHistory(
       replies: adjacent ? [] : replies,
     };
   });
+  return deliver;
 }
 
 export function notificationDestination(
