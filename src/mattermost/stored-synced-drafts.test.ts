@@ -144,3 +144,14 @@ test.each([false, true])(
     expect(published.mock.calls).toEqual(applied ? [["forbidden"]] : []);
   },
 );
+
+test("a draft refresh without a ticket neither reads nor releases a list", async () => {
+  native.mockResolvedValueOnce(null);
+  const remote = vi.fn();
+  const account = storedSyncedDrafts(7, remote, whileOpen);
+  await expect(account.refreshStoredSyncedDrafts(teamId)).resolves.toBe(false);
+  expect(remote).not.toHaveBeenCalled();
+  expect(native.mock.calls).toEqual([
+    ["begin_server_draft_load", { rid: 7, teamId }],
+  ]);
+});

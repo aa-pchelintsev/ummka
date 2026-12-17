@@ -69,7 +69,7 @@ esac
 export XDG_DATA_HOME="$1/data" XDG_CONFIG_HOME="$1/config" XDG_CACHE_HOME="$1/cache"
 timeout 60 "$UMMKA_TEST_LAUNCHER" ${flag:+"$flag"} &
 runtime=$!
-pid=$(timeout 45 xdotool search --sync --onlyvisible --name '^Ummka$' getwindowpid)
+pid=$(timeout 45 sh scripts/wait-for-appimage-pid.sh)
 exe=$(readlink "/proc/$pid/exe")
 case "$UMMKA_TEST_MODE:$exe" in
     extract:"$1/tmp"/appimage_extracted_*/usr/bin/ummka) ;;

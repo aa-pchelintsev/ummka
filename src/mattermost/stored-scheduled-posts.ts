@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ScheduledPost } from "../../vendor/mattermost/index.js";
 import type { accountScheduledPosts } from "./account-scheduled-posts.ts";
+import { withSnapshotLoad } from "./snapshot-load.ts";
 
 type StoredSchedule = {
   team: ScheduledPost[] | null;
@@ -34,38 +35,24 @@ export function storedScheduledPosts(
           teamId,
           includeDirectChannels,
         });
-        let disposal: Promise<void> | undefined;
-        const release = () =>
-          (disposal ??= invoke<void>("cancel_schedule_load", {
-            rid,
-            load,
-          }).catch((error: unknown) => {
-            if (error !== "unknown_connection" && error !== "cancelled")
-              throw error;
-          }));
-        const abort = () => void release().catch(() => {});
-        active.addEventListener("abort", abort, { once: true });
-        try {
-          active.throwIfAborted();
-          const snapshot = await readList(
-            teamId,
-            includeDirectChannels,
-            active,
-          );
-          active.throwIfAborted();
-          return await invoke<boolean>("publish_schedule", {
-            rid,
-            load,
-            snapshot,
-          });
-        } finally {
-          active.removeEventListener("abort", abort);
-          try {
-            await release();
-          } finally {
+        return withSnapshotLoad(
+          active,
+          "cancel_schedule_load",
+          { rid, load },
+          async () => {
+            const snapshot = await readList(
+              teamId,
+              includeDirectChannels,
+              active,
+            );
             active.throwIfAborted();
-          }
-        }
+            return invoke<boolean>("publish_schedule", {
+              rid,
+              load,
+              snapshot,
+            });
+          },
+        );
       }, signal);
     },
   };

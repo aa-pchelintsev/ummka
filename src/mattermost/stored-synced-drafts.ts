@@ -4,6 +4,7 @@ import type {
   SyncedServerDraft,
 } from "./account-synced-drafts.ts";
 import type { DraftLocation } from "./native-rest.ts";
+import { withSnapshotLoad } from "./snapshot-load.ts";
 
 export type StoredSyncedDrafts =
   | { kind: "unloaded" | "forbidden" }
@@ -46,47 +47,31 @@ export function storedSyncedDrafts(
           teamId,
         });
         if (load === null) return false;
-        let disposal: Promise<void> | undefined;
-        const release = () =>
-          (disposal ??= invoke<void>("cancel_server_draft_load", {
-            rid,
-            load,
-          }).catch((error: unknown) => {
-            if (error !== "unknown_connection" && error !== "cancelled")
-              throw error;
-          }));
-        const abort = () => {
-          void release().catch(() => {});
-        };
-        active.addEventListener("abort", abort, { once: true });
-        try {
-          active.throwIfAborted();
-          const result = await readList(
-            teamId,
-            active,
-            observation?.installation,
-          );
-          active.throwIfAborted();
-          const publication =
-            result.kind === "available"
-              ? { kind: result.kind, drafts: result.drafts }
-              : result;
-          const applied = await invoke<boolean>("publish_server_drafts", {
-            rid,
-            load,
-            publication,
-          });
-          active.throwIfAborted();
-          if (applied) observation?.published(publication.kind);
-          return applied;
-        } finally {
-          active.removeEventListener("abort", abort);
-          try {
-            await release();
-          } finally {
+        return withSnapshotLoad(
+          active,
+          "cancel_server_draft_load",
+          { rid, load },
+          async () => {
+            const result = await readList(
+              teamId,
+              active,
+              observation?.installation,
+            );
             active.throwIfAborted();
-          }
-        }
+            const publication =
+              result.kind === "available"
+                ? { kind: result.kind, drafts: result.drafts }
+                : result;
+            const applied = await invoke<boolean>("publish_server_drafts", {
+              rid,
+              load,
+              publication,
+            });
+            active.throwIfAborted();
+            if (applied) observation?.published(publication.kind);
+            return applied;
+          },
+        );
       }, signal);
     },
   };
