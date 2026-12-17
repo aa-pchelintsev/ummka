@@ -14,6 +14,36 @@ import "./reading-disclosure.css";
 export const disclosureControls =
   "a[href], button, input, select, textarea, [tabindex]";
 
+function disclosureAction(link: HTMLAnchorElement, expanded: boolean) {
+  return link
+    .closest("[data-published-disclosure]")
+    ?.querySelector<HTMLButtonElement>(
+      `[data-published-disclosure-action][aria-expanded=${expanded}]`,
+    );
+}
+
+export function isReadingLinkExpanded(link: HTMLAnchorElement) {
+  return Boolean(disclosureAction(link, true));
+}
+
+export function revealReadingLink(
+  link: HTMLAnchorElement,
+  wasExpanded = false,
+) {
+  if (
+    !wasExpanded &&
+    !link.closest(
+      "[data-post-disclosure-clipped], [data-card-disclosure-clipped]",
+    )
+  )
+    return false;
+  const action = disclosureAction(link, false);
+  if (!action) return false;
+  // Follow the same focus and scroll transition as a manual expansion.
+  action.click();
+  return true;
+}
+
 export type DisclosurePosition = {
   pane: HTMLElement;
   anchor: HTMLElement;

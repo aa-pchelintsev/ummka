@@ -207,6 +207,7 @@ import {
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
+import { revealReadingLink } from "./reading-disclosure.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import {
   SidebarActionIcon,
@@ -5332,21 +5333,8 @@ export function ChannelsWorkspace({
       if (!pane || !row || row.closest("[inert], [hidden]")) return;
       const destination = publishedOriginLink(row, origin.link);
       const link = "link" in destination ? destination.link : undefined;
-      const disclosure =
-        !revealed &&
-        link &&
-        (origin.link.expanded ||
-          link.closest(
-            "[data-post-disclosure-clipped], [data-card-disclosure-clipped]",
-          )) &&
-        link
-          .closest("[data-published-disclosure]")
-          ?.querySelector<HTMLButtonElement>(
-            "[data-published-disclosure-action][aria-expanded=false]",
-          );
-      if (disclosure) {
+      if (!revealed && link && revealReadingLink(link, origin.link.expanded)) {
         revealed = true;
-        disclosure.click();
         frame = requestAnimationFrame(focus);
         return;
       }

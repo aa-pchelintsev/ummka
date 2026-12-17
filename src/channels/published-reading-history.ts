@@ -12,6 +12,7 @@ import type {
   PublishedInline,
 } from "./published-post-document.ts";
 import type { integrationCardFields } from "./published-post-summary.ts";
+import { isReadingLinkExpanded } from "./reading-disclosure.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import type { RowOrigin } from "./use-workspace-collections.ts";
@@ -341,13 +342,7 @@ export function capturePublishedReadingOrigin(
       occurrence,
       offsetInPost: link.top - row.getBoundingClientRect().top,
       ...(card && { card }),
-      ...(anchor
-        .closest("[data-published-disclosure]")
-        ?.querySelector(
-          "[data-published-disclosure-action][aria-expanded=true]",
-        ) && {
-        expanded: true,
-      }),
+      ...(isReadingLinkExpanded(anchor) && { expanded: true }),
     },
     reading,
     ...(description && { label: description }),
