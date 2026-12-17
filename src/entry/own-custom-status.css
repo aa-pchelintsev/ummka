@@ -1,10 +1,8 @@
 .own-status-fields {
   align-content: start;
 }
-.own-status-fields > label:first-child {
-  margin-bottom: -7px;
-}
 .own-status-input {
+  margin-top: -9px;
   min-block-size: 44px;
   display: flex;
   align-items: stretch;
@@ -109,9 +107,6 @@
   min-height: 48px;
 }
 
-.own-status-fields > label:first-child {
-  margin-bottom: -9px;
-}
 .own-status-fields > small {
   line-height: 1.45;
 }
