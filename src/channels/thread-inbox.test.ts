@@ -51,6 +51,79 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+test("the first visit joins a background list read without showing or selecting a thread", async () => {
+  const { account, view } = setup();
+  const response = deferred<Page>();
+  account.readFollowedThreads.mockReturnValueOnce(response.promise);
+  const refresh = view.refreshReadState();
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce(),
+  );
+  const opening = view.show("followed");
+  response.resolve(page([a]));
+  await Promise.all([refresh, opening]);
+  expect(view.getSnapshot().page.rows).toEqual([a]);
+  expect(view.hasCurrentMembership(a)).toBe(true);
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+});
+
+test.each(["followed", "unread"] as const)(
+  "a hidden %s refresh updates order and read state before reopening",
+  async (tab) => {
+    const { account, view } = setup();
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([a], true))
+      .mockResolvedValueOnce(page([b]));
+    await view.show(tab);
+    await view.loadMore();
+    view.hide();
+    const latest = { ...b, lastReplyAt: 100, unreadReplies: 3 };
+    const rest =
+      tab === "unread" ? [] : [{ ...a, unreadReplies: 0, unreadMentions: 0 }];
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([latest], true))
+      .mockResolvedValueOnce(page(rest));
+    await view.refreshReadState();
+    expect(view.getSnapshot().page.rows).toEqual([latest, ...rest]);
+    await view.show(tab);
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(4);
+    expect(account.readFollowedThreads.mock.calls.at(-1)?.[0]).toMatchObject({
+      before: b.id,
+      unread: tab === "unread",
+    });
+  },
+);
+
+test("a background request cancelled on disconnect cannot overwrite the next visit", async () => {
+  const { account, view } = setup();
+  const old = deferred<Page>();
+  account.readFollowedThreads
+    .mockReturnValueOnce(old.promise)
+    .mockResolvedValueOnce(page([b]));
+  const delivery = new AbortController();
+  const refresh = view.refreshReadState(delivery.signal);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledOnce(),
+  );
+  delivery.abort();
+  await refresh;
+  expect(account.readFollowedThreads.mock.calls[0][1]?.aborted).toBe(true);
+  await view.show("followed");
+  old.resolve(page([a]));
+  await old.promise;
+  expect(view.getSnapshot().page.rows).toEqual([b]);
+});
+
+test("a hidden refresh retries at entry after a transient list failure", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockRejectedValueOnce(new TypeError("Network"))
+    .mockResolvedValueOnce(page([a]));
+  await view.refreshReadState();
+  await view.show("followed");
+  expect(view.getSnapshot().page.rows).toEqual([a]);
+});
+
 test("bulk verification follows the signed refresh that replaces its held page", async () => {
   const { account, view } = setup();
   const page = { items: [row("a")], nextBefore: null };

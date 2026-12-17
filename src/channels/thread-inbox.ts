@@ -751,7 +751,10 @@ export function openThreadInbox(
             status,
             ...(error instanceof ResponseError && { serverError: true }),
           };
-        else pages[key] = { ...pages[key], status };
+        else {
+          pages[key] = { ...pages[key], status };
+          if (!showing) refreshNeeded.add(key);
+        }
       }
       if (!signal.aborted) {
         pending.delete(key);
@@ -974,11 +977,14 @@ export function openThreadInbox(
       tab = filter;
       publish();
     }
+    return loadTab(filter);
+  }
+  function loadTab(filter: ThreadInboxTab) {
     const page = pages[filter];
     const rows =
       pending.get(filter)?.request ??
       (refreshNeeded.delete(filter)
-        ? fetchPage(filter, undefined, true)
+        ? fetchPage(filter, undefined, page.rows !== null)
         : page.status === "idle" || requestedEarlier.has(filter)
           ? fetchPage(filter)
           : undefined);
@@ -1000,6 +1006,7 @@ export function openThreadInbox(
     change: (row: Row, filter: ThreadInboxTab) => Row | null,
   ) {
     if (closed) return Promise.resolve();
+    const interrupted = !showing && pending.has(tab);
     cancelReads();
     for (const filter of tabs) {
       const page = pages[filter];
@@ -1012,6 +1019,7 @@ export function openThreadInbox(
     counts = { ...counts, status: "idle" };
     pruneRoots();
     publish();
+    if (interrupted) return refreshReadState();
     return showing ? show(tab) : refreshTotals();
   }
   function confirmRead(
@@ -1107,14 +1115,31 @@ export function openThreadInbox(
     if (closed || delivery?.aborted) return Promise.resolve();
     cancelReads();
     for (const filter of tabs)
-      if (pages[filter].rows || (showing && tab === filter))
-        refreshNeeded.add(filter);
+      if (pages[filter].rows || tab === filter) refreshNeeded.add(filter);
     counts = { ...counts, status: "idle" };
-    const request = showing ? show(tab) : refreshTotals();
+    // A row can confirm the next visit only if requested after the team
+    // total. A foreground visit can start the page sooner and check its mark.
+    const initial = showing ? loadTab(tab) : refreshTotals();
+    const owned = new Map(pending);
+    const request = showing
+      ? initial
+      : initial.then(() => {
+          if (
+            closed ||
+            showing ||
+            delivery?.aborted ||
+            pending.has("totals") ||
+            !refreshNeeded.has(tab)
+          )
+            return;
+          const page = loadTab(tab);
+          const task = pending.get(tab);
+          if (task) owned.set(tab, task);
+          return page;
+        });
     if (!delivery) return request;
     // A replacement delivery must not wait for an abandoned transport. Only
     // retire requests started here: a local read may already have replaced them.
-    const owned = new Map(pending);
     let release!: () => void;
     const retired = new Promise<void>((resolve) => {
       release = resolve;
@@ -1395,7 +1420,7 @@ export function openThreadInbox(
       counts = { ...counts, status: "idle" };
       pruneRoots();
       publish();
-      return showing ? show(tab) : refreshTotals();
+      return showing ? show(tab) : refreshReadState();
     },
     reload() {
       if (closed) return Promise.resolve();

@@ -22378,7 +22378,7 @@ test("retrying a failed opening page confirms the visible thread once", async ()
   );
 });
 
-test("recovering a read from a channel refreshes the badge without loading Threads", async () => {
+test("channel read recovery refreshes the badge only", async () => {
   const account = mount(true);
   await screen.findByRole("button", {
     name: /^Threads, unread discussions: 1/,
@@ -22420,11 +22420,11 @@ test("recovering a read from a channel refreshes the badge without loading Threa
   await waitFor(() => expect(check.isConnected).toBe(false));
   await screen.findByRole("button", { name: "Threads" });
   expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(2);
-  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
   expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
 });
 
-test("opening a followed thread from its channel uses its signed unread boundary before visiting Threads", async () => {
+test("a channel thread uses its signed unread boundary", async () => {
   const account = mount(true);
   account.readFollowedThreadState.mockResolvedValue({
     id: root.id,
@@ -22467,7 +22467,7 @@ test("opening a followed thread from its channel uses its signed unread boundary
   await waitFor(() =>
     expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
   );
-  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
   expect(pane.getByRole("separator", { name: "Unread replies" })).toBeTruthy();
 });
 
@@ -24547,7 +24547,7 @@ test.each([0, 1])(
       }),
     );
     expect(!!nav.querySelector(".workspace-unread")).toBe(Boolean(remaining));
-    expect(account.readFollowedThreads).not.toHaveBeenCalled();
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
   },
 );
 
@@ -24890,7 +24890,7 @@ test("a direct conversation stays open while a followed reply updates the Thread
   await updated();
   expect(nav.getAttribute("aria-label")).toBe("Threads");
   expect(channel.isConnected).toBe(true);
-  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(5);
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
 
