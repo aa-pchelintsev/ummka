@@ -1130,6 +1130,7 @@ test.each(["visible", "denied"] as const)(
       account.readFollowedThreads.mockResolvedValueOnce(
         page([{ ...item, post: { ...observedRoot, id: item.id } }]),
       );
+      await view.refreshReadState();
       await view.show("followed");
       if (kind === "denied") {
         view.revokeRoot(item.id);
@@ -1138,6 +1139,7 @@ test.each(["visible", "denied"] as const)(
       view.hide();
     }
     account.readFollowedThreads.mockResolvedValueOnce(page([]));
+    await view.refreshReadState();
     await view.show("followed");
     expect(view.getSnapshot().page.rows).toEqual([]);
     if (kind === "visible") view.revokeChannel(observedRoot.channelId);

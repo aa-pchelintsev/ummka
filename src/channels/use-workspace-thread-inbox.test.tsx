@@ -88,7 +88,7 @@ test("a paused inbox lets ordered delivery continue before the list returns", as
   expect(result.current.paused).toBe(true);
 });
 
-test.each(["pause", "close"] as const)(
+test.each(["pause", "close", "quiet return"] as const)(
   "reopening Threads reuses the hidden list and its membership together after %s",
   async (leave) => {
     const read = vi.fn().mockResolvedValue({ items: [row], nextBefore: null });
@@ -108,13 +108,15 @@ test.each(["pause", "close"] as const)(
     const { result } = renderHook(() =>
       useWorkspaceThreadInbox(account, team, true, true, issue),
     );
+    await act(async () => {});
     await act(async () => {
       result.current.show();
     });
-    act(() => result.current[leave]());
-    await act(async () => {
-      await result.current.model?.refreshReadState();
-    });
+    act(() => result.current[leave === "quiet return" ? "close" : leave]());
+    if (leave !== "quiet return")
+      await act(async () => {
+        await result.current.model?.refreshReadState();
+      });
     expect(result.current.model?.hasCurrentMembership(row)).toBe(true);
     read.mockClear();
     totals.mockClear();

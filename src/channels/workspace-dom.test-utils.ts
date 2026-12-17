@@ -127,3 +127,14 @@ export function watchEditSizes() {
   );
   return fits;
 }
+
+export function fixtureClipboard() {
+  const writeText = vi
+    .fn<(text: string) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  vi.stubGlobal(
+    "navigator",
+    Object.create(navigator, { clipboard: { value: { writeText } } }),
+  );
+  return writeText;
+}

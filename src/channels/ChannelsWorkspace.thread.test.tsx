@@ -111,6 +111,7 @@ import * as channelHistoryReader from "./use-channel-timeline.ts";
 import * as workspaceSearch from "./use-workspace-search.tsx";
 import { createWorkingDraftList } from "./working-draft-list.ts";
 import {
+  fixtureClipboard,
   mockedProfileRefresh,
   observePageMarkers,
   watchEditSizes,
@@ -6846,17 +6847,6 @@ test.each([
   },
 );
 
-function fixtureClipboard() {
-  const writeText = vi
-    .fn<(text: string) => Promise<void>>()
-    .mockResolvedValue(undefined);
-  vi.stubGlobal(
-    "navigator",
-    Object.create(navigator, { clipboard: { value: { writeText } } }),
-  );
-  return writeText;
-}
-
 const pendingCopyPost: PendingPost = {
   pendingId: "local-device-id",
   channelId: general,
@@ -8952,7 +8942,7 @@ test("one inbox controller serves repeated entry and revisits to both ready tabs
 test.each([0, 1])(
   "keeps confirmed mention counts across a failed refresh (urgent %i)",
   async (urgent) => {
-    const account = mount(true);
+    const { account, teamRead } = liveWorkspace();
     const counts = {
       total: 4,
       totalUnreadThreads: 2,
@@ -8977,6 +8967,7 @@ test.each([0, 1])(
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     expect(account.readFollowedThreadTotals).toHaveBeenCalledTimes(1);
     fireEvent.click(trigger);
+    await teamRead();
     const button = await screen.findByRole("button", {
       name: "Retry loading counts",
     });
@@ -9015,6 +9006,7 @@ test.each([0, 1])(
       totalUnreadUrgentMentions: 0,
     });
     fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await teamRead();
     fireEvent.click(trigger);
     await waitFor(() =>
       expect(trigger.getAttribute("aria-label")).toBe("Threads"),
@@ -9905,6 +9897,20 @@ function liveWorkspace(collapsed = true, second = false, viewer?: string) {
   return {
     account,
     target,
+    async teamRead() {
+      const current = target();
+      await act(() =>
+        current.apply(
+          {
+            kind: "ownReadChange",
+            scope: "teamThreads",
+            teamId: team.id,
+            timestamp: null,
+          },
+          current.signal,
+        ),
+      );
+    },
     async deliver(
       ...changes: Extract<
         Parameters<OpenEventTarget["apply"]>[0],
@@ -21335,7 +21341,7 @@ test.each(["network", "missing", "read"] as const)(
   "a retained thread displays replies during a slow membership check and respects its %s result offline",
   async (result) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    const account = mount(true);
+    const { account, teamRead } = liveWorkspace();
     const post = unreadInbox(account);
     const threads = () => screen.getByRole("button", { name: /^Threads/ });
     const row = () =>
@@ -21355,6 +21361,7 @@ test.each(["network", "missing", "read"] as const)(
     const point =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValue(point.promise);
+    await teamRead();
     fireEvent.click(threads());
     fireEvent.click(await row());
     const pane = within(
@@ -21401,7 +21408,7 @@ test.each([
   "a late membership opens the first unread page before a %s visit can mark it",
   async (entry) => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const account = mount(true);
+    const { account, teamRead } = liveWorkspace();
     const parked = entry.startsWith("parked recovery");
     const fromInbox = entry === "warm inbox" || parked;
     const post = fromInbox ? inboxRow(account) : localRoot();
@@ -21498,6 +21505,7 @@ test.each([
         .promise,
     );
     if (fromInbox) {
+      await teamRead();
       fireEvent.click(threads());
       fireEvent.click(await row());
     } else {
@@ -21750,7 +21758,7 @@ test.each([true, false])(
 
 test("a late unread mark before a saved window fetches the first unread without scrolling", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const account = mount(true);
+  const { account, teamRead } = liveWorkspace();
   const post = inboxRow(account);
   account.readFollowedThreads.mockResolvedValue({
     items: [{ ...inboxItem(post), unreadReplies: 0 }],
@@ -21820,6 +21828,7 @@ test("a late unread mark before a saved window fetches the first unread without 
   account.readFollowedThreads.mockReturnValue(
     deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>().promise,
   );
+  await teamRead();
   fireEvent.click(threads());
   fireEvent.click(await row());
   const pane = within(
@@ -21851,7 +21860,7 @@ test("a late unread mark before a saved window fetches the first unread without 
 });
 
 async function coldInboxVisit() {
-  const { account, deliver } = liveWorkspace();
+  const { account, deliver, teamRead } = liveWorkspace();
   const post = inboxRow(account);
   const threads = () => screen.getByRole("button", { name: /^Threads/ });
   const row = () => screen.findByRole("button", { name: /Review this build/ });
@@ -21864,6 +21873,7 @@ async function coldInboxVisit() {
   const point =
     deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
   account.readFollowedThreadState.mockReturnValue(point.promise);
+  await teamRead();
   fireEvent.click(threads());
   fireEvent.click(await row());
   const pane = within(

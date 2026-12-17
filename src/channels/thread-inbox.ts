@@ -1430,8 +1430,11 @@ export function openThreadInbox(
         // An early visit can consume the pending background refresh
         // before its totals arrive. Restore it when that visit is cancelled.
         if (
-          pages[filter].rows ||
-          (filter === tab && (interrupted || pending.get("totals")?.background))
+          interrupted ||
+          (filter === tab && pending.get("totals")?.background) ||
+          (pages[filter].rows &&
+            (pages[filter].status !== "ready" ||
+              pages[filter].rows.some(({ id }) => !currentMembership(id))))
         )
           refreshNeeded.add(filter);
         if (!pages[filter].rows) pages[filter] = blank();
