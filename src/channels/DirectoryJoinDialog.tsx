@@ -216,13 +216,19 @@ export function DirectoryJoinDialog({
       }
       action={
         phase === "unknown" || phase === "notPublished" ? (
-          <button type="button" disabled={!online} onClick={check}>
+          <button
+            type="button"
+            data-tone="primary"
+            disabled={!online}
+            onClick={check}
+          >
             {text.read}
           </button>
         ) : phase !== "refused" ? (
           <button
             type="button"
             ref={primary}
+            data-tone="primary"
             disabled={(!online && phase !== "localPending") || busy}
             onClick={() => void join()}
           >

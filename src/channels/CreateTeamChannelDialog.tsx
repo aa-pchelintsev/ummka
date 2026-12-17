@@ -345,6 +345,7 @@ export function CreateTeamChannelDialog({
           </button>
           <button
             ref={submit}
+            data-tone="primary"
             aria-disabled={blocked}
             aria-busy={busy || undefined}
             type="submit"

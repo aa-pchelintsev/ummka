@@ -242,7 +242,7 @@ export function BookmarkEditor({
     <WindowDialog
       presentation="screen"
       ref={dialog}
-      className="window-form bookmark-editor modal-layout"
+      className="window-form window-form--editor bookmark-editor modal-layout"
       aria-labelledby={id}
       onBackdropDismiss={dismiss}
       onCancel={(e) => {
@@ -279,7 +279,7 @@ export function BookmarkEditor({
           void save();
         }}
       >
-        <div className="modal-scroll bookmark-editor-fields">
+        <div className="modal-scroll window-form-fields bookmark-editor-fields">
           {removing ? (
             <p>{existing?.name}</p>
           ) : (
@@ -327,7 +327,7 @@ export function BookmarkEditor({
           </button>
           <button
             type="submit"
-            className={removing ? "bookmark-delete" : undefined}
+            data-tone={removing ? "danger" : "primary"}
             disabled={!online || busy || needsRefresh}
           >
             {removing ? t.remove : t.save}

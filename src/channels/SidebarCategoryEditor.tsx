@@ -196,8 +196,7 @@ export function SidebarCategoryEditor({
           <button
             type="submit"
             ref={primary}
-            className="sidebar-category-editor__submit"
-            data-danger={(!create && !receipt) || undefined}
+            data-tone={!create && !receipt ? "danger" : "primary"}
             aria-disabled={busy || undefined}
           >
             <StableActionLabel

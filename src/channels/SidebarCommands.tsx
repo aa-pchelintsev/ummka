@@ -382,6 +382,7 @@ export function SidebarCommands({
         action={
           <button
             type="button"
+            data-tone="primary"
             disabled={
               blocked ||
               (!pending && readBlocked) ||

@@ -93,10 +93,19 @@
 .window-form footer button:not(.form-action):hover {
   background: var(--row-hover);
 }
-.window-form footer * + button:not(.form-action):last-child {
+.window-form footer button:not(.form-action)[data-tone="danger"] {
+  background: var(--danger-fill);
+  color: var(--on-danger);
+  border: 0;
+}
+.window-form footer button:not(.form-action)[data-tone="primary"] {
   background: var(--accent);
   color: var(--on-accent);
   border: 0;
+}
+.window-form
+  footer
+  button:not(.form-action)[data-tone="primary"]:not(:only-child) {
   padding: 7px 11px;
   border-radius: 7px;
   font-weight: 650;

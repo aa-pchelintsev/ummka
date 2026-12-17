@@ -104,23 +104,6 @@
   line-height: 1.2;
 }
 
-.window-form.sidebar-category-editor footer .sidebar-category-editor__submit {
-  color: var(--on-accent);
-  background: var(--accent);
-  border: 0;
-}
-
-.window-form.sidebar-category-editor
-  footer
-  .sidebar-category-editor__submit[data-danger] {
-  background: var(--danger-fill);
-  color: var(--on-danger);
-  padding: 8px 13px;
-  border-radius: 6px;
-  font-size: 0.83rem;
-  font-weight: 600;
-}
-
 .window-form.sidebar-category-editor footer button[aria-disabled="true"] {
   cursor: progress;
   opacity: 1;

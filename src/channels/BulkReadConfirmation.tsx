@@ -120,7 +120,7 @@ export function BulkReadConfirmation({
       action={
         <button
           type="button"
-          className="primary"
+          data-tone="primary"
           onClick={() => finish(confirm)}
         >
           {text.confirm}

@@ -304,6 +304,7 @@ export function EditTeamChannelDialog({
           </button>
           <button
             ref={submit}
+            data-tone="primary"
             aria-disabled={busy || !online}
             aria-busy={busy || undefined}
             type="submit"

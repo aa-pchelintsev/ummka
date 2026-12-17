@@ -49,7 +49,7 @@ export function LeaveChannelPrompt({
         <button
           type="button"
           className={pending ? undefined : "form-action"}
-          data-tone={pending ? undefined : "danger"}
+          data-tone={pending ? "primary" : "danger"}
           disabled={offline || Boolean(pending && pending.phase !== "retry")}
           onClick={() => confirm(() => dialog.current?.close())}
         >
