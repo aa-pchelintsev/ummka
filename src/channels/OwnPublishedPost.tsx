@@ -17,6 +17,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { FormattingBarContext } from "../mattermost/account-formatting-bar.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ReceivedFile } from "../mattermost/received-file.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { ComposerEmojiPicker } from "./ComposerEmojiPicker.tsx";
 import {
   ComposerLengthNotice,
@@ -49,10 +50,7 @@ import {
 } from "./display-preferences.ts";
 import { postFileIds } from "./own-post-presentation.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
-import {
-  AttachmentPreview,
-  AttachmentWindow,
-} from "./PublishedAttachments.tsx";
+import { AttachmentPreview } from "./PublishedAttachments.tsx";
 import { PublishedCompactText } from "./PublishedCompactText.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
 import { PublishedPostBody } from "./PublishedPostBody.tsx";

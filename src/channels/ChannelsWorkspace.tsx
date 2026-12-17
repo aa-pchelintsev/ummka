@@ -73,6 +73,7 @@ import {
 } from "../mattermost/workspace-preferences.ts";
 import { ArchiveTeamChannelDialog } from "./ArchiveTeamChannelDialog.tsx";
 import { archiveTeamChannelCopy } from "./archive-team-channel-copy.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import {
   BulkReadConfirmation,
   bulkReadCopy,
@@ -167,10 +168,7 @@ import {
   PrivateMessagesWithoutHistory,
 } from "./PrivateSystemMessages.tsx";
 import { ProfileAvatars } from "./ProfileAvatar.tsx";
-import {
-  AttachmentWindow,
-  useAttachmentWindow,
-} from "./PublishedAttachments.tsx";
+import { useAttachmentWindow } from "./PublishedAttachments.tsx";
 import { CardImageConnection } from "./PublishedCardImages.tsx";
 import { PublishedCodeReader } from "./PublishedCodeReader.tsx";
 import { PublishedEmojiAccount } from "./PublishedCustomEmoji.tsx";

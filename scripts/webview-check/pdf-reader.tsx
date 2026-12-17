@@ -2,11 +2,9 @@ import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { useRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { AttachmentWindow } from "../../src/channels/attachment-window.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
-import {
-  AttachmentWindow,
-  useAttachmentWindow,
-} from "../../src/channels/PublishedAttachments.tsx";
+import { useAttachmentWindow } from "../../src/channels/PublishedAttachments.tsx";
 import {
   type OpenThreadSession,
   ThreadPane,

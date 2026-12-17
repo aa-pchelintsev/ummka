@@ -1,9 +1,9 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { AttachmentWindow } from "../../src/channels/attachment-window.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
 import {
-  AttachmentWindow,
   PublishedAttachments,
   useAttachmentWindow,
 } from "../../src/channels/PublishedAttachments.tsx";

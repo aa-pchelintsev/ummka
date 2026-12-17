@@ -14,6 +14,7 @@ import type {
   ImageSources,
   ImageTarget,
 } from "../mattermost/account-image-sources.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import type { DraftAttachment } from "./composer-attachments.ts";
 import {
   composerFileCopy,
@@ -29,10 +30,7 @@ import {
 } from "./composer-file-workspace.ts";
 import { DraftFileIcon } from "./DraftFileIcon.tsx";
 import { draftPreviewAccess } from "./draft-preview-access.ts";
-import {
-  AttachmentPreview,
-  AttachmentWindow,
-} from "./PublishedAttachments.tsx";
+import { AttachmentPreview } from "./PublishedAttachments.tsx";
 import {
   canShowPicture,
   isPicture,

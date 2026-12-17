@@ -15,10 +15,10 @@ import { accountPresence } from "../mattermost/account-presence.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { pictureFormats } from "../mattermost/picture-formats.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { ChannelsFrame } from "./ChannelsFrame.tsx";
 import { DisplayPreferences } from "./display-preferences.ts";
 import {
-  AttachmentWindow,
   PublishedAttachments,
   useAttachmentWindow,
 } from "./PublishedAttachments.tsx";

@@ -20,11 +20,9 @@ import {
 import type { DraftAttachment } from "./composer-attachments.ts";
 import type { DraftFile } from "./composer-file-workspace.ts";
 import "./workspace-dom.test-utils.ts";
+import { AttachmentWindow } from "./attachment-window.ts";
 import { DraftAttachmentList } from "./DraftAttachmentList.tsx";
-import {
-  AttachmentWindow,
-  useAttachmentWindow,
-} from "./PublishedAttachments.tsx";
+import { useAttachmentWindow } from "./PublishedAttachments.tsx";
 
 import { canShowPicture } from "./post-attachment-cards.ts";
 
