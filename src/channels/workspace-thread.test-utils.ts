@@ -1,3 +1,6 @@
+import { vi } from "vitest";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+
 export const userId = "u".repeat(26);
 export const team = {
   id: "t".repeat(26),
@@ -52,3 +55,38 @@ export const liveReply = {
   rootId: root.id,
 };
 export const liveRoot = { ...liveReply, rootId: null };
+
+export function replyNotification(
+  rid: number,
+  incoming: typeof reply,
+): Omit<NonNullable<TeamWorkspace["messages"]["position"]>, "sidebar"> {
+  return {
+    request: {
+      kind: "focus",
+      requestId: 1,
+      rid,
+      teamId: team.id,
+      post: { ...incoming, messageSource: null },
+    },
+    membership: "",
+    system: {
+      deliveryId: "reply-notification",
+      target: {
+        kind: "permalink",
+        team: null,
+        postId: incoming.id,
+        serverUrl: "https://example.test",
+      },
+      signal: new AbortController().signal,
+      matchesUser: () => true,
+      conversationScope: {},
+      confirmedMembership: [],
+      rememberMembership: vi.fn(),
+      positioned: vi.fn(),
+      shown: vi.fn(),
+      showPendingActions: vi.fn(),
+      dismiss: vi.fn(),
+      stop: vi.fn(),
+    },
+  };
+}

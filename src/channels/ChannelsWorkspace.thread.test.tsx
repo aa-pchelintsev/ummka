@@ -129,6 +129,7 @@ import {
   liveRoot,
   page,
   reply,
+  replyNotification,
   root,
   secondRoot,
   team,
@@ -13132,35 +13133,7 @@ test.each(["notification", "Threads"] as const)(
     });
 
     if (entry === "notification") {
-      account.setPosition({
-        request: {
-          kind: "focus",
-          requestId: 1,
-          rid: account.rid,
-          teamId: team.id,
-          post: { ...target, messageSource: null },
-        },
-        membership: "",
-        system: {
-          deliveryId: "quick-reaction-notification",
-          target: {
-            kind: "permalink",
-            team: null,
-            postId: target.id,
-            serverUrl: "https://example.test",
-          },
-          signal: new AbortController().signal,
-          matchesUser: () => true,
-          conversationScope: {},
-          confirmedMembership: [],
-          rememberMembership: vi.fn(),
-          positioned: vi.fn(),
-          shown: vi.fn(),
-          showPendingActions: vi.fn(),
-          dismiss: vi.fn(),
-          stop: vi.fn(),
-        },
-      });
+      account.setPosition(replyNotification(account.rid, target));
     } else {
       account.readFollowedThreads.mockResolvedValue({
         items: [inboxItem(post)],
@@ -21321,35 +21294,7 @@ test.each(["notification", "inbox"] as const)(
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
     focus.mockReturnValue(entry === "notification");
-    account.setPosition({
-      request: {
-        kind: "focus",
-        requestId: 1,
-        rid: account.rid,
-        teamId: team.id,
-        post: { ...incoming, messageSource: null },
-      },
-      membership: "",
-      system: {
-        deliveryId: "reply-notification",
-        target: {
-          kind: "permalink",
-          team: null,
-          postId: incoming.id,
-          serverUrl: "https://example.test",
-        },
-        signal: new AbortController().signal,
-        matchesUser: () => true,
-        conversationScope: {},
-        confirmedMembership: [],
-        rememberMembership: vi.fn(),
-        positioned: vi.fn(),
-        shown: vi.fn(),
-        showPendingActions: vi.fn(),
-        dismiss: vi.fn(),
-        stop: vi.fn(),
-      },
-    });
+    account.setPosition(replyNotification(account.rid, incoming));
     await (await pane()).findByText(incoming.message);
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
     await act(async () => membership.resolve({ ...mark(), following: true }));
