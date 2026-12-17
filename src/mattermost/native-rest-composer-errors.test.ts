@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
+import { mutationFailure } from "./mutation-error.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -90,3 +91,68 @@ test.each(["schedule", "server_draft"])(
     }
   },
 );
+
+test.each(["formatting", "tone"])(
+  "closing the %s owner cancels an in-flight refusal body",
+  async (kind) => {
+    let finish!: (data: ArrayBuffer) => void;
+    const body = new Promise<ArrayBuffer>((resolve) => {
+      finish = resolve;
+    });
+    const account = await failedRequest(403, () => body);
+    const caller = new AbortController();
+    const write =
+      kind === "formatting"
+        ? account.updateFormattingBarPreference("comment", true, caller.signal)
+        : account.updateEmojiTonePreference("1F3FD", caller.signal);
+    const pending = write
+      .catch(mutationFailure)
+      .catch((error: unknown) => error);
+    try {
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("read_rest_body", exchange),
+      );
+      caller.abort("closed");
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("cancel_rest_request", exchange),
+      );
+      expect(await pending).toBe("closed");
+      expect(ipc).toHaveBeenCalledWith("end_composer_preference_write", {
+        rid: 9,
+        reservation: 12,
+      });
+    } finally {
+      finish(new ArrayBuffer(0));
+      await pending;
+      await account.close();
+    }
+  },
+);
+
+test("a completed formatting refusal retains its signed status and message", async () => {
+  const results = [
+    await Response.json({
+      status_code: 403,
+      id: "no_permission",
+      message: "Denied",
+    }).arrayBuffer(),
+    new ArrayBuffer(0),
+  ];
+  const account = await failedRequest(
+    403,
+    async () => results.shift() ?? new ArrayBuffer(0),
+  );
+  const caller = new AbortController();
+  try {
+    await expect(
+      account
+        .updateFormattingBarPreference("comment", true, caller.signal)
+        .catch(mutationFailure),
+    ).resolves.toEqual({
+      kind: "refused",
+      refusal: { status: 403, code: "no_permission", message: "Denied" },
+    });
+  } finally {
+    await account.close();
+  }
+});

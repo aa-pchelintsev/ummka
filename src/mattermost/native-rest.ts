@@ -263,6 +263,7 @@ import {
   withMessageMediaOperation,
 } from "./message-media-operation.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { retainMutationFailure } from "./mutation-error.ts";
 import {
   readGroupLinkDestination,
   readLinkTeamDestination,
@@ -747,9 +748,12 @@ export async function openAccountRestConnection(
     signal?: AbortSignal,
   ) {
     if (retired) throw retired;
-    return signal
-      ? withAbortSignals([signal, accountLifetime.signal], reserveAndRun)
-      : reserveAndRun(accountLifetime.signal);
+    if (!signal) return reserveAndRun(accountLifetime.signal);
+    return withAbortSignals([signal, accountLifetime.signal], (active) =>
+      reserveAndRun(active).catch((error: unknown) =>
+        retainMutationFailure(error, active),
+      ),
+    );
 
     async function reserveAndRun(active: AbortSignal) {
       active.throwIfAborted();

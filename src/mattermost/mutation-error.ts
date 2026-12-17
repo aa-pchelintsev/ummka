@@ -40,15 +40,33 @@ export async function readMutationRefusal(
   };
 }
 
+function needsRefusalBody(status: number) {
+  return status >= 400 && status < 500 && status !== 401;
+}
+
+// The editor classifies the refusal after the write releases its native scope.
+// Finish the read while the caller can still cancel the exchange.
+export async function retainMutationFailure(
+  error: unknown,
+  signal: AbortSignal,
+): Promise<never> {
+  if (!(error instanceof ResponseError) || error === signal.reason) throw error;
+  const { response } = error;
+  if (needsRefusalBody(response.status)) {
+    const body = await response.arrayBuffer().catch(() => null);
+    error.response = new Response(body, response);
+  } else {
+    await response.body?.cancel().catch(() => {});
+  }
+  signal.throwIfAborted();
+  throw error;
+}
+
 /** Only a matching Mattermost 4xx error confirms that the server refused the mutation. */
 export async function mutationFailure(error: unknown): Promise<Failure> {
   if (error instanceof ResponseError) {
     const response = error.response;
-    if (
-      response.status === 401 ||
-      response.status < 400 ||
-      response.status >= 500
-    ) {
+    if (!needsRefusalBody(response.status)) {
       void response.body?.cancel().catch(() => {});
       return { kind: response.status === 401 ? "unauthorized" : "unconfirmed" };
     }
