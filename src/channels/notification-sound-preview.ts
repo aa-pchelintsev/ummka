@@ -1,10 +1,9 @@
 import { targetPlatform } from "../build-platform";
-import { createLinuxNotificationSound } from "./linux-notification-sound.ts";
-
 import {
   type NotificationSound,
   notificationSoundUrl,
-} from "./notification-sounds.ts";
+} from "../device/notification-sounds.ts";
+import { createLinuxNotificationSound } from "./linux-notification-sound.ts";
 
 export function createNotificationSoundPreview(
   mayStart?: () => Promise<boolean>,

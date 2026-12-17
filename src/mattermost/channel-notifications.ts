@@ -5,23 +5,14 @@ import {
   type UserNotifyProps,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
+import type { NotificationSound } from "../device/notification-sounds.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { readOwnPreferences } from "./navigation-data.ts";
 
 export type OwnNotificationChange =
   | { kind: "desktop" | "push"; value: "all" | "mention" | "none" }
   | { kind: "desktopThreads" | "pushThreads" | "channel"; value: boolean }
-  | {
-      kind: "sound";
-      value:
-        | "Off"
-        | "Bing"
-        | "Crackle"
-        | "Down"
-        | "Hello"
-        | "Ripple"
-        | "Upstairs";
-    };
+  | { kind: "sound"; value: "Off" | NotificationSound };
 
 // The server includes unmentioned followed replies only for an explicit "all".
 export function accountThreadLevel(value: string | undefined) {

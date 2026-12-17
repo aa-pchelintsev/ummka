@@ -6,7 +6,7 @@ import test from "node:test";
 import {
   notificationSounds,
   notificationSoundUrl,
-} from "../../src/channels/notification-sounds.ts";
+} from "../../src/device/notification-sounds.ts";
 import { buildWebviewFixture } from "../webview-check/build.ts";
 
 test("the native fixture ships its terminal page alongside the actual notification sound assets", async () => {

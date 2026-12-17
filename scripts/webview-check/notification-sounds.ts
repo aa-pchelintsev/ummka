@@ -1,7 +1,7 @@
 import {
   notificationSounds,
   notificationSoundUrl,
-} from "../../src/channels/notification-sounds.ts";
+} from "../../src/device/notification-sounds.ts";
 
 export async function checkNotificationSoundAssets() {
   const decoder = new OfflineAudioContext(1, 1, 44100);
