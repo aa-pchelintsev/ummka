@@ -320,6 +320,7 @@ import type {
   WorkingDraftRow,
   WorkingDraftSelection,
 } from "./working-draft-selection.ts";
+import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import {
   openingChannel,
@@ -4431,78 +4432,30 @@ export function ChannelsWorkspace({
           run: () => returnToFiles(chosen),
         }
       : undefined;
-  function workspaceBack() {
-    if (settingsOpen) return () => setSettingsOpen(null);
-    if (channelMenuOpen)
-      return () => {
-        setChannelMenuOpen(null);
-        (channelMenuOpen === "quick"
-          ? quickMenuReturn
-          : channelMenuButton
-        ).current?.focus();
-      };
-    if (search.dialog || visibleSearchPanel) return search.back;
-    if (drawerOpener) return dismissDrawer;
-    if (ownPublished.form?.kind === "edit")
-      return () => {
-        ownPublished.close();
-      };
-    if (draftVisible && page === "conversation")
-      return () => {
-        if (cancelDraftChoice.current?.()) return;
-        dismissDrafts();
-        if (compact || !chosen) setPage("navigation");
-      };
-    if (directoryOpen)
-      return () => {
-        restoreDirectoryFocus.current = true;
-        setDirectoryOpen(false);
-        if (compact || !chosen) setPage("navigation");
-      };
-    if (infoOpen) {
-      const stage = infoChannel.stage;
-      return stage === "members" || stage === "files" || stage === "bookmarks"
-        ? () => {
-            if (stage === "members" && manageMembersBack.current)
-              manageMembersBack.current();
-            else backToInfo(stage);
-          }
-        : closeInfo;
-    }
-    if (filesBack) return filesBack;
-    if (pinsFromInfo && !collectionDestination) return backFromPins;
-    if (selection) return closeInboxThread;
-    if (inbox.visible && compact && page !== "navigation")
-      return () => setPage("navigation");
-    if (readingBackVisible && !activeThread) return null;
-    if (readingBackVisible) return closeThread;
-    const traversalLabel =
-      traversalSource?.kind === "search"
-        ? searchCopy[language].back
-        : traversalSource?.kind === "pins"
-          ? collectionLabels.pinsBack
-          : collectionLabels.savedBack;
-    if (browser.attempt && !browser.attempt.failure)
-      return { label: traversalLabel, run: browser.cancelPending };
-    if (draftAddress) return returnToDrafts;
-    if (manualThread) return closeThread;
-    if (savedSource)
-      return { label: collectionLabels.savedBack, run: returnToSaved };
-    if (canReturnToResults)
-      return { label: traversalLabel, run: returnToResults };
-    if (collectionDestination) {
-      const label =
-        collectionDestination.kind === "reactions"
-          ? reactionLabels.back
-          : collectionDestination.kind === "mentions"
-            ? mentionLabels.back
-            : collectionDestination.kind === "pins"
-              ? collectionLabels.pinsBack
-              : collectionLabels.savedBack;
-      return { label, run: returnToCollection };
-    }
-    if (collections.view && !position) return () => collections.close();
-    return activeThread ? closeThread : null;
+  function leaveChannelMenu() {
+    setChannelMenuOpen(null);
+    (channelMenuOpen === "quick"
+      ? quickMenuReturn
+      : channelMenuButton
+    ).current?.focus();
+  }
+  function leaveDraftList() {
+    if (cancelDraftChoice.current?.()) return;
+    dismissDrafts();
+    if (compact || !chosen) setPage("navigation");
+  }
+  function leaveDirectory() {
+    restoreDirectoryFocus.current = true;
+    setDirectoryOpen(false);
+    if (compact || !chosen) setPage("navigation");
+  }
+  function leaveInfo() {
+    const stage = infoChannel?.stage;
+    if (stage === "members" && manageMembersBack.current)
+      manageMembersBack.current();
+    else if (stage === "members" || stage === "files" || stage === "bookmarks")
+      backToInfo(stage);
+    else closeInfo();
   }
   function workingDraftTitle(row: WorkingDraftRow) {
     const room = snapshot?.data.channels.find(({ id }) => id === row.channelId);
@@ -5033,29 +4986,75 @@ export function ChannelsWorkspace({
     if (settings && !readingBlocked)
       readingReturn?.back(settings.collapsedThreads);
   }
-  const back = workspaceBack();
-  const backWorkspace = typeof back === "function" ? back : (back?.run ?? null);
-  const backToChannelDrawer =
-    isAndroid && compact && page === "conversation" && chosen && !inbox.visible
-      ? () => {
-          const opener = bearButton.current;
-          if (opener) openChannelDrawer(opener);
-        }
-      : null;
+  const traversalLabel =
+    traversalSource?.kind === "search"
+      ? searchCopy[language].back
+      : traversalSource?.kind === "pins"
+        ? collectionLabels.pinsBack
+        : collectionLabels.savedBack;
+  const collectionLabel =
+    collectionDestination?.kind === "reactions"
+      ? reactionLabels.back
+      : collectionDestination?.kind === "mentions"
+        ? mentionLabels.back
+        : collectionDestination?.kind === "pins"
+          ? collectionLabels.pinsBack
+          : collectionLabels.savedBack;
+  const back = workspaceBack({
+    settings: settingsOpen ? () => setSettingsOpen(null) : null,
+    menu: channelMenuOpen ? leaveChannelMenu : null,
+    search:
+      search.dialog || visibleSearchPanel
+        ? { dialog: Boolean(search.dialog), back: search.back }
+        : null,
+    drawer: drawerOpener ? dismissDrawer : null,
+    edit:
+      ownPublished.form?.kind === "edit" ? () => ownPublished.close() : null,
+    drafts: draftVisible && page === "conversation" ? leaveDraftList : null,
+    directory: directoryOpen ? leaveDirectory : null,
+    info: infoOpen ? leaveInfo : null,
+    files: filesBack,
+    pinsFromInfo: pinsFromInfo ? backFromPins : null,
+    inboxThread: selection ? closeInboxThread : null,
+    inboxList:
+      inbox.visible && compact && page !== "navigation"
+        ? () => setPage("navigation")
+        : null,
+    reading: readingBackVisible ? backToReading : null,
+    pending:
+      browser.attempt && !browser.attempt.failure
+        ? { label: traversalLabel, run: browser.cancelPending }
+        : null,
+    draft: draftAddress ? returnToDrafts : null,
+    manualThread: Boolean(manualThread),
+    saved: savedSource
+      ? { label: collectionLabels.savedBack, run: returnToSaved }
+      : null,
+    results: canReturnToResults
+      ? { label: traversalLabel, run: returnToResults }
+      : null,
+    collection: collectionDestination
+      ? { label: collectionLabel, run: returnToCollection }
+      : null,
+    collectionList:
+      collections.view && !position ? () => collections.close() : null,
+    thread: activeThread ? closeThread : null,
+    openDrawer:
+      isAndroid &&
+      compact &&
+      page === "conversation" &&
+      chosen &&
+      !inbox.visible
+        ? () => {
+            const opener = bearButton.current;
+            if (opener) openChannelDrawer(opener);
+          }
+        : null,
+  });
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
-    backWorkspace,
-    readingBackVisible &&
-      !drawerOpener &&
-      !ownPublished.form &&
-      !settingsOpen &&
-      !channelMenuOpen &&
-      !search.dialog &&
-      !infoOpen &&
-      !pinsFromInfo &&
-      !fileDestination
-      ? backToReading
-      : (backWorkspace ?? backToChannelDrawer),
+    back.escape,
+    back.native,
   );
   useEffect(() => {
     const request = position?.system;
@@ -6448,7 +6447,7 @@ export function ChannelsWorkspace({
                   (collectionDestination.kind === "pins" ? (
                     <CollectionReturnBar>
                       <CollectionReturnButton onClick={returnToCollection}>
-                        {collectionLabels.pinsBack}
+                        {collectionLabel}
                       </CollectionReturnButton>
                     </CollectionReturnBar>
                   ) : (
@@ -6469,13 +6468,7 @@ export function ChannelsWorkspace({
                           <CollectionMark kind="all" />
                         )
                       }
-                      backLabel={
-                        collectionDestination.kind === "reactions"
-                          ? reactionLabels.back
-                          : collectionDestination.kind === "mentions"
-                            ? mentionLabels.back
-                            : collectionLabels.savedBack
-                      }
+                      backLabel={collectionLabel}
                       language={language}
                       steps={{
                         index: collectionIndex,
@@ -6751,7 +6744,7 @@ export function ChannelsWorkspace({
                   selection?.issue === "forbidden" ||
                   selection?.issue === "limited",
                 retainOpener: Boolean(selection),
-                back: back && typeof back !== "function" ? back : undefined,
+                back: back.button,
                 close:
                   draftSection?.kind === "editor"
                     ? returnToDrafts
