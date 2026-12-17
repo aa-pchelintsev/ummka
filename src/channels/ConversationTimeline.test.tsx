@@ -494,6 +494,8 @@ test.each([
   "collapsed history",
   "published collapse history",
   "outgoing button history",
+  "outgoing open history",
+  "published expanded history",
   "retry leaves",
   "button next day",
   "move next day",
@@ -504,10 +506,16 @@ test.each([
   "next day",
 ])("the focused link survives receipt persistence (%s)", async (first) => {
   const tomorrow = first.endsWith("next day");
+  const outgoingOpen = first === "outgoing open history";
+  const publishedExpanded = first === "published expanded history";
   const button =
-    (tomorrow && first !== "next day") || first === "outgoing button history";
+    (tomorrow && first !== "next day") ||
+    first === "outgoing button history" ||
+    publishedExpanded;
   const keepCollapsed = first === "published collapse history";
   const overflow =
+    outgoingOpen ||
+    publishedExpanded ||
     tomorrow ||
     first === "expanded history" ||
     first === "outgoing button history" ||
@@ -590,7 +598,18 @@ test.each([
     fireEvent.click(action);
     expect(action.getAttribute("aria-expanded")).toBe("false");
   }
-  if (button) screen.getByRole("button", { name: "Collapse message" }).focus();
+  if (outgoingOpen || publishedExpanded) {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse message" }));
+    const open = screen.getByRole("button", { name: "Show full message" });
+    rendered.rerender(timeline(published));
+    const other = screen
+      .getAllByRole("button", { name: "Show full message" })
+      .find((item) => item !== open);
+    if (!other) throw Error("Missing published disclosure");
+    fireEvent.click(other);
+    (outgoingOpen ? open : other).focus();
+  } else if (button)
+    screen.getByRole("button", { name: "Collapse message" }).focus();
   else if (!keepCollapsed) link.focus();
   if (first === "expanded history") rendered.rerender(timeline(published));
   if (first === "reopen") await act(async () => release([local]));
@@ -645,7 +664,7 @@ test.each([
     const target = links.find(
       (item) => item.closest("article")?.dataset.postId === confirmed.id,
     );
-    if (keepCollapsed) {
+    if (keepCollapsed || outgoingOpen) {
       const action = screen.getByRole("button", { name: "Show full message" });
       expect(action.getAttribute("aria-expanded")).toBe("false");
       expect(document.activeElement === action).toBe(true);

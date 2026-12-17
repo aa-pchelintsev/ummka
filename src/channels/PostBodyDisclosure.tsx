@@ -152,10 +152,10 @@ function updateClippedControls(text: HTMLDivElement, viewport: HTMLDivElement) {
 }
 
 // An outgoing post can remount under a different day on confirmation.
-export const ExpandedOutgoingBodies = createContext<Map<
-  string,
-  HTMLDivElement
-> | null>(null);
+export type OutgoingBody = { element: HTMLDivElement; expanded: boolean };
+export const OutgoingBodies = createContext<Map<string, OutgoingBody> | null>(
+  null,
+);
 export function PostBodyDisclosure({
   pendingId,
   outgoing,
@@ -178,29 +178,25 @@ export function PostBodyDisclosure({
   const contentChanges = useRef<MutationObserver | null>(null);
   const position = useRef<DisclosurePosition | null>(null);
   const owner = useContext(TimelineLayoutScrollOwner);
-  const remembered = useContext(ExpandedOutgoingBodies);
-  // Preserve an explicit collapse on the published copy unless it
-  // would hide the outgoing control that is about to receive focus.
+  const remembered = useContext(OutgoingBodies);
   const [choice, setExpanded] = useState<boolean>();
   const expanded = choice ?? false;
   const source = !outgoing && pendingId && remembered?.get(pendingId);
-  if (
-    source &&
-    !expanded &&
-    (choice === undefined ||
-      source.contains(source.ownerDocument.activeElement))
-  )
-    setExpanded(true);
-  useLayoutEffect(() => {
+  if (source && source.expanded !== expanded) {
+    // Preserve the published choice unless focus is moving from the outgoing
+    // action or a link that the collapsed body could hide.
+    const active = source.element.ownerDocument.activeElement;
+    const focused = source.element.contains(active);
     if (
-      !outgoing ||
-      !pendingId ||
-      !expanded ||
-      !remembered ||
-      !disclosure.current
+      source.expanded
+        ? choice === undefined || focused
+        : focused && active?.hasAttribute("data-published-disclosure-action")
     )
-      return;
-    remembered.set(pendingId, disclosure.current);
+      setExpanded(source.expanded);
+  }
+  useLayoutEffect(() => {
+    if (!outgoing || !pendingId || !remembered || !disclosure.current) return;
+    remembered.set(pendingId, { element: disclosure.current, expanded });
     return () => {
       remembered.delete(pendingId);
     };

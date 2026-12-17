@@ -10,7 +10,7 @@ import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { useAccountTimeZone } from "./display-preferences.ts";
-import { ExpandedOutgoingBodies } from "./PostBodyDisclosure.tsx";
+import { OutgoingBodies, type OutgoingBody } from "./PostBodyDisclosure.tsx";
 import {
   type PrivateNotice,
   PrivateSystemMessage,
@@ -235,7 +235,7 @@ export function TimelineDays({
   const own = useContext(OwnPublishedPost);
   const accountZone = useAccountTimeZone();
   const timeZone = zone ?? accountZone;
-  const [expandedBodies] = useState(() => new Map<string, HTMLDivElement>());
+  const [outgoingBodies] = useState(() => new Map<string, OutgoingBody>());
   const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
   function remember(ids: readonly string[]) {
     setRevealedIds((previous) => new Set([...previous, ...ids]));
@@ -427,7 +427,7 @@ export function TimelineDays({
   });
   return (
     <PresentEventProfile value={separateEvents ? dialog.present : null}>
-      <ExpandedOutgoingBodies value={expandedBodies}>
+      <OutgoingBodies value={outgoingBodies}>
         <EventProfileFocus.Provider value={setProfileGroup}>
           {boundary?.index === 0 && boundary.node}
           {days.map(({ key, full, label, iso, rows }) => (
@@ -462,7 +462,7 @@ export function TimelineDays({
             boundary.index === messages.length &&
             boundary.node}
         </EventProfileFocus.Provider>
-      </ExpandedOutgoingBodies>
+      </OutgoingBodies>
       {dialog.card}
     </PresentEventProfile>
   );
