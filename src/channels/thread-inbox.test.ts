@@ -97,6 +97,49 @@ test.each(["before", "after", "stay"])(
   },
 );
 
+test("switching tabs during startup waits for totals and keeps the selected tab current", async () => {
+  const { account, view } = setup();
+  const first = deferred<typeof totals>();
+  const list = deferred<Page>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(first.promise);
+  account.readFollowedThreads.mockReturnValueOnce(list.promise);
+  const refresh = view.refreshReadState(new AbortController().signal);
+  const opening = view.show("followed");
+  const switching = view.show("unread");
+  await Promise.resolve();
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  first.resolve(totals);
+  await refresh;
+  view.hide();
+  list.resolve(page([a]));
+  await Promise.all([opening, switching]);
+  await view.show("unread", true);
+  expect(
+    account.readFollowedThreads.mock.calls.map(([query]) => query.unread),
+  ).toEqual([true]);
+  expect(view.hasCurrentMembership(a)).toBe(true);
+});
+
+test("recovery of a hidden count checks the loaded memberships after the new baseline", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockImplementation(async ({ before }) =>
+    before ? page([b]) : page([a], true),
+  );
+  await view.refreshReadState();
+  await view.show("followed");
+  await view.loadMore();
+  view.hide();
+  account.readFollowedThreadTotals.mockRejectedValueOnce(
+    new TypeError("offline"),
+  );
+  await view.refreshReadState();
+  expect(view.getSnapshot().totals.status).toBe("network");
+  await view.show("followed", true);
+  expect(view.getSnapshot().totals.status).toBe("ready");
+  expect(view.hasCurrentMembership(a)).toBe(true);
+  expect(view.hasCurrentMembership(b)).toBe(true);
+});
+
 test("a quiet return to an empty Unread tab reuses its signed zero", async () => {
   const { account, view } = setup();
   account.readFollowedThreadTotals.mockResolvedValue({
@@ -291,7 +334,8 @@ test("a foreground reconciliation continues after leaving Threads", async () => 
   const list = deferred<Page>();
   account.readFollowedThreads
     .mockResolvedValueOnce(page([a]))
-    .mockReturnValueOnce(list.promise);
+    .mockReturnValueOnce(list.promise)
+    .mockResolvedValueOnce(page([b]));
   await view.show("followed");
   const pending = view.refreshReadState(new AbortController().signal);
   await Promise.resolve();
@@ -300,7 +344,8 @@ test("a foreground reconciliation continues after leaving Threads", async () => 
   await pending;
   expect(view.getSnapshot().page.rows).toEqual([b]);
   await view.show("followed", true);
-  expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
+  expect(view.hasCurrentMembership(b)).toBe(true);
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
 });
 
 test("reading the paused selection refills Unread before dropping the retained row", async () => {

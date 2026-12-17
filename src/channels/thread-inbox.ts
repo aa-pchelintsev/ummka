@@ -985,16 +985,6 @@ export function openThreadInbox(
   function show(filter: ThreadInboxTab, revisit = false) {
     if (closed) return Promise.resolve();
     visibility = "visible";
-    // A newer total would invalidate the membership of a warm page.
-    if (
-      revisit &&
-      (counts.status !== "ready" ||
-        refreshNeeded.has(filter) ||
-        (pages[filter].status !== "ready" &&
-          !emptyUnread(filter) &&
-          !pending.has(filter)))
-    )
-      void refreshTotals();
     if (tab !== filter) {
       tab = filter;
       publish();
@@ -1002,11 +992,25 @@ export function openThreadInbox(
     // A background reconciliation reads totals first. Joining it early must
     // not start a page whose membership those totals will immediately expire.
     const totals = pending.get("totals");
-    if (totals?.background && refreshNeeded.has(filter))
+    if (totals?.background) {
+      refreshNeeded.add(filter);
       return totals.request.then(() => {
         if (!closed && !totals.signal.aborted && tab === filter)
           return loadTab(filter);
       });
+    }
+    // A newer total would invalidate the membership of a warm page.
+    if (
+      revisit &&
+      !totals &&
+      !pending.has(filter) &&
+      (counts.status !== "ready" ||
+        refreshNeeded.has(filter) ||
+        (pages[filter].status !== "ready" && !emptyUnread(filter)))
+    ) {
+      refreshNeeded.add(filter);
+      return reconcilePages(true);
+    }
     return loadTab(filter);
   }
   function loadTab(filter: ThreadInboxTab) {
@@ -1053,13 +1057,18 @@ export function openThreadInbox(
       ) {
         refreshNeeded.add(filter);
         removed ||= filter === tab;
-      }
-      pages[filter] = { ...page, rows };
+        // A pagination refill after a local removal cannot restore denied roots.
+        pages[filter] = { ...page, rows, status: "idle" };
+      } else pages[filter] = { ...page, rows };
     }
     counts = { ...counts, status: "idle" };
     pruneRoots();
     publish();
-    if (removed) return reconcilePages(true);
+    if (
+      removed ||
+      (tab === "unread" && retainedRead?.mark && refreshNeeded.has(tab))
+    )
+      return reconcilePages(true);
     if ((visibility !== "visible" && interrupted) || refreshNeeded.has(tab))
       return refreshReadState();
     return visibility === "visible" ? show(tab) : refreshTotals();
@@ -1194,27 +1203,39 @@ export function openThreadInbox(
     if (foreground) foreground.background = true;
     const total = owned.get("totals");
     if (total && totalsFirst) total.background = true;
-    const request = !totalsFirst
-      ? initial
-      : initial.then(() => {
-          if (
-            closed ||
-            owned.get("totals")?.signal.aborted ||
-            delivery?.aborted ||
-            counts.status === "idle" ||
-            pending.has("totals")
-          )
-            return;
-          const joined = pending.get(tab);
-          if (!joined && !refreshNeeded.has(tab)) return;
-          const page = joined?.request ?? loadTab(tab);
-          const task = pending.get(tab);
-          if (task) {
-            task.background = true;
-            owned.set(tab, task);
-          }
-          return page;
-        });
+    const request = initial.then(() => {
+      if (
+        closed ||
+        owned.get("totals")?.signal.aborted ||
+        delivery?.aborted ||
+        counts.status === "idle" ||
+        pending.has("totals")
+      )
+        return;
+      const joined = pending.get(tab);
+      if (!totalsFirst) {
+        // A foreground request can finish after the reader leaves. Its
+        // membership predates the parallel count. Recheck at the new order.
+        if (
+          visibility === "visible" ||
+          joined ||
+          foreground?.signal.aborted ||
+          counts.status !== "ready" ||
+          pages[tab].status !== "ready" ||
+          !pages[tab].rows?.some(({ id }) => !currentMembership(id))
+        )
+          return;
+        refreshNeeded.add(tab);
+      }
+      if (!joined && !refreshNeeded.has(tab)) return;
+      const page = joined?.request ?? loadTab(tab);
+      const task = pending.get(tab);
+      if (task) {
+        task.background = true;
+        owned.set(tab, task);
+      }
+      return page;
+    });
     if (!delivery) return request;
     // A replacement delivery must not wait for an abandoned transport. Only
     // retire requests started here: a local read may already have replaced them.
@@ -1235,10 +1256,8 @@ export function openThreadInbox(
     };
     // Navigation replaces the active workspace target. A hidden page belongs
     // to the team until disconnect, team replacement or account cancellation.
-    const source =
-      visibility === "visible" ? delivery : (accountSignal ?? delivery);
-    const lifetime =
-      visibility === "visible" ? source : forkAbortSignal(source);
+    const source = accountSignal ?? delivery;
+    const lifetime = forkAbortSignal(source);
     lifetime.addEventListener("abort", abort, { once: true });
     if (lifetime.aborted) abort();
     // Keep cancellation attached through the hidden continuation, but let
