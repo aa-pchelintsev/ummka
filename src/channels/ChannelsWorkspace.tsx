@@ -4061,7 +4061,7 @@ export function ChannelsWorkspace({
     },
   );
   const receive = useEffectEvent<OpenEventTarget["apply"]>(
-    async (notice, signal) => {
+    async (notice, signal, accountSignal) => {
       if (
         notice.kind === "followedThreadsChanged" ||
         notice.kind === "postActivity"
@@ -4108,7 +4108,7 @@ export function ChannelsWorkspace({
         ) {
           // A shared D/G thread can be marked from any team. Read this team's
           // signed list and totals even when the event names another team.
-          await inbox.model?.refreshReadState(signal);
+          await inbox.model?.refreshReadState(signal, accountSignal);
         }
         return;
       }
@@ -4117,7 +4117,7 @@ export function ChannelsWorkspace({
         eventThread.current?.following?.reconcile();
         await reconcileReadScopes(signal, [
           history,
-          inbox.model?.refreshReadState(signal),
+          inbox.model?.refreshReadState(signal, accountSignal),
         ]);
       } else await history;
     },

@@ -24847,6 +24847,37 @@ test("a direct conversation stays open while a followed reply updates the Thread
   expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
 });
 
+test("opening Threads joins the acknowledged team read", async () => {
+  const account = mount(true, true, { accountEvents: true });
+  await screen.findByText(root.message);
+  const page =
+    deferred<Awaited<ReturnType<Connection["readFollowedThreads"]>>>();
+  const read = account.readFollowedThreads
+    .mockClear()
+    .mockReturnValueOnce(page.promise);
+  await act(() =>
+    account.deliverAccountNotice({
+      kind: "ownReadChange",
+      scope: "teamThreads",
+      teamId: team.id,
+      timestamp: null,
+    }),
+  );
+  const signal = read.mock.calls[0][1];
+  fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
+  expect(signal?.aborted).toBe(false);
+  await act(async () =>
+    page.resolve({
+      items: [inboxItem({ ...localRoot(), message: "Signed list" })],
+      nextBefore: null,
+    }),
+  );
+  expect(
+    await screen.findByRole("button", { name: /Signed list/ }),
+  ).toBeTruthy();
+  expect(read).toHaveBeenCalledOnce();
+});
+
 test.each(["thread", "teamThreads"] as const)(
   "a remote %s read updates a shared DM in another team and preserves an open draft",
   async (scope) => {

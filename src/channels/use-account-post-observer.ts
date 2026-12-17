@@ -75,7 +75,11 @@ export type OpenEventTarget = {
   recheckRemoteUnread?: () => Promise<void>;
   signal: AbortSignal;
   suppressDesktopNotification: (address: NotificationReadingAddress) => boolean;
-  apply: (notice: WorkspaceNotice, signal: AbortSignal) => Promise<void>;
+  apply: (
+    notice: WorkspaceNotice,
+    signal: AbortSignal,
+    accountSignal?: AbortSignal,
+  ) => Promise<void>;
 };
 export const ChannelEventTargetContext = createContext<{
   active: RefObject<OpenEventTarget | null>;
@@ -318,12 +322,11 @@ export function useAccountPostObserver(
             delivery.throwIfAborted();
             return;
           }
-          await withAbortSignals(
-            [owner.signal, delivery, target.signal],
-            async (signal) => {
-              await target.apply(notice, signal);
+          await withAbortSignals([owner.signal, delivery], (accountSignal) =>
+            withAbortSignals([accountSignal, target.signal], async (signal) => {
+              await target.apply(notice, signal, accountSignal);
               signal.throwIfAborted();
-            },
+            }),
           );
           return;
         } catch (error) {

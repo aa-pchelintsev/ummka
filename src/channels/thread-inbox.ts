@@ -1148,7 +1148,10 @@ export function openThreadInbox(
       void refreshTotals();
     }
   }
-  function refreshReadState(delivery?: AbortSignal) {
+  function refreshReadState(
+    delivery?: AbortSignal,
+    accountSignal?: AbortSignal,
+  ) {
     if (closed || delivery?.aborted) return Promise.resolve();
     cancelReads();
     for (const filter of tabs)
@@ -1207,17 +1210,28 @@ export function openThreadInbox(
       if (changed) publish();
       release();
     };
+    // Navigation replaces the active workspace target. A hidden page belongs
+    // to the team until disconnect, team replacement or account cancellation.
+    const source =
+      visibility === "visible" ? delivery : (accountSignal ?? delivery);
     const lifetime =
-      visibility === "visible" ? delivery : forkAbortSignal(delivery);
+      visibility === "visible" ? source : forkAbortSignal(source);
     lifetime.addEventListener("abort", abort, { once: true });
     if (lifetime.aborted) abort();
     // Keep cancellation attached through the hidden continuation, but let
     // ordered workspace events proceed as soon as the team total settles.
     void Promise.race([request, retired]).finally(() => {
       lifetime.removeEventListener("abort", abort);
-      if (lifetime !== delivery) releaseAbortSignal(lifetime);
+      if (lifetime !== source) releaseAbortSignal(lifetime);
     });
-    return Promise.race([initial, retired]);
+    const acknowledged = Promise.race([initial, retired]);
+    if (source !== delivery) {
+      delivery.addEventListener("abort", abort, { once: true });
+      void acknowledged.finally(() =>
+        delivery.removeEventListener("abort", abort),
+      );
+    }
+    return acknowledged;
   }
   return {
     latestMembership: (id: string) => memberships.get(id)?.mark,

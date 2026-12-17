@@ -68,6 +68,7 @@ test.each<ChannelEventNotice>([
   expect(apply).toHaveBeenCalledExactlyOnceWith(
     notice,
     expect.any(AbortSignal),
+    expect.any(AbortSignal),
   );
 });
 
@@ -288,6 +289,7 @@ test.each([
     expect(apply).toHaveBeenCalledExactlyOnceWith(
       change,
       expect.any(AbortSignal),
+      expect.any(AbortSignal),
     );
   },
 );
@@ -413,6 +415,7 @@ test("pooled activity refreshes the channel once even if its filtered history ar
   expect(refresh).toHaveBeenCalledOnce();
   expect(apply).toHaveBeenCalledExactlyOnceWith(
     history,
+    expect.any(AbortSignal),
     expect.any(AbortSignal),
   );
 });
