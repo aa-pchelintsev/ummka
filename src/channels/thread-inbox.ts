@@ -1006,7 +1006,8 @@ export function openThreadInbox(
     change: (row: Row, filter: ThreadInboxTab) => Row | null,
   ) {
     if (closed) return Promise.resolve();
-    const interrupted = !showing && pending.has(tab);
+    const interrupted =
+      !showing && (pending.has(tab) || refreshNeeded.has(tab));
     cancelReads();
     for (const filter of tabs) {
       const page = pages[filter];
@@ -1106,6 +1107,10 @@ export function openThreadInbox(
     else if (mark.unreadReplies === 0) {
       // The list and the badge load independently. Even a matching row
       // cannot confirm a total requested before the point observation.
+      if (!showing && refreshNeeded.has(tab)) {
+        void refreshReadState();
+        return;
+      }
       pending.get("totals")?.cancel();
       pending.delete("totals");
       void refreshTotals();
@@ -1157,9 +1162,12 @@ export function openThreadInbox(
     };
     delivery.addEventListener("abort", abort, { once: true });
     if (delivery.aborted) abort();
-    return Promise.race([request, retired]).finally(() =>
+    // Keep cancellation attached through the hidden continuation, but let
+    // ordered workspace events proceed as soon as the team total settles.
+    void Promise.race([request, retired]).finally(() =>
       delivery.removeEventListener("abort", abort),
     );
+    return Promise.race([initial, retired]);
   }
   return {
     latestMembership: (id: string) => memberships.get(id)?.mark,

@@ -94,6 +94,57 @@ test.each(["followed", "unread"] as const)(
   },
 );
 
+test("ordered delivery finishes while a hidden continuation is still pending", async () => {
+  const { account, view } = setup();
+  const held = deferred<Page>();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([b]))
+    .mockResolvedValueOnce(page([b], true))
+    .mockReturnValueOnce(held.promise);
+  await view.show("followed");
+  await view.loadMore();
+  view.hide();
+  const finished = vi.fn();
+  const delivery = new AbortController();
+  const refresh = view.refreshReadState(delivery.signal).then(finished);
+  await vi.waitFor(() =>
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(4),
+  );
+  expect(finished).toHaveBeenCalledOnce();
+  const opening = view.show("followed");
+  held.resolve(page([a]));
+  await Promise.all([refresh, opening]);
+  expect(view.getSnapshot().page.rows).toEqual([b, a]);
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(4);
+});
+
+test("a local receipt replacing the hidden totals still warms the first page", async () => {
+  const { account, view } = setup();
+  const first = deferred<typeof totals>(),
+    next = deferred<typeof totals>();
+  account.readFollowedThreadTotals
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(next.promise);
+  account.readFollowedThreads.mockResolvedValueOnce(page([b]));
+  const refresh = view.refreshReadState();
+  await Promise.resolve();
+  const replacement = view.confirmRead({
+    ...a,
+    lastViewedAt: 60,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  first.resolve(totals);
+  await refresh;
+  expect(account.readFollowedThreads).not.toHaveBeenCalled();
+  next.resolve(totals);
+  await replacement;
+  await vi.waitFor(() => expect(view.getSnapshot().page.rows).toEqual([b]));
+  await view.show("followed");
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+});
+
 test("a background request cancelled on disconnect cannot overwrite the next visit", async () => {
   const { account, view } = setup();
   const old = deferred<Page>();
