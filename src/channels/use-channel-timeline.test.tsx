@@ -1830,9 +1830,15 @@ test.each([
   },
 );
 
-test.each([true, false])(
-  "a covered return checks anchors and keeps entering reactions after reveal (active: %s)",
-  async (visible) => {
+test.each([
+  [true, "far"],
+  [false, "far"],
+  [true, "near"],
+  [true, "cutoff"],
+] as const)(
+  "a covered return checks anchors and keeps entering reactions after reveal (active: %s, %s)",
+  async (visible, scenario) => {
+    const cleared = scenario === "cutoff";
     const native = account();
     const response =
       deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
@@ -1858,20 +1864,33 @@ test.each([true, false])(
       const view = open(native, { request: retained(previous, []), visible });
       const pane = viewport([root.id], true);
       view.result.current.viewport.current = pane;
-      pane.scrollTop = 80;
+      pane.scrollTop = scenario === "near" ? 294 : 80;
       let height = 0;
       Object.defineProperty(pane, "clientHeight", { get: () => height });
       await act(async () => response.resolve({ kind: "applied" }));
       expect(native.readChannelWindow).toHaveBeenCalledOnce();
       expect(view.result.current.page).toBe(previous);
+      if (cleared) {
+        act(() =>
+          view.result.current.restrictHistory({
+            kind: "cutoff",
+            time: root.createAt,
+          }),
+        );
+        expect(view.result.current.page).toBeNull();
+      }
       await act(async () => {
         height = 100;
         resized();
       });
-      expect(native.readChannelWindow.mock.calls[1][0]).toMatchObject({
-        kind: "around",
-        postId: root.id,
-      });
+      expect(native.readChannelWindow.mock.calls[1][0]).toMatchObject(
+        cleared
+          ? { kind: "latest" }
+          : {
+              kind: "around",
+              postId: root.id,
+            },
+      );
       act(() =>
         native.notifyReaction(new AbortController().signal, {
           channelId,
@@ -1882,7 +1901,16 @@ test.each([true, false])(
       );
       await act(async () =>
         entering.resolve({
-          ...end({ ...newer, reactions: [], reactionObservation: "10" }, root),
+          ...end(
+            {
+              ...newer,
+              createAt: 200,
+              updateAt: 200,
+              reactions: [],
+              reactionObservation: "10",
+            },
+            root,
+          ),
           firstInaccessiblePostTime: 0,
         }),
       );

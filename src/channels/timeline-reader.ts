@@ -641,7 +641,11 @@ export function createTimelineReader(
     const operation = new AbortController();
     const reactions = new Map<string, ReactionPublication>();
     projection = { controller: operation, reactions };
-    const before = position(pane, "commit");
+    // A covered opening still restores a bookmark. Only live updates
+    // should follow the end from within the wider follow distance.
+    const purpose =
+      returnPlace && state.status === "loading" ? "bookmark" : "commit";
+    const before = position(pane, purpose);
     const wasLatestEnd =
       before !== "latest" &&
       !target &&
@@ -699,7 +703,7 @@ export function createTimelineReader(
         result.positionLost &&
         wasLatestEnd &&
         isTimelineAtEnd(pane) &&
-        sameReading(before, position(pane, "commit"))
+        sameReading(before, position(pane, purpose))
       ) {
         // A minimized reader keeps its visible anchors while they exist. If
         // they all disappear at the end, the same saved latest window remains usable.
@@ -715,7 +719,7 @@ export function createTimelineReader(
       }
       const moved = () =>
         !pane?.clientHeight ||
-        !sameReading(before, position(pane, "commit")) ||
+        !sameReading(before, position(pane, purpose)) ||
         (read !== before && !isTimelineAtEnd(pane));
       if (moved()) {
         changed = true;
@@ -817,8 +821,14 @@ export function createTimelineReader(
     )
       next = { ...next, focus: detached };
     // A page read dispatched before a durable reaction update can arrive later.
-    if (next.page && state.page && next.page !== state.page) {
-      const previous = new Map(state.page.posts.map((post) => [post.id, post]));
+    if (
+      next.page &&
+      (state.page || reactions?.size) &&
+      next.page !== state.page
+    ) {
+      const previous = new Map(
+        state.page?.posts.map((post) => [post.id, post]),
+      );
       const incoming = next.page.posts;
       const posts = incoming.map((post) => {
         const row = preserveReactions(post, previous.get(post.id));
