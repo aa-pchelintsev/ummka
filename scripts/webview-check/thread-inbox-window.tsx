@@ -744,9 +744,10 @@ export async function checkThreadInboxWindow(url: string) {
       await controlStep(url, "revisit-release");
     }
     await controlStep(url, "revisit-end");
-    openChannelNavigation(host, "Channels");
-    click(ui.getByRole("button", { name: "Town Square" }));
-    await ui.findByText("Town fixture message");
+    // The test server has restored the original inbox. Start a new workspace
+    // so the six-discussion fixture cannot supply the next scenario's totals.
+    flushSync(() => root.render(<App key="after-six-visits" language="en" />));
+    await ui.findByText("Town fixture message", {}, { timeout: 10000 });
   }
 
   async function checkChannelThreadScroll() {
@@ -946,7 +947,7 @@ export async function checkThreadInboxWindow(url: string) {
       await fixtureStep("channel-thread-scroll", () =>
         withVisibleTestWindow(checkChannelThreadScroll),
       );
-    await checkBulkRead();
+    await fixtureStep("inbox-bulk-read", checkBulkRead);
     await fixtureStep("channel-create-window", checkCreation);
     await fixtureStep("channel-edit-window", checkEditing);
     await fixtureStep("channel-archive-window", checkArchiving);
