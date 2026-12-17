@@ -731,9 +731,9 @@ test.each([true, false])(
     const button = screen.getByRole("button", {
       name: /Open attachment sky.png/,
     });
-    expect(button.style.width).toBe("310px");
+    expect(button.style.getPropertyValue("--image-width")).toBe("310px");
     expect(
-      parseFloat(button.style.getPropertyValue("--photo-height")),
+      parseFloat(button.style.getPropertyValue("--image-height-percent")),
     ).toBeCloseTo((100 * 156) / 310);
     expect(button.querySelector("img")?.src).toBe(
       "ummka-image://localhost/preview",
@@ -2590,12 +2590,14 @@ test.each([
     const button = screen.getByRole("button", {
       name: "Open attachment photo.png",
     });
-    expect(button.style.width).toBe(`${scaledWidth}px`);
+    expect(button.style.getPropertyValue("--image-width")).toBe(
+      `${scaledWidth}px`,
+    );
     expect(button.style.getPropertyValue("--image-height-limit")).toBe(
       `${scaledHeight}px`,
     );
     expect(
-      parseFloat(button.style.getPropertyValue("--photo-height")),
+      parseFloat(button.style.getPropertyValue("--image-height-percent")),
     ).toBeCloseTo((100 * height) / width);
   },
 );
