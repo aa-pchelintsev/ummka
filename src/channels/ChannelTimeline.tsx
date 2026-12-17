@@ -15,6 +15,7 @@ import type {
   LocalPost,
 } from "../mattermost/local-history.ts";
 import type { OutgoingRow, TimelineMessage } from "./conversation-rows.ts";
+import { articleKey } from "./conversation-rows.ts";
 import {
   HistoryPageAction,
   HistoryPageEdge,
@@ -1216,7 +1217,7 @@ export function ChannelTimeline({
           unknownDate={text.unknownDate}
         >
           {(post, continuation, hasContinuation, group) => (
-            <Fragment key={post.localId ?? post.id}>
+            <Fragment key={articleKey(post)}>
               {page?.gapsBefore?.includes(post.id) && gapMarker(post.id)}
               {post.id === marker && <LiveUnreadDivider language={locale} />}
               <TimelinePost

@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { type PropsWithChildren, useLayoutEffect } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import {
   accountDelivery,
@@ -23,12 +23,14 @@ import {
   useChannelSwitchFade,
 } from "./ConversationTimeline.tsx";
 import {
+  articleKey,
   conversationRows,
   type OutgoingPlacement,
 } from "./conversation-rows.ts";
 import { outgoingDescription } from "./outgoing-copy.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
+import { TimelineDays } from "./TimelineDays.tsx";
 import type { TimelineViewport } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -350,13 +352,15 @@ test("opens the bounded tail and reads an earlier page only on request", async (
   expect(screen.queryByText("No history saved on this device yet.")).toBeNull();
 });
 
-test("a server response before the clock deadline stays quiet during receipt persistence", async () => {
-  vi.useFakeTimers();
+async function holdDelivery(
+  rootId: string | null,
+  message = "Accepted by server",
+) {
   const confirmed = {
     id: "p".repeat(26),
     userId: "me",
     channelId: "general",
-    rootId: "",
+    rootId: rootId ?? "",
     deleteAt: 0,
   };
   let respond!: (post: typeof confirmed) => void;
@@ -370,28 +374,37 @@ test("a server response before the clock deadline stays quiet during receipt per
     }),
   );
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke: write });
+  const local = pending(1, { rootId, message });
+  const store = account([local], true);
+  const delivery = accountDelivery(
+    1,
+    (fn) => fn(),
+    { createPost: () => response },
+    "me",
+    createPostActivity(),
+    vi.fn(),
+    vi.fn(),
+  );
+  store.connection.getOutgoingPostState = delivery.getOutgoingPostState;
+  store.connection.subscribeToPostActivity.mockImplementation(
+    delivery.subscribeToPostActivity,
+  );
+  const send = await delivery.submitStagedDraft(async () => ({
+    kind: "created",
+    post: local,
+    draft: { message: "", revision: "sent" },
+  }));
+  if (send.kind !== "sending") throw Error("Expected an active request");
+  return { local, store, delivery, send, write, respond, confirmed, commit };
+}
+
+test("a server response before the clock deadline stays quiet during receipt persistence", async () => {
+  vi.useFakeTimers();
   try {
-    const local = pending(1, { message: "Accepted by server" });
-    const store = account([local], true);
-    const delivery = accountDelivery(
-      1,
-      (fn) => fn(),
-      { createPost: () => response },
-      "me",
-      createPostActivity(),
-      vi.fn(),
-      vi.fn(),
-    );
-    store.connection.getOutgoingPostState = delivery.getOutgoingPostState;
-    store.connection.subscribeToPostActivity.mockImplementation(
-      delivery.subscribeToPostActivity,
-    );
-    const send = await delivery.submitStagedDraft(async () => ({
-      kind: "created",
-      post: local,
-      draft: { message: "", revision: "sent" },
-    }));
-    if (send.kind !== "sending") throw Error("Expected an active request");
+    const { local, store, delivery, send, write, respond, confirmed, commit } =
+      await holdDelivery(null);
+    const updates = vi.fn(() => delivery.isPostSending(local));
+    const stop = delivery.subscribeToPostActivity(local, updates);
     await act(async () => {
       render(
         <ConversationTimeline
@@ -406,6 +419,14 @@ test("a server response before the clock deadline stays quiet during receipt per
     await act(async () => respond(confirmed));
     expect(write.mock.calls[0]?.[0]).toBe("confirm_post_delivery");
     expect(delivery.isPostSending(local)).toBe(true);
+    expect(updates).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        pendingId: local.pendingId,
+        attempt: local.attempt,
+        active: expect.objectContaining({ postId: confirmed.id }),
+      }),
+    );
+    expect(updates).toHaveLastReturnedWith(true);
     act(() => vi.advanceTimersByTime(3000));
     expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
@@ -414,11 +435,472 @@ test("a server response before the clock deadline stays quiet during receipt per
       commit(true);
       await send.completion;
     });
+    stop();
+    expect(updates).toHaveBeenCalledTimes(2);
+    expect(updates).toHaveBeenLastCalledWith(undefined);
+    expect(updates).toHaveLastReturnedWith(false);
     expect(delivery.isPostSending(local)).toBe(false);
     expect(screen.queryByRole("img", { name: "Sending…" })).toBeNull();
   } finally {
     vi.useRealTimers();
   }
+});
+
+test.each([null, "r".repeat(26)])(
+  "a server response joins history during receipt persistence (root %s)",
+  async (rootId) => {
+    const { local, store, delivery, send, respond, confirmed, commit } =
+      await holdDelivery(rootId);
+    const props = {
+      channelId: local.channelId,
+      rootId: rootId ?? undefined,
+      connection: store.connection,
+      userId: "me",
+      history: [server("prior", 0, { rootId })],
+      placement: "timeline" as const,
+      locale: "en" as const,
+      sessionIssue: vi.fn(),
+    };
+    const hook = renderHook(useConversationOutgoing, { initialProps: props });
+    await act(async () => {});
+    expect(hook.result.current.messages.at(-1)?.id).toBe(local.pendingId);
+    await act(async () => respond(confirmed));
+    const published = server(confirmed.id, 2, {
+      rootId,
+      message: local.message,
+    });
+    const independent = server("another", 2, {
+      rootId,
+      message: local.message,
+    });
+    hook.rerender({ ...props, history: [independent, published] });
+    const shown = () =>
+      hook.result.current.messages.map((row) => [row.id, row.localId]);
+    const expected = [
+      [published.id, local.pendingId],
+      [independent.id, undefined],
+    ];
+    expect(shown()).toEqual(expected);
+    expect(store.connection.retireDeliveredPosts).not.toHaveBeenCalled();
+    const first = server("earlier", 1, {
+      rootId,
+      pendingPostId: local.pendingId,
+    });
+    hook.rerender({ ...props, history: [published, first] });
+    expect(shown()).toEqual([
+      [first.id, local.pendingId],
+      [published.id, undefined],
+    ]);
+    hook.rerender({ ...props, history: [independent, published] });
+    store.saved[0] = { ...local, confirmedPostId: confirmed.id };
+    await act(async () => {
+      commit(true);
+      await send.completion;
+    });
+    expect(delivery.isPostSending(local)).toBe(false);
+    expect(shown()).toEqual(expected);
+  },
+);
+
+test.each([
+  "history",
+  "expanded history",
+  "collapsed history",
+  "published collapse history",
+  "outgoing button history",
+  "outgoing open history",
+  "published expanded history",
+  "retry leaves",
+  "button next day",
+  "move next day",
+  "response",
+  "reopen",
+  "stored",
+  "replaced",
+  "next day",
+])("the focused link survives receipt persistence (%s)", async (first) => {
+  const tomorrow = first.endsWith("next day");
+  const outgoingOpen = first === "outgoing open history";
+  const publishedExpanded = first === "published expanded history";
+  const button =
+    (tomorrow && first !== "next day") ||
+    first === "outgoing button history" ||
+    publishedExpanded;
+  const keepCollapsed = first === "published collapse history";
+  const overflow =
+    outgoingOpen ||
+    publishedExpanded ||
+    tomorrow ||
+    first === "expanded history" ||
+    first === "outgoing button history" ||
+    first === "collapsed history" ||
+    keepCollapsed;
+  const url = "https://example.com/next";
+  const { local, store, send, respond, confirmed, commit } = await holdDelivery(
+    null,
+    url,
+  );
+  const timeline = (...posts: LocalChannelWindow["posts"]) => (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.com", open: vi.fn() }}
+    >
+      <ConversationTimeline
+        {...view}
+        offline={false}
+        page={page(...posts)}
+        connection={store.connection}
+      />
+    </PublishedLinkNavigation>
+  );
+  const published = server(confirmed.id, tomorrow ? 86400002 : 2, {
+    message: local.message,
+  });
+  let release!: (rows: PendingPost[]) => void;
+  if (first === "reopen") {
+    await act(async () => respond(confirmed));
+    store.connection.readPendingPosts.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+  }
+  if (overflow) {
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("post-body-disclosure-content"))
+          return new DOMRect(0, 0, 500, 1300);
+        if (this.classList.contains("post-body-disclosure-viewport"))
+          return new DOMRect(
+            0,
+            0,
+            500,
+            this.hasAttribute("data-folded") ? 400 : 1300,
+          );
+        if (this.tagName === "A") return new DOMRect(0, 1000, 200, 30);
+        return new DOMRect();
+      });
+    onTestFinished(() => bounds.mockRestore());
+  }
+  const rendered = render(
+    first === "reopen" ? timeline(published) : timeline(),
+  );
+  if (overflow)
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show full message" }),
+    );
+  const own = await screen.findByRole("link", { name: url });
+  if (first === "history") rendered.rerender(timeline(published));
+  const link =
+    first === "history"
+      ? screen.getAllByRole("link", { name: url }).find((item) => item !== own)
+      : own;
+  if (!link) throw Error("Missing published link");
+  const article = link.closest("article");
+  if (overflow)
+    Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+      value: 400,
+    });
+  if (
+    first === "outgoing button history" ||
+    first === "collapsed history" ||
+    keepCollapsed
+  ) {
+    rendered.rerender(timeline(published));
+    const action = screen.getByRole("button", { name: "Show full message" });
+    fireEvent.click(action);
+    fireEvent.click(action);
+    expect(action.getAttribute("aria-expanded")).toBe("false");
+  }
+  if (outgoingOpen || publishedExpanded) {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse message" }));
+    const open = screen.getByRole("button", { name: "Show full message" });
+    rendered.rerender(timeline(published));
+    const other = screen
+      .getAllByRole("button", { name: "Show full message" })
+      .find((item) => item !== open);
+    if (!other) throw Error("Missing published disclosure");
+    fireEvent.click(other);
+    (outgoingOpen ? open : other).focus();
+  } else if (button)
+    screen.getByRole("button", { name: "Collapse message" }).focus();
+  else if (!keepCollapsed) link.focus();
+  if (first === "expanded history") rendered.rerender(timeline(published));
+  if (first === "reopen") await act(async () => release([local]));
+  else await act(async () => respond(confirmed));
+  if (!first.endsWith("history") && first !== "reopen")
+    rendered.rerender(timeline(published));
+  const region = screen.getByRole("region");
+  if (first === "move next day") region.focus();
+  await act(async () => {});
+  if (first === "retry leaves") {
+    store.saved[0] = { ...local, confirmedPostId: "original" };
+    await act(async () => {
+      commit(true);
+      await send.completion;
+      store.changed();
+    });
+    const outgoing = screen
+      .getAllByRole("link", { name: url })
+      .find((item) => item !== link);
+    expect(outgoing).toBeDefined();
+    link.focus();
+    rendered.rerender(timeline());
+    expect(screen.getByRole("link", { name: url }) === outgoing).toBe(true);
+    expect(document.activeElement === link).toBe(false);
+    return;
+  }
+  if (first === "replaced") {
+    const original = server("original", 1, {
+      message: "https://example.com/original",
+      pendingPostId: local.pendingId,
+    });
+    rendered.rerender(timeline(original));
+    const replacement = screen.getByRole("link", { name: original.message });
+    expect(replacement.closest("article") === article).toBe(false);
+    expect(document.activeElement === replacement).toBe(false);
+    await act(async () => {
+      commit(true);
+      await send.completion;
+    });
+    return;
+  }
+  if (first === "stored") {
+    const earlier = server("original", 1, {
+      message: url,
+      pendingPostId: local.pendingId,
+    });
+    rendered.rerender(timeline(published, earlier));
+  }
+  const check = () => {
+    const links = screen.getAllByRole("link", { name: url });
+    expect(links).toHaveLength(first === "stored" ? 2 : 1);
+    const target = links.find(
+      (item) => item.closest("article")?.dataset.postId === confirmed.id,
+    );
+    if (keepCollapsed || outgoingOpen) {
+      const action = screen.getByRole("button", { name: "Show full message" });
+      expect(action.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement === action).toBe(true);
+      return;
+    }
+    if (overflow) {
+      expect(
+        screen
+          .getByRole("button", { name: "Collapse message" })
+          .getAttribute("aria-expanded"),
+      ).toBe("true");
+      expect(target?.closest("[inert]")).toBeNull();
+    }
+    if (!overflow) {
+      expect(target === link).toBe(true);
+      expect(target?.closest("article")).toBe(article);
+    }
+    const focused =
+      first === "move next day"
+        ? region
+        : button
+          ? screen.getByRole("button", { name: "Collapse message" })
+          : target;
+    expect(document.activeElement === focused).toBe(true);
+  };
+  check();
+  store.saved[0] = { ...local, confirmedPostId: confirmed.id };
+  await act(async () => {
+    commit(true);
+    await send.completion;
+  });
+  check();
+});
+
+test("the pending reading anchor stays with the stored original after a retry retires", async () => {
+  const { local, store, send, respond, confirmed, commit } =
+    await holdDelivery(null);
+  const retry = server(confirmed.id, 2, { message: "Retry" });
+  const original = server("original", 1, { message: "Original" });
+  const props = { ...view, offline: false, connection: store.connection };
+  const rendered = render(<ConversationTimeline {...props} page={page()} />);
+  await screen.findByText(local.message);
+  await act(async () => respond(confirmed));
+  rendered.rerender(<ConversationTimeline {...props} page={page(retry)} />);
+  const retried = screen.getByText("Retry").closest("article");
+  expect(retried?.dataset.localId).toBe(local.pendingId);
+  store.saved[0] = { ...local, confirmedPostId: original.id };
+  await act(async () => {
+    commit(true);
+    await send.completion;
+  });
+  const both = page(retry, original);
+  rendered.rerender(<ConversationTimeline {...props} page={both} />);
+  await act(async () => {});
+  expect(store.saved).toEqual([]);
+  expect(
+    await store.connection.readPendingPosts.mock.results.at(-1)?.value,
+  ).toEqual([]);
+  const pane = screen.getByRole("region");
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1200 },
+  });
+  for (const row of screen.getAllByRole("article")) {
+    const top = row === retried ? 720 : 220;
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, top - pane.scrollTop, 400, 40);
+  }
+  rendered.rerender(
+    <ConversationTimeline
+      {...props}
+      page={both}
+      restoredPosition={{
+        requestId: 1,
+        place: {
+          atBottom: false,
+          top: 1,
+          anchors: [{ id: local.pendingId, offset: 0, published: false }],
+        },
+      }}
+    />,
+  );
+  expect(pane.scrollTop).toBe(220);
+  expect(retried?.dataset.localId).toBeUndefined();
+  expect(screen.getByText("Original").closest("article")?.dataset.localId).toBe(
+    local.pendingId,
+  );
+});
+
+test("a retry above the gap and the original outgoing reply never share an article key", async () => {
+  const rootId = "r".repeat(26);
+  const { local, store, send, respond, confirmed, commit } =
+    await holdDelivery(rootId);
+  const props = {
+    channelId: local.channelId,
+    rootId,
+    connection: store.connection,
+    userId: "me",
+    history: [server("prior", 0, { rootId })],
+    placement: "afterGap" as const,
+    locale: "en" as const,
+    sessionIssue: vi.fn(),
+  };
+  const hook = renderHook(useConversationOutgoing, { initialProps: props });
+  await act(async () => {});
+  await act(async () => respond(confirmed));
+  const retry = server(confirmed.id, 2, { rootId });
+  hook.rerender({ ...props, history: [retry] });
+  const rows = () => [
+    ...hook.result.current.messages,
+    ...hook.result.current.afterGap,
+  ];
+  const timeline = () => (
+    <TimelineDays
+      messages={rows()}
+      surface="thread"
+      locale="en"
+      author={() => undefined}
+      unknownDate="Unknown"
+      boundary={{
+        index: hook.result.current.messages.length,
+        node: <hr key="gap" />,
+      }}
+    >
+      {(post) => <article key={articleKey(post)}>{post.id}</article>}
+    </TimelineDays>
+  );
+  const rendered = render(timeline());
+  expect(rows().map(articleKey)).toEqual([local.pendingId]);
+  store.saved[0] = { ...local, confirmedPostId: "original" };
+  await act(async () => {
+    commit(true);
+    await send.completion;
+    store.changed();
+  });
+  expect(rows().map((post) => post.id)).toEqual([retry.id, local.pendingId]);
+  rendered.rerender(timeline());
+  expect(new Set(rows().map(articleKey)).size).toBe(2);
+  expect(screen.getAllByRole("article").map((row) => row.textContent)).toEqual(
+    rows().map((post) => post.id),
+  );
+  const original = server("original", 1, {
+    rootId,
+    pendingPostId: local.pendingId,
+  });
+  hook.rerender({ ...props, history: [retry, original] });
+  expect(rows().map((post) => post.id)).toEqual([original.id, retry.id]);
+  rendered.rerender(timeline());
+  expect(new Set(rows().map(articleKey)).size).toBe(2);
+  expect(screen.getAllByRole("article").map((row) => row.textContent)).toEqual(
+    rows().map((post) => post.id),
+  );
+  await act(async () => {});
+  expect(store.saved).toEqual([]);
+  expect(rows().map((row) => row.localId)).toEqual([
+    local.pendingId,
+    undefined,
+  ]);
+});
+
+test("a retry joins the older snapshot before the new attempt and receipt are read", async () => {
+  const local = pending(1, { message: "Same text" });
+  const retry = { ...local, attempt: 2 };
+  const { connection, saved } = account([local], true);
+  let commit!: (matched: boolean) => void;
+  const receipt = new Promise<boolean>((resolve) => {
+    commit = resolve;
+  });
+  const write = vi.fn().mockResolvedValueOnce(retry).mockReturnValue(receipt);
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: write });
+  const id = "p".repeat(26);
+  const delivery = accountDelivery(
+    1,
+    (fn) => fn(),
+    {
+      createPost: async () => ({
+        id,
+        userId: "me",
+        channelId: local.channelId,
+        rootId: "",
+        deleteAt: 0,
+      }),
+    },
+    "me",
+    createPostActivity(),
+    vi.fn(),
+    vi.fn(),
+  );
+  connection.getOutgoingPostState = delivery.getOutgoingPostState;
+  connection.subscribeToPostActivity.mockImplementation(
+    delivery.subscribeToPostActivity,
+  );
+  connection.resendPost.mockImplementation(delivery.resendPost);
+  render(
+    <ConversationTimeline
+      {...view}
+      offline={false}
+      page={page(
+        server(id, 2, { message: local.message }),
+        server("another", 2, { message: local.message }),
+      )}
+      connection={connection}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Send again" }));
+  let release!: (rows: PendingPost[]) => void;
+  connection.readPendingPosts.mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Send anyway" }));
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+  expect(connection.readPendingPosts).toHaveBeenCalledTimes(2);
+  expect(screen.getAllByText(local.message)).toHaveLength(2);
+  expect(connection.retireDeliveredPosts).not.toHaveBeenCalled();
+  saved[0] = retry;
+  await act(async () => release(saved));
+  expect(screen.getAllByText(local.message)).toHaveLength(2);
+  saved[0] = { ...retry, confirmedPostId: id };
+  await act(async () => commit(true));
+  expect(screen.getAllByText(local.message)).toHaveLength(2);
 });
 
 test.each(["quick", "slow", "refused"] as const)(

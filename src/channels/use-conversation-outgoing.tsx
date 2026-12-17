@@ -6,6 +6,7 @@ import {
   conversationRows,
   type OutgoingPlacement,
   type OutgoingRow,
+  type TimelineMessage,
 } from "./conversation-rows.ts";
 import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
 import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
@@ -36,14 +37,12 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {
-  retiredKeys: ReadonlyMap<string, string>;
   records: OutgoingRow[];
   more: boolean;
   pages: number;
   failed: boolean;
 };
 const emptySlice: Slice = {
-  retiredKeys: new Map(),
   records: [],
   more: false,
   pages: 0,
@@ -76,6 +75,70 @@ async function readOutgoingPages(
   return { records, more, pages, failed: false };
 }
 
+// A server article can inherit the outgoing key once. A later stored
+// pairing may change which post suppresses the outgoing row, but must
+// never transfer a mounted article to a different server ID.
+function useArticleKeys(
+  rows: TimelineMessage[],
+  afterGap: TimelineMessage[],
+  userId: string,
+  records: OutgoingRow[],
+) {
+  type Article = { key: string; localId?: string };
+  const [previous, remember] = useState(() => new Map<string, Article>());
+  const { keys, result } = useMemo(() => {
+    const keys = new Map<string, Article>();
+    const pending = new Set(records.map((post) => post.pendingId));
+    // A replacement in the same commit must not reuse a departing
+    // article: React can still have focus on one of its links.
+    const reserved = new Set(
+      Array.from(previous.values(), (article) => article.key),
+    );
+    const identify = (row: TimelineMessage) => {
+      if (row.userId !== userId) return row;
+      if (row.outgoing) {
+        const alternate = "outgoing-" + row.id;
+        if (!reserved.has(row.id) && !reserved.has(alternate)) return row;
+        // Keep the alternate for the lifetime of this outgoing article,
+        // including the render that removes a published retry.
+        keys.set(alternate, { key: alternate });
+        return { ...row, articleKey: alternate };
+      }
+      const inherited =
+        row.localId && !reserved.has(row.localId) ? row.localId : row.id;
+      const prior = previous.get(row.id);
+      const key = prior?.key ?? inherited;
+      // A retry can keep the React key after SQLite pairs its pending ID
+      // with another article. Only retain that article's own reading anchor.
+      const localId =
+        row.localId ??
+        (prior?.localId && !pending.has(prior.localId)
+          ? prior.localId
+          : undefined);
+      keys.set(row.id, { key, localId });
+      if (key === (row.localId ?? row.id) && localId === row.localId)
+        return row;
+      return { ...row, localId, articleKey: key };
+    };
+    return {
+      keys,
+      result: {
+        messages: rows.map(identify),
+        afterGap: afterGap.map(identify),
+      },
+    };
+  }, [rows, afterGap, userId, previous, records]);
+  if (
+    keys.size !== previous.size ||
+    [...keys].some(([id, article]) => {
+      const prior = previous.get(id);
+      return prior?.key !== article.key || prior.localId !== article.localId;
+    })
+  )
+    remember(keys);
+  return result;
+}
+
 /** The caller keys the conversation by account, channel and root. History is newest first. */
 export function useConversationOutgoing({
   connection,
@@ -93,6 +156,19 @@ export function useConversationOutgoing({
   const retry = useRef<(() => void) | null>(null);
   const [slice, setSlice] = useState(emptySlice);
   const copy = outgoingCopy[locale];
+  const visible = enabled ? slice : emptySlice;
+  const { messages, afterGap, matched } = useMemo(
+    () =>
+      conversationRows(
+        history,
+        visible.records,
+        channelId,
+        rootId ?? null,
+        userId,
+        placement,
+      ),
+    [history, visible, channelId, rootId, userId, placement],
+  );
   const currentHistory = useEffectEvent(() => history);
   useEffect(() => {
     if (!enabled) {
@@ -125,21 +201,7 @@ export function useConversationOutgoing({
             state: connection.getOutgoingPostState(post),
           }));
           const published = currentHistory();
-          setSlice((previous) => {
-            // Retiring a receipt must not remount the published article, lose
-            // focus, or reset the disclosure of a long message.
-            const retiredKeys = new Map<string, string>();
-            const visibleIds = new Set(published.map((post) => post.id));
-            for (const [id, key] of previous.retiredKeys)
-              if (visibleIds.has(id)) retiredKeys.set(id, key);
-            for (const post of published)
-              if (post.pendingPostId)
-                retiredKeys.set(post.id, post.pendingPostId);
-            for (const post of previous.records)
-              if (post.confirmedPostId && visibleIds.has(post.confirmedPostId))
-                retiredKeys.set(post.confirmedPostId, post.pendingId);
-            return { ...result, records, retiredKeys };
-          });
+          setSlice({ ...result, records });
           if (published.length && records.length) {
             const { matched } = conversationRows(
               published,
@@ -182,7 +244,29 @@ export function useConversationOutgoing({
     };
     const unsubscribe = connection.subscribeToPostActivity(
       { channelId, rootId },
-      changed,
+      (accepted) => {
+        if (!accepted) return changed();
+        // A retry keeps the pending ID. Its signed response may beat both
+        // the refreshed outgoing list and the SQLite receipt.
+        setSlice((previous) => ({
+          ...previous,
+          records: previous.records.map((row) =>
+            row.pendingId === accepted.pendingId &&
+            row.attempt <= accepted.attempt &&
+            !row.confirmedPostId
+              ? {
+                  ...row,
+                  attempt: accepted.attempt,
+                  state: {
+                    kind: "sending",
+                    actions: {},
+                    attempt: accepted.active,
+                  },
+                }
+              : row,
+          ),
+        }));
+      },
     );
     window.addEventListener("focus", changed);
     window.addEventListener("online", changed);
@@ -201,27 +285,12 @@ export function useConversationOutgoing({
     };
   }, [connection, channelId, rootId, userId, pages, sessionIssue, enabled]);
 
-  const visible = enabled ? slice : emptySlice;
-  const { messages, afterGap, matched } = useMemo(
-    () =>
-      conversationRows(
-        history,
-        visible.records,
-        channelId,
-        rootId ?? null,
-        userId,
-        placement,
-        visible.retiredKeys,
-      ),
-    [history, visible, channelId, rootId, userId, placement],
-  );
   const hasMatchedReceipt = useEffectEvent(() => matched.length > 0);
   useEffect(() => {
     if (history.length && hasMatchedReceipt()) retry.current?.();
   }, [history]);
   return {
-    messages,
-    afterGap,
+    ...useArticleKeys(messages, afterGap, userId, visible.records),
     ownName: copy.you,
     renderOutgoing(post: OutgoingRow) {
       const { state } = post;

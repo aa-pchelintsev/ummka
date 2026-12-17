@@ -740,7 +740,11 @@ export function TimelinePost({
           (recovery ? (
             <p className="timeline-attempt-text">{post.message}</p>
           ) : (
-            <PostBodyDisclosure locale={locale}>
+            <PostBodyDisclosure
+              locale={locale}
+              pendingId={stored.outgoing?.pendingId ?? stored.localId}
+              outgoing={Boolean(stored.outgoing)}
+            >
               <PublishedPostBody
                 imagePost={post.outgoing ? undefined : post}
                 quoteVersion={quotable ? post.updateAt : undefined}

@@ -32,6 +32,7 @@ import type {
   ThreadReadVisit,
 } from "../mattermost/thread-read-coordination.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { articleKey } from "./conversation-rows.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
 import {
@@ -1509,7 +1510,7 @@ function ThreadContent({
     hasContinuation: boolean,
   ) {
     return (
-      <div key={row.localId ?? row.id} className="thread-reply">
+      <div key={articleKey(row)} className="thread-reply">
         {row.id === divider && <LiveUnreadDivider language={locale} thread />}
         <TimelinePost
           post={row}
@@ -2438,10 +2439,11 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       place: append ? { ...place, atEnd: append === "end" } : place,
       edge: edge === "up" || edge === "down" ? edge : undefined,
       postFocus:
-        previous.timeZone !== this.props.timeZone &&
-        focused instanceof HTMLElement &&
-        pane.contains(focused)
-          ? captureTimelineDayFocus(focused)
+        focused instanceof HTMLElement && pane.contains(focused)
+          ? captureTimelineDayFocus(
+              focused,
+              previous.timeZone !== this.props.timeZone,
+            )
           : undefined,
     };
   }

@@ -8,7 +8,7 @@ export type OutgoingRow = PendingPost & {
 };
 
 type Saved = LocalChannelWindow["posts"][number];
-export type TimelineMessage = { localId?: string } & (
+export type TimelineMessage = { localId?: string; articleKey?: string } & (
   | (Saved & { outgoing?: never })
   | (Pick<
       Saved,
@@ -17,6 +17,10 @@ export type TimelineMessage = { localId?: string } & (
       outgoing: OutgoingRow;
     })
 );
+
+export function articleKey(post: TimelineMessage) {
+  return post.articleKey ?? post.localId ?? post.id;
+}
 
 export type OutgoingPlacement = "timeline" | "afterGap" | "hidden";
 
@@ -28,39 +32,48 @@ export function conversationRows(
   rootId: string | null,
   userId: string,
   placement: OutgoingPlacement,
-  retiredKeys?: ReadonlyMap<string, string>,
 ) {
   const confirmed = new Map<string, PendingPost>();
   const scoped = pending.filter(
     (post) => post.channelId === channelId && post.rootId === rootId,
   );
-  for (const post of scoped)
-    if (post.confirmedPostId) confirmed.set(post.confirmedPostId, post);
+  // Prefer a stored pairing if a retry created another server post.
+  const echoes = new Map<string, string>();
+  if (scoped.length)
+    for (const row of history)
+      if (
+        row.pendingPostId &&
+        row.userId === userId &&
+        row.channelId === channelId &&
+        row.rootId === rootId
+      )
+        echoes.set(row.pendingPostId, row.id);
+  for (const post of scoped) {
+    const id =
+      post.confirmedPostId ??
+      echoes.get(post.pendingId) ??
+      (post.state.kind === "sending" ? post.state.attempt.postId : undefined);
+    if (id) confirmed.set(id, post);
+  }
 
-  const attempts = new Map(scoped.map((post) => [post.pendingId, post]));
   const matched = new Set<string>();
   const matchedAttempts = new Set<string>();
   const saved: TimelineMessage[] = [];
   for (let i = history.length - 1; i >= 0; i--) {
     const post = history[i];
-    const observed = post.pendingPostId
-      ? attempts.get(post.pendingPostId)
-      : undefined;
-    const local =
-      confirmed.get(post.id) ??
-      (observed?.confirmedPostId === null ? observed : undefined);
-    const localId = local?.pendingId ?? retiredKeys?.get(post.id);
+    const local = confirmed.get(post.id);
     if (
-      localId &&
+      local &&
       post.userId === userId &&
       post.channelId === channelId &&
       post.rootId === rootId
     ) {
-      if (local) {
+      // An HTTP response can identify the row before the native transaction
+      // has attached its receipt. Only stored matches can retire the attempt.
+      if (local.confirmedPostId || post.pendingPostId === local.pendingId)
         matched.add(post.id);
-        matchedAttempts.add(local.pendingId);
-      }
-      saved.push({ ...post, localId });
+      matchedAttempts.add(local.pendingId);
+      saved.push({ ...post, localId: local.pendingId });
     } else saved.push(post);
   }
   const messages: TimelineMessage[] = [];

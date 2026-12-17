@@ -1,4 +1,5 @@
 import {
+  createContext,
   type ReactNode,
   useContext,
   useEffectEvent,
@@ -150,16 +151,26 @@ function updateClippedControls(text: HTMLDivElement, viewport: HTMLDivElement) {
   return lostFocus;
 }
 
+// An outgoing post can remount under a different day on confirmation.
+export type OutgoingBody = { element: HTMLDivElement; expanded: boolean };
+export const OutgoingBodies = createContext<Map<string, OutgoingBody> | null>(
+  null,
+);
 export function PostBodyDisclosure({
+  pendingId,
+  outgoing,
   children,
   locale,
   maxHeight,
 }: {
+  pendingId?: string;
+  outgoing?: boolean;
   children: ReactNode;
   locale: EntryLanguage;
   maxHeight?: number;
 }) {
   const id = useId();
+  const disclosure = useRef<HTMLDivElement>(null);
   const { permits, measure: measureMentions } = useDisclosureMentions();
   const viewport = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -167,7 +178,29 @@ export function PostBodyDisclosure({
   const contentChanges = useRef<MutationObserver | null>(null);
   const position = useRef<DisclosurePosition | null>(null);
   const owner = useContext(TimelineLayoutScrollOwner);
-  const [expanded, setExpanded] = useState(false);
+  const remembered = useContext(OutgoingBodies);
+  const [choice, setExpanded] = useState<boolean>();
+  const expanded = choice ?? false;
+  const source = !outgoing && pendingId && remembered?.get(pendingId);
+  if (source && source.expanded !== expanded) {
+    // Preserve the published choice unless focus is moving from the outgoing
+    // action or a link that the collapsed body could hide.
+    const active = source.element.ownerDocument.activeElement;
+    const focused = source.element.contains(active);
+    if (
+      source.expanded
+        ? choice === undefined || focused
+        : focused && active?.hasAttribute("data-published-disclosure-action")
+    )
+      setExpanded(source.expanded);
+  }
+  useLayoutEffect(() => {
+    if (!outgoing || !pendingId || !remembered || !disclosure.current) return;
+    remembered.set(pendingId, { element: disclosure.current, expanded });
+    return () => {
+      remembered.delete(pendingId);
+    };
+  }, [outgoing, pendingId, expanded, remembered]);
   const [measured, setMeasured] = useState(() => ({
     limit: Math.min(maxHeight ?? Infinity, heightLimit()),
     overflow: false,
@@ -299,7 +332,11 @@ export function PostBodyDisclosure({
   });
 
   return (
-    <div className="post-body-disclosure" data-published-disclosure="">
+    <div
+      ref={disclosure}
+      className="post-body-disclosure"
+      data-published-disclosure=""
+    >
       <div
         id={id}
         className="post-body-disclosure-viewport"

@@ -31,6 +31,7 @@ export async function deliverAccountPost(
   pending: PendingPost,
   receipts: Receipts,
   requestSettled?: () => void,
+  accepted?: (postId: string) => void,
 ): Promise<DeliveryResult> {
   let post: Post;
   try {
@@ -77,6 +78,7 @@ export async function deliverAccountPost(
   ) {
     return { kind: "unconfirmed" };
   }
+  accepted?.(post.id);
   const matched = await receipts.confirmPostDelivery(
     { kind: "response", requestPendingId: pending.pendingId },
     post,

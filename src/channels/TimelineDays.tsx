@@ -10,6 +10,7 @@ import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
 import { useAccountTimeZone } from "./display-preferences.ts";
+import { OutgoingBodies, type OutgoingBody } from "./PostBodyDisclosure.tsx";
 import {
   type PrivateNotice,
   PrivateSystemMessage,
@@ -38,8 +39,8 @@ export function captureTimelineDayFocus(
   const eventFocus = captureSystemEventFocus(control);
   if (eventFocus)
     return (pane: Element) => eventFocus(pane)?.focus({ preventScroll: true });
-  if (!regrouped) return;
   const post = control?.closest<HTMLElement>("article[data-post-id]");
+  if (!regrouped && !post?.dataset.outgoing) return;
   const postId = post?.dataset.postId;
   if (!control || !post || !postId) return;
   const href = control.getAttribute("href");
@@ -74,9 +75,13 @@ export function captureTimelineDayFocus(
         }
       : undefined;
   return (pane: Element) => {
-    const row = pane.querySelector<HTMLElement>(
-      `article[data-post-id="${CSS.escape(postId)}"]`,
-    );
+    const row =
+      pane.querySelector<HTMLElement>(
+        `article[data-post-id="${CSS.escape(postId)}"]`,
+      ) ??
+      pane.querySelector<HTMLElement>(
+        `article[data-local-id="${CSS.escape(postId)}"]`,
+      );
     if (!row) return;
     const candidate = index < 0 ? undefined : matchingControls(row)[index];
     const target =
@@ -84,6 +89,21 @@ export function captureTimelineDayFocus(
         ? candidate
         : row;
     target.focus({ preventScroll: true });
+    if (
+      !candidate &&
+      control.hasAttribute("data-published-disclosure-action")
+    ) {
+      // The new day group measures overflow in a layout effect. Its button
+      // mounts on the next commit, before the browser paints.
+      queueMicrotask(() => {
+        if (document.activeElement !== row || !pane.contains(row)) return;
+        const button = row.querySelector<HTMLElement>(
+          "[data-published-disclosure-action]",
+        );
+        if (button && !button.closest("[inert], [hidden], :disabled"))
+          button.focus({ preventScroll: true });
+      });
+    }
     if (selection && target instanceof HTMLTextAreaElement)
       target.setSelectionRange(
         selection.start,
@@ -215,6 +235,7 @@ export function TimelineDays({
   const own = useContext(OwnPublishedPost);
   const accountZone = useAccountTimeZone();
   const timeZone = zone ?? accountZone;
+  const [outgoingBodies] = useState(() => new Map<string, OutgoingBody>());
   const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
   function remember(ids: readonly string[]) {
     setRevealedIds((previous) => new Set([...previous, ...ids]));
@@ -406,40 +427,42 @@ export function TimelineDays({
   });
   return (
     <PresentEventProfile value={separateEvents ? dialog.present : null}>
-      <EventProfileFocus.Provider value={setProfileGroup}>
-        {boundary?.index === 0 && boundary.node}
-        {days.map(({ key, full, label, iso, rows }) => (
-          <div key={key} className="timeline-day-group">
-            <div className="timeline-day">
-              {iso ? (
-                <time
-                  dateTime={iso}
-                  aria-description={full}
-                  data-tooltip={full}
-                >
-                  {label}
-                </time>
-              ) : (
-                <span>{label}</span>
-              )}
+      <OutgoingBodies value={outgoingBodies}>
+        <EventProfileFocus.Provider value={setProfileGroup}>
+          {boundary?.index === 0 && boundary.node}
+          {days.map(({ key, full, label, iso, rows }) => (
+            <div key={key} className="timeline-day-group">
+              <div className="timeline-day">
+                {iso ? (
+                  <time
+                    dateTime={iso}
+                    aria-description={full}
+                    data-tooltip={full}
+                  >
+                    {label}
+                  </time>
+                ) : (
+                  <span>{label}</span>
+                )}
+              </div>
+              {rows.map((row, index) => {
+                if ("node" in row) return row.node;
+                const next = rows[index + 1];
+                return children(
+                  row.post,
+                  row.continuation,
+                  !!next && "continuation" in next && next.continuation,
+                  row.group,
+                );
+              })}
             </div>
-            {rows.map((row, index) => {
-              if ("node" in row) return row.node;
-              const next = rows[index + 1];
-              return children(
-                row.post,
-                row.continuation,
-                !!next && "continuation" in next && next.continuation,
-                row.group,
-              );
-            })}
-          </div>
-        ))}
-        {boundary &&
-          boundary.index > 0 &&
-          boundary.index === messages.length &&
-          boundary.node}
-      </EventProfileFocus.Provider>
+          ))}
+          {boundary &&
+            boundary.index > 0 &&
+            boundary.index === messages.length &&
+            boundary.node}
+        </EventProfileFocus.Provider>
+      </OutgoingBodies>
       {dialog.card}
     </PresentEventProfile>
   );
