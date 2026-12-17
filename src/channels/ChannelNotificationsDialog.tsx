@@ -8,12 +8,12 @@ import {
   useState,
 } from "react";
 import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { createNotificationSoundPlayer } from "../device/notification-sound-player.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { ChannelNotificationFields } from "./ChannelNotificationFields.tsx";
 import { ContextPanelHeader } from "./ContextPanelHeader.tsx";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import { ChannelNotificationForm } from "./channel-notification-form.ts";
-import { createNotificationSoundPreview } from "./notification-sound-preview.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 import "./channel-notifications-dialog.css";
@@ -70,7 +70,7 @@ function NotificationDialog({
     submit = useRef<HTMLButtonElement>(null),
     saving = useRef<AbortController | null>(null),
     id = useId();
-  const [preview] = useState(createNotificationSoundPreview);
+  const [preview] = useState(createNotificationSoundPlayer);
   const [state, setState] = useState<{
     form: ChannelNotificationForm;
     defaults: { desktop?: string; push?: string };

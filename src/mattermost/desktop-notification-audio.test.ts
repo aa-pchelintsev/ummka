@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { stubPlayback } from "../channels/notification-playback.test-utils.ts";
+import { stubPlayback } from "../device/notification-playback.test-utils.ts";
 import { desktopNotificationAudio } from "./desktop-notification-audio.ts";
 
 afterEach(() => {

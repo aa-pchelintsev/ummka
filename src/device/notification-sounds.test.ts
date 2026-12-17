@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createNotificationSoundPreview } from "./notification-sound-preview.ts";
+import { createNotificationSoundPlayer } from "./notification-sound-player.ts";
 import {
   notificationSounds,
   notificationSoundUrl,
@@ -30,7 +30,7 @@ function setup() {
   }
   vi.stubGlobal("Audio", AudioStub);
   return {
-    preview: createNotificationSoundPreview(),
+    preview: createNotificationSoundPlayer(),
     created: AudioStub.created,
   };
 }

@@ -1,9 +1,12 @@
 import { type RefObject, useId, useRef, useState } from "react";
 import { WindowSelect } from "../controls/WindowSelect.tsx";
+import {
+  type NotificationSound,
+  notificationSounds,
+} from "../device/notification-sounds.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import { notificationCopy } from "./channel-notification-copy.ts";
 import type { ChannelNotificationForm } from "./channel-notification-form.ts";
-import { notificationSounds } from "./notification-sounds.ts";
 
 type FormProps = {
   form: ChannelNotificationForm;
@@ -13,7 +16,7 @@ type FormProps = {
   busy: boolean;
   groupDefaults: { desktop?: string; push?: string };
   changed: () => void;
-  play: (sound: (typeof notificationSounds)[number] | "off") => void;
+  play: (sound: NotificationSound | "off") => void;
 };
 type Text = typeof notificationCopy.ru;
 const levels = ["all", "mention", "none"] as const;

@@ -2,20 +2,14 @@ import type {
   ChannelNotifyProps,
   UserNotifyProps,
 } from "../../vendor/mattermost/index.js";
+import type { NotificationSound } from "../device/notification-sounds.ts";
 import { accountThreadLevel } from "../mattermost/channel-notifications.ts";
 import { desktopNotificationSound } from "../mattermost/desktop-notification-sound.ts";
 
 type Device = "desktop" | "push";
 type Level = "all" | "mention" | "none";
 type Threads = Exclude<Level, "none">;
-type DesktopSound =
-  | "off"
-  | "Bing"
-  | "Crackle"
-  | "Down"
-  | "Hello"
-  | "Ripple"
-  | "Upstairs";
+type DesktopSound = "off" | NotificationSound;
 type ChannelKind = "O" | "P" | "G";
 type NotificationSource = {
   account: UserNotifyProps;

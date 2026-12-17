@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef } from "react";
 import { isMobile } from "../build-platform";
 import { WindowSelect } from "../controls/WindowSelect";
+import { notificationSounds } from "../device/notification-sounds";
 import type { EntryLanguage } from "../entry/language";
 import { desktopNotificationSound } from "../mattermost/desktop-notification-sound";
 import type { ServerPolicy } from "../mattermost/workspace-preferences";
 import { notificationCopy } from "./channel-notification-copy";
-import { notificationSounds } from "./notification-sounds";
 import {
   type NotificationValues,
   useAccountNotificationForm,
