@@ -148,6 +148,72 @@ test("closing Settings keeps the DEB progress and result until the card is dismi
 });
 
 test.each([
+  { reason: "deb-authorization", settings: false, message: /получить права/ },
+  { reason: "deb-apt", settings: true, message: /APT не смог/ },
+])(
+  "a daily check due during installation preserves $reason recovery",
+  async ({ reason, settings, message }) => {
+    let offer = { version: "1.0.0", downloaded: false };
+    let fail!: (reason: string) => void;
+    vi.mocked(invoke).mockImplementation(async (cmd) => {
+      if (cmd === "installed_app_update") return null;
+      if (cmd === "check_app_update") return offer;
+      if (cmd === "download_app_update") {
+        offer = { ...offer, downloaded: true };
+        return;
+      }
+      if (cmd === "install_app_update")
+        return new Promise<void>((_, reject) => {
+          fail = reject;
+        });
+      if (cmd === "save_deb_update") return true;
+      throw Error(cmd);
+    });
+    const start = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    async function wakeAfterDays(days: number) {
+      clock.mockReturnValue(start + days * day);
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    try {
+      const { rerender } = render(workspace(settings));
+      await click("Скачать");
+      clock.mockReturnValue(start + day - 1000);
+      await click("Установить");
+      await wakeAfterDays(1);
+      expect(calls("check_app_update")).toHaveLength(1);
+      await act(async () => fail(reason));
+      expect(calls("check_app_update")).toHaveLength(2);
+      for (const showSettings of [settings, !settings]) {
+        rerender(workspace(showSettings));
+        expect(screen.getByText(message)).toBeTruthy();
+        expect(screen.getByText("Повторить установку")).toBeTruthy();
+        expect(screen.getByText("Сохранить .deb…")).toBeTruthy();
+        expect(screen.getByText("Инструкция по ручной установке")).toBeTruthy();
+      }
+      await click("Сохранить .deb…");
+      await screen.findByText(/Пакет сохранён/);
+      await wakeAfterDays(2);
+      expect(calls("check_app_update")).toHaveLength(3);
+      expect(screen.getByText(/Пакет сохранён/)).toBeTruthy();
+      expect(screen.queryByText("Сохранить .deb…")).toBeNull();
+      offer = { version: "1.1.0", downloaded: false };
+      await wakeAfterDays(3);
+      expect(screen.getByText(/Ummka 1\.1\.0/)).toBeTruthy();
+      expect(screen.getByText("Скачать")).toBeTruthy();
+      expect(screen.queryByText("Повторить установку")).toBeNull();
+      expect(calls("download_app_update")).toHaveLength(1);
+      expect(calls("install_app_update")).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+test.each([
   ["deb-authorization", "получить права", "authorize installation"],
   ["deb-apt", "в терминале", "in the terminal"],
   ["deb-network", "подключение к интернету", "internet connection"],

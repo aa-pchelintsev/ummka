@@ -632,6 +632,10 @@ function UpdateProvider({
   const installing = phase === "applying";
   const deb = linux && !appImage.current;
   const debPending = deb && (phase === "opening" || phase === "deb-busy");
+  const debRecoveryVersion =
+    deb && (isDebPhase(phase) || phase === "failedInstall")
+      ? versionOffered
+      : null;
   usePackageLock(phase === "deb-busy", setPhase);
   useLayoutEffect(() => {
     if (!installing) return;
@@ -732,7 +736,6 @@ function UpdateProvider({
       busy.current = true;
       pendingCheck.current = source;
       if (manual) setPhase("checking");
-      setDebSave("idle");
       setRefreshing(true);
       try {
         if (linux) {
@@ -745,6 +748,17 @@ function UpdateProvider({
           }
         }
         const result = await checkUpdate(manual ? "manual" : "automatic");
+        // The host keeps the verified DEB only if both version and signature match.
+        if (
+          pendingCheck.current === "automatic" &&
+          result?.downloaded &&
+          !result.appImage &&
+          result.version === debRecoveryVersion
+        ) {
+          showResult("automatic");
+          return;
+        }
+        setDebSave("idle");
         downloaded.current = result?.downloaded ?? false;
         setVersionOffered(result?.version ?? "");
         appImage.current = linux && !!result?.appImage;
@@ -778,7 +792,7 @@ function UpdateProvider({
         setRefreshing(false);
       }
     },
-    [debPending, downloadOffer, linux, restartVersion],
+    [debPending, debRecoveryVersion, downloadOffer, linux, restartVersion],
   );
   useEffect(() => {
     if (!linux) return;
