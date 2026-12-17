@@ -2064,10 +2064,12 @@ test.each([
   },
 );
 
-test.each(["heading", "sidebar"])(
+test.each(["heading", "sidebar", "quick actions"])(
   "a guest can open and cancel the leave prompt from the %s",
   async (source) => {
-    const { account } = start();
+    const { account } = start({
+      width: source === "quick actions" ? 390 : 1180,
+    });
     account.readSavedTeamRoles.mockResolvedValue({
       systemRoles: "system_guest",
       definitions: [
@@ -2078,14 +2080,15 @@ test.each(["heading", "sidebar"])(
       ],
     });
     await draft();
-    if (source === "heading") {
+    if (source !== "sidebar") {
+      const quick = source === "quick actions";
       fireEvent.click(
         screen.getByRole("button", {
-          name: isMobile ? "Channel actions" : "Channel menu, Home",
+          name: quick ? "Channel actions" : "Channel menu, Home",
         }),
       );
       fireEvent.click(
-        screen.getByRole(isMobile ? "button" : "menuitem", {
+        screen.getByRole(quick ? "button" : "menuitem", {
           name: "Leave channel",
         }),
       );
