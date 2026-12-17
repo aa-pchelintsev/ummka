@@ -130,6 +130,7 @@ fn check_package(path: &Path, version: &str) -> Result<(), Failure> {
 }
 
 fn apt(path: &Path) -> Command {
+    let archives = path.parent().expect("private package directory");
     let mut command = system_command("/usr/bin/apt-get");
     command
         .args([
@@ -144,6 +145,9 @@ fn apt(path: &Path) -> Command {
             "DPkg::Use-Pty=0",
             "-o",
             "DPkg::Lock::Timeout=10",
+            // APT can reuse a different cached archive with the same identity and size.
+            "-o",
+            &format!("Dir::Cache::archives={}", archives.display()),
             "install",
             "--",
         ])
