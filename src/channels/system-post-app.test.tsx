@@ -1,3 +1,30 @@
+import {
+  acks,
+  base,
+  boot,
+  device,
+  enqueue,
+  foreign,
+  href,
+  namedHref,
+  namedPostDestination,
+  nested,
+  observedReadingHistory,
+  openSyntheticDesign,
+  originPost,
+  otherUser,
+  pressBack,
+  publishedConversation,
+  queue,
+  savedPanel,
+  savedReturn,
+  sessions,
+  waitForPublishedReceipt,
+  wake,
+} from "./system-post-app.test-utils.ts";
+
+// The native mocks must be installed before the application loads.
+
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -9,8 +36,8 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
+import { expect, test, vi } from "vitest";
+import { ResponseError } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import {
   isAndroid,
@@ -31,7 +58,6 @@ import {
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { inspectInstallation } from "../mattermost/inspect-installation.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { PostObservationSuperseded } from "../mattermost/message-anchors.ts";
 import {
   getCurrentAccountId,
   openAccountRestConnection,
@@ -57,89 +83,9 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
-import { createPublishedReadingHistory } from "./published-reading-history.ts";
 import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
 
-vi.mock("../entry/use-system-permalink.tsx", { spy: true });
-
-vi.mock("./published-reading-history.ts", async (actual) => {
-  const module =
-    await actual<typeof import("./published-reading-history.ts")>();
-  return {
-    ...module,
-    createPublishedReadingHistory: vi.fn(module.createPublishedReadingHistory),
-  };
-});
-
-let nativeBack: (() => void) | undefined;
-vi.mock("@tauri-apps/api/app", () => ({
-  onBackButtonPress: vi.fn(async (pressed: () => void) => {
-    nativeBack = pressed;
-    return {
-      unregister: () => {
-        if (nativeBack === pressed) nativeBack = undefined;
-      },
-    };
-  }),
-}));
-function pressBack() {
-  if (process.env.TAURI_ENV_PLATFORM === "android") {
-    expect(nativeBack).toBeTypeOf("function");
-    act(() => nativeBack?.());
-  } else fireEvent.keyDown(document.body, { key: "Escape" });
-}
-
-vi.mock("../mattermost/device-launch.ts", () => ({
-  getDeviceLaunchContext: vi.fn(),
-}));
-vi.mock("../mattermost/native-rest.ts", () => ({
-  openAccountRestConnection: vi.fn(),
-  getCurrentAccountId: vi.fn(),
-}));
-
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-vi.mock("@tauri-apps/api/core", async (original) => ({
-  ...(await original<typeof import("@tauri-apps/api/core")>()),
-  invoke: vi.fn(),
-}));
-vi.mock("../mattermost/inspect-installation.ts", async (original) => ({
-  ...(await original<typeof import("../mattermost/inspect-installation.ts")>()),
-  inspectInstallation: vi.fn(),
-}));
-vi.mock("../mattermost/password-sign-in", () => ({
-  presentPasswordSignIn: vi.fn(),
-  dismissPasswordSignIn: vi.fn(),
-}));
-vi.mock("../mattermost/browser-sign-in.ts", async (original) => ({
-  ...(await original<typeof import("../mattermost/browser-sign-in.ts")>()),
-  cancelBrowserSignIn: vi.fn(),
-  signInWithBrowser: vi.fn(),
-}));
-
-const base = "https://example.test",
-  nested = base + "/install",
-  otherUser = "z".repeat(26);
-const href = (id: string, server = base) => server + "/_redirect/pl/" + id;
-const namedHref = (id: string, team: string, channel = "design") =>
-  `${base}/${team}/channels/${channel}/${id}`;
-const foreign = "https://outside.example.test/private/path";
 const unsupported = `${base}/winter/threads/${"s".repeat(26)}`;
-type QueueItem = {
-  id: string;
-  href: string;
-  recipient?: { serverUrl: string; userId: string };
-};
-let queue: QueueItem[],
-  acks: { id: string; row: string | undefined; thread: boolean }[],
-  wake: (() => void) | undefined,
-  visible: boolean,
-  selected: string,
-  saved: string[],
-  sessions: Map<string, string>;
-function enqueue(id: string, url: string) {
-  queue.push({ id, href: url });
-  wake?.();
-}
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -168,49 +114,6 @@ async function waitForPostActions() {
 function closeLink() {
   fireEvent.click(screen.getByRole("button", { name: "Don’t open this link" }));
 }
-function boot(options: Parameters<typeof fixture>[0] = {}) {
-  const setup = fixture({
-    ...options,
-    launch: async () =>
-      sessions.has(selected)
-        ? {
-            status: "ready",
-            serverUrl: selected,
-            userId: sessions.get(selected) as string,
-            installations: saved,
-          }
-        : {
-            status: "sign_in_required",
-            serverUrl: selected,
-            installations: saved,
-          },
-  });
-  const peer = {
-    ...setup.account,
-    rid: 10,
-    lifetime: new AbortController().signal,
-  };
-  type Connection = Awaited<ReturnType<typeof openAccountRestConnection>>;
-  vi.mocked(openAccountRestConnection).mockImplementation(
-    async (url) =>
-      (url === nested ? peer : setup.account) as unknown as Connection,
-  );
-  return setup;
-}
-function namedPostDestination(teamId: string, name: string) {
-  return {
-    kind: "channel",
-    team: { id: teamId, name, displayName: name },
-    channel: {
-      id: design,
-      name: "design",
-      displayName: "Design",
-      type: "O",
-      archived: false,
-      membership: "member",
-    },
-  } as const;
-}
 function namedPost(options?: Parameters<typeof boot>[0]) {
   const setup = boot(options);
   const name = options?.cross ? "summer" : "winter";
@@ -222,74 +125,8 @@ function namedPost(options?: Parameters<typeof boot>[0]) {
   setup.account.readNamedChannelDestination.mockResolvedValue(destination);
   return { ...setup, destination, name };
 }
-beforeEach(() => {
-  queue = [];
-  acks = [];
-  wake = undefined;
-  visible = true;
-  selected = base;
-  saved = [base, nested];
-  sessions = new Map([
-    [base, user],
-    [nested, otherUser],
-  ]);
-  vi.mocked(getCurrentAccountId).mockImplementation(
-    async (url) => sessions.get(url) ?? null,
-  );
-  vi.mocked(listen).mockImplementation(async (event, handler) => {
-    if (event !== "channels-link-available") return () => {};
-    const notify = () => handler({ event, id: 1, payload: undefined });
-    wake = notify;
-    return () => {
-      if (wake === notify) wake = undefined;
-    };
-  });
-  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
-    if (cmd === "read_desktop_window_chrome")
-      return { mode: "windowed", revision: 1 };
-    if (cmd === "delivered_mac_recipients") return [];
-    if (cmd === "list_installations") return [...saved];
-    if (cmd === "read_installation_selection")
-      return { selected, installations: [...saved] };
-    if (cmd === "select_installation" || cmd === "connect_installation") {
-      selected = (args as { serverUrl: string }).serverUrl;
-      return;
-    }
-    if (cmd === "pending_channels_link") {
-      const head = queue[0];
-      return head ? { ...head, waiting: queue.length - 1 } : null;
-    }
-    if (cmd === "acknowledge_channels_link") {
-      const { id } = args as { id: string };
-      expect(id).toBe(queue[0]?.id);
-      const el = document.activeElement as HTMLElement;
-      acks.push({
-        id,
-        row: el.closest<HTMLElement>("[data-post-id]")?.dataset.postId,
-        thread: !!el.closest(".thread-feed"),
-      });
-      queue.shift();
-      return true;
-    }
-    throw Error("unexpected native operation " + cmd);
-  });
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
-    function (this: HTMLElement) {
-      if (
-        this.matches(
-          ".channels-bar, .channels-pane-head, .context-panel-header, .panel-heading",
-        )
-      )
-        return new DOMRect();
-      return this.dataset.postId
-        ? new DOMRect(0, visible ? 20 : 550, 400, 45)
-        : new DOMRect(0, 0, 400, 500);
-    },
-  );
-});
-afterEach(() => vi.restoreAllMocks());
 test("cold root waits until the focused row enters the actual viewport; the next warm reply is acknowledged inside its thread", async () => {
-  visible = false;
+  device.visible = false;
   queue.push({ id: "1", href: href(root.id) });
   const { account } = boot();
   await waitFor(() =>
@@ -312,7 +149,7 @@ test("cold root waits until the focused row enters the actual viewport; the next
     enqueue("3", href(reply.id));
   });
   expect(account.readPostAnchor).toHaveBeenCalledTimes(1);
-  visible = true;
+  device.visible = true;
   fireEvent.scroll(document.activeElement as Element);
   const expected = [
     { id: "1", row: root.id, thread: false },
@@ -399,7 +236,7 @@ test.each([
     const slowRead = deferred();
     const delivery = "cold-link-under-lock";
     const destination = timing === "same account" ? base : nested;
-    if (destination === base) saved = [base];
+    if (destination === base) device.saved = [base];
     if (timing !== "arrives during preparation")
       queue.push({ id: delivery, href: href(root.id, destination) });
     const { account, view } = boot();
@@ -508,7 +345,7 @@ test.each(["ready peer", "signed-out peer", "old lookup failed"])(
           expect(open).toHaveBeenCalledExactlyOnceWith(nested, otherUser),
         );
       else expect(open).not.toHaveBeenCalled();
-      selected = nested;
+      device.selected = nested;
       if (outcome === "old lookup failed")
         await act(async () => releaseLookup.resolve());
       if (outcome === "signed-out peer") {
@@ -569,7 +406,7 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
     const replacedAgain = change === "replaced twice";
     const changedServer = change === "same user on another server";
     const latestServer = changedServer ? nested : base;
-    if (!changedServer) saved = [base];
+    if (!changedServer) device.saved = [base];
     const latestUser = changedServer
       ? user
       : replacedAgain
@@ -610,7 +447,7 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
     expect(acks).toEqual([]);
     if (changedServer) {
       sessions.set(nested, user);
-      selected = nested;
+      device.selected = nested;
     } else sessions.set(base, otherUser);
     await act(async () => inbox.resolve());
 
@@ -632,7 +469,7 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
       await within(notice).findByText("The linked message is waiting.");
       expect(account.readPostAnchor).not.toHaveBeenCalled();
       expect(acks).toEqual([]);
-      visible = false;
+      device.visible = false;
       fireEvent.click(
         within(notice).getByRole("button", { name: "Try again" }),
       );
@@ -643,7 +480,7 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
         `[data-post-id="${root.id}"]`,
       );
       if (!row) throw Error("Missing replacement login destination");
-      visible = true;
+      device.visible = true;
       fireEvent.scroll(row);
     }
     await waitFor(() =>
@@ -663,7 +500,7 @@ test.each(["replaced user", "replaced twice", "same user on another server"])(
 
 test("a cold link survives the retirement of a rotated credential for the same account", async () => {
   const inbox = holdSystemInbox();
-  saved = [base];
+  device.saved = [base];
   const delivery = "cold-link-after-credential-rotation";
   queue.push({ id: delivery, href: href(root.id) });
   const { account } = boot();
@@ -705,7 +542,7 @@ test("a cold link stays pending when the history bind retires the captured user 
     }
     return originalInvoke(command, args);
   });
-  saved = [base];
+  device.saved = [base];
   const delivery = "cold-link-after-history-retirement";
   queue.push({ id: delivery, href: href(root.id) });
   const { getDeviceLaunchContext } = await vi.importActual<
@@ -781,7 +618,7 @@ test.each([
       }
       return sessions.get(url) ?? null;
     });
-    saved = [base];
+    device.saved = [base];
     const delivery = "cold-link-after-speculative-read-failure";
     queue.push({ id: delivery, href: href(root.id) });
     const { getDeviceLaunchContext } = await vi.importActual<
@@ -1179,7 +1016,7 @@ for (const surface of ["channel", "thread"] as const) {
   );
 }
 test("a cold named post opens in its team and a warm named reply is delivered inside its thread", async () => {
-  visible = false;
+  device.visible = false;
   queue.push({ id: "root", href: namedHref(root.id, "summer") });
   const { account } = namedPost({ cross: true });
   await waitFor(() =>
@@ -1202,7 +1039,7 @@ test("a cold named post opens in its team and a warm named reply is delivered in
   ]);
   expect(acks).toEqual([]);
   act(() => enqueue("reply", namedHref(reply.id, "summer")));
-  visible = true;
+  device.visible = true;
   fireEvent.scroll(document.activeElement as Element);
   await waitFor(() =>
     expect(acks).toEqual([
@@ -1364,7 +1201,7 @@ test("selects only the deepest saved address and its own current user", async ()
   await screen.findByRole("textbox", { name: "Message #Home…" });
   act(() => enqueue("1", href(root.id, nested)));
   await waitFor(() => expect(acks[0]?.row).toBe(root.id));
-  expect(selected).toBe(nested);
+  expect(device.selected).toBe(nested);
   expect(vi.mocked(openAccountRestConnection).mock.calls).toEqual([
     [base, user],
     [nested, otherUser],
@@ -1392,7 +1229,7 @@ test("unknown, malformed and recognized unsupported addresses each wait for dism
 });
 
 test("the cold entry shows the count for its own head and closing keeps the address and restores focus", async () => {
-  saved = [];
+  device.saved = [];
   queue.push(
     { id: "A", href: foreign },
     { id: "B", href: foreign },
@@ -1442,20 +1279,20 @@ test.each([false, true])(
   "a warm link appears once on the current methods screen (added from a saved server: %s)",
   async (fromSaved) => {
     sessions.clear();
-    saved = fromSaved ? [base] : [];
+    device.saved = fromSaved ? [base] : [];
     const target = fromSaved ? nested : base;
     fixture({
       launch: async () =>
-        saved.length
+        device.saved.length
           ? {
               status: "sign_in_required",
-              serverUrl: selected,
-              installations: saved,
+              serverUrl: device.selected,
+              installations: device.saved,
             }
           : { status: "first_launch" },
     });
     vi.mocked(inspectInstallation).mockImplementation(async (serverUrl) => {
-      if (!saved.includes(serverUrl)) saved.push(serverUrl);
+      if (!device.saved.includes(serverUrl)) device.saved.push(serverUrl);
       return {
         serverUrl,
         siteName: "Winter",
@@ -1520,7 +1357,7 @@ test.each([false, true])(
 );
 
 test("a warm outcome preserves typing and an address error, then leaves after successful connection", async () => {
-  saved = [];
+  device.saved = [];
   fixture({
     launch: async () =>
       vi
@@ -1640,7 +1477,7 @@ test.skipIf(targetPlatform === "linux")(
 );
 
 test("confirming a connection leaves a delivery that has not been shown for the next form", async () => {
-  saved = [];
+  device.saved = [];
   let confirmConnection: (() => void) | undefined;
   fixture({
     launch: async () => {
@@ -1916,7 +1753,7 @@ test("opening another timeline thread during a reply history check lets the next
 });
 
 test("losing the position before acknowledging a system post offers an explicit retry", async () => {
-  visible = false;
+  device.visible = false;
   queue.push({ id: "1", href: href(root.id) });
   const { account } = boot();
   await waitFor(() =>
@@ -1935,7 +1772,7 @@ test("losing the position before acknowledging a system post offers an explicit 
     scrollHeight: { value: 1200 },
   });
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  visible = true;
+  device.visible = true;
   account.readChannelWindow.mockResolvedValue(null);
   act(() => account.notifyChannelHistoryChanged(design));
   await screen.findByText(/Couldn’t open the linked message/);
@@ -1997,7 +1834,7 @@ test("a routed cold link can be declined while the device account is still loadi
       status: "ready" as const,
       serverUrl: base,
       userId: user,
-      installations: saved,
+      installations: device.saved,
     };
   });
   const { account } = fixture({ launch });
@@ -2027,24 +1864,24 @@ test("a routed cold link can be declined while the device account is still loadi
 });
 
 test("a failed launch after changing servers presents one decline", async () => {
-  saved.push(nested);
+  device.saved.push(nested);
   sessions.set(nested, user);
   fixture({
     launch: async () => {
-      if (selected === nested)
+      if (device.selected === nested)
         throw Error("Unavailable storage on the linked server");
       return {
         status: "ready",
         serverUrl: base,
         userId: user,
-        installations: saved,
+        installations: device.saved,
       };
     },
   });
   await screen.findByRole("textbox", { name: "Message #Home…" });
   act(() => enqueue("another", href(reply.id, nested)));
   await screen.findByText(/Couldn’t read or save this device’s account data/);
-  expect(selected).toBe(nested);
+  expect(device.selected).toBe(nested);
   expect(
     screen.getAllByRole("button", { name: "Don’t open this link" }),
   ).toHaveLength(1);
@@ -2470,13 +2307,13 @@ test("a direct post keeps its delivery until the user chooses a team", async () 
 test("missing retained installation never routes to its parent", async () => {
   queue.push({ id: "1", href: href(root.id, nested) });
   vi.mocked(getCurrentAccountId).mockImplementationOnce(async () => {
-    saved = [base];
+    device.saved = [base];
     return otherUser;
   });
   const { account } = boot();
   await screen.findByText(/message is unavailable/i);
   expect(account.readPostAnchor).not.toHaveBeenCalled();
-  expect(selected).toBe(base);
+  expect(device.selected).toBe(base);
   closeLink();
   await waitFor(() => expect(queue).toHaveLength(0));
 });
@@ -2511,7 +2348,7 @@ test("a pending post read stays silent and lets the next same URL complete in or
 test.skipIf(targetPlatform === "linux")(
   "a saved server with a pending link keeps sign-in and dismissal in the same card",
   async () => {
-    saved = [base];
+    device.saved = [base];
     sessions.delete(base);
     queue.push({ id: "1", href: href(root.id) });
     vi.mocked(inspectInstallation).mockResolvedValueOnce({
@@ -2590,7 +2427,7 @@ test.skipIf(targetPlatform === "linux")(
     expect(
       form.queryByText("The message will still open when you sign in."),
     ).toBeNull();
-    expect(selected).toBe(base);
+    expect(device.selected).toBe(base);
   },
 );
 
@@ -3114,7 +2951,7 @@ test("a failed saved-server choice leaves the picker and pending link available"
     /switch servers/,
   );
   expect(choices).toBe(1);
-  expect(selected).toBe(base);
+  expect(device.selected).toBe(base);
   expect(acks).toEqual([]);
   expect(account.readPostDestination).not.toHaveBeenCalled();
   pressBack();
@@ -3148,7 +2985,7 @@ test("Add server submits through the existing address form without consuming the
       ? "Not yet available in Ummka for Linux"
       : "Sign in with GitLab",
   );
-  expect(selected).toBe(third);
+  expect(device.selected).toBe(third);
   expect(invoke).toHaveBeenCalledWith("connect_installation", {
     serverUrl: third,
   });
@@ -3184,7 +3021,7 @@ test("replacing the current user before resolution pauses until the new account 
 test.each(["channel", "thread"] as const)(
   "a confirmed private membership stays visible when the linked %s cannot be displayed",
   async (target) => {
-    visible = false;
+    device.visible = false;
     const post = target === "channel" ? root : reply;
     queue.push({ id: "1", href: href(post.id) });
     const { account, targetInfo } = boot();
@@ -3221,7 +3058,7 @@ test.each(["channel", "thread"] as const)(
   },
 );
 test("reloading a WebView with an invisible private post rechecks membership without submitting the join twice", async () => {
-  visible = false;
+  device.visible = false;
   queue.push({ id: "1", href: href(root.id) });
   const first = boot();
   const pending = {
@@ -3240,7 +3077,7 @@ test("reloading a WebView with an invisible private post rechecks membership wit
   expect(acks).toEqual([]);
   expect(first.account.changeOwnMembership).toHaveBeenCalledOnce();
   first.view.unmount();
-  visible = true;
+  device.visible = true;
   const second = boot();
   await waitFor(() => expect(acks[0]?.row).toBe(root.id));
   expect(second.account.readPostDestination).toHaveBeenCalledOnce();
@@ -3391,7 +3228,7 @@ test("dismissing an in-flight installation switch waits for its commit before th
   expect(account.readPostDestination).not.toHaveBeenCalled();
   await act(async () => release());
   await waitFor(() => expect(acks.at(-1)?.row).toBe(root.id));
-  expect(selected).toBe(base);
+  expect(device.selected).toBe(base);
   expect(acks.map((row) => row.id)).toEqual(["1", "2"]);
   expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
     root.id,
@@ -3593,13 +3430,13 @@ test("a desktop banner in another account offers retry after losing the visible 
       root.id,
     ),
   );
-  expect(selected).toBe(nested);
-  visible = false;
+  expect(device.selected).toBe(nested);
+  device.visible = false;
   nativeFocus.mockReturnValue(true);
   fireEvent.focus(window);
   const retry = await screen.findByRole("button", { name: "Try again" });
   expect(acks).toEqual([]);
-  visible = true;
+  device.visible = true;
   fireEvent.click(retry);
   await waitFor(() => expect(acks.map(({ id }) => id)).toEqual(["other"]));
 });
@@ -3718,7 +3555,7 @@ test.each(["desktop banner", "other account post", "channel"])(
         ).toBeNull();
         expect(acks).toEqual([]);
       }
-      expect(selected).toBe(base);
+      expect(device.selected).toBe(base);
     } finally {
       vi.useRealTimers();
     }
@@ -3726,7 +3563,7 @@ test.each(["desktop banner", "other account post", "channel"])(
       held.resolve();
       await selection;
     });
-    expect(selected).toBe(nested);
+    expect(device.selected).toBe(nested);
     if (kind !== "desktop banner") {
       await waitFor(() =>
         expect(acks.map(({ id }) => id)).toEqual(["incoming"]),
@@ -3840,7 +3677,7 @@ test("when a published link fails its actions cannot dismiss the waiting desktop
     expect(screen.getByText(/Couldn’t open the linked message/)).toBeTruthy();
     expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
     expect(acks).toEqual([]);
-    visible = false;
+    device.visible = false;
     await act(async () => closeLink());
     expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
     expect(account.readPostDestination.mock.calls.map(([id]) => id)).toEqual([
@@ -3848,7 +3685,7 @@ test("when a published link fails its actions cannot dismiss the waiting desktop
       root.id,
     ]);
     expect(acks).toEqual([]);
-    visible = true;
+    device.visible = true;
     await act(async () => closeLink());
   } finally {
     vi.useRealTimers();
@@ -3976,7 +3813,7 @@ test.each(["held", "released", "other account"] as const)(
       }
       return original(command, args, options);
     });
-    visible = false;
+    device.visible = false;
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       await act(async () => {
@@ -4016,7 +3853,7 @@ test.each(["held", "released", "other account"] as const)(
 );
 
 test("a system post waits three seconds off screen and clears its actions on visibility", async () => {
-  visible = false;
+  device.visible = false;
   const { account } = boot();
   await screen.findByRole("textbox", { name: "Message #Home…" });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -4033,7 +3870,7 @@ test("a system post waits three seconds off screen and clears its actions on vis
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByText(/The linked message is waiting/)).toBeTruthy();
     expect(acks).toEqual([]);
-    visible = true;
+    device.visible = true;
     fireEvent.scroll(row);
     await act(
       async () =>
@@ -4050,7 +3887,7 @@ test("a system post waits three seconds off screen and clears its actions on vis
 test.each(["cold", "warm"] as const)(
   "a $0 link to another server can be declined during the installation read",
   async (start) => {
-    saved.push(nested);
+    device.saved.push(nested);
     sessions.set(nested, user);
     if (start === "cold")
       queue.push({ id: "another", href: href(reply.id, nested) });
@@ -4084,7 +3921,7 @@ test.each(["cold", "warm"] as const)(
     );
     expect(acks[1]?.row).toBe(root.id);
     await act(async () => held.resolve());
-    expect(selected).toBe(base);
+    expect(device.selected).toBe(base);
   },
 );
 
@@ -4136,7 +3973,7 @@ test.each(["installation read", "destination lookup"] as const)(
     );
     expect(acks[1]?.row).toBe(root.id);
     await act(async () => held.resolve());
-    expect(selected).toBe(base);
+    expect(device.selected).toBe(base);
   },
 );
 
@@ -4165,7 +4002,7 @@ test("the team chooser offers one decline while retrying the pending lookup", as
 
 test("a manual server choice wins an earlier native link selection and keeps the delivery for explicit resume", async () => {
   const manual = "https://neighbor.example.test";
-  saved.push(manual);
+  device.saved.push(manual);
   sessions.delete(base);
   sessions.set(manual, user);
   vi.mocked(inspectInstallation).mockImplementation(async (serverUrl) => ({
@@ -4188,7 +4025,7 @@ test("a manual server choice wins an earlier native link selection and keeps the
     }
     const result = await native(command, args, options);
     if (command === "select_installation" || command === "connect_installation")
-      writes.push(selected);
+      writes.push(device.selected);
     return result;
   });
   const { account } = boot();
@@ -4212,7 +4049,7 @@ test("a manual server choice wins an earlier native link selection and keeps the
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes).toEqual([nested, manual]);
   await screen.findByRole("textbox", { name: "Message #Home…" });
-  expect(selected).toBe(manual);
+  expect(device.selected).toBe(manual);
   expect(acks).toEqual([]);
   expect(account.readPostDestination).not.toHaveBeenCalled();
   fireEvent.click(
@@ -4223,7 +4060,7 @@ test("a manual server choice wins an earlier native link selection and keeps the
   await waitFor(() =>
     expect(acks).toEqual([{ id: "1", row: reply.id, thread: true }]),
   );
-  expect(selected).toBe(nested);
+  expect(device.selected).toBe(nested);
   expect(writes).toEqual([nested, manual, nested]);
 });
 
@@ -4250,12 +4087,6 @@ test("a fresh system delivery to the same saved post owns navigation", async () 
   ).toBeNull();
 });
 
-const savedPanel = () =>
-  screen.findByRole("complementary", { name: "Saved messages" });
-const savedReturn = () =>
-  screen.findByRole("button", {
-    name: "Back to saved messages in team “Winter”",
-  });
 function focusedSavedPost(id: string, feed = ".thread-feed") {
   return waitFor(() => {
     const post = document.querySelector(`${feed} [data-post-id="${id}"]`);
@@ -5352,7 +5183,7 @@ test("a focused published link in the incoming destination allows its visible OS
     configurable: true,
     value: () => new DOMRect(0, 550, 50, 20),
   });
-  visible = false;
+  device.visible = false;
   nativeFocus.mockReturnValue(true);
   fireEvent(window, new Event("focus"));
   await act(async () => {
@@ -5362,7 +5193,7 @@ test("a focused published link in the incoming destination allows its visible OS
   });
   expect(acks).toEqual([]);
   // The message has entered the viewport. Its nested link is still below it.
-  visible = true;
+  device.visible = true;
   fireEvent.scroll(link);
   await waitFor(() => {
     expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]);
@@ -5377,130 +5208,6 @@ test("a focused published link in the incoming destination allows its visible OS
   ]);
   expect(queue).toEqual([]);
 });
-
-const originPost = { ...root, id: "v".repeat(26), message: "Original source" };
-function publishedConversation(first: string, cross = false) {
-  const { account, targetInfo, view } = boot({ cross });
-  const source = {
-    ...originPost,
-    channelId: cross ? home : design,
-    message: first,
-  };
-  if (cross) {
-    account.readPostDestination.mockImplementation(async (id) =>
-      id === source.id
-        ? {
-            postId: id,
-            channel: { ...targetInfo.channel, id: home, displayName: "Home" },
-            team: { ...targetInfo.team, id: winter, displayName: "Winter" },
-          }
-        : { ...targetInfo, postId: id },
-    );
-  }
-  const next = {
-    ...reply,
-    message: `[Continue to the root](${href(root.id)})`,
-  };
-  const posts = new Map([source, next, root].map((post) => [post.id, post]));
-  account.readPostAnchor.mockImplementation(async (id) => {
-    const post = posts.get(id);
-    if (!post) throw new ResponseError(new Response(null, { status: 404 }));
-    return { postId: id, rootId: post.rootId, channelId: post.channelId, post };
-  });
-  account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
-    posts: [source, root].filter((post) => post.channelId === channelId),
-    newer: { kind: "end" },
-    older: { kind: "end" },
-    firstInaccessiblePostTime: 0,
-  }));
-  account.readThreadPage.mockResolvedValue({
-    kind: "page",
-    root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
-    replies: [{ ...next, messageSource: undefined, deleteAt: 0 }],
-    next: null,
-  });
-  return { account, targetInfo, view, source };
-}
-function observedReadingHistory() {
-  const history = vi
-    .mocked(createPublishedReadingHistory)
-    .mock.results.at(-1)?.value;
-  if (!history)
-    throw new Error("Missing reading history for the active account");
-  return history;
-}
-async function openSyntheticDesign() {
-  fireEvent.click(await screen.findByRole("button", { name: /^(# )?Design$/ }));
-}
-async function waitForPublishedReceipt(id: string) {
-  await waitFor(() => {
-    expect((document.activeElement as HTMLElement).dataset.postId).toBe(id);
-    const latest = vi.mocked(useSystemPermalink).mock.results.at(-1);
-    expect(latest?.type).toBe("return");
-    expect(latest?.value?.request).toBeUndefined();
-  });
-}
-
-test("successive published links remember the exact channel and thread origins in reverse order", async () => {
-  const sourceHref = href(reply.id);
-  const { account } = publishedConversation(
-    `[First copy](${sourceHref}) [Second copy](${sourceHref})`,
-  );
-  await openSyntheticDesign();
-  const second = await screen.findByRole("link", { name: "Second copy" });
-  const history = observedReadingHistory();
-  const hasFocus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  act(() => {
-    fireEvent.click(second);
-    fireEvent.click(second);
-  });
-  const continuation = await screen.findByRole("link", {
-    name: "Continue to the root",
-  });
-  await waitFor(() =>
-    expect(document.activeElement).toBe(continuation.closest("article")),
-  );
-  expect(history.hasPrevious()).toBe(false);
-  expect(account.readPostAnchor.mock.calls.map(([id]) => id)).toEqual([
-    reply.id,
-  ]);
-  hasFocus.mockReturnValue(true);
-  continuation.focus();
-  fireEvent.click(continuation);
-  await waitForPublishedReceipt(root.id);
-  const { signal } = new AbortController();
-  const thread = await history.prepareReturn(signal);
-  expect(thread.kind).toBe("ready");
-  if (thread.kind !== "ready") throw new Error("Thread origin unavailable");
-  expect(thread.origin).toMatchObject({
-    teamId: winter,
-    channelId: design,
-    rootId: root.id,
-    postId: reply.id,
-    link: { href: href(root.id), occurrence: 0 },
-    reading: { anchors: [{ id: reply.id, offset: 20, published: true }] },
-  });
-  expect(thread.post.id).toBe(reply.id);
-  expect(thread.commit()).toBe(true);
-  expect(thread.commit()).toBe(false);
-  const channel = await history.prepareReturn(signal);
-  expect(channel.kind).toBe("ready");
-  if (channel.kind !== "ready") throw new Error("Channel origin unavailable");
-  expect(channel.origin).toMatchObject({
-    teamId: winter,
-    channelId: design,
-    rootId: null,
-    postId: originPost.id,
-    link: { href: sourceHref, occurrence: 1 },
-    reading: { anchors: [{ id: originPost.id, offset: 20, published: true }] },
-  });
-  expect(channel.commit()).toBe(true);
-  expect(await history.prepareReturn(signal)).toEqual({ kind: "empty" });
-  expect(acks).toEqual([]);
-});
-
-const readingBack = () =>
-  screen.findByRole("button", { name: /^Back to link/ });
 
 test.each(["already focused", "still loading"] as const)(
   "opening a pinned post while a system destination is %s lets the next link proceed",
@@ -5570,117 +5277,6 @@ test.each(["already focused", "still loading"] as const)(
       expect(acks.map(({ id }) => id)).toEqual(["first", "next"]),
     );
     expect(acks[1]?.row).toBe(reply.id);
-  },
-);
-
-test("returning to a link in a pinned post keeps a single action back to its row", async () => {
-  const { account, source } = publishedConversation(
-    `[Open reply](${href(reply.id)})`,
-  );
-  account.readPinnedChannelPosts.mockResolvedValue({
-    items: [
-      {
-        id: source.id,
-        channelId: source.channelId,
-        message: source.message,
-        cards: [],
-      },
-    ],
-    firstInaccessiblePostTime: 0,
-  });
-  await openSyntheticDesign();
-  fireEvent.click(await screen.findByRole("button", { name: "Channel info" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Pinned messages" }),
-  );
-  const pinnedRow = () => screen.findByRole("button", { name: /Open reply/ });
-  fireEvent.click(await pinnedRow());
-  await waitForPublishedReceipt(source.id);
-  const firstBack = await screen.findByRole("button", {
-    name: "Back to pinned messages",
-  });
-  const firstBar = firstBack.closest<HTMLElement>(".collection-result-steps");
-  if (!firstBar) throw Error("Missing initial Pins traversal bar");
-  const steps = within(firstBar);
-  expect(steps.getByText("1 of 1", { exact: true })).toBeTruthy();
-  expect(
-    steps.getByRole("button", { name: "Previous in list" }),
-  ).toHaveProperty("disabled", true);
-  expect(steps.getByRole("button", { name: "Next in list" })).toHaveProperty(
-    "disabled",
-    true,
-  );
-  const sourceLink = () => screen.getByRole("link", { name: "Open reply" });
-  fireEvent.click(sourceLink());
-  await waitForPublishedReceipt(reply.id);
-  fireEvent.click(await readingBack());
-  await waitFor(() => expect(document.activeElement).toBe(sourceLink()));
-
-  const back = await screen.findByRole("button", {
-    name: "Back to pinned messages",
-  });
-  const bar = back.closest<HTMLElement>(".collection-result-steps");
-  if (!bar) throw Error("Missing shared return bar for Pins");
-  expect(within(bar).getAllByRole("button")).toEqual([back]);
-  fireEvent.click(back);
-  const restored = await pinnedRow();
-  await waitFor(() => expect(document.activeElement).toBe(restored));
-});
-
-test.each(["published", "system"] as const)(
-  "Back to link cannot use its previous source while a %s destination awaits acknowledgement",
-  async (kind) => {
-    const { account } = publishedConversation(
-      `[Start reading](${href(reply.id)})`,
-    );
-    await openSyntheticDesign();
-    fireEvent.click(await screen.findByRole("link", { name: "Start reading" }));
-    await waitForPublishedReceipt(reply.id);
-    expect((await readingBack()).getAttribute("aria-disabled")).toBeNull();
-
-    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
-    if (kind === "published") {
-      fireEvent.click(
-        screen.getByRole("link", { name: "Continue to the root" }),
-      );
-    } else enqueue("1", href(root.id));
-    await waitFor(() =>
-      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
-        root.id,
-      ),
-    );
-    const back = await readingBack();
-    expect(back.getAttribute("aria-disabled")).toBe("true");
-    expect(back.tabIndex).toBe(-1);
-    expect(fireEvent.pointerDown(back)).toBe(false);
-    const reads = account.readPostDestination.mock.calls.length;
-    await act(async () => {
-      fireEvent.click(back);
-      if (usesMacOSOverlay)
-        fireEvent.keyDown(window, { metaKey: true, code: "BracketLeft" });
-      else if (process.env.TAURI_ENV_PLATFORM === "android") nativeBack?.();
-      else fireEvent.keyDown(window, { altKey: true, key: "ArrowLeft" });
-    });
-    expect(account.readPostDestination).toHaveBeenCalledTimes(reads);
-    expect(acks).toEqual([]);
-
-    focus.mockReturnValue(true);
-    fireEvent(window, new Event("focus"));
-    await waitForPublishedReceipt(root.id);
-    if (kind === "system")
-      await waitFor(() =>
-        expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]),
-      );
-    const ready = await readingBack();
-    expect(ready.getAttribute("aria-disabled")).toBeNull();
-    fireEvent.click(ready);
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("link", {
-          name: kind === "published" ? "Continue to the root" : "Start reading",
-        }),
-      ),
-    );
   },
 );
 
@@ -7396,979 +6992,6 @@ test.skipIf(isMobile)(
   },
 );
 
-function overrideReadingBounds(
-  bounds: (element: HTMLElement) => DOMRect | undefined,
-) {
-  const rect = vi.mocked(HTMLElement.prototype.getBoundingClientRect);
-  const measure = rect.getMockImplementation();
-  if (!measure) throw Error("Missing timeline measurements");
-  rect.mockImplementation(function (this: HTMLElement) {
-    return bounds(this) ?? measure.call(this);
-  });
-}
-
-test("returning to an expanded reply reopens the message before focusing its link", async () => {
-  overrideReadingBounds((element) => {
-    if (element.matches(".post-body-disclosure-content"))
-      return new DOMRect(
-        0,
-        0,
-        400,
-        element.closest(`[data-post-id="${reply.id}"]`) ? 900 : 40,
-      );
-  });
-  publishedConversation(`[Open reply](${href(reply.id)})`);
-  await openSyntheticDesign();
-  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
-  await waitForPublishedReceipt(reply.id);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Show full message" }),
-  );
-  fireEvent.click(screen.getByRole("link", { name: "Continue to the root" }));
-  await waitForPublishedReceipt(root.id);
-  fireEvent.click(await readingBack());
-  await waitFor(() => {
-    expect(document.activeElement?.textContent).toBe("Continue to the root");
-    expect(
-      screen
-        .getByRole("button", { name: "Collapse message" })
-        .getAttribute("aria-expanded"),
-    ).toBe("true");
-  });
-});
-
-test("returning to a moved link scrolls the clipped edge into view", async () => {
-  let top = 30;
-  overrideReadingBounds((element) => {
-    if (element.matches("a") && element.textContent === "Open reply") {
-      const pane = element.closest(".timeline-scroll");
-      return new DOMRect(0, top - (pane?.scrollTop ?? 0), 120, 20);
-    }
-  });
-  publishedConversation(`[Open reply](${href(reply.id)})`);
-  await openSyntheticDesign();
-  fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
-  await waitForPublishedReceipt(reply.id);
-  top = 491;
-  fireEvent.click(await readingBack());
-  await waitFor(() => {
-    const link = screen.getByRole("link", { name: "Open reply" });
-    expect(document.activeElement).toBe(link);
-    // Scroll correction rounds outwards so the last pixel is visible.
-    const bottom = link.getBoundingClientRect().bottom;
-    expect(bottom).toBeLessThanOrEqual(500);
-    expect(bottom).toBeGreaterThan(499);
-  });
-});
-
-test("the reading action restores the reply and exact duplicate link, with both drafts", async () => {
-  const destination = href(reply.id);
-  const { account } = publishedConversation(
-    `[First copy](${destination}) [Second copy](${destination})`,
-  );
-  Object.assign(account, {
-    readOwnProfileEditability: vi
-      .fn()
-      .mockRejectedValue(new Error("Profile unavailable")),
-  });
-  await openSyntheticDesign();
-  expect(screen.queryByRole("button", { name: /^Back to link/ })).toBeNull();
-  fireEvent.click(await screen.findByRole("link", { name: "Second copy" }));
-  await waitForPublishedReceipt(reply.id);
-  fireEvent.click(
-    await screen.findByRole("link", { name: "Continue to the root" }),
-  );
-  await waitForPublishedReceipt(root.id);
-  const back = await readingBack();
-  const accountOpener = screen.getByRole("button", { name: "Account" });
-  fireEvent.click(accountOpener);
-  const overlay = within(screen.getByRole("dialog"));
-  fireEvent.click(overlay.getByRole("button", { name: "My profile" }));
-  expect(screen.getByRole("dialog", { name: "Edit profile" })).toBeTruthy();
-  const reads = account.readPostAnchor.mock.calls.length;
-  if (isMobile) {
-    pressBack();
-  } else {
-    fireEvent.keyDown(
-      document.activeElement ?? document.body,
-      usesMacOSOverlay
-        ? { code: "BracketLeft", key: "[", metaKey: true }
-        : { code: "ArrowLeft", key: "ArrowLeft", altKey: true },
-    );
-    expect(account.readPostAnchor.mock.calls).toHaveLength(reads);
-    pressBack();
-  }
-  await waitFor(() => {
-    expect(screen.queryByRole("dialog", { name: "Edit profile" })).toBeNull();
-    expect(document.activeElement?.textContent).toMatch(/My profile/);
-  });
-  pressBack();
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-  fireEvent.click(back);
-  const replyLink = () =>
-    screen.getByRole("link", { name: "Continue to the root" });
-  await waitFor(() => expect(document.activeElement).toBe(replyLink()));
-  const reappearedReply = replyLink().closest(".channels-thread");
-  expect(reappearedReply?.querySelector("textarea")?.value).toBe(
-    "Unfinished reply",
-  );
-  if (!isMobile)
-    expect(
-      screen.getByRole<HTMLTextAreaElement>("textbox", {
-        name: "Message #Design…",
-      }).value,
-    ).toBe("Target draft");
-
-  fireEvent.click(await readingBack());
-  await waitFor(() =>
-    expect(document.activeElement).toBe(
-      screen.getByRole("link", { name: "Second copy" }),
-    ),
-  );
-  expect(
-    screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: "Message #Design…",
-    }).value,
-  ).toBe("Target draft");
-  expect(screen.queryByRole("button", { name: /^Back to link/ })).toBeNull();
-});
-
-test.each(["edited", "unavailable", "retry", "cancel"] as const)(
-  "the workspace handles a return to a source that is %s",
-  async (outcome) => {
-    const { account, source } = publishedConversation(
-      `[Open reply](${href(reply.id)})`,
-    );
-    await openSyntheticDesign();
-    fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
-    await waitForPublishedReceipt(reply.id);
-    let delivered: (() => void) | undefined;
-    let verificationSignal: AbortSignal | undefined;
-    const read = account.readPostAnchor.getMockImplementation();
-    account.readPostAnchor.mockImplementation(async (id, signal) => {
-      if (id !== source.id || !read) throw new Error("Unexpected verification");
-      if (outcome === "cancel") {
-        verificationSignal = signal;
-        await new Promise<void>((resolve) => {
-          delivered = resolve;
-        });
-      }
-      if (outcome === "unavailable")
-        throw new ResponseError(new Response(null, { status: 404 }));
-      if (outcome === "retry") throw new TypeError("Network interrupted");
-      const anchor = await read(id, signal);
-      if (!anchor.post) throw Error("Missing the verified fixture post");
-      const message = "New verified text from the server";
-      return {
-        ...anchor,
-        rootId: source.rootId,
-        post: { ...source, message, editAt: 700, updateAt: 700 },
-      };
-    });
-    const back = await readingBack();
-    fireEvent.click(back);
-    fireEvent.click(back);
-    if (outcome === "edited") {
-      const current = await screen.findByText(
-        "New verified text from the server",
-      );
-      const row = current.closest("article");
-      await screen.findByText(
-        "The link is gone because the message was edited",
-      );
-      expect(document.activeElement).toBe(row);
-      expect(screen.queryByRole("link", { name: "Open reply" })).toBeNull();
-    } else if (outcome === "unavailable") {
-      const status = await screen.findByText("Message unavailable");
-      await waitFor(() => expect(document.activeElement).toBe(status));
-      expect(
-        screen.queryByRole("button", { name: /^Back to link/ }),
-      ).toBeNull();
-      expect(
-        screen.getByText("Continue to the root").closest(".thread-feed"),
-      ).toBeTruthy();
-    } else if (outcome === "retry") {
-      const retry = await screen.findByRole("button", { name: "Try again" });
-      expect(document.activeElement).toBe(retry);
-      expect(
-        account.readPostAnchor.mock.calls.filter(([id]) => id === source.id),
-      ).toHaveLength(1);
-      if (!read) throw new Error("Missing anchor");
-      account.readPostAnchor.mockImplementation(read);
-      fireEvent.click(retry);
-      await waitFor(() =>
-        expect(document.activeElement).toBe(
-          screen.getByRole("link", { name: "Open reply" }),
-        ),
-      );
-    } else {
-      await waitFor(() => expect(delivered).toBeDefined());
-      if (isMobile)
-        fireEvent.click(screen.getByRole("button", { name: "Channels" }));
-      fireEvent.click(screen.getByRole("button", { name: /^(# )?Home$/ }));
-      expect(verificationSignal?.aborted).toBe(true);
-      await act(async () => delivered?.());
-      await screen.findByRole("textbox", { name: "Message #Home…" });
-      expect(
-        screen.queryByRole("button", { name: /^Back to link/ }),
-      ).toBeNull();
-      expect(
-        screen.queryByText("New verified text from the server"),
-      ).toBeNull();
-    }
-  },
-);
-
-test("direct Saved return restores the original row after a same-account team jump", async () => {
-  const { account, source } = publishedConversation(
-    `[Open reply](${href(reply.id)})`,
-    true,
-  );
-  account.readSavedPosts.mockResolvedValue({
-    items: [
-      {
-        id: source.id,
-        channelId: source.channelId,
-        message: source.message,
-        userId: source.userId,
-        createAt: source.createAt,
-        cards: [],
-      },
-    ],
-    firstInaccessiblePostTime: 0,
-  });
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Saved messages" }),
-  );
-  fireEvent.click(
-    await within(await savedPanel()).findByRole("button", {
-      name: /Open reply/,
-    }),
-  );
-  await waitForPublishedReceipt(source.id);
-  const sourceRow = document.activeElement;
-  if (!(sourceRow instanceof HTMLElement))
-    throw new Error("Missing opened Saved post");
-  fireEvent.click(within(sourceRow).getByRole("link", { name: "Open reply" }));
-  await waitForPublishedReceipt(reply.id);
-  await readingBack();
-  expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
-  fireEvent.click(
-    await screen.findByRole("link", { name: "Continue to the root" }),
-  );
-  await waitForPublishedReceipt(root.id);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Back to saved messages" }),
-  );
-  const row = await within(await savedPanel()).findByRole("button", {
-    name: /Open reply/,
-  });
-  await waitFor(() => expect(document.activeElement).toBe(row));
-  expect(row.getAttribute("aria-current")).toBe("true");
-  expect(account.selectJoinedTeam.mock.calls).toEqual([[summer], [winter]]);
-  expect(screen.queryByRole("button", { name: /^Back to link/ })).toBeNull();
-});
-
-test.each([
-  { cross: false, status: 0 },
-  { cross: true, status: 0 },
-  { cross: true, status: 404 },
-  { cross: true, status: 0, unread: "neighbor" },
-  { cross: true, status: 0, unread: "empty" },
-  { cross: true, status: 0, unread: "denied" },
-  { cross: true, status: 0, unread: "large first page" },
-  { cross: true, status: 0, unread: "large second page" },
-])(
-  "a published link from a followed discussion returns to its origin (cross-team $cross, status $status, Unread after return $unread)",
-  async ({ cross, status, unread }) => {
-    const { account, targetInfo } = boot({ cross });
-    const inboxRoot = { ...root, channelId: cross ? other : design };
-    const initial = {
-      ...originPost,
-      channelId: home,
-      message: "Home reading place",
-    };
-    const destination = {
-      ...originPost,
-      channelId: cross ? design : other,
-      id: "w".repeat(26),
-      message: "The linked post",
-    };
-    const continued = {
-      ...reply,
-      channelId: inboxRoot.channelId,
-      message: `[First occurrence](${href(destination.id)}) [Second occurrence](${href(destination.id)})`,
-    };
-    const posts = new Map(
-      [inboxRoot, continued, destination].map((post) => [post.id, post]),
-    );
-    const followed = {
-      id: root.id,
-      post: inboxRoot,
-      participantIds: [],
-      replyCount: 1,
-      lastReplyAt: reply.createAt,
-      lastViewedAt: reply.createAt - Number(Boolean(unread)),
-      unreadReplies: Number(Boolean(unread)),
-      unreadMentions: 0,
-      isUrgent: false,
-    };
-    const large = unread?.startsWith("large");
-    const openerIndex = unread === "large second page" ? 30 : 0;
-    const pageSize = 25;
-    const remaining = 300;
-    const earlier = { name: "Show earlier discussions" };
-    const rowId = (index: number) => String(index + 1).padStart(26, "0");
-    const rowName = (index: number) => `Discussion ${index}`;
-    let initialList = true;
-    let read = false;
-    let following = true;
-    let returnAttempted = false;
-    let releasePage = () => {};
-    const waitForPage = new Promise<void>((resolve) => {
-      releasePage = resolve;
-    });
-    account.readFollowedThreadTotals.mockImplementation(async (teamId) => ({
-      total: teamId === winter ? (large ? remaining + 1 : 2) : 0,
-      totalUnreadThreads:
-        teamId === winter
-          ? large
-            ? remaining + Number(!read)
-            : Number(Boolean(unread && (!read || unread !== "empty")))
-          : 0,
-      totalUnreadMentions: 0,
-      totalUnreadUrgentMentions: 0,
-    }));
-    account.markFollowedThreadRead.mockImplementation(async (_team, id, at) => {
-      const lastViewedAt = (typeof at === "function" ? at() : at) ?? Date.now();
-      read = true;
-      return { id, lastViewedAt, unreadReplies: 0, unreadMentions: 0 };
-    });
-    account.setThreadFollowing.mockImplementation(
-      async (_team, _post, next) => {
-        following = next;
-      },
-    );
-    account.readFollowedThreads.mockImplementation(async (query, signal) => {
-      const { before } = query;
-      if (query.teamId !== winter) return { items: [], nextBefore: null };
-      if (unread) {
-        if (!query.unread)
-          return { items: following ? [followed] : [], nextBefore: null };
-        if (large) {
-          const cursor = before ? Number(before) : 0;
-          const start = cursor + Number(!read && cursor > openerIndex);
-          const total = remaining + Number(!read);
-          const items = Array.from(
-            { length: Math.min(pageSize, total - start) },
-            (_, offset) => {
-              const index = start + offset;
-              if (!read && index === openerIndex) return followed;
-              const number = !read && index > openerIndex ? index - 1 : index;
-              const id = rowId(number);
-              return {
-                ...followed,
-                id,
-                post: { ...initial, id, message: `Discussion ${number}` },
-              };
-            },
-          );
-          return {
-            items,
-            nextBefore:
-              items.length === pageSize ? (items.at(-1)?.id ?? null) : null,
-          };
-        }
-        if (!read) return { items: [followed], nextBefore: null };
-        if (unread === "denied" && returnAttempted) {
-          await waitForPage;
-          signal?.throwIfAborted();
-          return { items: [{ ...followed, post: null }], nextBefore: null };
-        }
-        return {
-          items:
-            unread === "neighbor"
-              ? [{ ...followed, id: initial.id, post: initial }]
-              : [],
-          nextBefore: null,
-        };
-      }
-      if (cross && !initialList && !before)
-        return {
-          items: [{ ...followed, id: initial.id, post: initial }],
-          nextBefore: initial.id,
-        };
-      initialList = false;
-      return { items: [followed], nextBefore: null };
-    });
-    account.readPostDestination.mockImplementation(async (postId) => ({
-      ...targetInfo,
-      postId,
-      team:
-        postId === destination.id
-          ? targetInfo.team
-          : { ...targetInfo.team, id: winter, displayName: "Winter" },
-      channel: {
-        ...targetInfo.channel,
-        id:
-          postId === destination.id
-            ? destination.channelId
-            : inboxRoot.channelId,
-      },
-    }));
-    account.readPostAnchor.mockImplementation(async (id) => {
-      if (returnAttempted && status && id === continued.id)
-        throw new ResponseError(new Response(null, { status }));
-      const post = posts.get(id);
-      if (!post) throw new Error("Unexpected post");
-      return {
-        postId: id,
-        channelId: post.channelId,
-        rootId: post.rootId,
-        post,
-      };
-    });
-    account.readChannelWindow.mockImplementation(async ({ channelId }) => ({
-      posts: [initial, inboxRoot, destination].filter(
-        (post) => post.channelId === channelId,
-      ),
-      newer: { kind: "end" },
-      older: { kind: "end" },
-      firstInaccessiblePostTime: 0,
-    }));
-    account.readThreadPage.mockImplementation(async () => ({
-      kind: "page",
-      root: {
-        ...inboxRoot,
-        messageSource: undefined,
-        rootId: "",
-        deleteAt: 0,
-        isFollowing: following,
-      },
-      replies: [{ ...continued, messageSource: undefined, deleteAt: 0 }],
-      next: null,
-    }));
-    const channelField = { name: "Message #Home…" };
-    const replyField = { name: "Reply in thread…" };
-    const channelDraft = "Fresh channel draft before opening Threads";
-    const replyDraft = "Fresh reply draft before following the link";
-    await screen.findByText(initial.message);
-    fireEvent.change(await screen.findByRole("textbox", channelField), {
-      target: { value: channelDraft },
-    });
-    await waitFor(() =>
-      expect(account.saveDraft).toHaveBeenCalledWith(
-        expect.objectContaining({ channelId: home, message: channelDraft }),
-      ),
-    );
-    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(home);
-    fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
-    if (unread)
-      fireEvent.click(await screen.findByRole("tab", { name: /^Unread/ }));
-    if (large && openerIndex >= pageSize)
-      fireEvent.click(await screen.findByRole("button", earlier));
-    const selectedRow = await screen.findByRole("button", {
-      name: /Published root/,
-    });
-    fireEvent.click(selectedRow);
-    fireEvent.change(await screen.findByRole("textbox", replyField), {
-      target: { value: replyDraft },
-    });
-    await waitFor(() =>
-      expect(account.saveDraft).toHaveBeenCalledWith(
-        expect.objectContaining({ rootId: root.id, message: replyDraft }),
-      ),
-    );
-    if (unread)
-      await waitFor(() => {
-        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
-        expect(selectedRow.hasAttribute("data-unread")).toBe(false);
-        expect(selectedRow.getAttribute("aria-current")).toBe("true");
-      });
-    const exactLink = () =>
-      screen.getByRole("link", { name: "Second occurrence" });
-    await screen.findByRole("link", { name: "Second occurrence" });
-    const sourceHref = exactLink().getAttribute("href");
-    expect(
-      screen
-        .getByRole("link", { name: "First occurrence" })
-        .getAttribute("href"),
-    ).toBe(sourceHref);
-    fireEvent.click(exactLink());
-    await waitForPublishedReceipt(destination.id);
-    if (!cross)
-      await waitFor(() =>
-        expect(selectedRow.closest("[hidden]")).not.toBeNull(),
-      );
-    else expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
-
-    const beforeReturn = account.readFollowedThreads.mock.calls.length;
-    const returnPageStart = account.readThreadPage.mock.calls.length;
-    const restoreCursors = () =>
-      account.readFollowedThreads.mock.calls
-        .slice(beforeReturn)
-        .map(([query]) => query.before);
-    returnAttempted = true;
-    fireEvent.click(await readingBack());
-    if (status) {
-      const note = await screen.findByText("Message unavailable", {
-        exact: true,
-      });
-      expect(document.activeElement).toBe(note);
-      expect((await account.readJoinedTeams())?.selectedTeam).toBe(summer);
-      expect(screen.getByText(destination.message)).toBeTruthy();
-      expect(
-        screen.queryByRole("link", { name: "Second occurrence" }),
-      ).toBeNull();
-      return;
-    }
-    await waitFor(() => {
-      const link = exactLink();
-      expect(link.getAttribute("href")).toBe(sourceHref);
-      expect(document.activeElement).toBe(link);
-      expect(link.closest(".thread-feed")).toBeTruthy();
-      const list = screen.queryByRole("button", { name: /Published root/ });
-      if (unread) expect(list).toBeNull();
-      else expect(list?.closest("[hidden]")).toBeNull();
-    });
-    expect((await account.readTeamSidebar(winter))?.selectedChannel).toBe(home);
-    if (!cross) {
-      await waitFor(() =>
-        expect(
-          account.readThreadPage.mock.calls
-            .slice(returnPageStart)
-            .map(([query]) => query),
-        ).toEqual(
-          ["up", "down"].map((direction) =>
-            expect.objectContaining({
-              rootId: inboxRoot.id,
-              direction,
-              cursor: { id: continued.id, createAt: continued.createAt },
-            }),
-          ),
-        ),
-      );
-    }
-    if (!unread)
-      expect(
-        account.readFollowedThreads.mock.calls.map(([{ teamId, before }]) => [
-          teamId,
-          before,
-        ]),
-      ).toEqual(
-        cross
-          ? [
-              [winter, undefined],
-              [summer, undefined],
-              [winter, undefined],
-              [winter, initial.id],
-            ]
-          : [[winter, undefined]],
-      );
-    expect(
-      (await screen.findByRole<HTMLTextAreaElement>("textbox", replyField))
-        .value,
-    ).toBe(replyDraft);
-    if (unread === "denied") {
-      await act(async () => releasePage());
-      expect(
-        await screen.findByText("This discussion is no longer available."),
-      ).toBeTruthy();
-      expect(
-        screen.queryByRole("link", { name: "Second occurrence" }),
-      ).toBeNull();
-      return;
-    }
-    if (unread === "neighbor") {
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: "Follow thread",
-          pressed: true,
-        }),
-      );
-      await screen.findByRole("button", {
-        name: "Follow thread",
-        pressed: false,
-      });
-      fireEvent.click(
-        screen.getByRole("button", { name: "Follow thread", pressed: false }),
-      );
-      await screen.findByRole("button", {
-        name: "Follow thread",
-        pressed: true,
-      });
-      expect(
-        account.setThreadFollowing.mock.calls.map(([team, post, on]) => [
-          team,
-          post,
-          on,
-        ]),
-      ).toEqual([
-        [winter, { id: inboxRoot.id, rootId: null }, false],
-        [winter, { id: inboxRoot.id, rootId: null }, true],
-      ]);
-    }
-    pressBack();
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        unread === "empty"
-          ? screen.getByRole("tab", { name: /^Unread/, selected: true })
-          : large
-            ? screen.getByText(rowName(openerIndex)).closest("button")
-            : screen.getByRole("button", {
-                name: unread ? /Home reading place/ : /Published root/,
-              }),
-      ),
-    );
-    expect(
-      screen.queryByRole("link", { name: "Second occurrence" }),
-    ).toBeNull();
-    if (unread) {
-      expect(
-        screen.queryByRole("button", { name: /Published root/ }),
-      ).toBeNull();
-      expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
-    } else {
-      fireEvent.click(screen.getByRole("button", { name: /Published root/ }));
-      expect(
-        await screen.findByRole("link", { name: "Second occurrence" }),
-      ).toBeTruthy();
-      pressBack();
-    }
-    if (large) {
-      const next = openerIndex < pageSize ? pageSize : pageSize * 2;
-      const automatic =
-        next === pageSize ? [undefined] : [undefined, rowId(pageSize - 1)];
-      expect(restoreCursors()).toEqual(automatic);
-      expect(screen.queryByText(rowName(next))).toBeNull();
-      fireEvent.click(screen.getByRole("button", earlier));
-      await screen.findByText(rowName(next));
-      expect(restoreCursors()).toEqual([...automatic, rowId(next - 1)]);
-    }
-    if (isMobile) pressBack();
-    fireEvent.click(screen.getByRole("button", { name: /^(# )?Home$/ }));
-    await waitFor(() =>
-      expect(
-        screen
-          .getByRole("main")
-          .querySelector(`.timeline-scroll [data-post-id="${initial.id}"]`)
-          ?.textContent,
-      ).toContain(initial.message),
-    );
-    expect(
-      screen.getByRole<HTMLTextAreaElement>("textbox", channelField).value,
-    ).toBe(channelDraft);
-  },
-);
-
-test.each([
-  "resolving route",
-  "checking post",
-  "checking named channel",
-] as const)(
-  "a manual channel choice cancels a published link still %s",
-  async (stage) => {
-    const address =
-      stage === "checking named channel"
-        ? namedHref(reply.id, "winter")
-        : href(reply.id);
-    const { account, targetInfo } = publishedConversation(
-      `[Open reply](${address})`,
-    );
-    await openSyntheticDesign();
-    const link = await screen.findByRole("link", { name: "Open reply" });
-    const history = observedReadingHistory();
-    let started!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let signal: AbortSignal | undefined;
-    if (stage === "resolving route")
-      vi.mocked(getCurrentAccountId).mockImplementationOnce(async () => {
-        started();
-        await gate;
-        return user;
-      });
-    else if (stage === "checking post")
-      account.readPostDestination.mockImplementationOnce(async (id, active) => {
-        signal = active;
-        started();
-        await gate;
-        return { ...targetInfo, postId: id };
-      });
-    else {
-      account.resolveConversationIdentifier.mockResolvedValueOnce({
-        kind: "channel-name",
-        name: "design",
-      });
-      account.readNamedChannelDestination.mockImplementationOnce(
-        async (_team, _channel, active) => {
-          signal = active;
-          started();
-          await gate;
-          return namedPostDestination(winter, "winter");
-        },
-      );
-    }
-    fireEvent.click(link);
-    await entered;
-    const designChoice = screen.getByRole("button", { name: /^(# )?Design$/ });
-    fireEvent.click(designChoice);
-    await waitFor(() =>
-      expect(account.selectSidebarChannel).toHaveBeenCalledTimes(2),
-    );
-    // This choice leaves the original link mounted so DOM removal alone cannot cancel it.
-    expect(link.isConnected).toBe(true);
-    if (stage !== "resolving route") expect(signal?.aborted).toBe(true);
-    await act(async () => release());
-    if (stage === "checking named channel")
-      expect(account.readPostDestination).not.toHaveBeenCalled();
-    expect(account.readPostAnchor).not.toHaveBeenCalled();
-    expect(screen.queryByText(reply.message)).toBeNull();
-    expect(
-      screen.queryByRole("complementary", { name: "Message link" }),
-    ).toBeNull();
-    expect(history.hasPrevious()).toBe(false);
-  },
-);
-
-test("returning rechecks a deleted source and account close erases committed origins", async () => {
-  const { account, view } = publishedConversation(
-    `[Open root](${href(root.id)})`,
-  );
-  await openSyntheticDesign();
-  fireEvent.click(await screen.findByRole("link", { name: "Open root" }));
-  await waitForPublishedReceipt(root.id);
-  const history = observedReadingHistory();
-  expect(history.hasPrevious()).toBe(true);
-  const { signal } = new AbortController();
-  account.readPostDestination.mockRejectedValueOnce(
-    new TypeError("Fixture offline"),
-  );
-  expect(await history.prepareReturn(signal)).toEqual({
-    kind: "failed",
-    reason: "network",
-  });
-  expect(history.hasPrevious()).toBe(true);
-  account.readPostAnchor.mockResolvedValueOnce({
-    postId: originPost.id,
-    channelId: design,
-    post: null,
-  });
-  expect(await history.prepareReturn(signal)).toEqual({ kind: "unavailable" });
-  expect(history.hasPrevious()).toBe(false);
-  fireEvent.click(await screen.findByRole("link", { name: "Open root" }));
-  await waitFor(() => expect(history.hasPrevious()).toBe(true));
-  const prepared = await history.prepareReturn(signal);
-  expect(prepared.kind).toBe("ready");
-  view.unmount();
-  if (prepared.kind !== "ready") throw new Error("Expected a live origin");
-  expect(prepared.commit()).toBe(false);
-  expect(await history.prepareReturn(signal)).toEqual({ kind: "empty" });
-});
-
-test.each([
-  "outside",
-  "refused",
-  "cancelled",
-  "incoming",
-  "another account",
-] as const)(
-  "a link %s does not add an origin to the active account",
-  async (path) => {
-    const address =
-      path === "outside"
-        ? foreign
-        : href(root.id, path === "another account" ? nested : base);
-    const { account, targetInfo } = publishedConversation(
-      `[Open link](${address})`,
-    );
-    await openSyntheticDesign();
-    const link = await screen.findByRole("link", { name: "Open link" });
-    const history = observedReadingHistory();
-    if (path === "outside") {
-      const standard = vi.mocked(invoke).getMockImplementation();
-      if (!standard) throw new Error("Missing native fixture");
-      vi.mocked(invoke).mockImplementation((cmd, args, options) =>
-        cmd === "open_external_post_link"
-          ? Promise.resolve()
-          : standard(cmd, args, options),
-      );
-    } else if (path === "refused") {
-      account.readPostDestination.mockRejectedValueOnce(
-        new ResponseError(new Response(null, { status: 403 })),
-      );
-    } else if (path === "cancelled") {
-      account.readPostDestination.mockResolvedValueOnce({
-        ...targetInfo,
-        channel: { ...targetInfo.channel, joined: false, kind: "P" },
-      });
-    }
-    if (path === "incoming") act(() => enqueue("1", href(root.id)));
-    else fireEvent.click(link);
-    if (path === "outside") {
-      await waitFor(() =>
-        expect(invoke).toHaveBeenCalledWith("open_external_post_link", {
-          href: foreign,
-        }),
-      );
-      expect(account.readPostDestination).not.toHaveBeenCalled();
-    } else if (path === "refused") {
-      fireEvent.click(
-        await within(await screen.findByRole("dialog")).findByRole("button", {
-          name: "OK",
-        }),
-      );
-      expect(document.activeElement).toBe(link);
-    } else if (path === "cancelled") {
-      fireEvent.click(
-        await within(await screen.findByRole("dialog")).findByRole("button", {
-          name: "Cancel",
-        }),
-      );
-      await waitFor(() => expect(document.activeElement).toBe(link));
-      expect(account.changeOwnMembership).not.toHaveBeenCalled();
-    } else {
-      await waitForPublishedReceipt(root.id);
-      if (path === "incoming")
-        expect(acks).toEqual([{ id: "1", row: root.id, thread: false }]);
-      else
-        expect(openAccountRestConnection).toHaveBeenLastCalledWith(
-          nested,
-          otherUser,
-        );
-    }
-    expect(history.hasPrevious()).toBe(false);
-    expect(observedReadingHistory().hasPrevious()).toBe(false);
-  },
-);
-
-test("published reading retains the cross-team Saved return for a restored reply", async () => {
-  const { account } = boot({ cross: true });
-  const continuation = { ...reply, message: `[Open root](${href(root.id)})` };
-  const anchor = account.readPostAnchor.getMockImplementation();
-  if (!anchor) throw new Error("Missing anchor fixture");
-  account.readPostAnchor.mockImplementation(async (id, signal) =>
-    id === reply.id
-      ? { postId: id, channelId: design, rootId: root.id, post: continuation }
-      : anchor(id, signal),
-  );
-  account.readThreadPage.mockResolvedValue({
-    kind: "page",
-    root: { ...root, messageSource: undefined, rootId: "", deleteAt: 0 },
-    replies: [{ ...continuation, messageSource: undefined, deleteAt: 0 }],
-    next: null,
-  });
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Saved messages" }),
-  );
-  fireEvent.click(
-    await within(await savedPanel()).findByRole("button", {
-      name: /Saved reply preview/,
-    }),
-  );
-  const link = await screen.findByRole("link", { name: "Open root" });
-  await savedReturn();
-  fireEvent.click(link);
-  await waitForPublishedReceipt(root.id);
-  const returned = await observedReadingHistory().prepareReturn(
-    new AbortController().signal,
-  );
-  expect(returned.kind).toBe("ready");
-  if (returned.kind !== "ready")
-    throw new Error("Missing collection reading origin");
-  expect(returned.origin.collection).toMatchObject({
-    kind: "saved-team",
-    postId: reply.id,
-    source: { teamId: winter, channelId: home },
-  });
-  expect(returned.origin.rootId).toBe(root.id);
-  expect(account.readSavedPosts).toHaveBeenCalledTimes(1);
-});
-
-test.each([
-  "source",
-  "root",
-  "native account",
-  "closed window",
-  "network",
-  "403",
-] as const)(
-  "a prepared return handles %s changing while its anchor is read",
-  async (change) => {
-    const { account, view } = publishedConversation(
-      `[Open reply](${href(reply.id)})`,
-    );
-    await openSyntheticDesign();
-    fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
-    await waitForPublishedReceipt(reply.id);
-    fireEvent.click(
-      await screen.findByRole("link", { name: "Continue to the root" }),
-    );
-    await waitForPublishedReceipt(root.id);
-    const history = observedReadingHistory();
-    const readAnchor = account.readPostAnchor.getMockImplementation();
-    if (!readAnchor) throw new Error("Missing anchor fixture");
-    const heldId = change === "source" ? reply.id : root.id;
-    let started!: (signal: AbortSignal | undefined) => void;
-    const entered = new Promise<AbortSignal | undefined>((resolve) => {
-      started = resolve;
-    });
-    let rejectRead!: (cause: unknown) => void;
-    const held = new Promise<
-      Awaited<ReturnType<typeof account.readPostAnchor>>
-    >((_resolve, reject) => {
-      rejectRead = reject;
-    });
-    account.readPostAnchor.mockImplementation(async (id, signal) => {
-      if (id !== heldId) return readAnchor(id, signal);
-      started(signal);
-      return held;
-    });
-    const { signal } = new AbortController();
-    const pending = history.prepareReturn(signal);
-    const active = await entered;
-    expect(active?.aborted).toBe(false);
-    if (change === "closed window") {
-      view.unmount();
-      expect(active?.aborted).toBe(true);
-    }
-    const errors = {
-      source: new PostObservationSuperseded(),
-      root: new PostObservationSuperseded(),
-      "native account": new FetchError(
-        new TypeError("closed", { cause: "unknown_connection" }),
-      ),
-      "closed window": "cancelled",
-      network: new FetchError(new TypeError("Connection lost")),
-      "403": new ResponseError(new Response(null, { status: 403 })),
-    };
-    rejectRead(errors[change]);
-    expect(await pending).toEqual(
-      change === "network"
-        ? { kind: "failed", reason: "network" }
-        : { kind: change === "403" ? "unavailable" : "cancelled" },
-    );
-    account.readPostAnchor.mockImplementation(readAnchor);
-    if (change === "closed window") {
-      expect(await history.prepareReturn(signal)).toEqual({ kind: "empty" });
-      return;
-    }
-    const available = await history.prepareReturn(signal);
-    if (available.kind !== "ready")
-      throw new Error("A previously confirmed origin was lost");
-    expect(available.origin.postId).toBe(
-      change === "403" ? originPost.id : reply.id,
-    );
-    expect(available.commit()).toBe(true);
-  },
-);
-
 test.each(["winter", "summer"])(
   "a channel mention opens the channel in %s from a published message",
   async (teamName) => {
@@ -8774,7 +7397,7 @@ test("confirming a normal channel requires its own visible history pane", async 
 });
 
 test("a link to a channel archived after membership was lost preserves the original account and draft", async () => {
-  saved = [base];
+  device.saved = [base];
   const { account, destination } = namedPost();
   const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
     name: "Message #Home…",
@@ -8790,7 +7413,7 @@ test("a link to a channel archived after membership was lost preserves the origi
   expect(account.readPostDestination).not.toHaveBeenCalled();
   expect(acks).toEqual([]);
   expect(field.value).toBe("Original unfinished draft");
-  expect(selected).toBe(base);
+  expect(device.selected).toBe(base);
   expect(vi.mocked(openAccountRestConnection).mock.calls).toEqual([
     [base, user],
   ]);
@@ -9412,7 +8035,7 @@ test("a closed signed access owner retires its pending description link", async 
   const resolved = deferred();
   const installations = vi.fn(async () => {
     await resolved.promise;
-    return saved;
+    return device.saved;
   });
   vi.mocked(invoke).mockImplementation((command, args, options) =>
     command === "list_installations"
@@ -9423,7 +8046,7 @@ test("a closed signed access owner retires its pending description link", async 
   fireEvent.click(link);
   await waitFor(() => expect(installations).toHaveBeenCalledOnce());
   view.unmount();
-  selected = nested;
+  device.selected = nested;
   expect(link.isConnected).toBe(false);
   await act(async () => resolved.resolve());
   expect(account.readPostDestination).not.toHaveBeenCalled();
@@ -10263,7 +8886,7 @@ test("a desktop banner received in another open account fetches the post only fo
   );
 
   await screen.findByRole("textbox", { name: "Message #Home…" });
-  expect(selected).toBe(base);
+  expect(device.selected).toBe(base);
   act(() => {
     queue.push({
       id: "peer-card",
@@ -10275,7 +8898,7 @@ test("a desktop banner received in another open account fetches the post only fo
   await waitFor(() =>
     expect(acks).toEqual([{ id: "peer-card", row: root.id, thread: false }]),
   );
-  expect(selected).toBe(nested);
+  expect(device.selected).toBe(nested);
   expect(peer.readPostAnchor).toHaveBeenCalledExactlyOnceWith(
     root.id,
     expect.anything(),
@@ -10284,7 +8907,7 @@ test("a desktop banner received in another open account fetches the post only fo
   expect(account.readPostAnchor).not.toHaveBeenCalled();
 });
 test("a desktop banner opens the post under the recorded login when the team path is another saved installation", async () => {
-  saved = [base, base + "/winter"];
+  device.saved = [base, base + "/winter"];
   queue.push({
     id: "notification",
     href: base + "/winter/pl/" + root.id,
