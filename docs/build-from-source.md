@@ -14,6 +14,18 @@ The Linux attachment image reader decodes PNG with libpng and JPEG with libjpeg,
 
 The Linux image reader builds libheif 1.23.7 from the pinned release archive with its built-in FFmpeg decoder. The deb includes the replaceable shared library, upstream license, corresponding source and the color metadata patch in `/usr/lib/Ummka/image`. Ubuntu supplies libavcodec and libavutil. For an amd64 release candidate on Ubuntu 24.04, Docker builds a second copy of the HEIF reader and libheif on Ubuntu 26.04 from the same sources. The HEIF launcher selects the matching reader at runtime. Development packages use just the build host’s ABI. The reader decodes local HEIC originals on the existing image queue. The release manifest supplies the version for the build and the NVD check in `make check-linux`.
 
+The Linux DEB job shares downloaded Ubuntu packages across its clean containers. Each container fetches signed indexes before adding the local package mirror. Only master seeds the weekly Actions cache. To try it locally, create a dedicated directory writable by Docker and traversable by the container’s `_apt` user.
+
+```sh
+UMMKA_APT_CACHE=$(mktemp -d)
+chmod 0755 "$UMMKA_APT_CACHE"
+export UMMKA_APT_CACHE
+```
+
+Repeat the package check. Look for a `Get:` from `file:/ummka-apt` without a subsequent `Ign:` or HTTP download for the same package and version. Unset the variable to skip the mirror. If Ubuntu reports a hash mismatch on a cached archive, discard that cache and repeat the check with the current indexes.
+
+Run `sh scripts/check-ubuntu-mirror-recovery.sh` to test same-size corruption and recovery on Ubuntu 24.04 and 26.04. It uses disposable mirrors and does not change your cache.
+
 **Linux host.** On Ubuntu 24.04, install the native libraries and run the Linux build and tests.
 
 ```sh

@@ -157,6 +157,17 @@ jobs:
           cache-bin: false
       - run: npm ci
       - run: make check-linux
+      - name: Prepare the Ubuntu package mirror
+        id: apt
+        run: |
+          echo "key=linux-deb-pool-v1-$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+          echo "UMMKA_APT_CACHE=$RUNNER_TEMP/ubuntu-pool" >> "$GITHUB_ENV"
+          install -d -m 0755 "$RUNNER_TEMP/ubuntu-pool"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: apt-cache
+        with:
+          path: ${{ runner.temp }}/ubuntu-pool/pool
+          key: ${{ steps.apt.outputs.key }}
       - run: make package-linux-candidate
         env:
           UMMKA_RELEASE_UPDATES: ${{ github.ref_type == 'tag' && '1' || '' }}
@@ -175,6 +186,12 @@ jobs:
           sh scripts/check-minimal-linux-preview.sh "$gtk_test" "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
       - name: Open an oriented HEIC in the installed application on Ubuntu 26.04
         run: sh scripts/check-minimal-linux-preview.sh --heic "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
+      - name: Share Ubuntu packages with subsequent runs
+        if: github.ref == 'refs/heads/master' && steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ubuntu-pool/pool
+          key: ${{ steps.apt.outputs.key }}
       - name: Record the draft gallery at both window widths
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
