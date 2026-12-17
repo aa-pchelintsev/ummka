@@ -1740,7 +1740,15 @@ function retained(
   };
 }
 
-test.each(["local", "remote", "denied", "scrolled", "local denial"] as const)(
+test.each([
+  "local",
+  "remote",
+  "denied",
+  "scrolled",
+  "covered",
+  "local denial",
+  "reaction",
+] as const)(
   "a warm channel end races the background commit against a %s result",
   async (winner) => {
     const native = account();
@@ -1766,10 +1774,35 @@ test.each(["local", "remote", "denied", "scrolled", "local denial"] as const)(
     expect(view.result.current.page).toBe(previous);
     expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
     expect(native.readChannelWindow).toHaveBeenCalledOnce();
-    if (winner === "scrolled") {
-      view.result.current.viewport.current = viewport([root.id]);
+    const pane = viewport([root.id], true);
+    view.result.current.viewport.current = pane;
+    if (winner === "scrolled" || winner === "covered") {
+      pane.scrollTop = 80;
+      if (winner === "covered") {
+        view.result.current.viewport.current =
+          document.createElement("section");
+      }
       await act(async () => saved.resolve(updated));
       expect(view.result.current.page).toBe(previous);
+      return;
+    }
+    if (winner === "reaction") {
+      const current = new AbortController().signal;
+      act(() =>
+        native.notifyReaction(current, {
+          channelId,
+          postId: newer.id,
+          observation: "12",
+          reactions: [],
+        }),
+      );
+      await act(async () => saved.resolve(updated));
+      expect(view.result.current.page?.posts[0].reactionObservation).toBe("12");
+      await act(async () => response.resolve({ kind: "applied" }));
+      expect(view.result.current.page?.posts[0]).toMatchObject({
+        message: "server edit",
+        reactionObservation: "12",
+      });
       return;
     }
     if (winner === "local denial") {

@@ -968,8 +968,9 @@ export function createTimelineReader(
     retryChange = false;
     projection?.abort();
     const operation = new AbortController();
-    // A claimed page can gain reactions on rows outside the mounted window.
-    const reactions = edge ? new Map<string, ReactionPublication>() : undefined;
+    // A claimed page or warm return can gain reactions outside the mounted window.
+    const reactions =
+      edge || returnPlace ? new Map<string, ReactionPublication>() : undefined;
     pending = { controller: operation, request: edge ?? "channel", reactions };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
@@ -1215,18 +1216,21 @@ export function createTimelineReader(
               !active.aborted &&
               snapshotRevision === historyRevision &&
               !confirmedCutoff &&
-              (!pane?.clientHeight || position(pane) === "latest");
+              Boolean(pane?.clientHeight && position(pane) === "latest");
             void readCommittedTimeline(account, scope, "latest", active)
               .then(async ({ page }) => {
                 if (page?.newer.kind !== "end" || !current()) return;
                 const prepared = await preparePage(page, active, current);
                 if (!current()) return;
                 confirmedCutoff = prepared.firstInaccessiblePostTime;
-                publish({
-                  ...state,
-                  page: prepared,
-                  firstInaccessiblePostTime: confirmedCutoff,
-                });
+                publish(
+                  {
+                    ...state,
+                    page: prepared,
+                    firstInaccessiblePostTime: confirmedCutoff,
+                  },
+                  reactions,
+                );
               })
               .catch((error) => {
                 const failure = workspaceFailure(error, "storage");
@@ -1259,6 +1263,14 @@ export function createTimelineReader(
           }
         }
         const place = returnPlace;
+        // A compact thread can cover a channel scrolled away from its
+        // parked end. Reproject at the real anchors once it is measurable.
+        const covered = () =>
+          place?.atBottom && pane && !pane.clientHeight && !visible;
+        if (covered()) {
+          changed = true;
+          return;
+        }
         const saved: ReadingPosition =
           !place || (place.atBottom && state.latest)
             ? "latest"
@@ -1276,7 +1288,8 @@ export function createTimelineReader(
         );
         if (signal.aborted || reprojectVisiblePage()) return;
         const moved = () =>
-          place && pane?.clientHeight && !sameReading(before, position(pane));
+          covered() ||
+          (place && pane?.clientHeight && !sameReading(before, position(pane)));
         if (moved()) {
           changed = true;
           return;
@@ -1294,12 +1307,15 @@ export function createTimelineReader(
             page.firstInaccessiblePostTime,
           );
           paged = before !== "latest";
-          publish({
-            ...empty(online ? "ready" : "offline", page.newer.kind === "end"),
-            page,
-            edges: state.edges,
-            firstInaccessiblePostTime: page.firstInaccessiblePostTime,
-          });
+          publish(
+            {
+              ...empty(online ? "ready" : "offline", page.newer.kind === "end"),
+              page,
+              edges: state.edges,
+              firstInaccessiblePostTime: page.firstInaccessiblePostTime,
+            },
+            reactions,
+          );
         }
       } else if (restored) {
         const result = await readRevisitedTimeline(
