@@ -395,7 +395,7 @@ export function PrivateChannelAccess({
           <p className="private-access-message">{pending.message}</p>
         )}
         {(editing || sending || (status === "submitUnconfirmed" && draft)) && (
-          <label>
+          <label className="form-field">
             <span id={fieldLabelId}>{text.reason}</span>
             <textarea
               ref={input}

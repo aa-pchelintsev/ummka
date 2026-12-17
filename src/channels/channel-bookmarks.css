@@ -187,15 +187,6 @@
 .bookmark-editor-error {
   color: var(--error);
 }
-.bookmark-editor-fields label {
-  gap: 6px;
-  min-width: auto;
-  line-height: normal;
-}
-.bookmark-editor-fields input {
-  min-height: auto;
-  padding: 9px 10px;
-}
 .bookmark-editor .bookmark-editor-fields .bookmark-editor-error {
   padding: 8px 12px;
   color: var(--error);

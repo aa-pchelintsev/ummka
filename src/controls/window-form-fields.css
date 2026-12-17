@@ -16,17 +16,21 @@
   overscroll-behavior: contain;
   padding: 8px var(--dialog-inset) 14px;
 }
-.window-form-fields label {
+/* Standalone fields share typography and controls without the dialog grid. */
+.window-form-fields label,
+.form-field {
   display: grid;
   min-width: 0;
-  gap: 5px;
+  gap: 6px;
   font-size: 0.84rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: normal;
 }
 /* Keep separate selectors for Android WebViews without :is(). */
 .window-form-fields input,
-.window-form-fields textarea {
+.window-form-fields textarea,
+.form-field input,
+.form-field textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -38,9 +42,10 @@
   font-size: 0.9rem;
   font-weight: 400;
   min-height: 37px;
-  padding: 8px 10px;
+  padding: 9px 10px;
 }
-.window-form-fields textarea {
+.window-form-fields textarea,
+.form-field textarea {
   min-height: 86px;
   resize: vertical;
 }
@@ -86,7 +91,9 @@
 }
 @media (max-width: 740px) {
   .window-form-fields input,
-  .window-form-fields textarea {
+  .window-form-fields textarea,
+  .form-field input,
+  .form-field textarea {
     font-size: 1rem;
   }
   .window-form-status {

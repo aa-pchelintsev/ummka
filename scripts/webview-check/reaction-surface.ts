@@ -162,6 +162,30 @@ try {
       );
     return result.result.value;
   };
+  async function checkRenameField(size: number, minHeight: number) {
+    const field = await evaluate(() => {
+      const input = document.querySelector(".sidebar-rename input");
+      const label = input?.closest("label");
+      if (!input || !label) return null;
+      const text = getComputedStyle(input);
+      const caption = getComputedStyle(label);
+      const root = getComputedStyle(document.documentElement);
+      const rem = Number.parseFloat(root.fontSize);
+      return {
+        labelSize: Number.parseFloat(caption.fontSize) / rem,
+        labelWeight: caption.fontWeight,
+        inputSize: Number.parseFloat(text.fontSize) / rem,
+        usesAppFont: text.fontFamily === root.fontFamily,
+        height: input.getBoundingClientRect().height,
+      };
+    }, null);
+    assert.ok(field);
+    assert.equal(field.labelWeight, "600");
+    assert.ok(Math.abs(field.labelSize - 0.84) < 0.001);
+    assert.ok(field.usesAppFont);
+    assert.ok(Math.abs(field.inputSize - size) < 0.001);
+    assert.ok(field.height >= minHeight);
+  }
   async function checkPrimaryButton(selector: string, minHeight: number) {
     const button = await evaluate((selector) => {
       const element = document.querySelector(selector);
@@ -1724,6 +1748,7 @@ try {
             }, menuSelector),
           "focused rename field before resizing",
         );
+        await checkRenameField(0.9, 32);
         await checkPrimaryButton(`${menuSelector} .sidebar-rename button`, 34);
         await viewport(400, 450, true);
         await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
@@ -1810,9 +1835,11 @@ try {
     const done =
       '.sidebar-action-menu[data-presentation="actions"] .sidebar-rename button';
     await waitFor(() => point(done), "Android category Rename sheet");
+    await checkRenameField(1, 44);
     await checkPrimaryButton(done, 44);
     await viewport(800, 390, true);
     await painted();
+    await checkRenameField(0.9, 44);
     await checkPrimaryButton(done, 44);
     await viewport(390, 800, true);
     await load("light", androidAddress.port, { menu: "channel" });
