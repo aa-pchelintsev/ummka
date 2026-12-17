@@ -1014,7 +1014,7 @@ export function openThreadInbox(
     }
     return loadTab(filter);
   }
-  function loadTab(filter: ThreadInboxTab) {
+  function loadTab(filter: ThreadInboxTab, refreshPreviews = true) {
     const page = pages[filter];
     const rows =
       pending.get(filter)?.request ??
@@ -1022,7 +1022,7 @@ export function openThreadInbox(
         ? fetchPage(
             filter,
             undefined,
-            page.rows !== null && page.status !== "idle",
+            refreshPreviews && page.rows !== null && page.status !== "idle",
           )
         : page.status === "idle" || requestedEarlier.has(filter)
           ? fetchPage(filter)
@@ -1045,37 +1045,41 @@ export function openThreadInbox(
     change: (row: Row, filter: ThreadInboxTab) => Row | null,
   ) {
     if (closed) return Promise.resolve();
-    const interrupted = pending.has(tab);
-    let removed = false;
+    // A hidden receipt replaces the count and the last tab together, even
+    // when an empty Unread tab was supplied by a signed zero alone.
+    let refill = visibility !== "visible";
+    // A read cannot add a row to an already empty Followed list.
+    if (
+      refill &&
+      (tab === "unread" || pages[tab].rows?.length !== 0 || pending.has(tab))
+    )
+      refreshNeeded.add(tab);
     cancelReads();
     for (const filter of tabs) {
       const page = pages[filter];
       if (!page.rows) continue;
       const rows = page.rows.flatMap((row) => change(row, filter) ?? []);
       if (
-        (rows.length !== page.rows.length ||
-          (filter === "unread" &&
-            retainedRead?.mark &&
-            refreshNeeded.has(filter))) &&
+        rows.length !== page.rows.length &&
         (visibility !== "visible" || page.nextBefore)
       ) {
         refreshNeeded.add(filter);
-        removed ||= filter === tab;
-        // A pagination refill after a local removal cannot restore denied roots.
-        pages[filter] = { ...page, rows, status: "idle" };
-      } else pages[filter] = { ...page, rows };
+        refill ||= filter === tab;
+      }
+      // A receipt can change list membership, but cannot restore denied roots.
+      pages[filter] = refreshNeeded.has(filter)
+        ? { ...page, rows, status: "idle" }
+        : { ...page, rows };
     }
     counts = { ...counts, status: "idle" };
     pruneRoots();
     publish();
     if (
-      removed ||
+      refill ||
       (tab === "unread" && retainedRead?.mark && refreshNeeded.has(tab))
     )
       return reconcilePages(true);
-    if ((visibility !== "visible" && interrupted) || refreshNeeded.has(tab))
-      return refreshReadState();
-    return visibility === "visible" ? reconcilePages(false) : refreshTotals();
+    return refreshNeeded.has(tab) ? refreshReadState() : reconcilePages(false);
   }
   function confirmRead(
     mark: Read,
@@ -1221,19 +1225,24 @@ export function openThreadInbox(
       if (!totalsFirst) {
         // A foreground request can finish after the reader leaves. Its
         // membership predates the parallel count. Recheck at the new order.
+        const interrupted =
+          pages[tab].status === "idle" && refreshNeeded.has(tab);
+        const expired =
+          pages[tab].status === "ready" &&
+          pages[tab].rows?.some(({ id }) => !currentMembership(id));
         if (
           (visibility === "visible" && departures === startedAt) ||
           joined ||
           foreground?.signal.aborted ||
           counts.status !== "ready" ||
-          pages[tab].status !== "ready" ||
-          !pages[tab].rows?.some(({ id }) => !currentMembership(id))
+          (!interrupted && !expired)
         )
           return;
         refreshNeeded.add(tab);
       }
       if (!joined && !refreshNeeded.has(tab)) return;
-      const page = joined?.request ?? loadTab(tab);
+      // A membership recheck cannot reinstate unrelated denied previews.
+      const page = joined?.request ?? loadTab(tab, totalsFirst);
       const task = pending.get(tab);
       if (task) {
         task.background = true;

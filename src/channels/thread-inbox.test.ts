@@ -329,31 +329,85 @@ test("retired totals cannot adopt a pending replacement after Follow", async () 
   expect(view.getSnapshot().page.rows).toEqual([b]);
 });
 
-test("a read count settling in Channels refreshes the other Followed memberships", async () => {
+test("marking unread from Channels fills the signed empty tab before returning", async () => {
   const { account, view } = setup();
-  const read = {
-    ...a,
-    lastViewedAt: a.lastReplyAt,
-    unreadReplies: 0,
-    unreadMentions: 0,
-  };
-  account.readFollowedThreads
-    .mockResolvedValueOnce(page([a, b]))
-    .mockResolvedValueOnce(page([read, b]));
+  account.readFollowedThreadTotals.mockResolvedValueOnce({
+    ...totals,
+    totalUnreadThreads: 0,
+  });
+  await view.refreshTotals();
+  await view.show("unread");
+  expect(view.getSnapshot().page.rows).toEqual([]);
+  view.hide();
+  account.readFollowedThreads.mockResolvedValueOnce(page([a]));
+  await view.confirmRead(a);
+  expect(view.getSnapshot().page.rows).toEqual([a]);
+  expect(view.hasCurrentMembership(a)).toBe(true);
+  await view.show("unread", true);
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+});
+
+test("a cold tab interrupted by departure is reconciled after the foreground count", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads.mockResolvedValue(page([a]));
   await view.refreshReadState();
   await view.show("followed");
-  expect(view.hasCurrentMembership(b)).toBe(true);
   const count = deferred<typeof totals>();
+  const cold = deferred<Page>();
   account.readFollowedThreadTotals.mockReturnValueOnce(count.promise);
-  const confirmation = view.confirmRead(read);
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a]))
+    .mockReturnValueOnce(cold.promise)
+    .mockResolvedValueOnce(page([b]));
+  const reconcile = view.refreshReadState();
+  await Promise.resolve();
+  const switching = view.show("unread");
   await Promise.resolve();
   view.hide();
+  cold.resolve(page([c]));
   count.resolve(totals);
-  await confirmation;
+  await Promise.all([switching, reconcile]);
+  expect(view.getSnapshot().page.rows).toEqual([b]);
   expect(view.hasCurrentMembership(b)).toBe(true);
-  await view.show("followed", true);
-  expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
 });
+
+test.each([
+  [false, false],
+  [true, false],
+  [true, true],
+  [false, true],
+])(
+  "a read count in Channels rechecks membership without restoring previews (hidden: %s, rejoin: %s)",
+  async (hidden, rejoin) => {
+    const { account, view } = setup();
+    const read = {
+      ...c,
+      lastViewedAt: c.lastReplyAt,
+      unreadReplies: 0,
+      unreadMentions: 0,
+    };
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([visibleA, b, c]))
+      .mockResolvedValueOnce(page([visibleA, b, read]));
+    await view.refreshReadState();
+    await view.show("followed");
+    expect(view.hasCurrentMembership(b)).toBe(true);
+    const count = deferred<typeof totals>();
+    account.readFollowedThreadTotals.mockReturnValueOnce(count.promise);
+    view.revokeRoot(a.id);
+    if (hidden) view.hide();
+    const confirmation = view.confirmRead(read);
+    await Promise.resolve();
+    if (!hidden) view.hide();
+    const visit = rejoin ? view.show("followed", true) : undefined;
+    count.resolve(totals);
+    await Promise.all([confirmation, visit]);
+    expect(view.hasCurrentMembership(b)).toBe(true);
+    expect(view.isRootDenied(a.id)).toBe(true);
+    await view.show("followed", true);
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
+  },
+);
 
 test("refilling a retained read slot preserves a different root's preview denial", async () => {
   const { account, view } = setup();
