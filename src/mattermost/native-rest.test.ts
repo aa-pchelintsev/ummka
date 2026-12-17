@@ -12,6 +12,7 @@ import {
   type Reaction,
   ReactionsApi,
   ResponseError,
+  ScheduledPostApi,
   StatusApi,
   SystemApi,
   TeamFromJSON,
@@ -8863,47 +8864,89 @@ test("closing the inline edit during a clipboard read stops the batch before nat
   }
 });
 
-test("settled permalink reads detach from both owners on older WebViews", async () => {
-  const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
-  Reflect.deleteProperty(AbortSignal, "any");
-  installAbortSignalMethods();
-  ipc.mockResolvedValueOnce(9);
-  const account = await openAccountRestConnection(
-    "https://chat.example.test",
-    "u".repeat(26),
-  );
-  try {
-    const owner = new AbortController();
-    const listeners = [account.lifetime, owner.signal].map((signal) => ({
-      add: vi.spyOn(signal, "addEventListener"),
-      remove: vi.spyOn(signal, "removeEventListener"),
-    }));
-    const read = () =>
-      account.readPermalinkPost(
-        "c".repeat(26),
-        "p".repeat(26),
-        false,
-        owner.signal,
-      );
-    for (const result of [null, null, Error("storage")]) {
-      if (result instanceof Error) {
-        ipc.mockRejectedValueOnce(result);
-        await expect(read()).rejects.toBe(result);
-      } else {
-        ipc.mockResolvedValueOnce(result);
-        await expect(read()).resolves.toBeNull();
+test.each(["permalink", "drafts", "schedule", "preference"])(
+  "settled %s requests detach from both owners on older WebViews",
+  async (source) => {
+    const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
+    Reflect.deleteProperty(AbortSignal, "any");
+    installAbortSignalMethods();
+    ipc.mockResolvedValueOnce(9);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    const teamId = "t".repeat(26);
+    const schedule = vi
+      .spyOn(ScheduledPostApi.prototype, "getUserScheduledPostsRaw")
+      .mockImplementation(async () => ({
+        raw: Response.json({}),
+        value: async () => ({ [teamId]: [] }),
+      }));
+    try {
+      const owner = new AbortController();
+      const listeners = [account.lifetime, owner.signal].map((signal) => ({
+        add: vi.spyOn(signal, "addEventListener"),
+        remove: vi.spyOn(signal, "removeEventListener"),
+      }));
+      const request = () => {
+        if (source === "preference")
+          return account.rememberRecentManualSchedule(
+            { scheduledAt: 1_900_000_000_000, updatedAt: 1_800_000_000_005 },
+            owner.signal,
+          );
+        if (source === "drafts")
+          return account.refreshStoredSyncedDrafts(teamId, owner.signal, {
+            installation: false,
+            published: vi.fn(),
+          });
+        if (source === "schedule")
+          return account.refreshStoredScheduledPosts(
+            teamId,
+            false,
+            owner.signal,
+          );
+        return account.readPermalinkPost(
+          "c".repeat(26),
+          "p".repeat(26),
+          false,
+          owner.signal,
+        );
+      };
+      for (const result of [null, null, Error("storage")]) {
+        if (result instanceof Error) {
+          ipc.mockRejectedValueOnce(result);
+          await expect(request()).rejects.toBe(result);
+        } else if (source === "preference") {
+          ipc.mockResolvedValueOnce("superseded");
+          await expect(request()).resolves.toBe("superseded");
+        } else if (source === "permalink") {
+          ipc.mockResolvedValueOnce(result);
+          await expect(request()).resolves.toBeNull();
+        } else {
+          ipc
+            .mockResolvedValueOnce(12)
+            .mockResolvedValueOnce(true)
+            .mockResolvedValueOnce(undefined);
+          await expect(request()).resolves.toBe(true);
+        }
+        for (const { add, remove } of listeners) {
+          expect(add).toHaveBeenCalled();
+          expect(remove.mock.calls).toHaveLength(add.mock.calls.length);
+          expect(remove.mock.calls).toEqual(
+            expect.arrayContaining(add.mock.calls),
+          );
+          add.mockClear();
+          remove.mockClear();
+        }
       }
-      for (const { add, remove } of listeners) {
-        expect(add).toHaveBeenCalled();
-        expect(remove.mock.calls).toEqual(add.mock.calls);
-      }
+    } finally {
+      schedule.mockRestore();
+      if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
+      else Reflect.deleteProperty(AbortSignal, "any");
+      await account.close();
     }
-  } finally {
-    if (descriptor) Object.defineProperty(AbortSignal, "any", descriptor);
-    else Reflect.deleteProperty(AbortSignal, "any");
-    await account.close();
-  }
-});
+  },
+);
 
 test.each(["preview", "account"])(
   "a permalink read discards a cached post after closing the %s",

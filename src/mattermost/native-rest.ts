@@ -263,6 +263,7 @@ import {
   withMessageMediaOperation,
 } from "./message-media-operation.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
+import { retainMutationFailure } from "./mutation-error.ts";
 import {
   readGroupLinkDestination,
   readLinkTeamDestination,
@@ -689,7 +690,7 @@ export async function openAccountRestConnection(
       () => (latestDisplayLanguage ?? observation).observed.locale,
     );
   }
-  function readGuestChannelCatalog<T>(
+  function runWithStatusOnlyErrors<T>(
     read: (active: AbortSignal) => Promise<T>,
     signal?: AbortSignal,
   ) {
@@ -747,23 +748,31 @@ export async function openAccountRestConnection(
     signal?: AbortSignal,
   ) {
     if (retired) throw retired;
-    const active = accountSignal(signal);
-    active.throwIfAborted();
-    const lease = await reserveComposerPreference(change);
-    const reservation =
-      typeof lease === "number"
-        ? lease
-        : lease && typeof lease === "object"
-          ? lease.reservation
-          : undefined;
-    try {
+    if (!signal) return reserveAndRun(accountLifetime.signal);
+    return withAbortSignals([signal, accountLifetime.signal], (active) =>
+      reserveAndRun(active).catch((error: unknown) =>
+        retainMutationFailure(error, active),
+      ),
+    );
+
+    async function reserveAndRun(active: AbortSignal) {
       active.throwIfAborted();
-      if (lease === null) throw new ComposerPreferenceBusyError();
-      if (lease === "superseded") return lease;
-      return await run(lease, active);
-    } finally {
-      if (reservation !== undefined)
-        await releaseComposerPreference(reservation);
+      const lease = await reserveComposerPreference(change);
+      const reservation =
+        typeof lease === "number"
+          ? lease
+          : lease && typeof lease === "object"
+            ? lease.reservation
+            : undefined;
+      try {
+        active.throwIfAborted();
+        if (lease === null) throw new ComposerPreferenceBusyError();
+        if (lease === "superseded") return lease;
+        return await run(lease, active);
+      } finally {
+        if (reservation !== undefined)
+          await releaseComposerPreference(reservation);
+      }
     }
   }
 
@@ -823,21 +832,40 @@ export async function openAccountRestConnection(
       (load) => invoke<void>("cancel_composer_preferences_read", { rid, load }),
     );
   }
-  async function confirmRecentScheduleWrite(
+  // These optional requests cannot change an already accepted result.
+  function discardScheduleError(error: unknown, active: AbortSignal) {
+    if (error instanceof ResponseError && error !== active.reason)
+      return releaseErrorBody(error);
+  }
+  async function writeRecentSchedule(
     reservation: number,
+    choice: RecentSchedulePreference,
     active: AbortSignal,
   ) {
+    const outcome = await readWhileOpen(
+      () =>
+        updateRecentSchedulePreference(
+          config,
+          userId,
+          choice,
+          active,
+          reservation,
+        ),
+      active,
+    );
+    if (outcome !== "confirmed") return outcome;
     const settled = await readWhileOpen(
       () => invoke<boolean>("store_composer_preference", { rid, reservation }),
       active,
     );
     if (!settled) {
       // Resolve an overlapping observation with a read after the ACK, without recovery.
-      await refreshPreferenceCatalog(active).catch(() =>
-        active.throwIfAborted(),
+      await refreshPreferenceCatalog(active).catch((error: unknown) =>
+        discardScheduleError(error, active),
       );
       active.throwIfAborted();
     }
+    return outcome;
   }
 
   function synchronizeRecentSchedule(
@@ -850,22 +878,8 @@ export async function openAccountRestConnection(
         if (typeof lease === "number" || lease.action === "readBeforeWrite")
           throw new TypeError("Unexpected recent schedule lease");
         const { reservation, choice, action } = lease;
-        if (action === "write") {
-          const outcome = await readWhileOpen(
-            () =>
-              updateRecentSchedulePreference(
-                config,
-                userId,
-                choice,
-                active,
-                reservation,
-              ),
-            active,
-          );
-          if (outcome === "confirmed")
-            await confirmRecentScheduleWrite(reservation, active);
-          return outcome;
-        }
+        if (action === "write")
+          return writeRecentSchedule(reservation, choice, active);
         const preferences = await readWhileOpen(
           () => readComposerPreferences(active),
           active,
@@ -916,21 +930,8 @@ export async function openAccountRestConnection(
       );
       if (!authorized) return;
       sending = true;
-      void (async () => {
-        const outcome = await readWhileOpen(
-          () =>
-            updateRecentSchedulePreference(
-              config,
-              userId,
-              choice,
-              active,
-              reservation,
-            ),
-          active,
-        );
-        if (outcome === "confirmed")
-          await confirmRecentScheduleWrite(reservation, active);
-      })()
+      void writeRecentSchedule(reservation, choice, active)
+        .catch((error: unknown) => discardScheduleError(error, active))
         .finally(() => releaseComposerPreference(reservation))
         .catch(() => undefined);
     } finally {
@@ -2224,13 +2225,13 @@ export async function openAccountRestConnection(
   const { readListForStorage, ...syncedDrafts } = accountSyncedDrafts(
     config,
     userId,
-    withAccountLifetime,
+    runWithStatusOnlyErrors,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
   );
   const scheduledPosts = accountScheduledPosts(
     config,
     userId,
-    withAccountLifetime,
+    runWithStatusOnlyErrors,
     () => invoke<string | null>("read_account_event_connection_id", { rid }),
     async (signal) =>
       (await readWhileOpen(readWorkspaceSettings, signal)).server,
@@ -2883,9 +2884,9 @@ export async function openAccountRestConnection(
     ...storedScheduledPosts(
       rid,
       scheduledPosts.readScheduledPosts,
-      withAccountLifetime,
+      runAccountRequest,
     ),
-    ...storedSyncedDrafts(rid, readListForStorage, withAccountLifetime),
+    ...storedSyncedDrafts(rid, readListForStorage, runAccountRequest),
     hasCachedOriginal,
     observeOriginal: originals.observe,
     acquireOriginal,
@@ -3464,7 +3465,7 @@ export async function openAccountRestConnection(
       );
     },
     readGuestInviteChannelPolicies(teamId: string, signal?: AbortSignal) {
-      return readGuestChannelCatalog(
+      return runWithStatusOnlyErrors(
         (active) => readGuestInviteChannelPolicies(channels, teamId, active),
         signal,
       );
@@ -3474,7 +3475,7 @@ export async function openAccountRestConnection(
       channelId: string,
       signal?: AbortSignal,
     ) {
-      return readGuestChannelCatalog(
+      return runWithStatusOnlyErrors(
         (active) =>
           readGuestInvitePublicChannelEligibility(
             channels,
@@ -3490,7 +3491,7 @@ export async function openAccountRestConnection(
       name: string,
       signal?: AbortSignal,
     ) {
-      return readGuestChannelCatalog(
+      return runWithStatusOnlyErrors(
         (active) => searchGuestInviteChannels(channels, teamId, name, active),
         signal,
       );
