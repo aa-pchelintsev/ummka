@@ -86,12 +86,9 @@ function useArticleKeys(
   const [previous, remember] = useState(() => new Map<string, string>());
   const { keys, result } = useMemo(() => {
     const keys = new Map<string, string>();
-    const reserved = new Set<string>();
-    for (const row of rows) {
-      if (row.outgoing || row.userId !== userId) continue;
-      const key = previous.get(row.id);
-      if (key) reserved.add(key);
-    }
+    // A replacement in the same commit must not reuse a departing
+    // article: React can still have focus on one of its links.
+    const reserved = new Set(previous.values());
     const result = rows.map((row) => {
       if (row.userId !== userId) return row;
       if (row.outgoing)

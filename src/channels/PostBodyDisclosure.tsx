@@ -1,4 +1,5 @@
 import {
+  createContext,
   type ReactNode,
   useContext,
   useEffectEvent,
@@ -150,11 +151,15 @@ function updateClippedControls(text: HTMLDivElement, viewport: HTMLDivElement) {
   return lostFocus;
 }
 
+// An outgoing post can remount under a different day on confirmation.
+export const ExpandedBodies = createContext<Set<string> | null>(null);
 export function PostBodyDisclosure({
+  article,
   children,
   locale,
   maxHeight,
 }: {
+  article?: string;
   children: ReactNode;
   locale: EntryLanguage;
   maxHeight?: number;
@@ -167,7 +172,17 @@ export function PostBodyDisclosure({
   const contentChanges = useRef<MutationObserver | null>(null);
   const position = useRef<DisclosurePosition | null>(null);
   const owner = useContext(TimelineLayoutScrollOwner);
-  const [expanded, setExpanded] = useState(false);
+  const remembered = useContext(ExpandedBodies);
+  const [expanded, setExpanded] = useState(() =>
+    Boolean(article && remembered?.has(article)),
+  );
+  function expand(value: boolean) {
+    if (article && remembered) {
+      if (value) remembered.add(article);
+      else remembered.delete(article);
+    }
+    setExpanded(value);
+  }
   const [measured, setMeasured] = useState(() => ({
     limit: Math.min(maxHeight ?? Infinity, heightLimit()),
     overflow: false,
@@ -292,7 +307,7 @@ export function PostBodyDisclosure({
     position.current = null;
     if (place) restoreDisclosurePosition(place);
   });
-  const transition = useDisclosureTransition(expanded, setExpanded, {
+  const transition = useDisclosureTransition(expanded, expand, {
     viewport,
     content: body,
     clipped: clippedControl,

@@ -8,8 +8,9 @@ import {
 import { isAndroid } from "../build-platform.ts";
 import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import type { TimelineMessage } from "./conversation-rows.ts";
+import { articleKey, type TimelineMessage } from "./conversation-rows.ts";
 import { useAccountTimeZone } from "./display-preferences.ts";
+import { ExpandedBodies } from "./PostBodyDisclosure.tsx";
 import {
   type PrivateNotice,
   PrivateSystemMessage,
@@ -219,6 +220,13 @@ export function TimelineDays({
   const own = useContext(OwnPublishedPost);
   const accountZone = useAccountTimeZone();
   const timeZone = zone ?? accountZone;
+  const [expandedBodies] = useState(() => new Set<string>());
+  useLayoutEffect(() => {
+    if (!expandedBodies.size) return;
+    const visible = new Set(messages.map(articleKey));
+    for (const key of expandedBodies)
+      if (!visible.has(key)) expandedBodies.delete(key);
+  }, [expandedBodies, messages]);
   const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
   function remember(ids: readonly string[]) {
     setRevealedIds((previous) => new Set([...previous, ...ids]));
@@ -410,40 +418,42 @@ export function TimelineDays({
   });
   return (
     <PresentEventProfile value={separateEvents ? dialog.present : null}>
-      <EventProfileFocus.Provider value={setProfileGroup}>
-        {boundary?.index === 0 && boundary.node}
-        {days.map(({ key, full, label, iso, rows }) => (
-          <div key={key} className="timeline-day-group">
-            <div className="timeline-day">
-              {iso ? (
-                <time
-                  dateTime={iso}
-                  aria-description={full}
-                  data-tooltip={full}
-                >
-                  {label}
-                </time>
-              ) : (
-                <span>{label}</span>
-              )}
+      <ExpandedBodies value={expandedBodies}>
+        <EventProfileFocus.Provider value={setProfileGroup}>
+          {boundary?.index === 0 && boundary.node}
+          {days.map(({ key, full, label, iso, rows }) => (
+            <div key={key} className="timeline-day-group">
+              <div className="timeline-day">
+                {iso ? (
+                  <time
+                    dateTime={iso}
+                    aria-description={full}
+                    data-tooltip={full}
+                  >
+                    {label}
+                  </time>
+                ) : (
+                  <span>{label}</span>
+                )}
+              </div>
+              {rows.map((row, index) => {
+                if ("node" in row) return row.node;
+                const next = rows[index + 1];
+                return children(
+                  row.post,
+                  row.continuation,
+                  !!next && "continuation" in next && next.continuation,
+                  row.group,
+                );
+              })}
             </div>
-            {rows.map((row, index) => {
-              if ("node" in row) return row.node;
-              const next = rows[index + 1];
-              return children(
-                row.post,
-                row.continuation,
-                !!next && "continuation" in next && next.continuation,
-                row.group,
-              );
-            })}
-          </div>
-        ))}
-        {boundary &&
-          boundary.index > 0 &&
-          boundary.index === messages.length &&
-          boundary.node}
-      </EventProfileFocus.Provider>
+          ))}
+          {boundary &&
+            boundary.index > 0 &&
+            boundary.index === messages.length &&
+            boundary.node}
+        </EventProfileFocus.Provider>
+      </ExpandedBodies>
       {dialog.card}
     </PresentEventProfile>
   );

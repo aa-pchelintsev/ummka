@@ -18,6 +18,10 @@ export type TimelineMessage = { localId?: string; articleKey?: string } & (
     })
 );
 
+export function articleKey(post: TimelineMessage) {
+  return post.articleKey ?? post.localId ?? post.id;
+}
+
 export type OutgoingPlacement = "timeline" | "afterGap" | "hidden";
 
 /** Both inputs are newest first. The server owns tie order and SQLite owns the order of local attempts. */

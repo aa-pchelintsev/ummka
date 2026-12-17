@@ -32,6 +32,7 @@ import type {
   ThreadReadVisit,
 } from "../mattermost/thread-read-coordination.ts";
 import type { TimelineMessage } from "./conversation-rows.ts";
+import { articleKey } from "./conversation-rows.ts";
 import { draftCopy } from "./draft-copy.ts";
 import { HistoryPageEdge, historyPageError } from "./HistoryPageEdge.tsx";
 import {
@@ -1488,10 +1489,7 @@ function ThreadContent({
     hasContinuation: boolean,
   ) {
     return (
-      <div
-        key={row.articleKey ?? row.localId ?? row.id}
-        className="thread-reply"
-      >
+      <div key={articleKey(row)} className="thread-reply">
         {row.id === divider && <LiveUnreadDivider language={locale} thread />}
         <TimelinePost
           post={row}

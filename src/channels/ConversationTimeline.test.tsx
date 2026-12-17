@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { type PropsWithChildren, useLayoutEffect } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { isAndroid, isMobile } from "../build-platform.ts";
 import {
   accountDelivery,
@@ -486,7 +486,7 @@ test.each([null, "r".repeat(26)])(
   },
 );
 
-test.each(["history", "response", "reopen", "stored", "next day"])(
+test.each(["history", "response", "reopen", "stored", "replaced", "next day"])(
   "the focused link survives receipt persistence (%s)",
   async (first) => {
     const url = "https://example.com/next";
@@ -518,9 +518,31 @@ test.each(["history", "response", "reopen", "stored", "next day"])(
         }),
       );
     }
+    if (first === "next day") {
+      const bounds = vi
+        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+        .mockImplementation(function (this: HTMLElement) {
+          if (this.classList.contains("post-body-disclosure-content"))
+            return new DOMRect(0, 0, 500, 1300);
+          if (this.classList.contains("post-body-disclosure-viewport"))
+            return new DOMRect(
+              0,
+              0,
+              500,
+              this.hasAttribute("data-folded") ? 400 : 1300,
+            );
+          if (this.tagName === "A") return new DOMRect(0, 1000, 200, 30);
+          return new DOMRect();
+        });
+      onTestFinished(() => bounds.mockRestore());
+    }
     const rendered = render(
       first === "reopen" ? timeline(published) : timeline(),
     );
+    if (first === "next day")
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Show full message" }),
+      );
     const own = await screen.findByRole("link", { name: url });
     if (first === "history") rendered.rerender(timeline(published));
     const link =
@@ -540,6 +562,21 @@ test.each(["history", "response", "reopen", "stored", "next day"])(
     else await act(async () => respond(confirmed));
     if (first !== "history" && first !== "reopen")
       rendered.rerender(timeline(published));
+    if (first === "replaced") {
+      const original = server("original", 1, {
+        message: "https://example.com/original",
+        pendingPostId: local.pendingId,
+      });
+      rendered.rerender(timeline(original));
+      const replacement = screen.getByRole("link", { name: original.message });
+      expect(replacement.closest("article") === article).toBe(false);
+      expect(document.activeElement === replacement).toBe(false);
+      await act(async () => {
+        commit(true);
+        await send.completion;
+      });
+      return;
+    }
     if (first === "stored") {
       const earlier = server("original", 1, {
         message: url,
@@ -553,6 +590,14 @@ test.each(["history", "response", "reopen", "stored", "next day"])(
       const target = links.find(
         (item) => item.closest("article")?.dataset.postId === confirmed.id,
       );
+      if (first === "next day") {
+        expect(
+          screen
+            .getByRole("button", { name: "Collapse message" })
+            .getAttribute("aria-expanded"),
+        ).toBe("true");
+        expect(target?.closest("[inert]")).toBeNull();
+      }
       if (first !== "next day") {
         expect(target === link).toBe(true);
         expect(target?.closest("article")).toBe(article);

@@ -13,7 +13,7 @@ import { isChannelSystemEvent } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import type { ActivePostAttempt } from "../mattermost/post-activity.ts";
 import { CustomStatusMark, useCustomUserStatus } from "./CustomUserStatus.tsx";
-import type { TimelineMessage } from "./conversation-rows.ts";
+import { articleKey, type TimelineMessage } from "./conversation-rows.ts";
 import {
   DisplayPreferences,
   useAccountHourCycle,
@@ -740,7 +740,7 @@ export function TimelinePost({
           (recovery ? (
             <p className="timeline-attempt-text">{post.message}</p>
           ) : (
-            <PostBodyDisclosure locale={locale}>
+            <PostBodyDisclosure locale={locale} article={articleKey(stored)}>
               <PublishedPostBody
                 imagePost={post.outgoing ? undefined : post}
                 quoteVersion={quotable ? post.updateAt : undefined}
