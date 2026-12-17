@@ -83,7 +83,8 @@ fn checks_debian_name_version_and_architecture() {
 #[test]
 fn apt_only_receives_the_protected_local_package_and_fixed_options() {
     let path = Path::new("/var/tmp/with spaces/ummka.deb");
-    let command = apt(path);
+    let archive = Path::new("/var/tmp/cache dir/ummka_1_amd64.deb");
+    let command = apt(path, archive);
     assert_eq!(command.get_program(), "/usr/bin/apt-get");
     assert_eq!(
         command.get_args().collect::<Vec<_>>(),
@@ -98,7 +99,9 @@ fn apt_only_receives_the_protected_local_package_and_fixed_options() {
             "-o",
             "DPkg::Lock::Timeout=10",
             "-o",
-            "Dir::Cache::archives=/var/tmp/with spaces",
+            "Dir::Cache::archives=/var/tmp/cache dir",
+            "-o",
+            CHECK_ARCHIVE,
             "install",
             "--",
             "/var/tmp/with spaces/ummka.deb"
@@ -112,7 +115,7 @@ fn reports_disk_full_during_dpkg_unpack() {
     assert_apt_transaction(
         r#"mkdir -p /tmp/pkg/limited
            dd if=/dev/zero of=/tmp/pkg/limited/data bs=1M count=2 status=none
-           build 1
+           build 1.0.0
            exec "$@""#,
         Err(Failure::Space),
     );
@@ -122,10 +125,10 @@ fn reports_disk_full_during_dpkg_unpack() {
 #[ignore = "runs a real APT transaction in Docker"]
 fn refuses_downgrades_even_with_system_force_yes() {
     assert_apt_transaction(
-        r#"build 2
+        r#"build 2.0.0
            dpkg -i "$deb"
            echo 'APT::Get::Force-Yes "true";' > /etc/apt/apt.conf.d/99probe
-           build 1
+           build 1.0.0
            exec "$@""#,
         Err(Failure::Conflict),
     );
@@ -137,34 +140,80 @@ fn installs_the_protected_file_even_with_a_matching_cached_archive() {
     assert_apt_transaction(
         r#"mkdir -p /tmp/pkg/usr/share/ummka-probe
            marker=/usr/share/ummka-probe/source
-           cached=/var/cache/apt/archives/ummka-probe_1_all.deb
+           cached=/var/cache/apt/archives/ummka_1.0.0_amd64.deb
            echo cache > "/tmp/pkg$marker"
-           build 1
+           build 1.0.0
            mv "$deb" "$cached"
            echo local > "/tmp/pkg$marker"
-           build 1
+           build 1.0.0
            test "$(stat -c %s "$deb")" = "$(stat -c %s "$cached")"
            echo 'DPkg::Pre-Install-Pkgs { "cat > /tmp/dpkg-input"; };' > /etc/apt/apt.conf.d/99probe
            "$@"
            cmp "/tmp/pkg$marker" "$marker" >&2
-           test "$(cat /tmp/dpkg-input)" = "$deb""#,
+           test "$(cat /tmp/dpkg-input)" = "$UMMKA_ARCHIVE"
+           test "$UMMKA_ARCHIVE" -ef "$deb""#,
         Ok(()),
+    );
+}
+
+#[test]
+#[ignore = "runs a real APT transaction in Docker"]
+fn keeps_dependency_downloads_sandboxed_and_prefers_the_verified_deb() {
+    assert_apt_transaction(
+        include_str!("../../../../scripts/check-linux-deb-repository.sh"),
+        Ok(()),
+    );
+}
+
+#[test]
+#[ignore = "runs a real APT transaction in Docker"]
+fn rejects_a_replaced_archive_before_unpacking() {
+    assert_apt_transaction(
+        r#"build 1.0.0
+           rm "$UMMKA_ARCHIVE"
+           cp "$deb" "$UMMKA_ARCHIVE"
+           result=0
+           "$@" || result=$?
+           test ! -e /var/lib/dpkg/info/ummka.list
+           exit "$result""#,
+        Err(Failure::InvalidPackage),
+    );
+}
+
+#[test]
+#[ignore = "runs a real APT transaction in Docker"]
+fn rejects_a_path_missing_from_the_dpkg_list_even_when_the_link_is_intact() {
+    assert_apt_transaction(
+        r#"build 1.0.0
+           export UMMKA_ARCHIVE="$UMMKA_ARCHIVE.other"
+           ln -s "$deb" "$UMMKA_ARCHIVE"
+           test "$UMMKA_ARCHIVE" -ef "$deb"
+           exec "$@""#,
+        Err(Failure::InvalidPackage),
     );
 }
 
 // Run the installer's actual arguments against a private dpkg database.
 fn assert_apt_transaction(transaction: &str, expected: Result<(), Failure>) {
     let deb = Path::new("/var/tmp/ummka-test/ummka.deb");
-    let command = apt(deb);
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let archive = prepare_archive(deb, cache.path(), "1.0.0").unwrap();
+    let command = apt(deb, &archive);
+    // Recreate the actual mode and symlink as root inside the disposable container.
+    let mode = fs::metadata(cache.path()).unwrap().permissions().mode() & 0o777;
+    let target = fs::read_link(&archive).unwrap();
     let script = format!(
         r#"
-        deb=$1
-        shift
+        deb=$UMMKA_DEB
         mkdir -m 700 "$(dirname "$deb")"
+        mkdir -m {mode:o} "$(dirname "$UMMKA_ARCHIVE")"
+        ln -s "$1" "$UMMKA_ARCHIVE"
+        shift
         mkdir -p /tmp/pkg/DEBIAN
         build() {{
-            printf '%s\n' 'Package: ummka-probe' "Version: $1" 'Architecture: all' \
+            printf '%s\n' "Package: ${{2-ummka}}" "Version: $1" 'Architecture: amd64' \
                 'Maintainer: Test <test@example.org>' 'Description: Test' > /tmp/pkg/DEBIAN/control
+            if [ -n "${{3-}}" ]; then echo "$3" >> /tmp/pkg/DEBIAN/control; fi
             dpkg-deb -Znone -b /tmp/pkg "$deb"
             chmod 600 "$deb"
         }}
@@ -172,10 +221,14 @@ fn assert_apt_transaction(transaction: &str, expected: Result<(), Failure>) {
     "#
     );
     for image in ["ubuntu:24.04", "ubuntu:26.04"] {
-        let output = Command::new("docker")
-            .args(["run", "--rm", "--network=none", "--tmpfs=/limited:size=1m"])
-            .args([image, "sh", "-ec", &script, "probe"])
-            .arg(deb)
+        let mut docker = Command::new("docker");
+        docker.args(["run", "--rm", "--network=none", "--tmpfs=/limited:size=1m"]);
+        for (name, value) in command.get_envs() {
+            docker.env(name, value.unwrap()).arg("--env").arg(name);
+        }
+        let output = docker
+            .args([image, "timeout", "45", "sh", "-ec", &script, "probe"])
+            .arg(&target)
             .arg(command.get_program())
             .args(command.get_args())
             .stdout(Stdio::null())
@@ -189,7 +242,12 @@ fn assert_apt_transaction(transaction: &str, expected: Result<(), Failure>) {
                 String::from_utf8_lossy(&output.stderr)
             ),
         };
-        assert_eq!(actual, expected, "{image}");
+        assert_eq!(
+            actual,
+            expected,
+            "{image}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 

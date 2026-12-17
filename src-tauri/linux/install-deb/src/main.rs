@@ -2,10 +2,10 @@
 use base64::prelude::*;
 use minisign_verify::{PublicKey, Signature};
 use std::{
-    fs::{File, Permissions},
+    fs::{self, File, Permissions},
     io::{self, BufRead, Read, Seek},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    path::Path,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink},
+    path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
 };
 use ummka_install_deb::Failure;
@@ -43,11 +43,11 @@ fn install(mut input: impl BufRead, parent: &Path, key: &str) -> Result<(), Fail
         .ok_or(Failure::InvalidPackage)?;
     semver::Version::parse(version).map_err(|_| Failure::InvalidPackage)?;
 
-    // The caller cannot supply a path. Keep this directory alive until APT exits.
-    let dir = tempfile::Builder::new()
-        .prefix("ummka-")
-        .permissions(Permissions::from_mode(0o700))
-        .tempdir_in(parent)?;
+    // The caller cannot supply a path. Keep both directories alive until APT exits.
+    let mut dirs = tempfile::Builder::new();
+    dirs.prefix("ummka-")
+        .permissions(Permissions::from_mode(0o700));
+    let dir = dirs.tempdir_in(parent)?;
     let path = dir.path().join("ummka.deb");
     let mut file = File::options()
         .read(true)
@@ -61,7 +61,10 @@ fn install(mut input: impl BufRead, parent: &Path, key: &str) -> Result<(), Fail
     verify(&mut file, key, signature, version)?;
     drop(file);
     check_package(&path, version)?;
-    install_package(&path)
+
+    let cache = dirs.tempdir_in(parent)?;
+    let archive = prepare_archive(&path, cache.path(), version)?;
+    install_package(&path, &archive)
 }
 
 fn decode(encoded: &str) -> Result<String, Failure> {
@@ -129,10 +132,31 @@ fn check_package(path: &Path, version: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn apt(path: &Path) -> Command {
-    let archives = path.parent().expect("private package directory");
+fn prepare_archive(path: &Path, cache: &Path, version: &str) -> io::Result<PathBuf> {
+    // APT can prefer a repository entry with the same version. Reserve its
+    // archive name for the verified file in this transaction's empty cache.
+    let archive = cache.join(format!("ummka_{version}_amd64.deb"));
+    symlink(path, &archive)?;
+    // _apt must reach partial/ for downloads. The DEB stays in its 0700 directory.
+    fs::set_permissions(cache, Permissions::from_mode(0o711))?;
+    Ok(archive)
+}
+
+// APT passes one filename per line before it invokes dpkg. Check both the
+// selected path and its target. Keep all paths out of the shell program.
+const CHECK_ARCHIVE: &str = concat!(
+    "DPkg::Pre-Install-Pkgs::=",
+    r#"test "$UMMKA_ARCHIVE" -ef "$UMMKA_DEB" && "#,
+    r#"/usr/bin/grep -Fx -- "$UMMKA_ARCHIVE" >/dev/null || "#,
+    r#"{ echo 'Ummka: unexpected DEB' >&2; exit 1; }"#,
+);
+
+fn apt(path: &Path, archive: &Path) -> Command {
+    let archives = archive.parent().expect("APT archive directory");
     let mut command = system_command("/usr/bin/apt-get");
     command
+        .env("UMMKA_DEB", path)
+        .env("UMMKA_ARCHIVE", archive)
         .args([
             "-y",
             "--no-remove",
@@ -148,6 +172,8 @@ fn apt(path: &Path) -> Command {
             // APT can reuse a different cached archive with the same identity and size.
             "-o",
             &format!("Dir::Cache::archives={}", archives.display()),
+            "-o",
+            CHECK_ARCHIVE,
             "install",
             "--",
         ])
@@ -157,8 +183,8 @@ fn apt(path: &Path) -> Command {
     command
 }
 
-fn install_package(path: &Path) -> Result<(), Failure> {
-    let mut child = apt(path).spawn()?;
+fn install_package(path: &Path, archive: &Path) -> Result<(), Failure> {
+    let mut child = apt(path, archive).spawn()?;
     let reason = read_apt_errors(io::BufReader::new(
         child.stderr.take().expect("piped stderr"),
     ));
@@ -198,6 +224,9 @@ fn apt_reason(line: &str) -> Failure {
         || line.contains("don't have enough free space")
     {
         return Failure::Space;
+    }
+    if line.trim_end() == "Ummka: unexpected DEB" {
+        return Failure::InvalidPackage;
     }
     let Some(error) = line.strip_prefix("E: ") else {
         return Failure::Apt;
