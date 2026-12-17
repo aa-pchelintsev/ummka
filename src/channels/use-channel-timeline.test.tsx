@@ -1749,6 +1749,8 @@ test.each([
   "local denial",
   "network",
   "network after scroll",
+  "network with cutoff",
+  "cutoff before network",
   "reaction",
 ] as const)(
   "a warm channel end races the background commit against a %s result",
@@ -1786,6 +1788,25 @@ test.each([
       }
       await act(async () => saved.resolve(updated));
       expect(view.result.current.page).toBe(previous);
+      return;
+    }
+    if (
+      winner === "network with cutoff" ||
+      winner === "cutoff before network"
+    ) {
+      if (winner === "network with cutoff")
+        await act(async () => response.reject(denied(503)));
+      await act(async () =>
+        saved.resolve({ ...latest(), firstInaccessiblePostTime: 110 }),
+      );
+      if (winner === "cutoff before network")
+        await act(async () => response.reject(denied(503)));
+      expect(view.result.current).toMatchObject({
+        status: "inaccessible",
+        firstInaccessiblePostTime: 110,
+        canRetry: false,
+        page: null,
+      });
       return;
     }
     if (winner === "network" || winner === "network after scroll") {
@@ -1939,49 +1960,67 @@ test.each([
   },
 );
 
-test("a covered return retains its bookmark across a visible saved event and recount", async () => {
-  const native = account();
-  const response =
-    deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
-  const recount =
-    deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
-  const previous = { ...end(root, old), firstInaccessiblePostTime: 0 };
-  const saved = {
-    ...end(root, { ...newer, type: "system_displayname_change" }),
-    firstInaccessiblePostTime: 0,
-  };
-  native.refreshChannelHistory
-    .mockReturnValueOnce(response.promise)
-    .mockReturnValueOnce(recount.promise);
-  native.readChannelWindow
-    .mockReturnValueOnce(new Promise(() => {}))
-    .mockResolvedValue(saved);
-  const view = open(native, { request: retained(previous, []) });
-  const pane = viewport([root.id], true);
-  pane.scrollTop = 294;
-  view.result.current.viewport.current = pane;
-  await act(async () => response.resolve({ kind: "applied" }));
-  expect(view.result.current.status).toBe("ready");
-  expect(view.result.current.page?.posts).toEqual(saved.posts);
-  const resized = trackResize();
-  try {
-    let height = 0;
-    Object.defineProperty(pane, "clientHeight", { get: () => height });
-    native.refreshChannelHistory.mock.calls[1][2]?.(newer.id);
-    await act(async () => recount.resolve({ kind: "applied" }));
-    const reads = native.readChannelWindow.mock.calls.length;
-    await act(async () => {
-      height = 100;
-      resized();
-    });
-    expect(native.readChannelWindow.mock.calls[reads]?.[0]).toMatchObject({
-      kind: "around",
-      postId: root.id,
-    });
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
+test.each(["success", "storage"])(
+  "a covered return retains its bookmark across a visible saved event and recount (%s)",
+  async (outcome) => {
+    const native = account();
+    const response =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const recount =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const previous = { ...end(root, old), firstInaccessiblePostTime: 0 };
+    const saved = {
+      ...end(root, { ...newer, type: "system_displayname_change" }),
+      firstInaccessiblePostTime: 0,
+    };
+    native.refreshChannelHistory
+      .mockReturnValueOnce(response.promise)
+      .mockReturnValueOnce(recount.promise);
+    native.readChannelWindow
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockResolvedValue(saved);
+    const view = open(native, { request: retained(previous, []) });
+    const pane = viewport([root.id], true);
+    pane.scrollTop = 294;
+    view.result.current.viewport.current = pane;
+    await act(async () => response.resolve({ kind: "applied" }));
+    expect(view.result.current.status).toBe("ready");
+    expect(view.result.current.page?.posts).toEqual(saved.posts);
+    const resized = trackResize();
+    const projection = deferred<LocalChannelWindow>();
+    try {
+      if (outcome === "storage") {
+        native.readChannelWindow.mockReturnValueOnce(projection.promise);
+        act(() => native.notify(channelId));
+        expect(native.readChannelWindow.mock.calls.at(-1)?.[0]).toMatchObject({
+          kind: "around",
+          postId: root.id,
+        });
+      }
+      let height = 0;
+      Object.defineProperty(pane, "clientHeight", { get: () => height });
+      if (outcome === "storage") {
+        await act(async () => recount.reject("history_storage_unavailable"));
+        expect(view.result.current.notice).toBe("storage");
+        await act(async () => projection.resolve(saved));
+      } else {
+        native.refreshChannelHistory.mock.calls[1][2]?.(newer.id);
+        await act(async () => recount.resolve({ kind: "applied" }));
+      }
+      const reads = native.readChannelWindow.mock.calls.length;
+      await act(async () => {
+        height = 100;
+        resized();
+      });
+      expect(native.readChannelWindow.mock.calls[reads]?.[0]).toMatchObject({
+        kind: "around",
+        postId: root.id,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 test.each([true, false])(
   "a warm recount cannot replace a different reading anchor (covered: %s)",

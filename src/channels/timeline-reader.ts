@@ -1463,6 +1463,8 @@ export function createTimelineReader(
       if (signal.aborted) return;
       const failure = workspaceFailure(error, "network");
       if (failure === "network" || failure === "storage") {
+        // The parallel SQLite read may have confirmed a stricter cutoff.
+        if (state.status === "inaccessible") return;
         if (edge) failEdge(edge, historyPageFailure(error, online));
         else if (returnPlace || savedWasShown)
           publish({ ...state, notice: failure });
@@ -1472,7 +1474,12 @@ export function createTimelineReader(
       if (checkingSavedCounts === operation) {
         // The intermediate event page was ready before the recount. If the
         // pane was covered, its deferred read still restores the bookmark.
-        if (!edge && returnPlace && changed && !signal.aborted)
+        if (
+          !edge &&
+          returnPlace &&
+          !signal.aborted &&
+          (changed || projection || retryChange)
+        )
           deferredBookmark = true;
         checkingSavedCounts = undefined;
       }
