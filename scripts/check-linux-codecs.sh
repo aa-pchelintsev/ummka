@@ -6,6 +6,7 @@ package=$(realpath "${1:?Debian package}")
 photo="$PWD/scripts/native-http/fixtures/attachment-images/card-oriented.heic"
 for release in 24.04 26.04; do
     docker run --rm -i -v "$package:/tmp/ummka.deb:ro" -v "$photo:/tmp/photo.heic:ro" \
+        ${UMMKA_APT_CACHE:+-v "$UMMKA_APT_CACHE:/ummka-apt"} \
         -v "$PWD/scripts/update-ubuntu-apt.sh:/tmp/update-ubuntu-apt.sh:ro" \
         "ubuntu:$release" sh -efs <<'CHECK'
 export DEBIAN_FRONTEND=noninteractive
@@ -27,6 +28,12 @@ done
 
 # Exercise the installed worker with the extra provider still in place.
 apt-get install -y --no-install-recommends --no-remove /tmp/ummka.deb
+sh /tmp/update-ubuntu-apt.sh --save
+if [ -d /ummka-apt ]; then
+    # Check the package for this Ubuntu release even on a cold CI runner.
+    archive=$(apt-cache --no-all-versions show gdebi-core | awk '/^Filename:/ { print $2 }')
+    test -f "/ummka-apt/$archive"
+fi
 reader=/usr/lib/Ummka/image/ummka-heif-reader
 env -i "$reader" 12 12 original </tmp/photo.heic >/tmp/frame
 # Five 32-bit fields (source size, HEIF format, output size) followed by 6 × 12 RGBA pixels.

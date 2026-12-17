@@ -108,6 +108,7 @@ compose cp "$PWD/scripts/native-http/fixtures/attachment-images/preview.jpg" mat
 as_preview post create preview:dev-test-group --message "Video playback check" --file /tmp/clip.mp4 --file /tmp/video-neighbor.jpg
 video_post=$(as_preview post list preview:dev-test-group --number 5 --json | jq -er '.[] | select(.message == "Video playback check") | .id')
 docker run -d --name "$desktop" -v "$package:/tmp/ummka.deb:ro" \
+    ${UMMKA_APT_CACHE:+-v "$UMMKA_APT_CACHE:/ummka-apt"} \
     -v "$fixture/pages.pdf:/tmp/ummka-fixture-pages.pdf:ro" \
     -v "$fixture/gate:/gate" -v "$fixture/ca.crt:/usr/local/share/ca-certificates/ummka-test.crt:ro" \
     -v "$PWD/scripts/native-http/fixtures/attachment-images/camera-size.heic:/tmp/ummka-camera-size.heic:ro" \
@@ -126,6 +127,7 @@ fi
 docker exec "$desktop" sh -ec '
     sh /tmp/update-ubuntu-apt.sh -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/ummka.deb time gstreamer1.0-tools xvfb xauth xdotool dbus-x11 gjs gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core gnome-keyring libsecret-tools openbox x11-utils curl sqlite3 libglib2.0-bin
+    sh /tmp/update-ubuntu-apt.sh --save
     update-ca-certificates
 '
 docker exec --user ubuntu "$desktop" sh -ec '
