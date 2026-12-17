@@ -246,6 +246,29 @@ fn ordinary_post_never_inherits_a_previous_reminder_target() -> Result<(), Histo
 }
 
 #[test]
+fn stored_target_accepts_no_author_but_rejects_bad_names_and_self_links() -> Result<(), HistoryError>
+{
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    let saved = json!({ "kind": "target", "postId": TARGET_ROOT, "teamName": "" });
+    put(&mut view, post(ROOT, 10, Some(&saved)))?;
+
+    let mut bad_author = target(TARGET_ROOT, "engineering");
+    bad_author["username"] = json!("untrusted / display");
+    for invalid in [bad_author, target(ROOT, "engineering")] {
+        assert_eq!(
+            put(&mut view, post(ROOT, 11, Some(&invalid))).err(),
+            Some(HistoryError::InvalidPost)
+        );
+    }
+    drop(view);
+    let mut reopened = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(projection(&mut reopened, ROOT)?, Some(saved));
+    Ok(())
+}
+
+#[test]
 fn stored_team_names_match_the_link_route_contract() -> Result<(), HistoryError> {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../contracts/mattermost/fixtures/team-link-slugs.json"
