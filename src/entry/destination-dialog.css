@@ -112,8 +112,7 @@
   padding: 7px 11px;
   background: var(--accent);
   color: var(--on-accent);
-  font-size: 0.81rem;
-  font-weight: 650;
+  font: var(--primary-button-font);
 }
 .destination-dialog .window-dialog__actions button:hover:not(:disabled) {
   filter: brightness(0.94);

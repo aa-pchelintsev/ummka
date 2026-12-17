@@ -241,6 +241,10 @@
     background-position: 20px 0;
   }
 }
+.published-command[data-primary] {
+  font: var(--primary-button-font);
+  line-height: 1.35;
+}
 .published-command[data-primary][aria-disabled="false"] {
   color: var(--on-accent);
   background: var(--accent);

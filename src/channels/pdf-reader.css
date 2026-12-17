@@ -176,6 +176,7 @@
   font-weight: 600;
 }
 .pdf-state .pdf-fetch {
+  font: var(--primary-button-font);
   border-color: transparent;
   color: var(--on-accent);
   background: var(--accent);

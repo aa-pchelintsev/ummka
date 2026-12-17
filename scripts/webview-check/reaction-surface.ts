@@ -162,6 +162,27 @@ try {
       );
     return result.result.value;
   };
+  async function checkPrimaryButton(selector: string, minHeight: number) {
+    const button = await evaluate((selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      const root = getComputedStyle(document.documentElement);
+      return {
+        family: style.fontFamily,
+        appFamily: root.fontFamily,
+        weight: style.fontWeight,
+        rem:
+          Number.parseFloat(style.fontSize) / Number.parseFloat(root.fontSize),
+        height: element.getBoundingClientRect().height,
+      };
+    }, selector);
+    assert.ok(button, selector);
+    assert.equal(button.family, button.appFamily, selector);
+    assert.equal(button.weight, "650", selector);
+    assert.ok(Math.abs(button.rem - 0.81) < 0.001, selector);
+    assert.ok(button.height >= minHeight, selector);
+  }
   const point = (selector: string) =>
     evaluate((selector) => {
       const target = document.querySelector(selector)?.getBoundingClientRect();
@@ -1178,6 +1199,7 @@ try {
         () => point(".reaction-profile-message"),
         "profile without email",
       );
+      await checkPrimaryButton(".reaction-profile-message", 30);
       await backToList();
       await evaluate(
         () => window.dispatchEvent(new Event("hold-contact")),
@@ -1699,25 +1721,7 @@ try {
             }, menuSelector),
           "focused rename field before resizing",
         );
-        assert.ok(
-          await evaluate((selector) => {
-            const submit = document.querySelector(
-              `${selector} .sidebar-rename button`,
-            );
-            if (!submit) return false;
-            const style = getComputedStyle(submit);
-            const rem = Number.parseFloat(
-              getComputedStyle(document.documentElement).fontSize,
-            );
-            return (
-              style.fontWeight === "650" &&
-              Math.abs(Number.parseFloat(style.fontSize) / rem - 0.81) <
-                0.001 &&
-              submit.getBoundingClientRect().height >= 34
-            );
-          }, menuSelector),
-          "Rename uses the primary action font and keeps a full button target",
-        );
+        await checkPrimaryButton(`${menuSelector} .sidebar-rename button`, 34);
         await viewport(400, 450, true);
         await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
         await visibleAtZoom("when resizing an open Rename form");

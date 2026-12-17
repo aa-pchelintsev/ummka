@@ -169,7 +169,7 @@
 :where(.draft-mention-actions button:last-child) > span {
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
+  font: var(--primary-button-font);
 }
 @media (max-width: 740px), (pointer: coarse) {
   .draft-mention-actions button {

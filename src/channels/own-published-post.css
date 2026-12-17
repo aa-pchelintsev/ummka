@@ -90,6 +90,7 @@
   cursor: pointer;
 }
 .own-post-editor__footer .own-post-primary {
+  font: var(--primary-button-font);
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
