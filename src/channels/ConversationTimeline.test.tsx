@@ -491,13 +491,19 @@ test.each([null, "r".repeat(26)])(
 test.each([
   "history",
   "expanded history",
+  "collapsed history",
+  "button next day",
+  "move next day",
   "response",
   "reopen",
   "stored",
   "replaced",
   "next day",
 ])("the focused link survives receipt persistence (%s)", async (first) => {
-  const overflow = first === "next day" || first === "expanded history";
+  const tomorrow = first.endsWith("next day");
+  const button = tomorrow && first !== "next day";
+  const overflow =
+    tomorrow || first === "expanded history" || first === "collapsed history";
   const url = "https://example.com/next";
   const { local, store, send, respond, confirmed, commit } = await holdDelivery(
     null,
@@ -515,7 +521,7 @@ test.each([
       />
     </PublishedLinkNavigation>
   );
-  const published = server(confirmed.id, first === "next day" ? 86400002 : 2, {
+  const published = server(confirmed.id, tomorrow ? 86400002 : 2, {
     message: local.message,
   });
   let release!: (rows: PendingPost[]) => void;
@@ -564,12 +570,23 @@ test.each([
     Object.defineProperty(screen.getByRole("region"), "clientHeight", {
       value: 400,
     });
-  link.focus();
+  if (first === "collapsed history") {
+    rendered.rerender(timeline(published));
+    const action = screen.getByRole("button", { name: "Show full message" });
+    fireEvent.click(action);
+    fireEvent.click(action);
+    expect(action.getAttribute("aria-expanded")).toBe("false");
+  }
+  if (button) screen.getByRole("button", { name: "Collapse message" }).focus();
+  else link.focus();
   if (first === "expanded history") rendered.rerender(timeline(published));
   if (first === "reopen") await act(async () => release([local]));
   else await act(async () => respond(confirmed));
   if (!first.endsWith("history") && first !== "reopen")
     rendered.rerender(timeline(published));
+  const region = screen.getByRole("region");
+  if (first === "move next day") region.focus();
+  await act(async () => {});
   if (first === "replaced") {
     const original = server("original", 1, {
       message: "https://example.com/original",
@@ -610,7 +627,13 @@ test.each([
       expect(target === link).toBe(true);
       expect(target?.closest("article")).toBe(article);
     }
-    expect(document.activeElement === target).toBe(true);
+    const focused =
+      first === "move next day"
+        ? region
+        : button
+          ? screen.getByRole("button", { name: "Collapse message" })
+          : target;
+    expect(document.activeElement === focused).toBe(true);
   };
   check();
   store.saved[0] = { ...local, confirmedPostId: confirmed.id };

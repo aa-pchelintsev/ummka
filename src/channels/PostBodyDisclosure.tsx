@@ -177,9 +177,9 @@ export function PostBodyDisclosure({
   const remembered = useContext(ExpandedOutgoingBodies);
   // The published body might already be mounted when its pending ID
   // becomes known. Adopt the outgoing expansion before clipping controls.
-  const [choice, setExpanded] = useState<boolean>();
-  const expanded = choice ?? Boolean(pendingId && remembered?.has(pendingId));
-  if (expanded && choice === undefined) setExpanded(true);
+  const [expanded, setExpanded] = useState(false);
+  if (!expanded && !outgoing && pendingId && remembered?.has(pendingId))
+    setExpanded(true);
   function expand(value: boolean) {
     if (outgoing && pendingId && remembered) {
       if (value) remembered.add(pendingId);

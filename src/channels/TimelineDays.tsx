@@ -89,6 +89,21 @@ export function captureTimelineDayFocus(
         ? candidate
         : row;
     target.focus({ preventScroll: true });
+    if (
+      !candidate &&
+      control.hasAttribute("data-published-disclosure-action")
+    ) {
+      // The new day group measures overflow in a layout effect. Its button
+      // mounts on the next commit, before the browser paints.
+      queueMicrotask(() => {
+        if (document.activeElement !== row || !pane.contains(row)) return;
+        const button = row.querySelector<HTMLElement>(
+          "[data-published-disclosure-action]",
+        );
+        if (button && !button.closest("[inert], [hidden], :disabled"))
+          button.focus({ preventScroll: true });
+      });
+    }
     if (selection && target instanceof HTMLTextAreaElement)
       target.setSelectionRange(
         selection.start,
