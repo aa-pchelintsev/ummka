@@ -863,25 +863,24 @@ function ThreadContent({
       ? last
       : undefined;
   const verifiedEnd = reachedEnd && reader.isReplyVerified(reachedEnd.id);
+  // Keep the link boundary through retries and live events until the
+  // reader actually reaches the new end. Arrival alone is not a scroll.
+  const [verifyingLink, setVerifyingLink] = useState(false);
+  const limit =
+    verifyingLink && !(verifiedEnd && !linkedEnd) ? post.id : undefined;
   const replyToRead =
-    arrival && readThrough !== undefined && arrival.createAt > readThrough
+    !limit &&
+    arrival &&
+    readThrough !== undefined &&
+    arrival.createAt > readThrough
       ? arrival
       : verifiedEnd &&
           lastViewedAt !== undefined &&
           reachedEnd.createAt > lastViewedAt
         ? reachedEnd
         : undefined;
-  // A failed overlap can be retried. Its receipt boundary belongs to
-  // the visit, independently of whether a request is still in flight.
-  const verifyingLink = useRef(false);
   const checkingEnd = useRef<string>(undefined);
   const mark = useEffectEvent(async (signal: AbortSignal) => {
-    // An overlap can discover a reply below the linked one. Only the viewport
-    // can confirm reaching that new end, even if dispatch waits in the queue.
-    const limit =
-      verifyingLink.current && (!replyToRead || replyToRead.id === post.id)
-        ? post.id
-        : undefined;
     const confirmed = await confirmView?.(
       signal,
       () => reader.readReceiptWindow(limit),
@@ -902,6 +901,7 @@ function ThreadContent({
       ? null
       : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   useEffect(() => {
+    if (verifiedEnd && !linkedEnd) setVerifyingLink(false);
     if (state.down.status === "error") checkingEnd.current = undefined;
     if (
       !online ||
@@ -918,7 +918,7 @@ function ThreadContent({
       return;
     if (reader.verifyEnd()) {
       checkingEnd.current = reachedEnd.id;
-      if (linkedEnd) verifyingLink.current = true;
+      if (linkedEnd) setVerifyingLink(true);
     }
   }, [
     online,

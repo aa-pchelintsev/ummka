@@ -2,6 +2,7 @@ import { type Mock, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { LocalPost } from "../mattermost/local-history.ts";
+import type { OpenEventTarget } from "./use-account-post-observer.ts";
 
 export const userId = "u".repeat(26);
 export const team = {
@@ -101,6 +102,7 @@ export function notificationHistory(
   post: LocalPost,
   incoming: typeof reply,
   entry: string,
+  target: () => OpenEventTarget,
 ) {
   const late = entry !== "notification";
   let retry = entry.endsWith("retry");
@@ -128,11 +130,44 @@ export function notificationHistory(
       retry = false;
       throw new ResponseError(new Response(null, { status: 503 }));
     }
+    if (!adjacent && entry === "live" && replies.length === 1) {
+      const current = target();
+      void current.apply(
+        { kind: "posts", changes: [{ ...liveReply, postId: later.id }] },
+        current.signal,
+      );
+      // Let delivery join this request. It cannot settle until this page is released.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
     if (!adjacent && late) replies = [incoming, later];
     return {
       ...page,
       root: { ...root, isFollowing: true },
       replies: adjacent ? [] : replies,
     };
+  });
+}
+
+export function notificationDestination(
+  account: {
+    [K in "readPostDestination" | "readPostAnchor"]: Mock<Connection[K]>;
+  },
+  post: LocalPost,
+) {
+  account.readPostDestination.mockResolvedValue({
+    postId: post.id,
+    channel: { id: general, displayName: "General", kind: "O", joined: true },
+    team: {
+      id: team.id,
+      displayName: team.displayName,
+      kind: "O",
+      joined: true,
+    },
+  });
+  account.readPostAnchor.mockResolvedValue({
+    postId: post.id,
+    channelId: general,
+    rootId: null,
+    post,
   });
 }

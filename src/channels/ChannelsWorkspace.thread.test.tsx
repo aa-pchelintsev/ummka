@@ -127,6 +127,7 @@ import {
   general,
   liveReply,
   liveRoot,
+  notificationDestination,
   notificationHistory,
   page,
   reply,
@@ -912,16 +913,16 @@ function mount(
     scheduledPosts: createScheduledPostList(vi.fn()),
     workingDrafts: createWorkingDraftList(vi.fn()),
   };
-  const renderWorkspace = (online: boolean) => {
+  const renderWorkspace = (online: boolean, messages = workspace.messages) => {
     const content = options.accountEvents ? (
       <ObservedWorkspace
-        workspace={{ ...workspace, online }}
+        workspace={{ ...workspace, online, messages }}
         responses={options.privateReplies}
       />
     ) : (
       <ChannelsWorkspace
         teamVerifications={teamVerifications}
-        workspace={{ ...workspace, online }}
+        workspace={{ ...workspace, online, messages }}
         language="en"
       />
     );
@@ -1045,20 +1046,13 @@ function mount(
       >,
     ) {
       view.rerender(
-        <ChannelsWorkspace
-          teamVerifications={teamVerifications}
-          workspace={{
-            ...workspace,
-            messages: {
-              ...workspace.messages,
-              position: {
-                ...position,
-                sidebar: { selectedChannel: general, data },
-              },
-            },
-          }}
-          language="en"
-        />,
+        renderWorkspace(online, {
+          ...workspace.messages,
+          position: {
+            ...position,
+            sidebar: { selectedChannel: general, data },
+          },
+        }),
       );
     },
     disableThreads() {
@@ -21229,6 +21223,7 @@ test.each([
   "notification",
   "inbox",
   "late reply",
+  "live",
   "retry",
   "tie",
   "tie retry",
@@ -21236,7 +21231,8 @@ test.each([
   "a reply opened after a previous read respects the visible boundary (%s)",
   async (entry) => {
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const account = mount(true);
+    const { account, target } = liveWorkspace();
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
     const post = localRoot();
     const incoming = { ...reply, userId: foreign };
     const late = entry !== "notification" && entry !== "inbox";
@@ -21252,22 +21248,7 @@ test.each([
       items: [{ ...inboxItem(post), ...mark() }],
       nextBefore: null,
     }));
-    account.readPostDestination.mockResolvedValue({
-      postId: post.id,
-      channel: { id: general, displayName: "General", kind: "O", joined: true },
-      team: {
-        id: team.id,
-        displayName: team.displayName,
-        kind: "O",
-        joined: true,
-      },
-    });
-    account.readPostAnchor.mockResolvedValue({
-      postId: post.id,
-      channelId: general,
-      rootId: null,
-      post,
-    });
+    notificationDestination(account, post);
     account.readFollowedThreadState.mockImplementation(async () => ({
       ...mark(),
       following: true,
@@ -21300,7 +21281,8 @@ test.each([
     );
 
     unreadReplies = 1;
-    if (entry !== "inbox") notificationHistory(account, post, incoming, entry);
+    if (entry !== "inbox")
+      notificationHistory(account, post, incoming, entry, target);
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
@@ -21338,6 +21320,15 @@ test.each([
       const at = account.markFollowedThreadRead.mock.calls[0][2];
       if (!tied) expect(at).toBe(incoming.createAt);
       else expect(at).toBeGreaterThanOrEqual(incoming.createAt);
+      if (entry === "live") {
+        await act(async () => receipt.resolve());
+        expect(account.markFollowedThreadRead).toHaveBeenCalledOnce();
+        feed.scrollTop = 800;
+        fireEvent.scroll(feed);
+        await waitFor(() =>
+          expect(account.markFollowedThreadRead).toHaveBeenCalledTimes(2),
+        );
+      }
       if (late) return;
       await act(async () => receipt.resolve());
     } else {
