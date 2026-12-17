@@ -10,7 +10,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { ResponseError } from "../../vendor/mattermost/index.js";
 import { animateAndroidScreen } from "../appearance/android-screen-motion.ts";
 import { isAndroid, usesMacOSOverlay } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
@@ -26,7 +25,10 @@ import { type SearchCondition, searchConditions } from "./search-conditions.ts";
 import { searchCopy } from "./search-copy.ts";
 import { fullScreenSearch, SearchDrawerScreen } from "./search-layout.ts";
 import { searchResultPatterns } from "./search-result-text.ts";
-import type { openSearchResults } from "./search-results-session.ts";
+import {
+  type openSearchResults,
+  searchRowsDenied,
+} from "./search-results-session.ts";
 
 export type SearchSession = ReturnType<typeof openSearchResults>;
 export type SearchKind = "posts" | "files";
@@ -234,9 +236,7 @@ export function SearchResultsPanel({
   }, [place]);
   const [retrying, setRetrying] = useState(false);
   const opening = useRef({ restore, focus });
-  const status =
-    tab?.error instanceof ResponseError ? tab.error.response.status : null;
-  const denied = status === 401 || status === 403 || status === 404;
+  const denied = searchRowsDenied(tab?.error);
   const loading = !scopeUnavailable && (pending || tab?.status === "loading");
   const hasRows = !denied && Boolean(tab?.items.length);
   const failed = tab?.status === "error";

@@ -3,7 +3,10 @@ import { StableActionLabel } from "../controls/StableActionLabel.tsx";
 import { DialogCloseButton, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import { isChannelAddress } from "./channel-address.ts";
+import {
+  type ChannelAddressIssue,
+  channelAddressIssue,
+} from "./channel-address.ts";
 import {
   type ChannelProperties,
   changedChannelProperties,
@@ -19,7 +22,7 @@ import "./create-team-channel.css";
 
 type Channel = TeamSidebar["data"]["channels"][number];
 type Phase = "editing" | "sending" | "checking" | "verify" | "conflict";
-type Issue = "invalid" | "taken" | "short" | "empty" | "reserved";
+type Issue = ChannelAddressIssue | "short" | "taken";
 
 export function EditTeamChannelDialog({
   account,
@@ -152,14 +155,9 @@ export function EditTeamChannelDialog({
     }
     if (changes.name !== undefined) {
       if (issue === "taken") return;
-      if (!isChannelAddress(changes.name)) {
-        setIssue(
-          changes.name === ""
-            ? "empty"
-            : /^.{26}__.{26}$/.test(changes.name)
-              ? "reserved"
-              : "invalid",
-        );
+      const problem = channelAddressIssue(changes.name);
+      if (problem) {
+        setIssue(problem);
         return;
       }
     }
