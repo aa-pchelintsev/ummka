@@ -1747,6 +1747,8 @@ test.each([
   "scrolled",
   "covered",
   "local denial",
+  "network",
+  "network after scroll",
   "reaction",
 ] as const)(
   "a warm channel end races the background commit against a %s result",
@@ -1784,6 +1786,17 @@ test.each([
       }
       await act(async () => saved.resolve(updated));
       expect(view.result.current.page).toBe(previous);
+      return;
+    }
+    if (winner === "network" || winner === "network after scroll") {
+      await act(async () => response.reject(denied(503)));
+      if (winner === "network after scroll") pane.scrollTop = 80;
+      await act(async () => saved.resolve(updated));
+      expect(view.result.current.page).toEqual(
+        winner === "network" ? updated : previous,
+      );
+      expect(view.result.current.notice).toBe("network");
+      expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
       return;
     }
     if (winner === "reaction") {
@@ -1830,6 +1843,21 @@ test.each([
   },
 );
 
+function trackResize() {
+  let resized!: () => void;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  return () => resized();
+}
+
 test.each([
   [true, "far"],
   [false, "far"],
@@ -1849,17 +1877,7 @@ test.each([
     native.readChannelWindow
       .mockReturnValueOnce(saved.promise)
       .mockReturnValueOnce(entering.promise);
-    let resized!: () => void;
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(callback: () => void) {
-          resized = callback;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
+    const resized = trackResize();
     try {
       const view = open(native, { request: retained(previous, []), visible });
       const pane = viewport([root.id], true);
@@ -1920,6 +1938,50 @@ test.each([
     }
   },
 );
+
+test("a covered return retains its bookmark across a visible saved event and recount", async () => {
+  const native = account();
+  const response =
+    deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+  const recount =
+    deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+  const previous = { ...end(root, old), firstInaccessiblePostTime: 0 };
+  const saved = {
+    ...end(root, { ...newer, type: "system_displayname_change" }),
+    firstInaccessiblePostTime: 0,
+  };
+  native.refreshChannelHistory
+    .mockReturnValueOnce(response.promise)
+    .mockReturnValueOnce(recount.promise);
+  native.readChannelWindow
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValue(saved);
+  const view = open(native, { request: retained(previous, []) });
+  const pane = viewport([root.id], true);
+  pane.scrollTop = 294;
+  view.result.current.viewport.current = pane;
+  await act(async () => response.resolve({ kind: "applied" }));
+  expect(view.result.current.status).toBe("ready");
+  expect(view.result.current.page?.posts).toEqual(saved.posts);
+  const resized = trackResize();
+  try {
+    let height = 0;
+    Object.defineProperty(pane, "clientHeight", { get: () => height });
+    native.refreshChannelHistory.mock.calls[1][2]?.(newer.id);
+    await act(async () => recount.resolve({ kind: "applied" }));
+    const reads = native.readChannelWindow.mock.calls.length;
+    await act(async () => {
+      height = 100;
+      resized();
+    });
+    expect(native.readChannelWindow.mock.calls[reads]?.[0]).toMatchObject({
+      kind: "around",
+      postId: root.id,
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test.each([true, false])(
   "a warm recount cannot replace a different reading anchor (covered: %s)",

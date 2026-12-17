@@ -326,6 +326,7 @@ export function createTimelineReader(
       }
     | undefined;
   let changed = false;
+  let deferredBookmark = false;
   let historyRevision = 0;
   let retryChange = false;
 
@@ -644,7 +645,10 @@ export function createTimelineReader(
     // A covered opening still restores a bookmark. Only live updates
     // should follow the end from within the wider follow distance.
     const purpose =
-      returnPlace && state.status === "loading" ? "bookmark" : "commit";
+      returnPlace &&
+      (state.status === "loading" || deferredBookmark || checkingSavedCounts)
+        ? "bookmark"
+        : "commit";
     const before = position(pane, purpose);
     const wasLatestEnd =
       before !== "latest" &&
@@ -745,6 +749,7 @@ export function createTimelineReader(
         changed = true;
         return;
       }
+      deferredBookmark = false;
       removedWhileHidden.clear();
       if (result.positionLost) {
         clearPage("positionLost");
@@ -1236,6 +1241,7 @@ export function createTimelineReader(
             !needsProof
               ? new AbortController()
               : undefined;
+          let previewRead: Promise<void> | undefined;
           const cancelPreview = () => preview?.abort();
           if (preview) {
             signal.addEventListener("abort", cancelPreview, { once: true });
@@ -1245,7 +1251,12 @@ export function createTimelineReader(
               snapshotRevision === historyRevision &&
               confirmedCutoff === previewCutoff &&
               Boolean(pane?.clientHeight && position(pane) === "latest");
-            void readCommittedTimeline(account, scope, "latest", active)
+            previewRead = readCommittedTimeline(
+              account,
+              scope,
+              "latest",
+              active,
+            )
               .then(async ({ page }) => {
                 if (page?.newer.kind !== "end" || !current()) return;
                 const prepared = await preparePage(page, active, current);
@@ -1272,6 +1283,14 @@ export function createTimelineReader(
               { ...scope, kind: "latest", perPage: channelPageSize },
               signal,
             );
+          } catch (error) {
+            // A temporary failure leaves SQLite as the freshest usable page.
+            if (
+              !signal.aborted &&
+              mayKeepCache(workspaceFailure(error, "network"))
+            )
+              await previewRead;
+            throw error;
           } finally {
             signal.removeEventListener("abort", cancelPreview);
             cancelPreview();
@@ -1450,7 +1469,13 @@ export function createTimelineReader(
         else clearPage(failure);
       } else clearPage(failure);
     } finally {
-      if (checkingSavedCounts === operation) checkingSavedCounts = undefined;
+      if (checkingSavedCounts === operation) {
+        // The intermediate event page was ready before the recount. If the
+        // pane was covered, its deferred read still restores the bookmark.
+        if (!edge && returnPlace && changed && !signal.aborted)
+          deferredBookmark = true;
+        checkingSavedCounts = undefined;
+      }
       if (pending?.controller === operation) {
         pending = undefined;
       }
