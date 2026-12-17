@@ -236,11 +236,13 @@
   border-radius: 7px;
   color: var(--on-accent);
   background: var(--accent);
-  font: inherit;
-  font-size: 0.81rem;
-  font-weight: 650;
-  line-height: 1.2;
   cursor: pointer;
+}
+.recipient-picker__footer .recipient-picker__primary {
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
+  line-height: 1.2;
 }
 .recipient-picker__primary:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.65;

@@ -176,6 +176,9 @@
   font-weight: 600;
 }
 .pdf-state .pdf-fetch {
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
   border-color: transparent;
   color: var(--on-accent);
   background: var(--accent);

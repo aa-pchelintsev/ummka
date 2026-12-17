@@ -50,7 +50,8 @@
   border: 0;
   background: var(--accent);
   color: var(--on-accent);
-  font-weight: 600;
+  font-size: 0.92rem;
+  font-weight: var(--primary-button-weight);
   cursor: pointer;
 }
 .entry-primary:hover:not([aria-disabled="true"]) {
@@ -212,7 +213,6 @@
   gap: 8px;
   width: auto;
   padding-inline: 24px;
-  font-weight: 400;
 }
 .entry-link-primary .entry-gitlab-mark {
   width: 16px;
@@ -464,7 +464,7 @@
 .entry-reset-actions .entry-primary {
   margin-inline-start: 8px;
   width: auto;
-  font-weight: inherit;
+  font: inherit;
   background: var(--danger-fill);
   color: var(--on-danger);
 }

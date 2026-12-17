@@ -99,6 +99,9 @@
   border: 0;
 }
 .window-form footer button:not(.form-action)[data-tone="primary"] {
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
   background: var(--accent);
   color: var(--on-accent);
   border: 0;
@@ -108,8 +111,6 @@
   button:not(.form-action)[data-tone="primary"]:not(:only-child) {
   padding: 7px 11px;
   border-radius: 7px;
-  font-weight: 650;
-  font-size: 0.81rem;
 }
 .window-form button:disabled {
   cursor: default;

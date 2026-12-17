@@ -162,6 +162,27 @@ try {
       );
     return result.result.value;
   };
+  async function checkPrimaryButton(selector: string, minHeight: number) {
+    const button = await evaluate((selector) => {
+      const element = document.querySelector(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      const root = getComputedStyle(document.documentElement);
+      return {
+        family: style.fontFamily,
+        appFamily: root.fontFamily,
+        weight: style.fontWeight,
+        rem:
+          Number.parseFloat(style.fontSize) / Number.parseFloat(root.fontSize),
+        height: element.getBoundingClientRect().height,
+      };
+    }, selector);
+    assert.ok(button, selector);
+    assert.equal(button.family, button.appFamily, selector);
+    assert.equal(button.weight, "650", selector);
+    assert.ok(Math.abs(button.rem - 0.81) < 0.001, selector);
+    assert.ok(button.height >= minHeight, selector);
+  }
   const point = (selector: string) =>
     evaluate((selector) => {
       const target = document.querySelector(selector)?.getBoundingClientRect();
@@ -1178,6 +1199,10 @@ try {
         () => point(".reaction-profile-message"),
         "profile without email",
       );
+      await checkPrimaryButton(
+        ".reaction-profile-message",
+        width <= 740 ? 44 : 30,
+      );
       await backToList();
       await evaluate(
         () => window.dispatchEvent(new Event("hold-contact")),
@@ -1699,6 +1724,7 @@ try {
             }, menuSelector),
           "focused rename field before resizing",
         );
+        await checkPrimaryButton(`${menuSelector} .sidebar-rename button`, 34);
         await viewport(400, 450, true);
         await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
         await visibleAtZoom("when resizing an open Rename form");
@@ -1772,14 +1798,25 @@ try {
     await androidVite.listen();
     const androidAddress = androidVite.httpServer?.address();
     assert.ok(androidAddress && typeof androidAddress !== "string");
+    const tap = async (selector: string) => {
+      const target = await waitFor(() => point(selector), selector);
+      await touch("touchStart", [target]);
+      await touch("touchEnd", []);
+    };
+    await viewport(390, 800, true);
+    await load("light", androidAddress.port, { menu: "category" });
+    await tap("#category-menu-trigger");
+    await tap('[data-sidebar-menu-option="rename"]');
+    const done =
+      '.sidebar-action-menu[data-presentation="actions"] .sidebar-rename button';
+    await waitFor(() => point(done), "Android category Rename sheet");
+    await checkPrimaryButton(done, 44);
+    await viewport(800, 390, true);
+    await painted();
+    await checkPrimaryButton(done, 44);
     await viewport(390, 800, true);
     await load("light", androidAddress.port, { menu: "channel" });
-    const channelMenuOpener = await waitFor(
-      () => point(".collection-channel-trigger"),
-      "Android channel menu opener",
-    );
-    await touch("touchStart", [channelMenuOpener]);
-    await touch("touchEnd", []);
+    await tap(".collection-channel-trigger");
     await waitFor(
       () => point("dialog.collection-channel-sheet[open]"),
       "the compact Android channel title opens its modal sheet",
@@ -1787,9 +1824,7 @@ try {
     await viewport(900, 1000, true);
     await load("light", androidAddress.port);
     const source = tool(channel, ".timeline-post-actions");
-    const opener = await waitFor(() => point(source), "Android More opener");
-    await touch("touchStart", [opener]);
-    await touch("touchEnd", []);
+    await tap(source);
     const dialog = '.post-actions-dialog[open][data-presentation="actions"]';
     await waitFor(() => point(dialog), "Android More");
     await viewport(900, 750, true);
