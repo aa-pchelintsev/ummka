@@ -211,6 +211,7 @@ export function openThreadInbox(
 ) {
   let tab: ThreadInboxTab = "followed";
   let closed = false;
+  let departures = 0;
   let visibility: "hidden" | "paused" | "visible" = "hidden";
   let selectedId: string | null = null;
   let retainedRead: { id: string; mark?: Read } | null = null;
@@ -1052,7 +1053,10 @@ export function openThreadInbox(
       if (!page.rows) continue;
       const rows = page.rows.flatMap((row) => change(row, filter) ?? []);
       if (
-        rows.length !== page.rows.length &&
+        (rows.length !== page.rows.length ||
+          (filter === "unread" &&
+            retainedRead?.mark &&
+            refreshNeeded.has(filter))) &&
         (visibility !== "visible" || page.nextBefore)
       ) {
         refreshNeeded.add(filter);
@@ -1071,7 +1075,7 @@ export function openThreadInbox(
       return reconcilePages(true);
     if ((visibility !== "visible" && interrupted) || refreshNeeded.has(tab))
       return refreshReadState();
-    return visibility === "visible" ? show(tab) : refreshTotals();
+    return visibility === "visible" ? reconcilePages(false) : refreshTotals();
   }
   function confirmRead(
     mark: Read,
@@ -1196,6 +1200,7 @@ export function openThreadInbox(
   ) {
     counts = { ...counts, status: "idle" };
     // A row can confirm the next visit only if requested after the team total.
+    const startedAt = departures;
     const initial = totalsFirst ? refreshTotals() : loadTab(tab);
     const owned = new Map(pending);
     // Reconciliation belongs to the team even when it starts in Threads.
@@ -1217,7 +1222,7 @@ export function openThreadInbox(
         // A foreground request can finish after the reader leaves. Its
         // membership predates the parallel count. Recheck at the new order.
         if (
-          visibility === "visible" ||
+          (visibility === "visible" && departures === startedAt) ||
           joined ||
           foreground?.signal.aborted ||
           counts.status !== "ready" ||
@@ -1462,6 +1467,7 @@ export function openThreadInbox(
     },
     hide(reopenId: string | null = null) {
       if (closed || visibility === "hidden") return;
+      departures++;
       visibility = "hidden";
       requestedEarlier.clear();
       for (const filter of tabs) {

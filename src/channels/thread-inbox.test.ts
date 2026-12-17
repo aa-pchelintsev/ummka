@@ -329,24 +329,75 @@ test("retired totals cannot adopt a pending replacement after Follow", async () 
   expect(view.getSnapshot().page.rows).toEqual([b]);
 });
 
-test("a foreground reconciliation continues after leaving Threads", async () => {
+test("a read count settling in Channels refreshes the other Followed memberships", async () => {
   const { account, view } = setup();
-  const list = deferred<Page>();
+  const read = {
+    ...a,
+    lastViewedAt: a.lastReplyAt,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  };
   account.readFollowedThreads
-    .mockResolvedValueOnce(page([a]))
-    .mockReturnValueOnce(list.promise)
-    .mockResolvedValueOnce(page([b]));
+    .mockResolvedValueOnce(page([a, b]))
+    .mockResolvedValueOnce(page([read, b]));
+  await view.refreshReadState();
   await view.show("followed");
-  const pending = view.refreshReadState(new AbortController().signal);
+  expect(view.hasCurrentMembership(b)).toBe(true);
+  const count = deferred<typeof totals>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(count.promise);
+  const confirmation = view.confirmRead(read);
   await Promise.resolve();
   view.hide();
-  list.resolve(page([b]));
-  await pending;
-  expect(view.getSnapshot().page.rows).toEqual([b]);
-  await view.show("followed", true);
+  count.resolve(totals);
+  await confirmation;
   expect(view.hasCurrentMembership(b)).toBe(true);
-  expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
+  await view.show("followed", true);
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
 });
+
+test("refilling a retained read slot preserves a different root's preview denial", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([b, visibleA], true))
+    .mockResolvedValueOnce(page([visibleA, c]));
+  await view.show("unread");
+  view.select(b.id);
+  view.revokeRoot(a.id);
+  await view.confirmRead({
+    ...b,
+    lastViewedAt: b.lastReplyAt,
+    unreadReplies: 0,
+    unreadMentions: 0,
+  });
+  expect(account.readFollowedThreads).toHaveBeenCalledTimes(2);
+  expect(view.isRootUnavailable(a.id)).toBe(true);
+});
+
+test.each([false, true])(
+  "a foreground reconciliation continues after leaving Threads (rejoin: %s)",
+  async (rejoin) => {
+    const { account, view } = setup();
+    const list = deferred<Page>();
+    account.readFollowedThreads
+      .mockResolvedValueOnce(page([a]))
+      .mockReturnValueOnce(list.promise)
+      .mockResolvedValueOnce(page([b]));
+    await view.show("followed");
+    const pending = view.refreshReadState(new AbortController().signal);
+    await Promise.resolve();
+    view.hide();
+    await vi.waitFor(() =>
+      expect(view.getSnapshot().totals.status).toBe("ready"),
+    );
+    const visit = rejoin ? view.show("followed", true) : undefined;
+    list.resolve(page([b]));
+    await Promise.all([pending, visit]);
+    expect(view.getSnapshot().page.rows).toEqual([b]);
+    await view.show("followed", true);
+    expect(view.hasCurrentMembership(b)).toBe(true);
+    expect(account.readFollowedThreads).toHaveBeenCalledTimes(3);
+  },
+);
 
 test("reading the paused selection refills Unread before dropping the retained row", async () => {
   const { account, view } = setup();
