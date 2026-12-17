@@ -152,7 +152,10 @@ function updateClippedControls(text: HTMLDivElement, viewport: HTMLDivElement) {
 }
 
 // An outgoing post can remount under a different day on confirmation.
-export const ExpandedOutgoingBodies = createContext<Set<string> | null>(null);
+export const ExpandedOutgoingBodies = createContext<Map<
+  string,
+  HTMLDivElement
+> | null>(null);
 export function PostBodyDisclosure({
   pendingId,
   outgoing,
@@ -175,18 +178,26 @@ export function PostBodyDisclosure({
   const position = useRef<DisclosurePosition | null>(null);
   const owner = useContext(TimelineLayoutScrollOwner);
   const remembered = useContext(ExpandedOutgoingBodies);
-  // The published body might already be mounted when its pending ID
-  // becomes known. Adopt the outgoing expansion before clipping controls.
-  const [expanded, setExpanded] = useState(false);
-  if (!expanded && !outgoing && pendingId && remembered?.has(pendingId))
+  // Preserve an explicit collapse on the published copy unless it
+  // would hide the outgoing control that is about to receive focus.
+  const [choice, setExpanded] = useState<boolean>();
+  const expanded = choice ?? false;
+  const source = !outgoing && pendingId && remembered?.get(pendingId);
+  if (
+    source &&
+    !expanded &&
+    (choice === undefined ||
+      source.contains(source.ownerDocument.activeElement))
+  )
     setExpanded(true);
-  function expand(value: boolean) {
-    if (outgoing && pendingId && remembered) {
-      if (value) remembered.add(pendingId);
-      else remembered.delete(pendingId);
-    }
-    setExpanded(value);
-  }
+  useLayoutEffect(() => {
+    if (!outgoing || !pendingId || !expanded || !remembered || !body.current)
+      return;
+    remembered.set(pendingId, body.current);
+    return () => {
+      remembered.delete(pendingId);
+    };
+  }, [outgoing, pendingId, expanded, remembered]);
   const [measured, setMeasured] = useState(() => ({
     limit: Math.min(maxHeight ?? Infinity, heightLimit()),
     overflow: false,
@@ -311,7 +322,7 @@ export function PostBodyDisclosure({
     position.current = null;
     if (place) restoreDisclosurePosition(place);
   });
-  const transition = useDisclosureTransition(expanded, expand, {
+  const transition = useDisclosureTransition(expanded, setExpanded, {
     viewport,
     content: body,
     clipped: clippedControl,

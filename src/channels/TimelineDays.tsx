@@ -235,15 +235,7 @@ export function TimelineDays({
   const own = useContext(OwnPublishedPost);
   const accountZone = useAccountTimeZone();
   const timeZone = zone ?? accountZone;
-  const [expandedBodies] = useState(() => new Set<string>());
-  useLayoutEffect(() => {
-    if (!expandedBodies.size) return;
-    const visible = new Set(
-      messages.filter((row) => row.outgoing).map((row) => row.id),
-    );
-    for (const key of expandedBodies)
-      if (!visible.has(key)) expandedBodies.delete(key);
-  }, [expandedBodies, messages]);
+  const [expandedBodies] = useState(() => new Map<string, HTMLDivElement>());
   const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
   function remember(ids: readonly string[]) {
     setRevealedIds((previous) => new Set([...previous, ...ids]));

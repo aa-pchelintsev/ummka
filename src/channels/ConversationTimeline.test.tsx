@@ -492,6 +492,7 @@ test.each([
   "history",
   "expanded history",
   "collapsed history",
+  "published collapse history",
   "button next day",
   "move next day",
   "response",
@@ -502,8 +503,12 @@ test.each([
 ])("the focused link survives receipt persistence (%s)", async (first) => {
   const tomorrow = first.endsWith("next day");
   const button = tomorrow && first !== "next day";
+  const keepCollapsed = first === "published collapse history";
   const overflow =
-    tomorrow || first === "expanded history" || first === "collapsed history";
+    tomorrow ||
+    first === "expanded history" ||
+    first === "collapsed history" ||
+    keepCollapsed;
   const url = "https://example.com/next";
   const { local, store, send, respond, confirmed, commit } = await holdDelivery(
     null,
@@ -570,7 +575,7 @@ test.each([
     Object.defineProperty(screen.getByRole("region"), "clientHeight", {
       value: 400,
     });
-  if (first === "collapsed history") {
+  if (first === "collapsed history" || keepCollapsed) {
     rendered.rerender(timeline(published));
     const action = screen.getByRole("button", { name: "Show full message" });
     fireEvent.click(action);
@@ -578,7 +583,7 @@ test.each([
     expect(action.getAttribute("aria-expanded")).toBe("false");
   }
   if (button) screen.getByRole("button", { name: "Collapse message" }).focus();
-  else link.focus();
+  else if (!keepCollapsed) link.focus();
   if (first === "expanded history") rendered.rerender(timeline(published));
   if (first === "reopen") await act(async () => release([local]));
   else await act(async () => respond(confirmed));
@@ -615,6 +620,12 @@ test.each([
     const target = links.find(
       (item) => item.closest("article")?.dataset.postId === confirmed.id,
     );
+    if (keepCollapsed) {
+      const action = screen.getByRole("button", { name: "Show full message" });
+      expect(action.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement === action).toBe(true);
+      return;
+    }
     if (overflow) {
       expect(
         screen
