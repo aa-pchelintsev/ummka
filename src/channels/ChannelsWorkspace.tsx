@@ -194,7 +194,6 @@ import {
   type QuoteDraft,
   usePostActionScope,
 } from "./post-action-scope.ts";
-import { showPostArrival } from "./post-arrival.ts";
 import { newestCollectionItems } from "./post-collection.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
@@ -202,12 +201,11 @@ import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
   type PublishedReadingOrigin,
-  publishedOriginLink,
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
-import { revealReadingLink } from "./reading-disclosure.ts";
+import { restoreReadingLink } from "./restore-reading-link.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import {
   SidebarActionIcon,
@@ -255,11 +253,7 @@ import {
   type RetainedChannelWindow,
   type TimelineRequest,
 } from "./timeline-reader.ts";
-import {
-  measureTimeline,
-  setTimelineScrollTop,
-  type TimelinePlace,
-} from "./timeline-viewport.ts";
+import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
 import {
   ChannelEventTargetContext,
@@ -5316,102 +5310,10 @@ export function ChannelsWorkspace({
     )
       return;
     const id = focusRequest.requestId;
-    const origin = linkPlacement.origin;
-    let frame: number;
-    let revealed = false;
-    let checkedResize = false;
-    let clear: (() => void) | undefined;
-    const focus = () => {
-      const pane = host.current?.querySelector<HTMLElement>(
-        origin.rootId
-          ? ".thread-feed"
-          : ".channels-conversation .timeline-scroll",
-      );
-      const row = pane?.querySelector<HTMLElement>(
-        `[data-post-id="${CSS.escape(origin.postId)}"]`,
-      );
-      if (!pane || !row || row.closest("[inert], [hidden]")) return;
-      const destination = publishedOriginLink(row, origin.link);
-      const link = "link" in destination ? destination.link : undefined;
-      if (!revealed && link && revealReadingLink(link, origin.link.expanded)) {
-        revealed = true;
-        frame = requestAnimationFrame(focus);
-        return;
-      }
-      const offset = origin.reading.anchors[0]?.offset;
-      if (offset !== undefined)
-        setTimelineScrollTop(
-          pane,
-          pane.scrollTop +
-            row.getBoundingClientRect().top -
-            pane.getBoundingClientRect().top -
-            offset,
-        );
-      const visibleLink =
-        link && !link.closest("[inert], [hidden]") ? link : null;
-      if (visibleLink) {
-        const linkBounds = visibleLink.getBoundingClientRect();
-        const paneBounds = pane.getBoundingClientRect();
-        const shift =
-          origin.link.offsetInPost === undefined
-            ? 0
-            : linkBounds.top -
-              row.getBoundingClientRect().top -
-              origin.link.offsetInPost;
-        // The thread viewport is clipped by its frame while its ResizeObserver
-        // is still applying the new height after the return bar changes.
-        const frameBounds = pane
-          .closest(".timeline-frame")
-          ?.getBoundingClientRect();
-        const top = Math.max(
-          paneBounds.top,
-          frameBounds?.top ?? paneBounds.top,
-        );
-        const bottom = Math.min(
-          paneBounds.bottom,
-          frameBounds?.bottom ?? paneBounds.bottom,
-        );
-        const outside = linkBounds.bottom <= top || linkBounds.top >= bottom;
-        const partlyHidden = linkBounds.top < top || linkBounds.bottom > bottom;
-        if (outside || (partlyHidden && Math.abs(shift) > 1)) {
-          const targetTop =
-            pane.scrollTop +
-            (linkBounds.top < top
-              ? Math.floor(linkBounds.top - top)
-              : Math.ceil(linkBounds.bottom - bottom));
-          setTimelineScrollTop(pane, targetTop);
-          if (
-            !checkedResize &&
-            paneBounds.bottom > bottom + 1 &&
-            pane.scrollTop < targetTop - 1
-          ) {
-            // At the end of a thread, the previous feed height can still limit
-            // the scroll range. Give its size observer one rendering step.
-            checkedResize = true;
-            frame = requestAnimationFrame(focus);
-            return;
-          }
-        }
-      } else {
-        row.tabIndex = -1;
-      }
-      (visibleLink ?? row).focus({ preventScroll: true });
+    return restoreReadingLink(host, linkPlacement.origin, (notice) => {
       landedReading.current = id;
-      clear = showPostArrival(row);
-      reportReadingLanding(
-        id,
-        "notice" in destination
-          ? destination.notice
-          : visibleLink
-            ? undefined
-            : "unmatchedLink",
-      );
-    };
-    frame = requestAnimationFrame(focus);
-    return () => {
-      cancelAnimationFrame(frame);
-      clear?.();
-    };
+      reportReadingLanding(id, notice);
+    });
   }, [focusRequest, linkPlacement, readingReady]);
   const restoredReadingCollection = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
