@@ -87,9 +87,6 @@
   inline-size: 100%;
   block-size: 100%;
   min-block-size: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
 }
 .published-card-image-open:focus-visible {
   outline-offset: -3px;

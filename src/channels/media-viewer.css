@@ -359,10 +359,6 @@
   position: relative;
   max-width: 100%;
   overflow: hidden;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
 }
 /* Reserve each row before its thumbnail is decoded, including in WKWebView 14. */
 .single-picture > li {
@@ -408,8 +404,6 @@
   width: auto;
   height: auto;
   max-width: 100%;
-  max-height: 320px;
-  border-radius: 6px;
 }
 .post-files.media-grid {
   display: flex;

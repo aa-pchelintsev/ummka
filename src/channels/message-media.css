@@ -4,3 +4,28 @@
 @import "./published-card-images.css";
 @import "./published-compact-text.css";
 @import "./message-link-preview.css";
+
+.post-files .media-photo,
+.published-card-image-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.post-files .media-photo,
+.message-image-link .published-card-image-open {
+  cursor: pointer;
+}
+.single-picture .media-photo,
+.message-image-link
+  .published-card-image:not([data-state="failed"]):not([data-reserve-error]) {
+  min-inline-size: min(100%, var(--image-target-width, 44px));
+  min-block-size: 44px;
+  max-block-size: var(--image-height-limit, 320px);
+  border: 0;
+  background: transparent;
+}
+.message-image-link .published-card-image-open img,
+.single-picture .media-photo img {
+  max-block-size: var(--image-height-limit, 320px);
+  border-radius: 6px;
+}
