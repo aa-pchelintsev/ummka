@@ -93,6 +93,8 @@
   list-style: none;
 }
 .post-task input {
+  position: relative;
+  top: -0.1em;
   /* The Android 7 WebView needs physical sizes and margins. */
   width: 0.95em;
   height: 0.95em;
