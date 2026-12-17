@@ -362,7 +362,13 @@ jobs:
       - name: Install Android SDK packages
         if: github.event_name != 'pull_request'
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'platform-tools'
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          packages=('platforms;android-37.0' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'platform-tools')
+          if ! "$sdkmanager" "${packages[@]}"; then
+            echo 'Android SDK installation failed. Retrying once in 10 seconds.' >&2
+            sleep 10
+            "$sdkmanager" "${packages[@]}"
+          fi
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Install Android SDK for companion unit tests
         if: github.event_name == 'pull_request' && matrix.task == 'check-android-http'
