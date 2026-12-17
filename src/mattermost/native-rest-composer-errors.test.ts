@@ -22,17 +22,27 @@ afterEach(() => {
 function failedRequest(
   status: number,
   body: () => Promise<ArrayBuffer>,
-  release?: Promise<void>,
+  list?: { release: Promise<void>; preferences: boolean },
 ) {
-  ipc.mockImplementation(async (command) => {
+  let next = exchange.exchange;
+  let sentPreferences = false;
+  ipc.mockImplementation(async (command, args) => {
+    const preflight =
+      list?.preferences &&
+      (args as { exchange?: number })?.exchange === exchange.exchange;
     switch (command) {
       case "open_rest_connection":
         return exchange.connection;
       case "prepare_rest_request":
-        return exchange.exchange;
+        return next++;
       case "send_rest_request":
-        return { status, headers: [], hasBody: true };
+        return { status: preflight ? 200 : status, headers: [], hasBody: true };
       case "read_rest_body":
+        if (preflight) {
+          if (sentPreferences) return new ArrayBuffer(0);
+          sentPreferences = true;
+          return Response.json([]).arrayBuffer();
+        }
         return body();
       case "begin_composer_preference_write":
       case "begin_server_draft_load":
@@ -40,7 +50,7 @@ function failedRequest(
         return 12;
       case "cancel_schedule_load":
       case "cancel_server_draft_load":
-        return release;
+        return list?.release;
       case "end_composer_preference_write":
       case "cancel_rest_request":
       case "close_rest_connection":
@@ -55,15 +65,20 @@ function failedRequest(
   );
 }
 
-test.each(["schedule", "server_draft"])(
-  "closing a %s list during ticket cleanup releases the failed HTTP exchange",
-  async (list) => {
+test.each([
+  ["schedule", "/posts/scheduled/team/"],
+  ["server_draft", "/users/me/preferences"],
+  ["server_draft", "/drafts"],
+])(
+  "closing a %s list during ticket cleanup releases the failed %s exchange",
+  async (list, path) => {
     let finish!: () => void;
     const release = new Promise<void>((resolve) => {
       finish = resolve;
     });
     const body = vi.fn();
-    const account = await failedRequest(500, body, release);
+    const preferences = path === "/drafts";
+    const account = await failedRequest(500, body, { release, preferences });
     const caller = new AbortController();
     const teamId = "t".repeat(26);
     const pending =
@@ -80,11 +95,30 @@ test.each(["schedule", "server_draft"])(
           load: 12,
         }),
       );
+      const failed = { connection: 9, exchange: preferences ? 28 : 27 };
+      if (preferences) {
+        expect(ipc).toHaveBeenCalledWith(
+          "send_rest_request",
+          expect.objectContaining({
+            ...exchange,
+            method: "GET",
+            url: expect.stringContaining("/users/me/preferences"),
+          }),
+        );
+      }
+      expect(ipc).toHaveBeenCalledWith(
+        "send_rest_request",
+        expect.objectContaining({
+          ...failed,
+          method: "GET",
+          url: expect.stringContaining(path),
+        }),
+      );
+      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", failed);
       caller.abort("closed");
       finish();
       await expect(pending).rejects.toBe("closed");
       expect(body).not.toHaveBeenCalled();
-      expect(ipc).toHaveBeenCalledWith("cancel_rest_request", exchange);
     } finally {
       finish();
       await account.close();
