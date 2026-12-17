@@ -747,23 +747,28 @@ export async function openAccountRestConnection(
     signal?: AbortSignal,
   ) {
     if (retired) throw retired;
-    const active = accountSignal(signal);
-    active.throwIfAborted();
-    const lease = await reserveComposerPreference(change);
-    const reservation =
-      typeof lease === "number"
-        ? lease
-        : lease && typeof lease === "object"
-          ? lease.reservation
-          : undefined;
-    try {
+    return signal
+      ? withAbortSignals([signal, accountLifetime.signal], reserveAndRun)
+      : reserveAndRun(accountLifetime.signal);
+
+    async function reserveAndRun(active: AbortSignal) {
       active.throwIfAborted();
-      if (lease === null) throw new ComposerPreferenceBusyError();
-      if (lease === "superseded") return lease;
-      return await run(lease, active);
-    } finally {
-      if (reservation !== undefined)
-        await releaseComposerPreference(reservation);
+      const lease = await reserveComposerPreference(change);
+      const reservation =
+        typeof lease === "number"
+          ? lease
+          : lease && typeof lease === "object"
+            ? lease.reservation
+            : undefined;
+      try {
+        active.throwIfAborted();
+        if (lease === null) throw new ComposerPreferenceBusyError();
+        if (lease === "superseded") return lease;
+        return await run(lease, active);
+      } finally {
+        if (reservation !== undefined)
+          await releaseComposerPreference(reservation);
+      }
     }
   }
 

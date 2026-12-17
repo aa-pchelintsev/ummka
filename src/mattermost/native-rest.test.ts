@@ -8864,8 +8864,8 @@ test("closing the inline edit during a clipboard read stops the batch before nat
   }
 });
 
-test.each(["permalink", "drafts", "schedule"])(
-  "settled %s reads detach from both owners on older WebViews",
+test.each(["permalink", "drafts", "schedule", "preference"])(
+  "settled %s requests detach from both owners on older WebViews",
   async (source) => {
     const descriptor = Object.getOwnPropertyDescriptor(AbortSignal, "any");
     Reflect.deleteProperty(AbortSignal, "any");
@@ -8888,7 +8888,12 @@ test.each(["permalink", "drafts", "schedule"])(
         add: vi.spyOn(signal, "addEventListener"),
         remove: vi.spyOn(signal, "removeEventListener"),
       }));
-      const read = () => {
+      const request = () => {
+        if (source === "preference")
+          return account.rememberRecentManualSchedule(
+            { scheduledAt: 1_900_000_000_000, updatedAt: 1_800_000_000_005 },
+            owner.signal,
+          );
         if (source === "drafts")
           return account.refreshStoredSyncedDrafts(teamId, owner.signal, {
             installation: false,
@@ -8910,16 +8915,19 @@ test.each(["permalink", "drafts", "schedule"])(
       for (const result of [null, null, Error("storage")]) {
         if (result instanceof Error) {
           ipc.mockRejectedValueOnce(result);
-          await expect(read()).rejects.toBe(result);
+          await expect(request()).rejects.toBe(result);
+        } else if (source === "preference") {
+          ipc.mockResolvedValueOnce("superseded");
+          await expect(request()).resolves.toBe("superseded");
         } else if (source === "permalink") {
           ipc.mockResolvedValueOnce(result);
-          await expect(read()).resolves.toBeNull();
+          await expect(request()).resolves.toBeNull();
         } else {
           ipc
             .mockResolvedValueOnce(12)
             .mockResolvedValueOnce(true)
             .mockResolvedValueOnce(undefined);
-          await expect(read()).resolves.toBe(true);
+          await expect(request()).resolves.toBe(true);
         }
         for (const { add, remove } of listeners) {
           expect(add).toHaveBeenCalled();
