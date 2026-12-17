@@ -1231,7 +1231,7 @@ function viewport(ids: string[], atBottom = false, scrollHeight = 400) {
   const pane = document.createElement("section");
   Object.defineProperties(pane, {
     scrollHeight: { value: scrollHeight },
-    clientHeight: { value: 100 },
+    clientHeight: { value: 100, configurable: true },
   });
   pane.scrollTop = atBottom ? scrollHeight - 100 : 80;
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
@@ -1827,6 +1827,69 @@ test.each([
     );
     await act(async () => saved.resolve(updated));
     expect(view.result.current.page).toEqual(expected);
+  },
+);
+
+test.each([true, false])(
+  "a covered return checks anchors and keeps entering reactions after reveal (active: %s)",
+  async (visible) => {
+    const native = account();
+    const response =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const saved = deferred<LocalChannelWindow>();
+    const entering = deferred<LocalChannelWindow>();
+    const previous = { ...end(root), firstInaccessiblePostTime: 0 };
+    native.refreshChannelHistory.mockReturnValueOnce(response.promise);
+    native.readChannelWindow
+      .mockReturnValueOnce(saved.promise)
+      .mockReturnValueOnce(entering.promise);
+    let resized!: () => void;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resized = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const view = open(native, { request: retained(previous, []), visible });
+      const pane = viewport([root.id], true);
+      view.result.current.viewport.current = pane;
+      pane.scrollTop = 80;
+      let height = 0;
+      Object.defineProperty(pane, "clientHeight", { get: () => height });
+      await act(async () => response.resolve({ kind: "applied" }));
+      expect(native.readChannelWindow).toHaveBeenCalledOnce();
+      expect(view.result.current.page).toBe(previous);
+      await act(async () => {
+        height = 100;
+        resized();
+      });
+      expect(native.readChannelWindow.mock.calls[1][0]).toMatchObject({
+        kind: "around",
+        postId: root.id,
+      });
+      act(() =>
+        native.notifyReaction(new AbortController().signal, {
+          channelId,
+          postId: newer.id,
+          observation: "12",
+          reactions: [],
+        }),
+      );
+      await act(async () =>
+        entering.resolve({
+          ...end({ ...newer, reactions: [], reactionObservation: "10" }, root),
+          firstInaccessiblePostTime: 0,
+        }),
+      );
+      expect(view.result.current.page?.posts[0].reactionObservation).toBe("12");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   },
 );
 

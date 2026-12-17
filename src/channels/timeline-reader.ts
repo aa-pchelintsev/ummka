@@ -319,7 +319,12 @@ export function createTimelineReader(
       if (changed && next) queueMicrotask(readChanges);
     },
   };
-  let projection: AbortController | undefined;
+  let projection:
+    | {
+        controller: AbortController;
+        reactions: Map<string, ReactionPublication>;
+      }
+    | undefined;
   let changed = false;
   let historyRevision = 0;
   let retryChange = false;
@@ -467,7 +472,7 @@ export function createTimelineReader(
     cutoff?: number,
   ) {
     changed = false;
-    projection?.abort();
+    projection?.controller.abort();
     checkingSavedCounts?.abort();
     pending?.controller.abort();
     pending = undefined;
@@ -634,7 +639,8 @@ export function createTimelineReader(
     }
     changed = false;
     const operation = new AbortController();
-    projection = operation;
+    const reactions = new Map<string, ReactionPublication>();
+    projection = { controller: operation, reactions };
     const before = position(pane, "commit");
     const wasLatestEnd =
       before !== "latest" &&
@@ -742,17 +748,20 @@ export function createTimelineReader(
         paged ||=
           !keepsPlace &&
           (read !== "latest" || Boolean(page?.gapsBefore?.length));
-        publish({
-          ...state,
-          page,
-          status: online ? "ready" : "offline",
-          notice: null,
-          focus: page?.posts.some((post) => post.id === state.focus?.anchorId)
-            ? state.focus
-            : null,
-          latest: page?.newer.kind === "end",
-          firstInaccessiblePostTime: page?.firstInaccessiblePostTime ?? 0,
-        });
+        publish(
+          {
+            ...state,
+            page,
+            status: online ? "ready" : "offline",
+            notice: null,
+            focus: page?.posts.some((post) => post.id === state.focus?.anchorId)
+              ? state.focus
+              : null,
+            latest: page?.newer.kind === "end",
+            firstInaccessiblePostTime: page?.firstInaccessiblePostTime ?? 0,
+          },
+          reactions,
+        );
       }
       retryChange = false;
     } catch (error) {
@@ -764,7 +773,7 @@ export function createTimelineReader(
         } else clearPage(failure);
       }
     } finally {
-      if (projection === operation) projection = undefined;
+      if (projection?.controller === operation) projection = undefined;
       if (changed) void readChanges(extend);
     }
   }
@@ -966,7 +975,7 @@ export function createTimelineReader(
     // Reconcile it at the current anchors when the edge read settles.
     if (edge && projection) changed = true;
     retryChange = false;
-    projection?.abort();
+    projection?.controller.abort();
     const operation = new AbortController();
     // A claimed page or warm return can gain reactions outside the mounted window.
     const reactions =
@@ -1268,8 +1277,7 @@ export function createTimelineReader(
         const place = returnPlace;
         // A compact thread can cover a channel scrolled away from its
         // parked end. Reproject at the real anchors once it is measurable.
-        const covered = () =>
-          place?.atBottom && pane && !pane.clientHeight && !visible;
+        const covered = () => place?.atBottom && pane && !pane.clientHeight;
         if (covered()) {
           changed = true;
           return;
@@ -1473,8 +1481,8 @@ export function createTimelineReader(
               confirmedCutoff,
             );
           if (reaction) {
-            if (pending?.reactions)
-              retainNewestReaction(pending.reactions, reaction);
+            const reactions = pending?.reactions ?? projection?.reactions;
+            if (reactions) retainNewestReaction(reactions, reaction);
             applyReactions(reaction);
             return;
           }
@@ -1599,7 +1607,7 @@ export function createTimelineReader(
       changed = false;
       resize?.disconnect();
       resize = undefined;
-      projection?.abort();
+      projection?.controller.abort();
       checkingSavedCounts?.abort();
       pending?.controller.abort();
       pending = undefined;
@@ -1610,7 +1618,7 @@ export function createTimelineReader(
       savedEndCheck?.abort();
       changed = false;
       retryChange = false;
-      projection?.abort();
+      projection?.controller.abort();
       checkingSavedCounts?.abort();
       pending?.controller.abort();
       pending = undefined;
@@ -1648,7 +1656,7 @@ export function createTimelineReader(
       interruptPrefetch();
       checkingSavedCounts?.abort();
       pending?.controller.abort();
-      projection?.abort();
+      projection?.controller.abort();
       const operation = new AbortController();
       const cancel = () => {
         operation.abort();
@@ -1755,7 +1763,7 @@ export function createTimelineReader(
       const interrupted = pending?.request;
       pending?.controller.abort();
       pending = { controller: operation, request: "unread" };
-      projection?.abort();
+      projection?.controller.abort();
       if (typeof interrupted === "object") {
         const edges = { ...state.edges };
         delete edges[edgeKey(interrupted)];
