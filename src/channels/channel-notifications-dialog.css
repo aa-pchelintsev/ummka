@@ -226,7 +226,9 @@
   padding: 6px 12px;
 }
 .channel-notifications-dialog footer .primary {
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
 }
 @media (max-width: 740px) {
   .channel-notifications-dialog .notify-sound {

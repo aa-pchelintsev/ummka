@@ -56,7 +56,9 @@
   color: var(--on-danger);
 }
 .window-dialog .form-action[data-tone="primary"] {
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
   border-color: transparent;
   background: var(--accent);
   color: var(--on-accent);
@@ -182,7 +184,9 @@
   border-radius: 7px;
   background: var(--accent);
   color: var(--on-accent);
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
 }
 .window-dialog[data-presentation="screen"] {
   box-sizing: border-box;

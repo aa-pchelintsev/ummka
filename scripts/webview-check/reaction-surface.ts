@@ -1199,7 +1199,10 @@ try {
         () => point(".reaction-profile-message"),
         "profile without email",
       );
-      await checkPrimaryButton(".reaction-profile-message", 30);
+      await checkPrimaryButton(
+        ".reaction-profile-message",
+        width <= 740 ? 44 : 30,
+      );
       await backToList();
       await evaluate(
         () => window.dispatchEvent(new Event("hold-contact")),
@@ -1795,14 +1798,25 @@ try {
     await androidVite.listen();
     const androidAddress = androidVite.httpServer?.address();
     assert.ok(androidAddress && typeof androidAddress !== "string");
+    const tap = async (selector: string) => {
+      const target = await waitFor(() => point(selector), selector);
+      await touch("touchStart", [target]);
+      await touch("touchEnd", []);
+    };
+    await viewport(390, 800, true);
+    await load("light", androidAddress.port, { menu: "category" });
+    await tap("#category-menu-trigger");
+    await tap('[data-sidebar-menu-option="rename"]');
+    const done =
+      '.sidebar-action-menu[data-presentation="actions"] .sidebar-rename button';
+    await waitFor(() => point(done), "Android category Rename sheet");
+    await checkPrimaryButton(done, 44);
+    await viewport(800, 390, true);
+    await painted();
+    await checkPrimaryButton(done, 44);
     await viewport(390, 800, true);
     await load("light", androidAddress.port, { menu: "channel" });
-    const channelMenuOpener = await waitFor(
-      () => point(".collection-channel-trigger"),
-      "Android channel menu opener",
-    );
-    await touch("touchStart", [channelMenuOpener]);
-    await touch("touchEnd", []);
+    await tap(".collection-channel-trigger");
     await waitFor(
       () => point("dialog.collection-channel-sheet[open]"),
       "the compact Android channel title opens its modal sheet",
@@ -1810,9 +1824,7 @@ try {
     await viewport(900, 1000, true);
     await load("light", androidAddress.port);
     const source = tool(channel, ".timeline-post-actions");
-    const opener = await waitFor(() => point(source), "Android More opener");
-    await touch("touchStart", [opener]);
-    await touch("touchEnd", []);
+    await tap(source);
     const dialog = '.post-actions-dialog[open][data-presentation="actions"]';
     await waitFor(() => point(dialog), "Android More");
     await viewport(900, 750, true);

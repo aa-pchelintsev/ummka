@@ -242,8 +242,9 @@
   }
 }
 .published-command[data-primary] {
-  font: var(--primary-button-font);
-  line-height: 1.35;
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
 }
 .published-command[data-primary][aria-disabled="false"] {
   color: var(--on-accent);

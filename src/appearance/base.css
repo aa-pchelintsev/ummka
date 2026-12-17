@@ -6,8 +6,16 @@
   color: var(--text);
   background-color: var(--canvas);
   --ui-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --primary-button-font: 650 0.81rem var(--ui-font-family);
+  --primary-button-weight: 600;
+  --primary-button-size: 0.81rem;
   font-family: var(--ui-font-family);
+}
+
+/* Android 7 WebView needs separate font properties and weights in steps of 100. */
+@supports (font-weight: 650) {
+  :root {
+    --primary-button-weight: 650;
+  }
 }
 
 @supports (height: 100dvh) {

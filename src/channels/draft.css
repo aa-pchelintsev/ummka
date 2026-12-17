@@ -166,10 +166,14 @@
 :where(.draft-mention-actions button:first-child:hover) > span {
   background: var(--row-hover);
 }
+.draft-mention-actions button:last-child {
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
+}
 :where(.draft-mention-actions button:last-child) > span {
   background: var(--accent);
   color: var(--on-accent);
-  font: var(--primary-button-font);
 }
 @media (max-width: 740px), (pointer: coarse) {
   .draft-mention-actions button {

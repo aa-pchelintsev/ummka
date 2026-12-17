@@ -239,7 +239,9 @@
   cursor: pointer;
 }
 .recipient-picker__footer .recipient-picker__primary {
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
   line-height: 1.2;
 }
 .recipient-picker__primary:is(:disabled, [aria-disabled="true"]) {

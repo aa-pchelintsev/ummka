@@ -496,7 +496,7 @@ button.post-reaction:focus-visible {
 }
 .reaction-profile-message,
 .reaction-profile-retry {
-  min-block-size: 30px;
+  min-height: 30px;
   padding: 7px 11px;
   border: 0;
   border-radius: 7px;
@@ -505,7 +505,9 @@ button.post-reaction:focus-visible {
 }
 .reaction-profile-body .reaction-profile-message,
 .reaction-profile-retry {
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
 }
 .reaction-profile-message[aria-disabled="true"] {
   cursor: default;

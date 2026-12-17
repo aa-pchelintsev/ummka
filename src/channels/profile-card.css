@@ -114,14 +114,14 @@
   white-space: nowrap;
 }
 .profile-card-dialog[data-presentation="task"] .profile-card-details > button {
-  min-block-size: 44px;
+  min-height: 44px;
 }
 @media (max-width: 740px) {
   .profile-card-body {
     --profile-inset: 16px;
   }
   .profile-card-details > button {
-    min-block-size: 44px;
+    min-height: 44px;
   }
 }
 

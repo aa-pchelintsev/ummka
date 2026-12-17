@@ -99,7 +99,9 @@
   border: 0;
 }
 .window-form footer button:not(.form-action)[data-tone="primary"] {
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
   background: var(--accent);
   color: var(--on-accent);
   border: 0;

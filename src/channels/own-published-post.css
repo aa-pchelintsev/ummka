@@ -90,7 +90,9 @@
   cursor: pointer;
 }
 .own-post-editor__footer .own-post-primary {
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);

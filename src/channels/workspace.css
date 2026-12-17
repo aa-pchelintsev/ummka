@@ -246,7 +246,9 @@
 .workspace-presence-menu footer .entry-primary {
   padding: 7px 11px;
   border-radius: 7px;
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
 }
 .workspace-presence-menu[data-step="confirm"] .context-panel-header h2 > span {
   white-space: normal;

@@ -157,7 +157,9 @@
   border-radius: 7px;
   background: var(--accent);
   color: var(--on-accent);
-  font: var(--primary-button-font);
+  font-family: var(--ui-font-family);
+  font-size: var(--primary-button-size);
+  font-weight: var(--primary-button-weight);
 }
 @media (min-width: 741px) {
   .private-channel-access {
