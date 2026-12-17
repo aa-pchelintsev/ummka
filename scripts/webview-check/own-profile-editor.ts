@@ -170,6 +170,16 @@ export async function checkOwnProfileEditor(
     return { dialog, form, field };
   };
   const first = await openEditor();
+  const fields = first.dialog.querySelector(".window-form-fields");
+  if (!fields) throw Error("Missing profile fields");
+  const layout = getComputedStyle(fields);
+  if (
+    layout.paddingTop !== "14px" ||
+    layout.paddingBottom !== layout.paddingTop ||
+    (layout.rowGap && layout.rowGap !== layout.paddingTop)
+  ) {
+    throw Error("Profile insets must match the gap between fields");
+  }
   enter(first.field("Nickname"), "Trail");
   const submit = first.form.getByRole("button", { name: "Save" });
   click(submit);

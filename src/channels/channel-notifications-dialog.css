@@ -41,7 +41,7 @@
   gap: 0;
 }
 .notify-body {
-  padding: 8px 20px 14px;
+  padding: var(--form-gap) 20px;
 }
 .channel-notifications-dialog small,
 .channel-notifications-dialog :where(.notify-section-head) p {
@@ -59,7 +59,7 @@
 }
 .channel-notifications-dialog .notify-fields {
   display: grid;
-  gap: 14px;
+  gap: var(--form-gap);
 }
 .channel-notifications-dialog legend {
   font-size: 0.84rem;
