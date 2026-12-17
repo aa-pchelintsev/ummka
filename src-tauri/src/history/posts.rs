@@ -154,6 +154,16 @@ impl StoredChannelMentions {
     deny_unknown_fields
 )]
 pub enum ChannelEventDetails {
+    Actor {
+        actor_name: String,
+    },
+    Translation {
+        actor_name: String,
+        enabled: bool,
+    },
+    Conversion {
+        member_ids: Vec<String>,
+    },
     Member {
         member_id: String,
         member_name: String,

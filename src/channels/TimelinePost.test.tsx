@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Configuration } from "../../vendor/mattermost/index.js";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { accountPresence } from "../mattermost/account-presence.ts";
+import { channelEventDetails } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
@@ -125,6 +126,93 @@ test("only shows confirmed human author presence and keeps it through a temporar
     ui.unmount();
     presence.close();
   }
+});
+
+test("team and channel events show the right names in both thread languages", () => {
+  const time = new Intl.DateTimeFormat("ru");
+  const userId = "v".repeat(26);
+  const member = "e".repeat(26);
+  const profiles = new Map([
+    [userId, { name: "Vera" }],
+    [member, { name: "Egor" }],
+  ]);
+  const view = (type: string, locale: "ru" | "en", enabled = true) => (
+    <TimelinePost
+      post={{
+        ...reply,
+        rootId: null,
+        userId,
+        type,
+        channelEvent: channelEventDetails(type, userId, {
+          username: "oldvera",
+          addedUserId: member,
+          addedUsername: "oldego",
+          enabled,
+          convertedByUserId: userId,
+          gmMembersDuringConversionIDs: [userId, member],
+        }),
+      }}
+      author={(id) => profiles.get(id)}
+      inThread
+      locale={locale}
+      time={time}
+      titleDate={time}
+    />
+  );
+  const ui = render(view("system_join_team", "ru"));
+  const text = () =>
+    ui.container.querySelector(".system-event__text")?.textContent;
+  for (const [type, ru, en] of [
+    ["system_join_team", "@Vera теперь в команде.", "@Vera joined the team."],
+    ["system_leave_team", "Выход из команды · @Vera", "@Vera left the team."],
+    [
+      "system_add_to_team",
+      "Теперь в команде @Egor · Инициатор @Vera",
+      "@Vera added @Egor to the team.",
+    ],
+    [
+      "system_remove_from_team",
+      "Исключение из команды · @Vera",
+      "@Vera was removed from the team.",
+    ],
+    [
+      "system_channel_deleted",
+      "Канал в архиве · @Vera",
+      "Channel archived · @Vera",
+    ],
+    [
+      "system_channel_restored",
+      "Канал восстановлен · @Vera",
+      "Channel restored · @Vera",
+    ],
+    [
+      "system_convert_channel",
+      "Канал стал закрытым · @Vera",
+      "Channel made private · @Vera",
+    ],
+    [
+      "system_autotranslation",
+      "Автоперевод включён · @Vera",
+      "Auto-translation enabled · @Vera",
+    ],
+    [
+      "system_gm_to_channel",
+      "Групповой чат стал закрытым каналом · Инициатор @Vera · Участники @Egor",
+      "@Vera created this private channel from a group chat with @Egor.",
+    ],
+  ]) {
+    ui.rerender(view(type, "ru"));
+    expect(text()).toContain(ru);
+    ui.rerender(view(type, "en"));
+    expect(text()).toContain(en);
+    expect(ui.container.querySelectorAll("time")).toHaveLength(1);
+  }
+  ui.rerender(view("system_autotranslation", "ru", false));
+  expect(text()).toContain("Автоперевод выключен · @Vera");
+  profiles.delete(member);
+  ui.rerender(view("system_gm_to_channel", "ru"));
+  expect(text()).toContain("Участники участник");
+  expect(text()).not.toContain(member);
 });
 
 test("thread channel changes keep linked values, literal names and empty sides distinct", () => {

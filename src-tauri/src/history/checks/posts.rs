@@ -118,6 +118,75 @@ fn channel_field_changes_survive_upgrade_and_reopening() -> Result<(), HistoryEr
 }
 
 #[test]
+fn team_and_channel_action_profiles_survive_reopening() -> Result<(), HistoryError> {
+    use crate::history::{posts::ChannelEventDetails, schema::MIGRATIONS};
+    for version in [96, 103] {
+        let root = tempfile::tempdir().unwrap();
+        let account = account(URL, ALICE);
+        let mut old = HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version])?;
+        let owner = old.restore(&account)?;
+        let events = [
+            (
+                ROOT,
+                "system_add_to_team",
+                serde_json::json!({"kind":"member","memberId":BOB,"memberName":"bob","actorName":"alice"}),
+            ),
+            (
+                OTHER,
+                "system_channel_restored",
+                serde_json::json!({"kind":"actor","actorName":"alice"}),
+            ),
+            (
+                UNSEEN,
+                "system_autotranslation",
+                serde_json::json!({"kind":"translation","actorName":"alice","enabled":false}),
+            ),
+            (
+                PEER,
+                "system_gm_to_channel",
+                serde_json::json!({"kind":"conversion","memberIds":[BOB]}),
+            ),
+        ];
+        old.write(&owner, |tx| {
+            for (id, kind, _) in &events {
+                tx.execute(
+                    "INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned)
+                     VALUES (?1,?2,?3,50,51,0,?4,'Original event','',0)",
+                    params![id, CHANNEL, ALICE, kind],
+                )?;
+            }
+            Ok(())
+        })?;
+        let mut current = AccountHistory::open(root.path(), &account)?;
+        for (id, _, details) in &events {
+            let mut row = current.read_post(id)?.unwrap();
+            assert!(row.channel_event.is_none());
+            row.channel_event = Some(Box::new(
+                serde_json::from_value::<ChannelEventDetails>(details.clone()).unwrap(),
+            ));
+            apply(&mut current, CHANNEL, &[PostChange::Save(Box::new(row))])?;
+        }
+        drop(current);
+        assert_eq!(
+            old.write(&owner, |_| Ok(())),
+            Err(HistoryError::UnsupportedSchema)
+        );
+        assert_eq!(
+            HistoryDatabase::open_with(root.path(), URL, &MIGRATIONS[..version]).err(),
+            Some(HistoryError::UnsupportedSchema)
+        );
+        let mut reopened = AccountHistory::open(root.path(), &account)?;
+        for (id, kind, details) in events {
+            let row = reopened.read_post(id)?.unwrap();
+            assert_eq!(row.message, "Original event");
+            assert_eq!(row.post_type, kind);
+            assert_eq!(serde_json::to_value(row.channel_event).unwrap(), details);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn upgrades_cached_channel_events_and_enriches_only_the_matching_revision()
 -> Result<(), HistoryError> {
     use crate::history::{posts::ChannelEventDetails, schema::MIGRATIONS};
