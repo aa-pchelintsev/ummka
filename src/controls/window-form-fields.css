@@ -24,7 +24,9 @@
   font-weight: 600;
   line-height: 1.25;
 }
-.window-form-fields :is(input, textarea) {
+/* Keep separate selectors for Android WebViews without :is(). */
+.window-form-fields input,
+.window-form-fields textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -83,7 +85,8 @@
   cursor: default;
 }
 @media (max-width: 740px) {
-  .window-form-fields :is(input, textarea) {
+  .window-form-fields input,
+  .window-form-fields textarea {
     font-size: 1rem;
   }
   .window-form-status {
