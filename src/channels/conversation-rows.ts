@@ -55,12 +55,15 @@ export function conversationRows(
 
   const matched = new Set<string>();
   const matchedAttempts = new Set<string>();
+  const pendingIds = new Set(scoped.map((row) => row.pendingId));
   const saved: TimelineMessage[] = [];
   for (let i = history.length - 1; i >= 0; i--) {
     const post = history[i];
     const local = confirmed.get(post.id);
     const alias = publishedKeys?.get(post.id);
-    const localId = local?.pendingId ?? alias;
+    // Only keep a retired key if no current attempt still owns it.
+    const localId =
+      local?.pendingId ?? (alias && !pendingIds.has(alias) ? alias : undefined);
     if (
       localId &&
       post.userId === userId &&

@@ -486,8 +486,8 @@ test.each([null, "r".repeat(26)])(
   },
 );
 
-test.each(["history", "response"])(
-  "the focused link survives receipt persistence when %s arrives first",
+test.each(["history", "response", "reopen"])(
+  "the focused link survives receipt persistence (%s)",
   async (first) => {
     const url = "https://example.com/next";
     const { local, store, send, respond, confirmed, commit } =
@@ -504,9 +504,20 @@ test.each(["history", "response"])(
         />
       </PublishedLinkNavigation>
     );
-    const rendered = render(timeline());
-    const own = await screen.findByRole("link", { name: url });
     const published = server(confirmed.id, 2, { message: local.message });
+    let release!: (rows: PendingPost[]) => void;
+    if (first === "reopen") {
+      await act(async () => respond(confirmed));
+      store.connection.readPendingPosts.mockReturnValueOnce(
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      );
+    }
+    const rendered = render(
+      first === "reopen" ? timeline(published) : timeline(),
+    );
+    const own = await screen.findByRole("link", { name: url });
     if (first === "history") rendered.rerender(timeline(published));
     const link =
       first === "history"
@@ -517,7 +528,8 @@ test.each(["history", "response"])(
     if (!link) throw Error("Missing published link");
     const article = link.closest("article");
     link.focus();
-    await act(async () => respond(confirmed));
+    if (first === "reopen") await act(async () => release([local]));
+    else await act(async () => respond(confirmed));
     if (first === "response") rendered.rerender(timeline(published));
     const check = () => {
       expect(screen.getByRole("link", { name: url })).toBe(link);

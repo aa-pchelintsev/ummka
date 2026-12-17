@@ -109,9 +109,15 @@ export function useConversationOutgoing({
     [history, visible, channelId, rootId, userId, placement],
   );
   const currentHistory = useEffectEvent(() => history);
-  const usesServerKey = useEffectEvent((id: string) =>
-    messages.some((row) => row.id === id && !row.outgoing && !row.localId),
-  );
+  // The view can learn a pairing from an event or from SQLite on reopen.
+  // Keep the keys of the articles actually mounted before either update.
+  const currentKeys = useEffectEvent(() => {
+    const keys = new Map<string, string | null>();
+    for (const row of messages)
+      if (!row.outgoing && row.userId === userId)
+        keys.set(row.id, row.localId ?? null);
+    return keys;
+  });
   useEffect(() => {
     if (!enabled) {
       setSlice(emptySlice);
@@ -143,25 +149,7 @@ export function useConversationOutgoing({
             state: connection.getOutgoingPostState(post),
           }));
           const published = currentHistory();
-          setSlice((previous) => {
-            // Retiring a receipt must not remount the published article, lose
-            // focus, or reset the disclosure of a long message.
-            const publishedKeys = new Map<string, string | null>();
-            const visibleIds = new Set(published.map((post) => post.id));
-            for (const post of published)
-              if (post.pendingPostId)
-                publishedKeys.set(post.id, post.pendingPostId);
-            for (const post of previous.records)
-              if (post.confirmedPostId && visibleIds.has(post.confirmedPostId))
-                publishedKeys.set(post.confirmedPostId, post.pendingId);
-            for (const [id, key] of previous.publishedKeys)
-              if (
-                visibleIds.has(id) &&
-                (key === null || !publishedKeys.has(id))
-              )
-                publishedKeys.set(id, key);
-            return { ...result, records, publishedKeys };
-          });
+          setSlice({ ...result, records, publishedKeys: currentKeys() });
           if (published.length && records.length) {
             const { matched } = conversationRows(
               published,
@@ -208,13 +196,10 @@ export function useConversationOutgoing({
         if (!accepted) return changed();
         // A retry keeps the pending ID. Its signed response may beat both
         // the refreshed outgoing list and the SQLite receipt.
-        const id = accepted.active.postId;
-        const keepServerKey = usesServerKey(id);
+        const publishedKeys = currentKeys();
         setSlice((previous) => ({
           ...previous,
-          publishedKeys: keepServerKey
-            ? new Map(previous.publishedKeys).set(id, null)
-            : previous.publishedKeys,
+          publishedKeys,
           records: previous.records.map((row) =>
             row.pendingId === accepted.pendingId &&
             row.attempt <= accepted.attempt &&

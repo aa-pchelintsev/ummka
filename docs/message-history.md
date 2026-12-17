@@ -84,7 +84,7 @@ The native thread query accepts 1–120 replies. It selects a window, pages its 
 
 A validated create response links the outgoing row to its server ID even when history omits the pending ID. A retry keeps that pending ID, so a view still showing the previous attempt can use the new link. A stored pairing takes precedence. Only the SQLite transaction retires the outgoing record.
 
-When the response arrives first, the published article inherits the outgoing key. When history has already displayed the published article, it keeps its server key through receipt persistence and retirement. Hold the receipt write, focus a link in the outgoing article or the already published article respectively, then release the missing response or history page. The same link should keep focus before and after the write.
+When the response arrives first, the published article inherits the outgoing key. When history has already displayed the published article, it keeps its server key through receipt persistence and retirement. Hold the receipt write, focus a link in the outgoing article or the already published article respectively, then release the missing response or history page. The same link should keep focus before and after the write. Repeat after reopening during the write, with the first outgoing read held until the published link has focus.
 
 To verify a retry, hold both the outgoing list refresh and the receipt write. Load the accepted post and another post with the same text and timestamp. Once the create response arrives, both distinct posts should remain visible exactly once. Release the two operations in turn and check the same two rows again.
 
