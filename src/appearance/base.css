@@ -5,7 +5,9 @@
   --focus-offset: 2px;
   color: var(--text);
   background-color: var(--canvas);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --ui-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --primary-button-font: 650 0.81rem var(--ui-font-family);
+  font-family: var(--ui-font-family);
 }
 
 @supports (height: 100dvh) {

@@ -1699,6 +1699,25 @@ try {
             }, menuSelector),
           "focused rename field before resizing",
         );
+        assert.ok(
+          await evaluate((selector) => {
+            const submit = document.querySelector(
+              `${selector} .sidebar-rename button`,
+            );
+            if (!submit) return false;
+            const style = getComputedStyle(submit);
+            const rem = Number.parseFloat(
+              getComputedStyle(document.documentElement).fontSize,
+            );
+            return (
+              style.fontWeight === "650" &&
+              Math.abs(Number.parseFloat(style.fontSize) / rem - 0.81) <
+                0.001 &&
+              submit.getBoundingClientRect().height >= 34
+            );
+          }, menuSelector),
+          "Rename uses the primary action font and keeps a full button target",
+        );
         await viewport(400, 450, true);
         await cdp("Emulation.setPageScaleFactor", { pageScaleFactor: 4 });
         await visibleAtZoom("when resizing an open Rename form");

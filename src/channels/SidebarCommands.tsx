@@ -456,6 +456,8 @@ export function SidebarCommands({
         {taken && <small role="alert">{text.unique}</small>}
         <button
           type="submit"
+          className="form-action"
+          data-tone="primary"
           disabled={
             blocked ||
             !!context.actions.blocked([category.id + ":displayName"]) ||

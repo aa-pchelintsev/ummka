@@ -177,11 +177,6 @@
   min-width: 44px;
   min-height: 44px;
 }
-.sidebar-action-menu[data-presentation="actions"]
-  .sidebar-rename
-  :is(input, button) {
-  min-height: 44px;
-}
 .sidebar-action-menu[data-anchored-menu-compact]
   > .anchored-menu__heading:has(> button:first-child) {
   display: grid;
@@ -236,10 +231,6 @@
 .sidebar-action-menu[data-anchored-menu-compact="short"] .sidebar-rename input {
   padding-block: 5px;
 }
-.sidebar-rename button {
-  padding: 8px;
-  color: var(--on-accent);
-  background: var(--accent);
-  border: 0;
-  border-radius: 6px;
+.sidebar-action-menu[data-presentation="actions"] .sidebar-rename input {
+  min-height: 44px;
 }
