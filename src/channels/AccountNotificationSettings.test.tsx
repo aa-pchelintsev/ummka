@@ -8,16 +8,125 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform";
+import { stubPlayback } from "../device/notification-playback.test-utils.ts";
 import { workspaceServerPolicy } from "../mattermost/workspace-preferences";
 import { AccountNotificationSettings } from "./AccountNotificationSettings";
 import { ChannelNotificationForm } from "./channel-notification-form";
 
 import "./workspace-dom.test-utils";
 
+let audio: ReturnType<typeof stubPlayback>;
+beforeEach(() => {
+  audio = stubPlayback();
+});
 afterEach(cleanup);
+
+test("only a changed account melody plays and No sound stops the preview", async () => {
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => ({
+      desktopNotificationSound: "Bing",
+    })),
+    updateOwnNotification: vi
+      .fn()
+      .mockResolvedValueOnce({ desktopNotificationSound: "Ripple" })
+      .mockResolvedValueOnce({
+        desktopSound: "false",
+        desktopNotificationSound: "Ripple",
+      }),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  const button = await screen.findByRole("button", { name: "Sound Bing" });
+  fireEvent.click(button);
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("option", { name: "Bing" }));
+  expect(audio.urls).toEqual([]);
+  expect(connection.updateOwnNotification).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  await screen.findByText("Saved “Sound”.");
+  await waitFor(() => expect(audio.play).toHaveBeenCalledOnce());
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("option", { name: "No sound" }));
+  await screen.findByRole("button", { name: "Sound No sound" });
+  expect(audio.urls).toEqual(["/sounds/notifications/ripple.mp3"]);
+  expect(audio.pause).toHaveBeenCalledOnce();
+  expect(connection.updateOwnNotification.mock.calls).toEqual([
+    [{ kind: "sound", value: "Ripple" }],
+    [{ kind: "sound", value: "Off" }],
+  ]);
+});
+
+test("No sound stops a preview after a refused selection without another write", async () => {
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => ({ desktopSound: "false" })),
+    updateOwnNotification: vi
+      .fn()
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 403 })),
+      ),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  const button = await screen.findByRole("button", { name: "Sound No sound" });
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("option", { name: "Ripple" }));
+  await screen.findByText("Couldn’t save “Sound”.");
+  await waitFor(() => expect(audio.play).toHaveBeenCalledOnce());
+  expect(audio.pause).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Sound No sound" }));
+  fireEvent.click(screen.getByRole("option", { name: "No sound" }));
+  expect(audio.pause).toHaveBeenCalledOnce();
+  expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
+  expect(screen.getByText("Couldn’t save “Sound”.")).toBeTruthy();
+});
+
+test("a local playback failure cannot reject a saved account melody", async () => {
+  audio.play.mockImplementationOnce(() => {
+    throw Error("audio unavailable");
+  });
+  const connection = {
+    readOwnNotificationSettings: vi.fn(async () => ({
+      desktopNotificationSound: "Bing",
+    })),
+    updateOwnNotification: vi
+      .fn()
+      .mockResolvedValue({ desktopNotificationSound: "Crackle" }),
+  };
+  render(
+    <AccountNotificationSettings
+      connection={connection}
+      collapsedThreads
+      language="en"
+      online
+      sessionIssue={vi.fn()}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
+  fireEvent.click(screen.getByRole("option", { name: "Crackle" }));
+  await screen.findByText("Saved “Sound”.");
+  await waitFor(() => expect(audio.pause).toHaveBeenCalledOnce());
+  expect(connection.updateOwnNotification).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: "Sound Crackle" })).toBeTruthy();
+});
 
 test("push and email distinguish a retained preference from server delivery", async () => {
   const connection = {
@@ -158,9 +267,12 @@ test("retries the same selection and shows the confirmed melody on return", asyn
     [{ kind: "sound", value: "Ripple" }],
     [{ kind: "sound", value: "Ripple" }],
   ]);
+  expect(audio.play).toHaveBeenCalledOnce();
   view.unmount();
+  expect(audio.pause).toHaveBeenCalledOnce();
   render(panel);
   await screen.findByRole("button", { name: "Sound Ripple" });
+  expect(audio.urls).toHaveLength(1);
 });
 
 test("returning to the account waits for the selected change; another account opens independently", async () => {
@@ -194,7 +306,9 @@ test("returning to the account waits for the selected change; another account op
   const view = render(panel(first));
   fireEvent.click(await screen.findByRole("button", { name: "Sound Bing" }));
   fireEvent.click(screen.getByRole("option", { name: "Upstairs" }));
+  expect(audio.urls).toEqual(["/sounds/notifications/upstairs.mp3"]);
   view.rerender(panel(second));
+  expect(audio.pause).toHaveBeenCalledOnce();
   await screen.findByRole("button", { name: "Sound No sound" });
   expect(second.updateOwnNotification).not.toHaveBeenCalled();
   view.rerender(panel(first));

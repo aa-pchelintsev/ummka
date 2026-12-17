@@ -10,6 +10,7 @@ import {
   type NotificationValues,
   useAccountNotificationForm,
 } from "./use-account-notification-form";
+import { useNotificationSoundPreview } from "./use-notification-sound-preview.ts";
 import type { WorkspaceConnection } from "./use-workspace-read";
 
 function returnFocusToLevel(input: HTMLInputElement | null) {
@@ -44,6 +45,7 @@ export function AccountNotificationSettings({
   sessionIssue: (issue: "session" | "unauthorized") => void;
 }) {
   const ru = language === "ru";
+  const preview = useNotificationSoundPreview(connection);
   const { values, profile, available, failed, disabled, retry, save, changes } =
     useAccountNotificationForm(
       connection,
@@ -191,6 +193,7 @@ export function AccountNotificationSettings({
       <WindowSelect
         label={title}
         value={enabled ? melody : "Off"}
+        commitUnchanged={!enabled}
         options={options}
         disabled={disabled}
         onChange={(value) => {
@@ -198,7 +201,11 @@ export function AccountNotificationSettings({
             value === "Off"
               ? value
               : notificationSounds.find((sound) => sound === value);
-          if (choice) void save({ kind: "sound", value: choice }, title);
+          if (!choice) return;
+          preview(choice === "Off" ? "off" : choice);
+          // A refused write can restore Off while the preview is still playing.
+          if (choice === "Off" && !enabled) return;
+          void save({ kind: "sound", value: choice }, title);
         }}
       />
     );
