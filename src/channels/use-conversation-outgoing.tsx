@@ -84,12 +84,16 @@ function useArticleKeys(
   userId: string,
   records: OutgoingRow[],
 ) {
-  const [previous, remember] = useState(() => new Map<string, string>());
+  type Article = { key: string; localId?: string };
+  const [previous, remember] = useState(() => new Map<string, Article>());
   const { keys, result } = useMemo(() => {
-    const keys = new Map<string, string>();
+    const keys = new Map<string, Article>();
+    const pending = new Set(records.map((post) => post.pendingId));
     // A replacement in the same commit must not reuse a departing
     // article: React can still have focus on one of its links.
-    const reserved = new Set(previous.values());
+    const reserved = new Set(
+      Array.from(previous.values(), (article) => article.key),
+    );
     const identify = (row: TimelineMessage) => {
       if (row.userId !== userId) return row;
       if (row.outgoing) {
@@ -97,17 +101,24 @@ function useArticleKeys(
         if (!reserved.has(row.id) && !reserved.has(alternate)) return row;
         // Keep the alternate for the lifetime of this outgoing article,
         // including the render that removes a published retry.
-        keys.set(alternate, alternate);
+        keys.set(alternate, { key: alternate });
         return { ...row, articleKey: alternate };
       }
       const inherited =
         row.localId && !reserved.has(row.localId) ? row.localId : row.id;
-      const key = previous.get(row.id) ?? inherited;
-      keys.set(row.id, key);
-      if (key === (row.localId ?? row.id)) return row;
-      if (!row.localId && !records.some((post) => post.pendingId === key))
-        return { ...row, localId: key };
-      return { ...row, articleKey: key };
+      const prior = previous.get(row.id);
+      const key = prior?.key ?? inherited;
+      // A retry can keep the React key after SQLite pairs its pending ID
+      // with another article. Only retain that article's own reading anchor.
+      const localId =
+        row.localId ??
+        (prior?.localId && !pending.has(prior.localId)
+          ? prior.localId
+          : undefined);
+      keys.set(row.id, { key, localId });
+      if (key === (row.localId ?? row.id) && localId === row.localId)
+        return row;
+      return { ...row, localId, articleKey: key };
     };
     return {
       keys,
@@ -119,7 +130,10 @@ function useArticleKeys(
   }, [rows, afterGap, userId, previous, records]);
   if (
     keys.size !== previous.size ||
-    [...keys].some(([id, key]) => previous.get(id) !== key)
+    [...keys].some(([id, article]) => {
+      const prior = previous.get(id);
+      return prior?.key !== article.key || prior.localId !== article.localId;
+    })
   )
     remember(keys);
   return result;

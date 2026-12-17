@@ -699,6 +699,61 @@ test.each([
   check();
 });
 
+test("the pending reading anchor stays with the stored original after a retry retires", async () => {
+  const { local, store, send, respond, confirmed, commit } =
+    await holdDelivery(null);
+  const retry = server(confirmed.id, 2, { message: "Retry" });
+  const original = server("original", 1, { message: "Original" });
+  const props = { ...view, offline: false, connection: store.connection };
+  const rendered = render(<ConversationTimeline {...props} page={page()} />);
+  await screen.findByText(local.message);
+  await act(async () => respond(confirmed));
+  rendered.rerender(<ConversationTimeline {...props} page={page(retry)} />);
+  const retried = screen.getByText("Retry").closest("article");
+  expect(retried?.dataset.localId).toBe(local.pendingId);
+  store.saved[0] = { ...local, confirmedPostId: original.id };
+  await act(async () => {
+    commit(true);
+    await send.completion;
+  });
+  const both = page(retry, original);
+  rendered.rerender(<ConversationTimeline {...props} page={both} />);
+  await act(async () => {});
+  expect(store.saved).toEqual([]);
+  expect(
+    await store.connection.readPendingPosts.mock.results.at(-1)?.value,
+  ).toEqual([]);
+  const pane = screen.getByRole("region");
+  Object.defineProperties(pane, {
+    clientHeight: { value: 200 },
+    scrollHeight: { value: 1200 },
+  });
+  for (const row of screen.getAllByRole("article")) {
+    const top = row === retried ? 720 : 220;
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, top - pane.scrollTop, 400, 40);
+  }
+  rendered.rerender(
+    <ConversationTimeline
+      {...props}
+      page={both}
+      restoredPosition={{
+        requestId: 1,
+        place: {
+          atBottom: false,
+          top: 1,
+          anchors: [{ id: local.pendingId, offset: 0, published: false }],
+        },
+      }}
+    />,
+  );
+  expect(pane.scrollTop).toBe(220);
+  expect(retried?.dataset.localId).toBeUndefined();
+  expect(screen.getByText("Original").closest("article")?.dataset.localId).toBe(
+    local.pendingId,
+  );
+});
+
 test("a retry above the gap and the original outgoing reply never share an article key", async () => {
   const rootId = "r".repeat(26);
   const { local, store, send, respond, confirmed, commit } =
@@ -762,6 +817,12 @@ test("a retry above the gap and the original outgoing reply never share an artic
   expect(screen.getAllByRole("article").map((row) => row.textContent)).toEqual(
     rows().map((post) => post.id),
   );
+  await act(async () => {});
+  expect(store.saved).toEqual([]);
+  expect(rows().map((row) => row.localId)).toEqual([
+    local.pendingId,
+    undefined,
+  ]);
 });
 
 test("a retry joins the older snapshot before the new attempt and receipt are read", async () => {
