@@ -3,6 +3,7 @@ import expected from "../../contracts/mattermost/fixtures/channel-post-changes.j
 import windowPage from "../../contracts/mattermost/fixtures/channel-window-page.json";
 import teamSlugs from "../../contracts/mattermost/fixtures/team-link-slugs.json";
 import { PostListFromJSON } from "../../vendor/mattermost/index.js";
+import { eventProfileIds } from "./channel-event-details.ts";
 import { channelHistoryPage } from "./channel-history-page.ts";
 import {
   channelPostChange,
@@ -174,6 +175,70 @@ it("reads the subject of channel events separately from their author", () => {
   expect(changes({ [root]: { ...source, type: "" } })[0]).not.toHaveProperty(
     "channelEvent",
   );
+});
+
+it("keeps the correct team member and group profiles from Mattermost props", () => {
+  const id = "b".repeat(26);
+  const second = "d".repeat(26);
+  const capture = (type: string, props: object) => {
+    const row = changes({
+      [root]: { ...post, type, message: "opaque", props },
+    })[0];
+    if (row.kind !== "save") throw Error("Missing event");
+    return row;
+  };
+  const names = { username: "vera", addedUsername: "egor", addedUserId: id };
+  for (const type of [
+    "system_join_team",
+    "system_leave_team",
+    "system_remove_from_team",
+  ]) {
+    const row = capture(type, { ...names, removedUserId: id });
+    expect(row.channelEvent).toEqual({
+      kind: "member",
+      memberId: post.user_id,
+      memberName: "vera",
+      actorName: "vera",
+    });
+    expect(eventProfileIds(row)).toEqual([post.user_id]);
+  }
+  const add = capture("system_add_to_team", names);
+  expect(add.channelEvent).toEqual({
+    kind: "member",
+    memberId: id,
+    memberName: "egor",
+    actorName: "vera",
+  });
+  expect(eventProfileIds(add)).toEqual([post.user_id, id]);
+  const group = {
+    convertedByUserId: post.user_id,
+    gmMembersDuringConversionIDs: [id, post.user_id, second, id],
+  };
+  const conversion = capture("system_gm_to_channel", group);
+  expect(conversion.channelEvent).toEqual({
+    kind: "conversion",
+    memberIds: [id, second],
+  });
+  expect(eventProfileIds(conversion)).toEqual([post.user_id, id, second]);
+  for (const props of [
+    { ...group, convertedByUserId: id },
+    { ...group, gmMembersDuringConversionIDs: [id, "invalid"] },
+    { ...group, gmMembersDuringConversionIDs: [] },
+    {},
+  ])
+    expect(capture("system_gm_to_channel", props).channelEvent).toBeUndefined();
+  expect(
+    capture("system_add_to_team", { addedUserId: "invalid" }).channelEvent,
+  ).toBeUndefined();
+  expect(
+    capture("system_autotranslation", { enabled: "false" }).channelEvent,
+  ).toBeUndefined();
+  for (const type of [
+    "system_change_chan_privacy",
+    "system_move_channel",
+    "system_team_abac_removal",
+  ])
+    expect(capture(type, names).channelEvent).toBeUndefined();
 });
 
 it.each(["header", "purpose"])(

@@ -2,6 +2,9 @@ import { isMattermostId } from "./model-fields.ts";
 
 export type ChannelEventDetails =
   | { kind: "member"; memberId: string; memberName: string; actorName: string }
+  | { kind: "actor"; actorName: string }
+  | { kind: "translation"; actorName: string; enabled: boolean }
+  | { kind: "conversion"; memberIds: string[] }
   | { kind: "change"; before: string; after: string; actorName: string };
 
 export function channelChangeField(type: string) {
@@ -45,6 +48,10 @@ export function channelEventDetails(
     case "system_join_channel":
     case "system_guest_join_channel":
     case "system_leave_channel":
+    case "system_join_team":
+    case "system_leave_team":
+    // Unlike removal from a channel, the post belongs to the removed user.
+    case "system_remove_from_team":
       return {
         kind: "member",
         memberId: userId,
@@ -52,6 +59,7 @@ export function channelEventDetails(
         actorName,
       };
     case "system_add_to_channel":
+    case "system_add_to_team":
     case "system_add_guest_to_chan":
     case "system_remove_from_channel": {
       const prefix =
@@ -64,7 +72,30 @@ export function channelEventDetails(
           memberName: handle(prefix + "Username"),
           actorName,
         };
-      break;
+      return;
+    }
+    case "system_channel_deleted":
+    case "system_channel_restored":
+    case "system_convert_channel":
+      return { kind: "actor", actorName };
+    case "system_autotranslation": {
+      const enabled: unknown = field("enabled");
+      if (typeof enabled === "boolean")
+        return { kind: "translation", actorName, enabled };
+      return;
+    }
+    case "system_gm_to_channel": {
+      const ids: unknown = field("gmMembersDuringConversionIDs");
+      if (
+        field("convertedByUserId") !== userId ||
+        !Array.isArray(ids) ||
+        !ids.length ||
+        !ids.every(isMattermostId)
+      )
+        return;
+      const members = new Set(ids);
+      members.delete(userId);
+      return { kind: "conversion", memberIds: [...members] };
     }
   }
   const key = channelChangeField(type);
@@ -83,6 +114,8 @@ export function eventProfileIds(post: {
   userId: string;
   channelEvent?: ChannelEventDetails;
 }) {
+  if (post.channelEvent?.kind === "conversion")
+    return [post.userId, ...post.channelEvent.memberIds];
   return post.channelEvent?.kind === "member" &&
     post.channelEvent.memberId !== post.userId
     ? [post.userId, post.channelEvent.memberId]

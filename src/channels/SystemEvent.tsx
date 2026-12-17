@@ -12,6 +12,7 @@ import {
 import type { EntryLanguage } from "../entry/language.ts";
 import {
   channelChangeField,
+  eventProfileIds,
   isChannelJoin,
 } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -122,9 +123,7 @@ export function useEventProfileDialog(
     scope.route === opening.scope.route &&
     !scope.account.lifetime.aborted &&
     post?.channelEvent &&
-    (post.userId === opening.id ||
-      (post.channelEvent.kind === "member" &&
-        post.channelEvent.memberId === opening.id));
+    eventProfileIds(post).includes(opening.id);
   useLayoutEffect(() => {
     if (opening && !active) setOpening(undefined);
   }, [opening, active]);
@@ -308,16 +307,96 @@ export function SystemEventText({
   const { post, author, locale, eventGroup } = props;
   const data = post.channelEvent;
   if (!data) return null;
-  const actor = (
+  const ru = locale === "ru";
+  const person = (id: string, handle = "") => (
     <Person
       postId={post.id}
       group={{ id: post.id, members: eventGroup?.members }}
-      id={post.userId}
-      handle={data.actorName}
+      id={id}
+      handle={handle}
       author={author}
       locale={locale}
     />
   );
+  if (data.kind === "conversion") {
+    const members = data.memberIds;
+    return (
+      <>
+        {ru && "Групповой чат стал закрытым каналом · Инициатор "}
+        {person(post.userId)}
+        {!ru && " created this private channel from a group chat"}
+        {members.map((id, i) => (
+          <Fragment key={id}>
+            {i === 0
+              ? ru
+                ? " · Участники "
+                : " with "
+              : i < members.length - 1
+                ? ", "
+                : ru
+                  ? " и "
+                  : members.length > 2
+                    ? ", and "
+                    : " and "}
+            {person(id)}
+          </Fragment>
+        ))}
+        {!ru && "."} {timestamp}
+      </>
+    );
+  }
+  const actor = person(post.userId, data.actorName);
+  const byline = (
+    <span className="system-event__byline">
+      {actor} {timestamp}
+    </span>
+  );
+  switch (post.type) {
+    case "system_leave_team":
+      return ru ? (
+        <>Выход из команды · {byline}</>
+      ) : (
+        <>
+          {actor} left the team. {timestamp}
+        </>
+      );
+    case "system_remove_from_team":
+      return ru ? (
+        <>Исключение из команды · {byline}</>
+      ) : (
+        <>
+          {actor} was removed from the team. {timestamp}
+        </>
+      );
+  }
+  if (data.kind === "actor") {
+    const actions: Record<string, string> = {
+      system_channel_deleted: ru ? "Канал в архиве" : "Channel archived",
+      system_channel_restored: ru ? "Канал восстановлен" : "Channel restored",
+      system_convert_channel: ru
+        ? "Канал стал закрытым"
+        : "Channel made private",
+    };
+    return (
+      <>
+        {actions[post.type]} · {byline}
+      </>
+    );
+  }
+  if (data.kind === "translation") {
+    const label = ru
+      ? data.enabled
+        ? "Автоперевод включён"
+        : "Автоперевод выключен"
+      : data.enabled
+        ? "Auto-translation enabled"
+        : "Auto-translation disabled";
+    return (
+      <>
+        {label} · {byline}
+      </>
+    );
+  }
   if (data.kind === "change")
     return (
       <RenderPostEmoticons value={false}>
@@ -329,9 +408,7 @@ export function SystemEventText({
           authorName={author(post.userId)?.name || data.actorName}
           inThread={inThread}
         >
-          <span className="system-event__byline">
-            {actor} {timestamp}
-          </span>
+          {byline}
         </ChannelChange>
       </RenderPostEmoticons>
     );
@@ -376,6 +453,22 @@ function MemberEventText({
     />
   );
   switch (post.type) {
+    case "system_join_team":
+      return ru ? (
+        <>{member(data)} теперь в команде.</>
+      ) : (
+        <>{member(data)} joined the team.</>
+      );
+    case "system_add_to_team":
+      return ru ? (
+        <>
+          Теперь в команде {member(data, true)} · Инициатор {actor}
+        </>
+      ) : (
+        <>
+          {actor} added {member(data, true)} to the team.
+        </>
+      );
     case "system_leave_channel":
       return ru ? (
         <>Выход из канала · {member(data)}</>

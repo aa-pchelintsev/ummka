@@ -1481,6 +1481,11 @@ pub(super) const MIGRATIONS: &[Migration] = &[
         ],
         objects: REACTION_WORK_OBJECTS,
     },
+    // Format 104 extends the strict channel_event JSON with actions and group conversions.
+    Migration {
+        statements: &[],
+        objects: REACTION_WORK_OBJECTS,
+    },
 ];
 
 const OWNER_V64: &str = include_str!("migrations/0064_owner_schema.sql");

@@ -2200,39 +2200,52 @@ test("withdrawn posting permission unmounts the thread editor and keeps its draf
   expect(connection.submitDraft).not.toHaveBeenCalled();
 });
 
-test("a system event shares the inline profile control and keeps its time in the sentence", async () => {
-  const profile = channelProfile({ id: userId, username: "reader" });
-  mount(true, true, {
-    additionalProfiles: [profile],
-    contents: { message: "Hello @reader" },
-    additionalPosts: [
-      {
-        ...root,
-        id: "e".repeat(26),
-        rootId: null,
-        messageSource: null,
-        createAt: 300,
-        type: "system_join_channel",
-        channelEvent: {
-          kind: "member",
-          memberId: userId,
-          memberName: "reader",
-          actorName: "reader",
+test.each(["system_join_channel", "system_gm_to_channel"])(
+  "a system event shares the inline profile control and keeps its time in the sentence (%s)",
+  async (type) => {
+    const profile = channelProfile({ id: userId, username: "reader" });
+    const account = mount(true, true, {
+      additionalProfiles: [profile],
+      contents: { message: "Hello @reader" },
+      additionalPosts: [
+        {
+          ...root,
+          id: "e".repeat(26),
+          rootId: null,
+          messageSource: null,
+          createAt: 300,
+          type,
+          userId: type === "system_join_channel" ? userId : "v".repeat(26),
+          channelEvent:
+            type === "system_gm_to_channel"
+              ? { kind: "conversion", memberIds: [userId] }
+              : {
+                  kind: "member",
+                  memberId: userId,
+                  memberName: "reader",
+                  actorName: "reader",
+                },
         },
-      },
-    ],
-  });
-  const message = await screen.findByText("Hello");
-  const mention = within(message).getByRole("button", { name: "@reader" });
-  const event = await screen.findByRole("article", { name: "System event" });
-  const person = within(event).getByRole("button", { name: "@reader" });
-  expect(person.className).toBe(mention.className);
-  expect(person.dataset.self).toBe(mention.dataset.self);
-  expect(person.dataset.self).toBeDefined();
-  expect(person.closest(".system-event__text")?.querySelector("time")).toBe(
-    event.querySelector("time"),
-  );
-});
+      ],
+    });
+    const message = await screen.findByText("Hello");
+    const mention = within(message).getByRole("button", { name: "@reader" });
+    const event = await screen.findByRole("article", { name: "System event" });
+    const person = within(event).getByRole("button", { name: "@reader" });
+    expect(person.className).toBe(mention.className);
+    expect(person.dataset.self).toBe(mention.dataset.self);
+    expect(person.dataset.self).toBeDefined();
+    expect(person.closest(".system-event__text")?.querySelector("time")).toBe(
+      event.querySelector("time"),
+    );
+    account.refreshVisiblePerson.mockResolvedValue(profile);
+    fireEvent.click(person);
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("@reader")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(person));
+  },
+);
 
 test.each(["first receives a reply", "second disappears"] as const)(
   "a focused join pair updates when the %s",
