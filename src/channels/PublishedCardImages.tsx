@@ -1,5 +1,4 @@
 import {
-  type CSSProperties,
   createContext,
   type ReactNode,
   type RefObject,
@@ -31,6 +30,7 @@ import {
 import { capturePostBodyFocus } from "./PostBodyDisclosure.tsx";
 import { PostImageDisclosure } from "./PostImageDisclosure.tsx";
 import { LinkActions, PublishedPostLink } from "./PublishedPostLink.tsx";
+import { postImageStyle } from "./post-image-style.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import type { InlineIllustration } from "./published-post-document.ts";
 import { TimelineLayoutScrollOwner } from "./reading-disclosure.ts";
@@ -647,14 +647,8 @@ export function PublishedCardImage({
     : natural;
   const failed = state.kind === "failure";
   const holdFailure = state.kind === "loading" && state.reservedFailure;
-  const maxHeight = sized && size ? size.height : 320;
   const style = size
-    ? ({
-        "--image-height-limit": `${Math.min(size.height, maxHeight)}px`,
-        "--image-height-percent": `${(100 * size.height) / size.width}%`,
-        "--card-image-ratio": `${size.width} / ${size.height}`,
-        "--card-image-natural": `${Math.min(size.width, (maxHeight * size.width) / size.height)}px`,
-      } as CSSProperties)
+    ? postImageStyle(size.width, size.height, sized ? size.height : undefined)
     : undefined;
   const reserve = !!sized && !ready && !failed && !holdFailure;
   const separate = reserve && size && (size.width < 100 || size.height < 100);

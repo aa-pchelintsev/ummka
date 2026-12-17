@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { AttachmentWindow } from "../../src/channels/attachment-window.ts";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
+import { MessageLinkPreview } from "../../src/channels/MessageLinkPreview.tsx";
 import {
   PublishedAttachments,
   useAttachmentWindow,
@@ -92,6 +93,9 @@ function Fixture() {
     </AttachmentWindow>
   );
 }
+
+const portrait = { width: 1122, height: 1402 };
+
 function SavedPhoto({
   account,
 }: {
@@ -130,8 +134,7 @@ function SavedPhoto({
               {
                 id: fileId,
                 name: "Portrait.png",
-                width: 1122,
-                height: 1402,
+                ...portrait,
                 hasPreviewImage: true,
               },
             ],
@@ -185,7 +188,8 @@ async function checkSavedPhotoLayout() {
     const rect = box.getBoundingClientRect();
     if (
       rect.height < 100 ||
-      Math.abs(rect.width / rect.height - 1122 / 1402) > 0.02
+      Math.abs(rect.width / rect.height - portrait.width / portrait.height) >
+        0.02
     )
       throw Error("Saved photo dimensions did not reserve the portrait");
     release();
@@ -203,6 +207,45 @@ async function checkSavedPhotoLayout() {
       throw Error("The decoded dimensions did not match the fixture photo");
     if (Math.abs(next.getBoundingClientRect().top - top) > 1)
       throw Error("Decoding a photo moved the next message");
+
+    if (getComputedStyle(box).cursor !== "pointer")
+      throw Error("Attachment lost its pointer");
+    const id = "l".repeat(26);
+    root.render(
+      <MessageLinkPreview
+        language="en"
+        post={{ id, channelId, updateAt: 1 }}
+        card={{
+          fields: [],
+          linkPreview: { kind: "image" },
+          image: { url, metadata: portrait },
+        }}
+        images={{
+          postId: id,
+          postKey: id,
+          scope: controller.signal,
+          near: true,
+          read: async () => ({
+            url,
+            image,
+            originalDigest: "portrait",
+            format: "image/png",
+            sourceWidth: portrait.width,
+            sourceHeight: portrait.height,
+          }),
+        }}
+      />,
+    );
+    const open = await within(host).findByRole("button", {
+      name: /Open image/,
+    });
+    const direct = open.getBoundingClientRect();
+    if (
+      Math.abs(direct.width - rect.width) > 0.5 ||
+      Math.abs(direct.height - rect.height) > 0.5 ||
+      getComputedStyle(open).cursor !== "pointer"
+    )
+      throw Error("Direct image lost the photo hit area or pointer");
   } finally {
     release();
     controller.abort();
