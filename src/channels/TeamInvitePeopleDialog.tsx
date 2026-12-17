@@ -39,6 +39,11 @@ import {
 } from "./team-invite-additions.ts";
 import { teamInviteEmailCopy } from "./team-invite-email-copy.ts";
 import { teamInviteGuestCopy } from "./team-invite-guest-copy.ts";
+import {
+  type MailOutcome,
+  mailOutcomes,
+  mayHaveSent,
+} from "./team-invite-mail.ts";
 import { useChannelListControls } from "./use-channel-list-controls.tsx";
 import { useChannelListPages } from "./use-channel-list-pages.ts";
 import { useGuestInviteChannelCatalog } from "./use-guest-invite-channel-catalog.ts";
@@ -845,31 +850,6 @@ export function TeamInvitePeopleDialog({
     );
   }
 
-  function applyMailReceipt(
-    next: Map<string, MailOutcome>,
-    previous: ReadonlyMap<string, MailOutcome>,
-    addresses: readonly string[],
-    receipt: Awaited<ReturnType<Connection["inviteTeamEmails"]>>,
-  ) {
-    function record(email: string, outcome: MailOutcome) {
-      next.set(
-        email,
-        outcome === "refused" && mayHaveSent(previous.get(email))
-          ? "retryRefused"
-          : outcome,
-      );
-    }
-    if (receipt.kind === "results") {
-      for (const [email, outcome] of receipt.results) record(email, outcome);
-    } else if (
-      receipt.kind === "refused" ||
-      receipt.kind === "disabled" ||
-      receipt.kind === "unauthorized"
-    ) {
-      for (const email of addresses) record(email, "refused");
-    }
-  }
-
   async function submit(checking: boolean) {
     if (
       (checking ? checkBlocked : addBlocked) ||
@@ -886,7 +866,7 @@ export function TeamInvitePeopleDialog({
     const next = new Map(outcomes);
     const verified = new Map<string, "added" | "failed">();
     const remaining = new Map(selected);
-    const nextMail = new Map(memberMail);
+    let nextMail = mailOutcomes(memberMail, addresses);
     function publishMembership() {
       const result = { added: 0, failed: 0 };
       for (const [userId, outcome] of verified) {
@@ -907,7 +887,6 @@ export function TeamInvitePeopleDialog({
       });
       if (!checking) setSelected(remaining);
     }
-    for (const address of addresses) nextMail.set(address, "unconfirmed");
     setSubmitted(new Map([...submitted, ...recipients]));
     // Record the write before dispatch so leaving the team cannot replay it.
     if (!checking) {
@@ -1001,12 +980,12 @@ export function TeamInvitePeopleDialog({
                   accountInvites.emailPolicy === emailPolicy
                 )
                   accountInvites.disabledEmailPolicy = emailPolicy;
-                applyMailReceipt(nextMail, memberMail, addresses, result);
+                nextMail = mailOutcomes(memberMail, addresses, result);
               })
               .finally(() => {
                 if (signal.aborted) return;
                 setMemberEmails(new Set());
-                setMemberMail(new Map(nextMail));
+                setMemberMail(nextMail);
               })
           : undefined;
         await Promise.allSettled([membership, sendEmail]);
@@ -1052,8 +1031,7 @@ export function TeamInvitePeopleDialog({
     const addresses = [...guestEmails];
     const channels = guestChannels.map((channel) => channel.id);
     const { controller, signal } = beginOperation("add");
-    const nextMail = new Map(guestMail);
-    for (const address of addresses) nextMail.set(address, "unconfirmed");
+    let nextMail = mailOutcomes(guestMail, addresses);
     try {
       const result = await watchSession(
         account.inviteTeamGuests(teamId, channels, addresses, signal),
@@ -1062,7 +1040,7 @@ export function TeamInvitePeopleDialog({
       signal.throwIfAborted();
       if (result.kind === "disabled") setGuestUnavailable(true);
       if (result.kind === "refused") retryGuestChannels();
-      applyMailReceipt(nextMail, guestMail, addresses, result);
+      nextMail = mailOutcomes(guestMail, addresses, result);
     } catch {
       // A rejected request leaves its delivery unconfirmed.
       if (signal.aborted) return;
@@ -1677,12 +1655,6 @@ export function TeamInvitePeopleDialog({
       />
     </>
   );
-}
-
-type MailOutcome = "accepted" | "refused" | "unconfirmed" | "retryRefused";
-
-function mayHaveSent(outcome: MailOutcome | undefined) {
-  return outcome === "unconfirmed" || outcome === "retryRefused";
 }
 
 function TeamInviteEmailConfirmation({
