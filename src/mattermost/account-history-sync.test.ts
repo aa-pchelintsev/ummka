@@ -2480,31 +2480,31 @@ test("a failed reaction in one team does not suppress activity in another", asyn
   };
   store.pendingReactions.mockResolvedValueOnce([failed, healthy]);
   owner.reaction.mockRejectedValueOnce(new TypeError("network"));
+  vi.useFakeTimers();
   try {
     sync.online(true);
-    await vi.waitFor(() =>
-      expect(owner.initializeActivity).toHaveBeenCalledWith(
-        team,
-        expect.anything(),
-      ),
+    await vi.advanceTimersByTimeAsync(0);
+    expect(owner.initializeActivity).toHaveBeenCalledWith(
+      team,
+      expect.anything(),
     );
     expect(store.finishReaction).toHaveBeenCalledExactlyOnceWith(healthy);
+    store.pendingReactions.mockResolvedValueOnce([failed]);
+    await vi.advanceTimersByTimeAsync(999);
     expect(owner.initializeActivity).not.toHaveBeenCalledWith(
       teamId,
       expect.anything(),
     );
-    store.pendingReactions.mockResolvedValueOnce([failed]);
-    await vi.waitFor(
-      () =>
-        expect(owner.initializeActivity).toHaveBeenCalledWith(
-          teamId,
-          expect.anything(),
-        ),
-      { timeout: 2500 },
+    await vi.advanceTimersByTimeAsync(1);
+    expect(store.finishReaction).toHaveBeenLastCalledWith(failed);
+    expect(owner.initializeActivity).toHaveBeenCalledWith(
+      teamId,
+      expect.anything(),
     );
     expect(owner.initializeActivity).toHaveBeenCalledTimes(2);
   } finally {
     lifetime.abort();
+    vi.useRealTimers();
   }
 });
 
