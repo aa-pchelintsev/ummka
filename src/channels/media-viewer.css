@@ -364,6 +364,18 @@
 .single-picture > li {
   width: 100%;
 }
+.single-picture .media-photo {
+  width: var(--image-width);
+}
+.single-picture .media-photo::before {
+  display: block;
+  padding-bottom: min(var(--image-height-percent), var(--image-height-limit));
+  content: "";
+}
+.single-picture .file-image-thumbnail {
+  display: grid;
+  place-items: center;
+}
 .media-grid > li {
   width: calc(50% - 1.5px);
 }
@@ -383,6 +395,7 @@
 .media-grid[data-three-photos] > :first-child .media-photo::before {
   padding-bottom: 50%;
 }
+.single-picture .file-image-thumbnail,
 .media-grid .file-image-thumbnail {
   position: absolute;
   top: 0;
@@ -391,19 +404,7 @@
   height: 100%;
 }
 .media-grid .media-photo img {
-  width: 100%;
-  height: 100%;
   object-fit: cover;
-}
-.single-picture .file-image-thumbnail {
-  display: block;
-  width: auto;
-  padding: 0;
-}
-.single-picture .media-photo img {
-  width: auto;
-  height: auto;
-  max-width: 100%;
 }
 .post-files.media-grid {
   display: flex;
@@ -498,25 +499,6 @@
 .post-files.media-tiles .media-action {
   width: 44px;
   height: 44px;
-}
-.media-photo[data-sized-photo]::before {
-  display: block;
-  padding-bottom: min(var(--photo-height), var(--image-height-limit));
-  content: "";
-}
-.single-picture .media-photo[data-sized-photo] .file-image-thumbnail {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-}
-.single-picture .media-photo[data-sized-photo] img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
 }
 
 :root:has(.channels-frame[data-android]) .media-header {

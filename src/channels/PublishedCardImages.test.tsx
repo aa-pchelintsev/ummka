@@ -1385,7 +1385,7 @@ test("same-source confirmations preserve the mounted portrait and its original g
   show(true);
   const image = await screen.findByRole("img", { name: "Portrait" });
   const frame = image.closest<HTMLElement>("[data-markdown-image]");
-  expect(frame?.style.getPropertyValue("--card-image-natural")).toBe("240px");
+  expect(frame?.style.getPropertyValue("--image-width")).toBe("240px");
   expect(frame?.style.getPropertyValue("--image-height-limit")).toBe("480px");
   view.rerender(page(401));
   await waitFor(() => expect(readImage.mock.calls[1][1].aborted).toBe(true));

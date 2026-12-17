@@ -62,8 +62,8 @@
   place-items: center;
   place-content: stretch;
   box-sizing: border-box;
-  inline-size: min(100%, var(--card-image-natural, 100%));
-  aspect-ratio: var(--card-image-ratio, 4 / 3);
+  inline-size: min(100%, var(--image-width, 100%));
+  aspect-ratio: var(--image-ratio, 4 / 3);
   max-block-size: 320px;
   margin-block-start: 8px;
   overflow: clip;
@@ -146,7 +146,7 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
 .published-card-image[data-image-frame] {
   display: inline-block;
   position: relative;
-  width: var(--card-image-natural);
+  width: var(--image-width);
   max-height: var(--image-height-limit);
   overflow: hidden;
   border: 0;
@@ -159,7 +159,7 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
 .markdown-image-pending {
   display: inline-grid;
   vertical-align: middle;
-  width: var(--card-image-natural);
+  width: var(--image-width);
   max-width: 100%;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
@@ -176,7 +176,7 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: var(--card-image-natural);
+  width: var(--image-width);
   max-width: 100%;
 }
 .markdown-image-sized::before {
@@ -216,7 +216,7 @@ span.post-image-disclosure > .post-image-toggle[aria-expanded="true"] {
   min-height: 44px;
 }
 [data-android] .published-card-image[data-markdown-image] img {
-  max-width: var(--card-image-natural);
+  max-width: var(--image-width);
   max-height: var(--image-height-limit);
 }
 [data-android] .published-card-image-retry {
