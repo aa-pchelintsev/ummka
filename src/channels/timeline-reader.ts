@@ -1049,9 +1049,14 @@ export function createTimelineReader(
         readCommittedEdge = read;
         snapshotRevision = historyRevision;
       },
-      async showSaved(saved: LocalChannelWindow) {
-        const eligible = (candidate: LocalChannelWindow) =>
-          !needsProof && canPublish(candidate);
+      async showSaved(saved: LocalChannelWindow, moved?: () => boolean) {
+        const eligible = (candidate: LocalChannelWindow) => {
+          if (needsProof || !canPublish(candidate)) return false;
+          if (!moved?.()) return true;
+          // Even if the event recount fails, revisit the current anchors.
+          changed = true;
+          return false;
+        };
         if (!eligible(saved)) return false;
         const page = await preparePage(saved, signal, eligible);
         if (!eligible(page)) return false;
@@ -1289,18 +1294,25 @@ export function createTimelineReader(
                 .filter(({ published }) => published)
                 .map(({ id }) => id);
         const before = place && pane?.clientHeight ? position(pane) : saved;
+        const moved = () =>
+          Boolean(
+            covered() ||
+              (place &&
+                pane?.clientHeight &&
+                !sameReading(before, position(pane))),
+          );
         const result = await readRevisitedTimeline(
           account,
           scope,
           before,
           signal,
           online,
-          revisit,
+          {
+            restrict: revisit.restrict,
+            showSaved: (page) => revisit.showSaved(page, moved),
+          },
         );
         if (signal.aborted || reprojectVisiblePage()) return;
-        const moved = () =>
-          covered() ||
-          (place && pane?.clientHeight && !sameReading(before, position(pane)));
         if (moved()) {
           changed = true;
           return;

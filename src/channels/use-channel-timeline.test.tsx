@@ -1893,6 +1893,51 @@ test.each([true, false])(
   },
 );
 
+test.each([true, false])(
+  "a warm recount cannot replace a different reading anchor (covered: %s)",
+  async (covered) => {
+    const native = account();
+    const response =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const recount =
+      deferred<Awaited<ReturnType<TimelineAccount["refreshChannelHistory"]>>>();
+    const saved = deferred<LocalChannelWindow>();
+    const previous = { ...end(root, old), firstInaccessiblePostTime: 0 };
+    native.refreshChannelHistory
+      .mockReturnValueOnce(response.promise)
+      .mockReturnValueOnce(recount.promise);
+    native.readChannelWindow
+      .mockReturnValueOnce(new Promise(() => {}))
+      .mockReturnValueOnce(saved.promise)
+      .mockResolvedValue(previous);
+    const view = open(native, { request: retained(previous, []) });
+    view.result.current.viewport.current = viewport([root.id]);
+    await act(async () => response.resolve({ kind: "applied" }));
+    expect(native.readChannelWindow.mock.calls[1][0]).toMatchObject({
+      kind: "around",
+      postId: root.id,
+    });
+    view.result.current.viewport.current = covered
+      ? document.createElement("section")
+      : viewport([old.id]);
+    await act(async () =>
+      saved.resolve({
+        ...end(root, { ...newer, type: "system_displayname_change" }),
+        firstInaccessiblePostTime: 0,
+      }),
+    );
+    expect(view.result.current.page).toBe(previous);
+    view.result.current.viewport.current = viewport([old.id]);
+    native.refreshChannelHistory.mock.calls[1][2]?.(newer.id);
+    await act(async () => recount.resolve({ kind: "applied" }));
+    expect(native.readChannelWindow.mock.calls.at(-1)?.[0]).toMatchObject({
+      kind: "around",
+      postId: old.id,
+    });
+    expect(view.result.current.page?.posts).toContain(old);
+  },
+);
+
 test("returns the same local rows before either refresh finishes and updates around the saved post", async () => {
   const native = account();
   const response =
