@@ -308,7 +308,7 @@ export function AccountSessionWindow({
           {text[page]}
         </h1>
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={text.close}
           disabled={busy}
           onClick={onDismiss}

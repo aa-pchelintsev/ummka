@@ -1,0 +1,96 @@
+.window-form.window-form--editor::backdrop {
+  background: #06183966;
+}
+.window-form--editor form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.window-form-fields {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px var(--dialog-inset) 14px;
+}
+.window-form-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+/* Keep separate selectors for Android WebViews without :is(). */
+.window-form-fields input,
+.window-form-fields textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--field-border);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 400;
+  min-height: 37px;
+  padding: 8px 10px;
+}
+.window-form-fields textarea {
+  min-height: 86px;
+  resize: vertical;
+}
+.window-form--editor
+  :is(.window-form-hint, .window-form-error, .window-form-status) {
+  overflow-wrap: anywhere;
+  font-size: 0.83rem;
+  font-weight: 400;
+  line-height: 1.48;
+}
+.window-form-hint,
+.window-form-error {
+  margin: 4px 0 0;
+}
+.window-form-hint,
+.window-form-status {
+  color: var(--muted);
+}
+.window-form-status:empty::before {
+  content: "\00a0";
+}
+.window-form-error,
+.window-form-status[data-problem] {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--error) 10%, var(--canvas));
+  color: var(--text);
+  padding: 5px 10px;
+}
+.window-form-status[data-problem] {
+  font-size: 0.84rem;
+  padding-block: 7px;
+}
+.window-form.window-form--editor footer {
+  padding: 12px var(--dialog-inset) 16px;
+}
+.window-form-status {
+  flex: 1 1 12rem;
+  margin: 0 8px 0 0;
+}
+.window-form--editor footer button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+@media (max-width: 740px) {
+  .window-form-fields input,
+  .window-form-fields textarea {
+    font-size: 1rem;
+  }
+  .window-form-status {
+    flex-basis: 100%;
+    margin-inline-end: 0;
+  }
+}

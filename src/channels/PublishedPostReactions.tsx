@@ -1295,7 +1295,7 @@ function ReactionPeople({
         ref={dialog}
         className={
           profile
-            ? "directory-join-dialog profile-card-dialog profile-card-dialog--with-back reaction-profile-dialog"
+            ? "window-form profile-card-dialog profile-card-dialog--with-back reaction-profile-dialog"
             : "post-reaction-people"
         }
         aria-label={profile ? scope.text.profile : scope.text.participants}
@@ -1320,7 +1320,7 @@ function ReactionPeople({
               <button
                 type="button"
                 ref={profileBack}
-                className="directory-join-close"
+                className="window-form-close"
                 aria-label={scope.text.back}
                 onClick={back}
               >
@@ -1340,7 +1340,7 @@ function ReactionPeople({
               </button>
               <button
                 type="button"
-                className="directory-join-close"
+                className="window-form-close"
                 aria-label={scope.text.close}
                 onClick={() => close()}
               >

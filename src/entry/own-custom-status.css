@@ -1,6 +1,5 @@
 .own-status-fields {
   align-content: start;
-  gap: 12px;
 }
 .own-status-fields > label:first-child {
   margin-bottom: -7px;
@@ -98,9 +97,6 @@
 }
 .own-status-editor .own-profile-actions {
   flex-wrap: wrap;
-}
-.own-status-editor button:disabled {
-  opacity: 0.55;
 }
 .own-status-editor[data-platform] .own-status-input > button {
   min-width: 44px;

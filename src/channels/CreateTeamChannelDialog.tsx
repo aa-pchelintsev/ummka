@@ -13,7 +13,6 @@ import { openChannelManagementWrite } from "./channel-management-write.ts";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
-import "./create-team-channel.css";
 
 type Props = {
   account: Pick<WorkspaceConnection, "createTeamChannel">;
@@ -202,7 +201,7 @@ export function CreateTeamChannelDialog({
     <WindowDialog
       presentation="screen"
       ref={dialog}
-      className="directory-join-dialog create-channel-dialog"
+      className="window-form window-form--editor"
       aria-labelledby={id}
       onCancel={(event) => {
         event.preventDefault();
@@ -212,7 +211,7 @@ export function CreateTeamChannelDialog({
       <header>
         <h2 id={id}>{text.create}</h2>
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={text.close}
           onClick={close}
         />
@@ -225,7 +224,7 @@ export function CreateTeamChannelDialog({
           void create();
         }}
       >
-        <div className="create-channel-fields">
+        <div className="window-form-fields">
           <div>
             <label>
               {text.title}
@@ -252,7 +251,7 @@ export function CreateTeamChannelDialog({
               />
             </label>
             {issue === "short" && (
-              <p className="create-channel-error" id={`${id}-name-error`}>
+              <p className="window-form-error" id={`${id}-name-error`}>
                 {text.short}
               </p>
             )}
@@ -279,11 +278,11 @@ export function CreateTeamChannelDialog({
                 }}
               />
             </label>
-            <p className="create-channel-hint" id={`${id}-hint`}>
+            <p className="window-form-hint" id={`${id}-hint`}>
               {!address && title ? text.empty : text.hint}
             </p>
             {addressError && (
-              <p className="create-channel-error" id={`${id}-address-error`}>
+              <p className="window-form-error" id={`${id}-address-error`}>
                 {addressError}
               </p>
             )}
@@ -331,7 +330,7 @@ export function CreateTeamChannelDialog({
         <footer>
           <p
             role="status"
-            className="create-channel-status"
+            className="window-form-status"
             data-problem={
               (phase === "known" && online) ||
               phase === "unknown" ||
@@ -346,6 +345,7 @@ export function CreateTeamChannelDialog({
           </button>
           <button
             ref={submit}
+            data-tone="primary"
             aria-disabled={blocked}
             aria-busy={busy || undefined}
             type="submit"

@@ -355,7 +355,7 @@ export function TeamAccessSettings({
 
   return (
     <>
-      <div ref={scrollArea} className="create-channel-fields">
+      <div ref={scrollArea} className="window-form-fields">
         <div className="team-profile-fields">
           {children}
           <section className="team-access-settings" aria-labelledby={id}>

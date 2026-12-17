@@ -340,7 +340,7 @@ export function SidebarCommands({
       <PromptDialog
         ref={dialog}
         presentation={"task"}
-        className="directory-join-dialog archive-channel-dialog"
+        className="window-form archive-channel-dialog"
         aria-labelledby={menu.id + "-title"}
         aria-describedby={menu.id + "-detail"}
         heading={
@@ -348,7 +348,7 @@ export function SidebarCommands({
             {isAndroid && (
               <button
                 type="button"
-                className="directory-join-close"
+                className="window-form-close"
                 aria-label={text.back}
                 onClick={returnToMenu}
               >
@@ -362,7 +362,7 @@ export function SidebarCommands({
           isAndroid && (
             <button
               type="button"
-              className="directory-join-close"
+              className="window-form-close"
               aria-label={text.close}
               onClick={close}
             >
@@ -382,6 +382,7 @@ export function SidebarCommands({
         action={
           <button
             type="button"
+            data-tone="primary"
             disabled={
               blocked ||
               (!pending && readBlocked) ||

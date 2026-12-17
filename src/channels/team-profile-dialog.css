@@ -64,7 +64,7 @@
 .team-profile-layout[data-compact] .team-profile-panel > footer > .form-action {
   min-block-size: 44px;
 }
-.team-profile-dialog .create-channel-fields {
+.team-profile-dialog .window-form-fields {
   display: block;
   flex: 1 1 auto;
   padding: 0;
@@ -75,13 +75,13 @@
   min-width: 0;
   padding: 16px var(--dialog-inset) 18px;
 }
-.team-profile-dialog .create-channel-status {
+.team-profile-dialog .window-form-status {
   margin: 0;
   line-height: 1.4;
 }
 .team-profile-dialog
   :is(
-    .create-channel-status,
+    .window-form-status,
     .team-icon-editor__status,
     .team-invite-rotation-status,
     .team-access-settings__status
@@ -98,7 +98,7 @@
 }
 .team-profile-dialog[data-presentation="screen"]
   :is(
-    .directory-join-close,
+    .window-form-close,
     footer button,
     input:not([type="checkbox"]),
     .team-icon-editor__controls > button

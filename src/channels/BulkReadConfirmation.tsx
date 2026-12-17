@@ -83,7 +83,7 @@ export function BulkReadConfirmation({
   return (
     <PromptDialog
       ref={dialog}
-      className="directory-join-dialog bulk-read-dialog"
+      className="window-form bulk-read-dialog"
       aria-labelledby={id}
       aria-describedby={id + "-scope"}
       onCancel={(event) => {
@@ -94,7 +94,7 @@ export function BulkReadConfirmation({
       close={
         <button
           type="button"
-          className="directory-join-close"
+          className="window-form-close"
           aria-label={sidebarCategoryCopy[language].close}
           onClick={() => finish(cancel)}
         >
@@ -120,14 +120,14 @@ export function BulkReadConfirmation({
       action={
         <button
           type="button"
-          className="primary"
+          data-tone="primary"
           onClick={() => finish(confirm)}
         >
           {text.confirm}
         </button>
       }
     >
-      <div className="directory-join-body modal-scroll">
+      <div className="window-form-body modal-scroll">
         <p id={id + "-scope"}>{description}</p>
       </div>
     </PromptDialog>

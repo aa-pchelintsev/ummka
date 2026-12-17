@@ -1,0 +1,126 @@
+.window-form button {
+  font-family: inherit;
+  cursor: pointer;
+}
+.window-form {
+  --dialog-inset: 20px;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(82dvh, 780px);
+  margin: auto;
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid
+    color-mix(in srgb, var(--strong-divider) 60%, var(--divider));
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow:
+    0 1px 4px color-mix(in srgb, var(--text) 10%, transparent),
+    0 12px 40px #08152c33;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.window-form[open] {
+  display: flex;
+  flex-direction: column;
+}
+.window-form::backdrop {
+  background: #0a19284a;
+}
+.window-form header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 18px 10px;
+  background: var(--surface);
+  box-shadow: inset 0 -1px var(--divider);
+}
+.window-form h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+.window-form-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px var(--dialog-inset) 0;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.48;
+}
+.window-form-body p {
+  margin: 0;
+}
+.window-form-body p + p {
+  margin-top: 14px;
+}
+.window-form footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  padding: 20px var(--dialog-inset);
+}
+.window-form-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 6px;
+  padding: 0;
+  background: transparent;
+  color: var(--quote-text);
+}
+.window-form-close:hover {
+  background: var(--canvas);
+}
+.window-form footer button:not(.form-action) {
+  border: 1px solid var(--strong-divider);
+  padding: 8px 13px;
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.83rem;
+}
+.window-form footer button:not(.form-action):hover {
+  background: var(--row-hover);
+}
+.window-form footer button:not(.form-action)[data-tone="danger"] {
+  background: var(--danger-fill);
+  color: var(--on-danger);
+  border: 0;
+}
+.window-form footer button:not(.form-action)[data-tone="primary"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border: 0;
+}
+.window-form
+  footer
+  button:not(.form-action)[data-tone="primary"]:not(:only-child) {
+  padding: 7px 11px;
+  border-radius: 7px;
+  font-weight: 650;
+  font-size: 0.81rem;
+}
+.window-form button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+@media (max-width: 740px) {
+  .window-form {
+    --dialog-inset: 15px;
+    max-height: 89dvh;
+  }
+  .window-form footer button:not(.form-action) {
+    min-height: 44px;
+  }
+}

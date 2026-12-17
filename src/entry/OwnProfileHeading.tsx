@@ -22,7 +22,7 @@ export function OwnProfileHeading({
     <header>
       <button
         type="button"
-        className="directory-join-close own-profile-back"
+        className="window-form-close own-profile-back"
         aria-label={backLabel}
         onClick={back}
       >
@@ -45,7 +45,7 @@ export function OwnProfileHeading({
         {detail}
       </div>
       <DialogCloseButton
-        className="directory-join-close"
+        className="window-form-close"
         label={closeLabel}
         onClick={dismiss}
       />

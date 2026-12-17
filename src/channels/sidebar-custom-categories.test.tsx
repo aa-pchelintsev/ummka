@@ -675,7 +675,7 @@ test.each(["create", "delete"] as const)(
     );
     let retry = confirmed.getByRole("button", { name: "Check the list" });
     expect(document.activeElement).toBe(retry);
-    expect(retry.hasAttribute("data-danger")).toBe(false);
+    expect(retry.getAttribute("data-tone")).toBe("primary");
     expect(confirmed.getByRole("alert").textContent).toBe(
       "Could not update the category list.",
     );

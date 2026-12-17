@@ -43,7 +43,6 @@ import { TeamSettingsConfirmation } from "./TeamSettingsConfirmation.tsx";
 import { teamProfileDialogCopy } from "./team-profile-dialog-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { workspaceFailure } from "./workspace-data.ts";
-import "./create-team-channel.css";
 import "./team-profile-dialog.css";
 import "./workspace-settings.css";
 
@@ -614,7 +613,7 @@ export function TeamProfileDialog({
     <WindowDialog
       ref={dialog}
       presentation="screen"
-      className="directory-join-dialog create-channel-dialog team-profile-dialog window-dialog--navigation-insets"
+      className="window-form window-form--editor team-profile-dialog window-dialog--navigation-insets"
       data-team-icon={icon ? "true" : undefined}
       aria-labelledby={id}
       onKeyDownCapture={(event) => {
@@ -636,7 +635,7 @@ export function TeamProfileDialog({
         {compact && hasAccess && active && (
           <button
             ref={backButton}
-            className="directory-join-close team-profile-back"
+            className="window-form-close team-profile-back"
             type="button"
             aria-label={text.back}
             disabled={!canDismiss}
@@ -649,7 +648,7 @@ export function TeamProfileDialog({
           {compact && hasAccess && active ? text[active] : text.title}
         </h2>
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={text.close}
           disabled={!canDismiss}
           onClick={dismiss}
@@ -731,7 +730,7 @@ export function TeamProfileDialog({
               submit();
             }}
           >
-            <div ref={fields} className="create-channel-fields">
+            <div ref={fields} className="window-form-fields">
               <div className="team-profile-fields">
                 {panelHeading("info")}
                 <div>
@@ -758,10 +757,7 @@ export function TeamProfileDialog({
                     />
                   </label>
                   {nameHint && (
-                    <span
-                      id={`${id}-name-hint`}
-                      className="create-channel-hint"
-                    >
+                    <span id={`${id}-name-hint`} className="window-form-hint">
                       {nameHint}
                     </span>
                   )}
@@ -785,7 +781,7 @@ export function TeamProfileDialog({
                   {descriptionHint && (
                     <span
                       id={`${id}-description-hint`}
-                      className="create-channel-hint"
+                      className="window-form-hint"
                     >
                       {descriptionHint}
                     </span>
@@ -805,11 +801,7 @@ export function TeamProfileDialog({
                     sessionIssue={sessionIssue}
                   />
                 )}
-                <p
-                  ref={feedback}
-                  role="status"
-                  className="create-channel-status"
-                >
+                <p ref={feedback} role="status" className="window-form-status">
                   {status}
                 </p>
               </div>
@@ -883,7 +875,7 @@ export function TeamProfileDialog({
                   {invitationEditor}
                 </TeamAccessSettings>
               ) : (
-                <div ref={accessFields} className="create-channel-fields">
+                <div ref={accessFields} className="window-form-fields">
                   <div className="team-profile-fields">
                     {panelHeading("access")}
                     {invitationEditor}

@@ -320,6 +320,7 @@ test("creates once, applies a replacement ID, and confirms deletion without relo
       }),
   );
   const save = dialog.getByRole("button", { name: "Save" });
+  expect(save.getAttribute("data-tone")).toBe("primary");
   fireEvent.click(save);
   fireEvent.click(save);
   expect(ctx.account.createChannelBookmark).toHaveBeenCalledTimes(1);
@@ -357,6 +358,9 @@ test("creates once, applies a replacement ID, and confirms deletion without relo
   fireEvent.click(row);
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   dialog = within(screen.getByRole("dialog", { name: "Delete bookmark?" }));
+  expect(
+    dialog.getByRole("button", { name: "Delete" }).getAttribute("data-tone"),
+  ).toBe("danger");
   expect(document.activeElement).toBe(
     dialog.getByRole("button", { name: "Cancel" }),
   );

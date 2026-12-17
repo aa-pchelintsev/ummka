@@ -209,7 +209,7 @@ export async function checkTeamSettingsSections() {
     const notice = ui.getByText(verificationMessage);
     await waitFor(() => {
       const scroll = notice
-        .closest(".create-channel-fields")
+        .closest(".window-form-fields")
         ?.getBoundingClientRect();
       const feedback = notice.getBoundingClientRect();
       if (

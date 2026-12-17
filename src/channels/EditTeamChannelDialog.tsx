@@ -18,7 +18,6 @@ import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
-import "./create-team-channel.css";
 
 type Channel = TeamSidebar["data"]["channels"][number];
 type Phase = "editing" | "sending" | "checking" | "verify" | "conflict";
@@ -194,7 +193,7 @@ export function EditTeamChannelDialog({
   return (
     <WindowDialog
       presentation="screen"
-      className="directory-join-dialog create-channel-dialog"
+      className="window-form window-form--editor"
       ref={dialog}
       aria-labelledby={id}
       onCancel={(event) => {
@@ -205,7 +204,7 @@ export function EditTeamChannelDialog({
       <header>
         <h2 id={id}>{text.edit}</h2>
         <DialogCloseButton
-          className="directory-join-close"
+          className="window-form-close"
           label={labels.close}
           onClick={close}
         />
@@ -218,7 +217,7 @@ export function EditTeamChannelDialog({
           void save();
         }}
       >
-        <div className="create-channel-fields">
+        <div className="window-form-fields">
           {propertyFields.map((field) => {
             const fieldError =
               issue &&
@@ -271,12 +270,12 @@ export function EditTeamChannelDialog({
                   )}
                 </label>
                 {hint && (
-                  <p className="create-channel-hint" id={hintId}>
+                  <p className="window-form-hint" id={hintId}>
                     {hint}
                   </p>
                 )}
                 {fieldError && (
-                  <p className="create-channel-error" id={issueId}>
+                  <p className="window-form-error" id={issueId}>
                     {labels[issue]}
                   </p>
                 )}
@@ -287,7 +286,7 @@ export function EditTeamChannelDialog({
         <footer>
           <p
             role="status"
-            className="create-channel-status"
+            className="window-form-status"
             data-problem={(Boolean(status) && !busy && online) || undefined}
           >
             {phase === "sending"
@@ -305,6 +304,7 @@ export function EditTeamChannelDialog({
           </button>
           <button
             ref={submit}
+            data-tone="primary"
             aria-disabled={busy || !online}
             aria-busy={busy || undefined}
             type="submit"

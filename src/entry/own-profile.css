@@ -2,7 +2,7 @@
 .window-dialog.own-profile-discard {
   width: min(560px, calc(100vw - 24px));
 }
-.directory-join-dialog.own-profile-dialog::backdrop {
+.window-form.own-profile-dialog::backdrop {
   background: #06183966;
 }
 .own-profile-dialog .own-profile-heading {
@@ -14,6 +14,11 @@
   display: block;
   font-size: 0.84rem;
   line-height: 1.48;
+}
+.own-profile-dialog[data-presentation="screen"] .window-form-close {
+  min-width: 48px;
+  min-height: 48px;
+  margin: -6px;
 }
 .own-profile-dialog .own-profile-back {
   flex: none;
@@ -34,7 +39,7 @@
   padding: 9px 10px;
   scroll-margin-block: 8px;
 }
-.own-profile-fields .create-channel-hint {
+.own-profile-fields .window-form-hint {
   font-size: 0.84rem;
   line-height: 1.48;
 }
@@ -67,12 +72,12 @@
 .own-profile-field input[aria-invalid="true"] {
   border-color: var(--error);
 }
-.own-profile-field .create-channel-error,
-.own-profile-footer :is(.create-channel-error, .create-channel-status) {
+.own-profile-field .window-form-error,
+:where(.own-profile-footer) :is(.window-form-error, .window-form-status) {
   font-size: 0.83rem;
   line-height: 1.35;
 }
-.directory-join-dialog.own-profile-dialog .own-profile-footer {
+.window-form.own-profile-dialog .own-profile-footer {
   align-items: stretch;
   display: flex;
   flex-direction: column;
@@ -90,7 +95,7 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.own-profile-footer .create-channel-status:empty {
+.own-profile-footer .window-form-status:empty {
   position: absolute;
   clip-path: inset(50%);
   inline-size: 1px;
@@ -103,9 +108,6 @@
 }
 .own-profile-footer .own-profile-actions {
   padding-top: 6px;
-}
-.own-profile-discard::backdrop {
-  background: #06183966;
 }
 @media (max-width: 740px) {
   .own-profile-names-grid {

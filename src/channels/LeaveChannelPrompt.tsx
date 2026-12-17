@@ -28,7 +28,7 @@ export function LeaveChannelPrompt({
     <PromptDialog
       ref={dialog}
       presentation="alert"
-      className="directory-join-dialog archive-channel-dialog"
+      className="window-form archive-channel-dialog"
       aria-labelledby={title}
       aria-describedby={title + "-detail"}
       heading={
@@ -49,7 +49,7 @@ export function LeaveChannelPrompt({
         <button
           type="button"
           className={pending ? undefined : "form-action"}
-          data-tone={pending ? undefined : "danger"}
+          data-tone={pending ? "primary" : "danger"}
           disabled={offline || Boolean(pending && pending.phase !== "retry")}
           onClick={() => confirm(() => dialog.current?.close())}
         >

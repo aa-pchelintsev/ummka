@@ -333,7 +333,7 @@ function SwitchProblem({
     <PromptDialog
       ref={dialog}
       presentation="alert"
-      className="directory-join-dialog"
+      className="window-form"
       aria-labelledby={title}
       heading={
         <h2 id={title}>

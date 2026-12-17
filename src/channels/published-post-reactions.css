@@ -485,7 +485,7 @@ button.post-reaction:focus-visible {
 .reaction-profile-dialog::backdrop {
   background: #06183966;
 }
-.reaction-profile-dialog .directory-join-close {
+.reaction-profile-dialog .window-form-close {
   flex: none;
   font-size: 1.25rem;
 }

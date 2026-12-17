@@ -191,7 +191,7 @@ export function ParticipantProfileDialog({
     <WindowDialog
       presentation="task"
       ref={dialog}
-      className="directory-join-dialog profile-card-dialog reaction-profile-dialog"
+      className="window-form profile-card-dialog reaction-profile-dialog"
       data-profile-anchor={!isMobile || undefined}
       aria-label={text.profile}
       onCancel={(event) => {
@@ -203,7 +203,7 @@ export function ParticipantProfileDialog({
         <button
           type="button"
           ref={closeButton}
-          className="directory-join-close"
+          className="window-form-close"
           aria-label={text.close}
           onKeyDown={(event) => guardButtonActivation(event)}
           onClick={dismiss}
