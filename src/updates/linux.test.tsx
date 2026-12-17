@@ -68,13 +68,13 @@ function debOffer(
   });
 }
 
-function workspace(settings: boolean) {
+function workspace(settings: boolean, language: "ru" | "en" = "ru") {
   return (
-    <AppUpdates language="ru">
+    <AppUpdates language={language}>
       <UpdateNotice />
       {settings && (
         <dialog open>
-          <UpdateSettings language="ru" />
+          <UpdateSettings language={language} />
         </dialog>
       )}
     </AppUpdates>
@@ -112,7 +112,8 @@ test.each(["card", "settings"])(
     await act(async () => cancel("deb-cancelled"));
     expect(check.disabled).toBe(false);
     expect(screen.getByText("Установка отменена")).toBeTruthy();
-    expect(screen.queryByText("Ручная установка")).toBeNull();
+    expect(screen.queryByText("Сохранить .deb…")).toBeNull();
+    expect(screen.queryByText("Инструкция по ручной установке")).toBeNull();
     if (settings) expect(install.isConnected).toBe(true);
     rerender(workspace(false));
     await screen.findByText("Установка отменена");
@@ -153,7 +154,7 @@ test.each([
   ["deb-missing", "Обновите список пакетов", "Refresh the package list"],
   [
     "deb-interrupted",
-    "завершить настройку пакетов",
+    "Завершите настройку пакетов",
     "finish configuring packages",
   ],
   ["deb-space", "Освободите место", "Free up space"],
@@ -175,11 +176,14 @@ test.each([
     const { rerender } = render(app("ru"));
     await click("Скачать");
     await click("Установить");
-    await screen.findByText("Повторить");
+    await screen.findByText("Повторить установку");
     expect(screen.getByRole("status").textContent).toContain(ru);
     rerender(app("en"));
     expect(screen.getByRole("status").textContent).toContain(en);
-    await click("Manual installation");
+    expect(screen.getByRole("button", { name: "Save .deb…" })).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("link", { name: "Manual installation instructions" }),
+    );
     expect(calls("open_external_post_link")).toEqual([
       [
         "open_external_post_link",
@@ -188,12 +192,121 @@ test.each([
         },
       ],
     ]);
-    await click("Retry");
-    await screen.findByText("Retry");
+    await click("Retry installation");
+    await screen.findByText("Retry installation");
     expect(calls("install_app_update")).toHaveLength(2);
     expect(calls("download_app_update")).toHaveLength(1);
   },
 );
+
+test.each([false, true])(
+  "saving a DEB can be cancelled or retried without a new download (settings %s)",
+  async (settings) => {
+    debOffer(() => Promise.reject("deb-apt"));
+    const { rerender } = render(workspace(settings));
+    await click("Скачать");
+    await click("Установить");
+    const save = await screen.findByRole("button", { name: "Сохранить .deb…" });
+    const retry = screen.getByRole("button", { name: "Повторить установку" });
+    const message = () => screen.getByText(/APT не смог/).textContent;
+    const before = message();
+    let cancel!: () => void;
+    vi.mocked(invoke).mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          cancel = () => resolve(false);
+        }),
+    );
+    save.focus();
+    fireEvent.click(save);
+    fireEvent.click(save);
+    fireEvent.click(retry);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(retry.getAttribute("aria-disabled")).toBe("true");
+    if (settings)
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: "Проверить сейчас",
+        }).disabled,
+      ).toBe(true);
+    expect(calls("save_deb_update")).toEqual([
+      ["save_deb_update", { version: "1.0.0" }],
+    ]);
+    expect(calls("install_app_update")).toHaveLength(1);
+    await act(async () => cancel());
+    expect(message()).toBe(before);
+    expect(document.activeElement).toBe(save);
+    vi.mocked(invoke).mockRejectedValueOnce("private path");
+    fireEvent.click(save);
+    await screen.findByText(/Не удалось сохранить пакет/);
+    expect(message()).not.toContain("private path");
+    vi.mocked(invoke).mockResolvedValueOnce(true);
+    fireEvent.click(save);
+    await screen.findByText(/Пакет сохранён/);
+    const checkSaved = () => {
+      expect(
+        screen.getByText(
+          "Пакет сохранён. Теперь обновление можно установить вручную.",
+        ),
+      ).toBeTruthy();
+      expect(screen.queryByText(/APT не смог/)).toBeNull();
+      expect(screen.queryByText(/Не удалось сохранить/)).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "Сохранить .deb…" }),
+      ).toBeNull();
+      expect(
+        screen.getByRole("link", { name: "Инструкция по ручной установке" }),
+      ).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Повторить установку" }),
+      ).toBeTruthy();
+    };
+    checkSaved();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", {
+        name: settings ? "Проверить сейчас" : "Скрыть до следующей проверки",
+      }),
+    );
+    rerender(workspace(!settings, "en"));
+    expect(
+      screen.getByText(
+        "Package saved. You can now install the update manually.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Manual installation instructions" }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save .deb…" })).toBeNull();
+    rerender(workspace(!settings));
+    checkSaved();
+    expect(calls("open_external_post_link")).toHaveLength(0);
+    await click("Повторить установку");
+    await screen.findByText("Повторить установку");
+    expect(message()).toBe(before);
+    expect(
+      screen.getByRole("button", { name: "Сохранить .deb…" }),
+    ).toBeTruthy();
+    expect(calls("download_app_update")).toHaveLength(1);
+    expect(calls("install_app_update")).toHaveLength(2);
+  },
+);
+
+test("the instructions link can be retried after a browser error without saving", async () => {
+  debOffer(() => Promise.reject("deb-authorization"));
+  mount(undefined, true);
+  await click("Скачать");
+  await click("Установить");
+  const guide = await screen.findByRole("link", {
+    name: "Инструкция по ручной установке",
+  });
+  vi.mocked(invoke).mockRejectedValueOnce("no browser");
+  fireEvent.click(guide);
+  await screen.findByText(/Не удалось открыть браузер/);
+  fireEvent.click(guide);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(calls("open_external_post_link")).toHaveLength(2);
+  expect(calls("save_deb_update")).toHaveLength(0);
+});
 
 test("DEB waits for the lock, then enables a user-initiated retry and stops polling", async () => {
   let locked = true;
@@ -258,8 +371,15 @@ test.each([true, false])(
     mount(undefined, settings);
     await click("Скачать");
     await click("Установить");
-    for (const name of ["Ручная установка", "Повторить"]) {
-      const button = await screen.findByRole("button", { name });
+    for (const name of [
+      "Сохранить .deb…",
+      "Повторить установку",
+      "Инструкция по ручной установке",
+    ]) {
+      const button = await screen.findByRole(
+        name === "Инструкция по ручной установке" ? "link" : "button",
+        { name },
+      );
       for (const key of ["Enter", " "]) {
         expect(fireEvent.keyDown(button, { key, repeat: true })).toBe(false);
       }
@@ -276,7 +396,8 @@ test.each(["download", "install"])(
     await click("Скачать");
     if (stage === "install") await click("Установить");
     await screen.findByText(/Подпись файла не прошла проверку ключом Ummka/);
-    expect(screen.queryByText("Ручная установка")).toBeNull();
+    expect(screen.queryByText("Сохранить .deb…")).toBeNull();
+    expect(screen.queryByText("Инструкция по ручной установке")).toBeNull();
     await click("Скачать");
     expect(calls("download_app_update")).toHaveLength(2);
     await screen.findByText(stage === "install" ? "Установить" : "Скачать");
@@ -291,6 +412,8 @@ test.each([true, false])(
     await click("Скачать");
     await click("Установить");
     await screen.findByText(/Пакет не соответствует выпуску/);
+    expect(screen.queryByText("Сохранить .deb…")).toBeNull();
+    expect(screen.queryByText("Инструкция по ручной установке")).toBeNull();
     expect(screen.queryByText("Установить")).toBeNull();
     expect(screen.queryByText("Скачать")).toBeNull();
     await click("Проверить сейчас");
@@ -333,7 +456,7 @@ test("Linux keeps verified bytes across installer cancellation and guards drafts
   mount(save);
   await click("Скачать");
   await click("Установить");
-  await click("Повторить");
+  await click("Повторить установку");
   await waitFor(() => expect(opens).toBe(2));
   fireEvent.focus(window);
   await click("Установить");

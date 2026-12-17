@@ -182,6 +182,12 @@
   visibility: hidden;
 }
 
+.update-guide {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .settings-update-actions {
   display: flex;
   flex-wrap: wrap;

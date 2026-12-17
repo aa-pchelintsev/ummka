@@ -98,6 +98,7 @@ fn main() {
         "install_app_update",
         "installed_app_update",
         "deb_installer_busy",
+        "save_deb_update",
         "restart_app_update",
         "open_external_post_link",
         "pending_channels_link",

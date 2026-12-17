@@ -118,6 +118,66 @@ async fn verifies_the_signed_version_and_archive_before_replacing_the_bundle() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires an isolated X11 desktop with xdotool"]
+fn saves_verified_update_without_consuming_it() {
+    use super::{Candidate, PendingUpdate, linux::save_deb_update};
+    use crate::linux_file_dialog::checks::{choose_file, modal_child, on_chooser, run_window};
+    use gtk::prelude::*;
+    use tauri::{Manager, Webview};
+
+    run_window(|window| async move {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("selected.deb");
+        let version = "9.0.0";
+        let updater = serve_update(
+            dir.path(),
+            version.into(),
+            ARCHIVE.to_vec(),
+            SIGNATURE.into(),
+            PUBLIC_KEY,
+        );
+        let update = updater.check().await.unwrap().unwrap();
+        let bytes = update.download(|_, _| {}, || {}).await.unwrap();
+        window.manage(PendingUpdate::default());
+        let pending = window.state::<PendingUpdate>();
+        let view: &Webview<_> = window.as_ref();
+        let save = |v: &str| save_deb_update(view.window(), pending.clone(), v.to_owned());
+        assert!(save(version).await.is_err());
+        *pending.candidate.lock().await = Some(Candidate {
+            update,
+            archive: Some(bytes.into()),
+        });
+        assert!(save("9.0.1").await.is_err());
+        let (result, ()) = tokio::join!(biased; save(version), async {
+            assert!(save(version).await.is_err());
+            on_chooser(&window, |dialog| {
+                assert_eq!(dialog.current_name().as_deref(), Some("ummka-linux-amd64.deb"));
+                dialog.response(gtk::ResponseType::Cancel);
+            }).await;
+        });
+        assert!(!result.unwrap());
+        assert!(!target.exists());
+        let parent = window.clone();
+        let path = target.clone();
+        let driver = tokio::task::spawn_blocking(move || {
+            let picker = modal_child(&parent, gtk::FileChooserDialog::static_type());
+            choose_file(&picker, &path);
+        });
+        let (result, driven) = tokio::join!(save(version), driver);
+        driven.unwrap();
+        assert!(result.unwrap());
+        assert_eq!(fs::read(&target).unwrap(), ARCHIVE);
+        fs::write(target, b"changed externally").unwrap();
+        let mut slot = pending.candidate.lock().await;
+        let candidate = slot.as_mut().unwrap();
+        assert_eq!(candidate.archive.take().unwrap().as_slice(), ARCHIVE);
+        drop(slot);
+        assert!(save(version).await.is_err());
+    });
+}
+
 fn release_key() -> String {
     let config: serde_json::Value =
         serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();

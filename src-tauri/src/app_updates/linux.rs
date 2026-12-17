@@ -6,6 +6,7 @@ use tauri::{AppHandle, Runtime, State};
 use ummka_install_deb::{INVALID_PACKAGE, INVALID_SIGNATURE};
 
 const EXECUTABLE: &str = "/usr/bin/ummka";
+pub(super) const DEB_ASSET: &str = "ummka-linux-amd64.deb";
 pub const RESTART: i32 = 73;
 
 fn newer_version(status: &str, running: &Version) -> Option<String> {
@@ -35,6 +36,27 @@ pub async fn installed_app_update<R: Runtime>(app: AppHandle<R>) -> Result<Optio
         &app.package_info().version,
     );
     Ok(installed)
+}
+
+#[tauri::command]
+pub async fn save_deb_update<R: Runtime>(
+    window: tauri::Window<R>,
+    pending: State<'_, PendingUpdate>,
+    version: String,
+) -> Result<bool, String> {
+    if appimage::active() {
+        return Err("not a DEB installation".into());
+    }
+    // Keep the verified download and its version together while the picker is open.
+    let slot = pending.candidate.try_lock().map_err(|_| "update busy")?;
+    let bytes = slot
+        .as_ref()
+        .filter(|c| c.update.version == version)
+        .and_then(|c| c.archive.as_ref())
+        .ok_or("download the update first")?;
+    crate::rest_ipc::file_export::save_bytes(window, DEB_ASSET, bytes)
+        .await
+        .map_err(|_| "cannot save update".into())
 }
 
 #[tauri::command]

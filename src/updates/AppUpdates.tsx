@@ -32,12 +32,15 @@ import {
   nativeUpdateMenu,
   openInstallSettings,
   restartUpdate,
+  saveDebUpdate,
 } from "./client";
 import {
   type DebPhase,
+  type DebSaveState,
   debMessages,
+  InstallationGuide,
   isDebPhase,
-  ManualInstallation,
+  SaveDebButton,
   usePackageLock,
 } from "./deb";
 import {
@@ -74,6 +77,8 @@ const words = {
     failedInstall: "Не удалось установить обновление",
     missingDownload: "Скачайте обновление ещё раз",
     retry: "Повторить",
+    retryInstall: "Повторить установку",
+    debSaved: "Пакет сохранён. Теперь обновление можно установить вручную.",
     permission: "Разрешите установку из Ummka",
     settings: "Открыть настройки",
     hide: "Скрыть до следующей проверки",
@@ -103,6 +108,8 @@ const words = {
     failedInstall: "Couldn’t install the update",
     missingDownload: "Download the update again",
     retry: "Retry",
+    retryInstall: "Retry installation",
+    debSaved: "Package saved. You can now install the update manually.",
     permission: "Allow installs from Ummka",
     settings: "Open settings",
     hide: "Hide until the next check",
@@ -133,7 +140,8 @@ type CheckSource = "card" | "settings" | "automatic";
 type Notice = {
   text: string;
   action?: string;
-  manual?: boolean;
+  manualInstall?: DebSaveState;
+  saveDeb?: () => void;
   run?: (saveDrafts?: SaveUpdateDrafts) => void;
 };
 type StatisticsSetting = {
@@ -196,7 +204,16 @@ export function UpdateSettings({
               ? "Ummka проверяет обновления при запуске и раз в сутки."
               : "Ummka checks at startup and once a day."}
           </p>
-          <p role="status">{notice?.text}</p>
+          <p role="status">
+            {notice?.text}
+            {notice?.manualInstall && (
+              <InstallationGuide
+                language={language}
+                state={notice.manualInstall}
+                actionRef={actionRef}
+              />
+            )}
+          </p>
           <button
             type="button"
             className="form-action"
@@ -222,8 +239,10 @@ export function UpdateSettings({
               >
                 {notice.action}
               </button>
-              {notice.manual && (
-                <ManualInstallation
+              {notice.saveDeb && (
+                <SaveDebButton
+                  save={notice.saveDeb}
+                  disabled={update.refreshing}
                   settings
                   language={language}
                   actionRef={actionRef}
@@ -509,6 +528,13 @@ export function UpdateNotice({
           ) : (
             !measuring && notice?.text
           )}
+          {!measuring && notice?.manualInstall && (
+            <InstallationGuide
+              language={update.language}
+              state={notice.manualInstall}
+              actionRef={actionRef}
+            />
+          )}
         </p>
         {notice && (
           <span className="update-card-actions" ref={controlsRef}>
@@ -523,8 +549,10 @@ export function UpdateNotice({
                 <span>{notice.action}</span>
               </button>
             )}
-            {notice.manual && (
-              <ManualInstallation
+            {notice.saveDeb && (
+              <SaveDebButton
+                save={notice.saveDeb}
+                disabled={update.refreshing}
                 language={update.language}
                 actionRef={actionRef}
               />
@@ -593,6 +621,8 @@ function UpdateProvider({
     null,
   );
   const [refreshing, setRefreshing] = useState(false);
+  const [debSave, setDebSave] = useState<DebSaveState>("idle");
+  const saving = debSave === "saving";
   const busy = useRef(false);
   const downloaded = useRef(false);
   const appImage = useRef(false);
@@ -702,6 +732,7 @@ function UpdateProvider({
       busy.current = true;
       pendingCheck.current = source;
       if (manual) setPhase("checking");
+      setDebSave("idle");
       setRefreshing(true);
       try {
         if (linux) {
@@ -788,10 +819,23 @@ function UpdateProvider({
       busy.current = false;
     }
   };
+  const saveDeb = async () => {
+    if (busy.current || !downloaded.current || !versionOffered) return;
+    busy.current = true;
+    setDebSave("saving");
+    try {
+      setDebSave((await saveDebUpdate(versionOffered)) ? "saved" : "idle");
+    } catch {
+      setDebSave("failed");
+    } finally {
+      busy.current = false;
+    }
+  };
   const install = async (saveDrafts?: SaveUpdateDrafts) => {
     if ((!versionOffered && !restartVersion) || busy.current) return;
     busy.current = true;
     if (linux && !restartVersion) {
+      setDebSave("idle");
       setPhase("opening");
       try {
         await installLinux(versionOffered);
@@ -835,6 +879,18 @@ function UpdateProvider({
     }
   };
   const w = words[language];
+  function installFailure(text: string): Notice {
+    if (!deb || !downloaded.current)
+      return { text, action: w.retry, run: install };
+    const saved = debSave === "saved";
+    return {
+      text: saved ? w.debSaved : text,
+      action: w.retryInstall,
+      run: install,
+      manualInstall: debSave,
+      saveDeb: saved ? undefined : saveDeb,
+    };
+  }
   function notice(surface: "card" | "settings"): Notice | null {
     if (isDebPhase(phase)) {
       const text = debMessages[phase][language];
@@ -853,7 +909,7 @@ function UpdateProvider({
         case "deb-wait":
           return { text, action: w.retry, run: install };
         default:
-          return { text, action: w.retry, run: install, manual: true };
+          return installFailure(text);
       }
     }
     switch (phase) {
@@ -927,12 +983,7 @@ function UpdateProvider({
       case "failedRestart":
         return { text: w.failedRestart, action: w.retryRestart, run: install };
       case "failedInstall":
-        return {
-          text: w.failedInstall,
-          manual: deb,
-          action: w.retry,
-          run: install,
-        };
+        return installFailure(w.failedInstall);
       default:
         return { text: w[phase] };
     }
@@ -944,7 +995,7 @@ function UpdateProvider({
     ? !settingsSection
     : cardSource !== "settings" && !(deb && settingsSection);
   const currentNotice = cardSource && showCard ? notice("card") : null;
-  if (currentNotice && refreshing) currentNotice.run = undefined;
+  if (currentNotice && (refreshing || saving)) currentNotice.run = undefined;
   return (
     <Updates.Provider
       value={{
@@ -959,12 +1010,12 @@ function UpdateProvider({
         },
         dismiss,
         installing,
-        checkDisabled: installing || debPending,
+        checkDisabled: installing || debPending || saving,
         notice: currentNotice,
         settingsNotice,
         settingsRef: setSettingsSection,
         appImageInstalled,
-        refreshing,
+        refreshing: refreshing || saving,
         foreground: cardSource === "card",
         offeredVersion:
           currentNotice && phase === "offer" ? versionOffered : undefined,

@@ -154,7 +154,7 @@ pub async fn download_app_update(
     let asset = if linux::appimage::active() {
         linux::appimage::ASSET
     } else {
-        "ummka-linux-amd64.deb"
+        linux::DEB_ASSET
     };
     #[cfg(target_os = "linux")]
     if candidate.update.download_url.as_str()
@@ -162,6 +162,8 @@ pub async fn download_app_update(
     {
         return Err("unexpected Linux package URL".into());
     }
+    // Never retain an older archive if a new download fails verification.
+    candidate.archive = None;
     candidate.archive = Some(std::sync::Arc::new(
         candidate
             .update

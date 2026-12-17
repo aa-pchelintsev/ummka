@@ -26,6 +26,9 @@ GDK_BACKEND=x11 dbus-run-session -- timeout 60 cargo test --manifest-path src-ta
     rest_ipc::file_export::linux_checks::draft_save_uses_gtk_and_keeps_the_selection_scoped -- --ignored --exact
 
 GDK_BACKEND=x11 dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
+    app_updates::tests::saves_verified_update_without_consuming_it -- --ignored --exact
+
+GDK_BACKEND=x11 dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \
     device_document::picker::linux_checks::open_and_cancel_local_documents -- --ignored --exact
 
 GDK_BACKEND=x11 dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib \

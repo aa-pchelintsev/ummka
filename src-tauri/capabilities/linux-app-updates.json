@@ -1,6 +1,6 @@
 {
   "identifier": "linux-app-updates",
-  "description": "Check for signed releases, install a verified package, check package manager availability and restart once installed.",
+  "description": "Check for signed releases, install a verified package or save a copy in the system dialog, check package manager availability and restart once installed.",
   "local": true,
   "webviews": ["main"],
   "platforms": ["linux"],
@@ -10,6 +10,7 @@
     "allow-install-app-update",
     "allow-installed-app-update",
     "allow-deb-installer-busy",
+    "allow-save-deb-update",
     "allow-restart-app-update"
   ]
 }

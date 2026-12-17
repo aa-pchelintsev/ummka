@@ -241,11 +241,7 @@ async fn save_with_picker<R: Runtime>(
         if request.access.cancel.is_cancelled() {
             return Ok(SaveResult::Cancelled);
         }
-        let mut output =
-            tokio::task::spawn_blocking(move || destination::Destination::open(choice))
-                .await
-                .map_err(|_| ExportError::Destination)?
-                .map_err(|_| ExportError::Destination)?;
+        let mut output = open_destination(choice).await?;
         let mut server_read = None;
         let held = if let Some(file) = cached {
             let mut input = tokio::fs::File::from_std(file);
@@ -333,6 +329,36 @@ async fn save_with_picker<R: Runtime>(
     attempt
 }
 
+async fn open_destination(
+    choice: destination::PickedFile,
+) -> Result<destination::Destination, ExportError> {
+    tokio::task::spawn_blocking(move || destination::Destination::open(choice))
+        .await
+        .map_err(|_| ExportError::Destination)?
+        .map_err(|_| ExportError::Destination)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn save_bytes<R: Runtime>(
+    window: tauri::Window<R>,
+    name: &str,
+    mut bytes: &[u8],
+) -> Result<bool, ExportError> {
+    let cancel = CancellationToken::new();
+    let Some(choice) = panel::choose(window, Some(name.into()), &cancel).await? else {
+        return Ok(false);
+    };
+    let mut output = open_destination(choice).await?;
+    if !cached::stage(&mut bytes, output.staging_stream(), &cancel).await? {
+        return Ok(false);
+    }
+    tokio::task::spawn_blocking(move || output.publish())
+        .await
+        .map_err(|_| ExportError::Destination)?
+        .map_err(|_| ExportError::Destination)?;
+    Ok(true)
+}
+
 pub(super) async fn save_media<R: Runtime>(
     window: tauri::Window<R>,
     mut input: Box<dyn tokio::io::AsyncRead + Send + Unpin>,
@@ -348,9 +374,8 @@ pub(super) async fn save_media<R: Runtime>(
     else {
         return Err(Error::Cancelled);
     };
-    let mut output = tokio::task::spawn_blocking(move || destination::Destination::open(choice))
+    let mut output = open_destination(choice)
         .await
-        .map_err(|_| Error::Unavailable)?
         .map_err(|_| Error::Unavailable)?;
     tokio::select! {
         biased;

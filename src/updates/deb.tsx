@@ -7,8 +7,8 @@ import { debInstallerBusy } from "./client";
 export const debMessages = {
   "deb-cancelled": { ru: "Установка отменена", en: "Installation cancelled" },
   "deb-authorization": {
-    ru: "Не удалось получить права на установку",
-    en: "Couldn’t authorize installation",
+    ru: "Не удалось получить права на установку.",
+    en: "Couldn’t authorize installation.",
   },
   "deb-busy": {
     ru: "Сейчас с пакетами работает другая программа. Когда она закончит, кнопка «Повторить» станет доступна.",
@@ -35,12 +35,12 @@ export const debMessages = {
     en: "Couldn’t download system packages. Check your internet connection and retry.",
   },
   "deb-missing": {
-    ru: "Сервер не нашёл нужный системный пакет. Обновите список пакетов в менеджере обновлений и нажмите «Повторить».",
-    en: "The server couldn’t find a required package. Refresh the package list in your update manager, then select Retry.",
+    ru: "Сервер не нашёл нужный системный пакет. Обновите список пакетов в менеджере обновлений и нажмите «Повторить установку».",
+    en: "The server couldn’t find a required package. Refresh the package list in your update manager, then select Retry installation.",
   },
   "deb-interrupted": {
-    ru: "Предыдущая установка прервалась. В разделе «Ручная установка» описано, как завершить настройку пакетов. Затем нажмите «Повторить».",
-    en: "A previous installation was interrupted. Follow the manual installation guide to finish configuring packages, then select Retry.",
+    ru: "Предыдущая установка прервалась. Завершите настройку пакетов по инструкции. Затем нажмите «Повторить установку».",
+    en: "A previous installation was interrupted. Follow the instructions to finish configuring packages, then select Retry installation.",
   },
   "deb-conflict": {
     ru: "Установка потребует удаления пакетов или перехода на более старые версии. Обновите систему и повторите попытку.",
@@ -101,39 +101,80 @@ export function usePackageLock(
 const guide =
   "https://github.com/muxx/ummka/blob/master/docs/linux.md#install-or-update";
 
-export function ManualInstallation({
+export type DebSaveState = "idle" | "saving" | "saved" | "failed";
+
+export function InstallationGuide({
   language,
-  settings,
+  state,
   actionRef,
 }: {
   language: EntryLanguage;
-  settings?: boolean;
+  state: DebSaveState;
   actionRef: RefCallback<HTMLElement>;
 }) {
   const [failed, setFailed] = useState(false);
+  const ru = language === "ru";
   return (
     <>
-      <button
-        type="button"
+      <br />
+      <a
+        href={guide}
         ref={actionRef}
+        className="update-guide"
         onKeyDown={(event) => guardButtonActivation(event)}
-        className={settings ? "form-action" : undefined}
-        onClick={() => {
+        onClick={(event) => {
+          event.preventDefault();
           setFailed(false);
           void openExternalPostLink(guide).catch(() => setFailed(true));
         }}
       >
-        <span>
-          {language === "ru" ? "Ручная установка" : "Manual installation"}
-        </span>
-      </button>
+        {ru
+          ? "Инструкция по ручной установке"
+          : "Manual installation instructions"}
+      </a>
       {failed && (
         <span role="alert">
-          {language === "ru"
+          <br />
+          {ru
             ? "Не удалось открыть браузер. Попробуйте ещё раз."
             : "Couldn’t open the browser. Try again."}
         </span>
       )}
+      {state === "failed" && (
+        <>
+          <br />
+          {ru
+            ? "Не удалось сохранить пакет. Выберите другую папку и попробуйте ещё раз."
+            : "Couldn’t save the package. Choose another folder and try again."}
+        </>
+      )}
     </>
+  );
+}
+
+export function SaveDebButton({
+  language,
+  settings,
+  actionRef,
+  disabled,
+  save,
+}: {
+  language: EntryLanguage;
+  settings?: boolean;
+  actionRef: RefCallback<HTMLElement>;
+  disabled: boolean;
+  save: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      ref={actionRef}
+      onKeyDown={(event) => guardButtonActivation(event, disabled)}
+      className={settings ? "form-action" : undefined}
+      aria-disabled={disabled || undefined}
+      onClick={disabled ? undefined : save}
+    >
+      <span>{language === "ru" ? "Сохранить .deb…" : "Save .deb…"}</span>
+    </button>
   );
 }

@@ -154,6 +154,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             #[cfg(target_os = "linux")]
             app_updates::linux::deb_installer_busy,
             #[cfg(target_os = "linux")]
+            app_updates::linux::save_deb_update,
+            #[cfg(target_os = "linux")]
             app_updates::linux::install_app_update,
             #[cfg(target_os = "linux")]
             app_updates::linux::restart_app_update,
