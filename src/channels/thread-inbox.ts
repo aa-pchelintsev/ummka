@@ -844,6 +844,8 @@ export function openThreadInbox(
       !refreshing &&
       !requestedEarlier.has(filter) &&
       pages.unread.status === "idle" &&
+      !pages.unread.rows?.length &&
+      !pages.unread.nextBefore &&
       noUnreads()
     )
       return Promise.resolve();
@@ -1152,16 +1154,25 @@ export function openThreadInbox(
         : initial.then(() => {
             if (
               closed ||
-              visibility === "visible" ||
               delivery?.aborted ||
               counts.status === "idle" ||
-              pending.has("totals") ||
-              !refreshNeeded.has(tab)
+              pending.has("totals")
             )
               return;
-            const page = loadTab(tab);
+            // A visit may have started the page while these totals were
+            // pending. Keep it with the team after that visit ends.
+            const joined = pending.get(tab);
+            if (
+              !joined &&
+              (visibility === "visible" || !refreshNeeded.has(tab))
+            )
+              return;
+            const page = joined?.request ?? loadTab(tab);
             const task = pending.get(tab);
-            if (task) owned.set(tab, task);
+            if (task) {
+              task.background = true;
+              owned.set(tab, task);
+            }
             return page;
           });
     if (!delivery) return request;
@@ -1385,13 +1396,14 @@ export function openThreadInbox(
       requestedEarlier.clear();
       for (const filter of tabs) {
         if (pending.get(filter)?.background) continue;
-        pending.get(filter)?.cancel();
+        const interrupted = pending.get(filter);
+        interrupted?.cancel();
         pending.delete(filter);
         // An early visit can consume the pending background refresh
         // before its totals arrive. Restore it when that visit is cancelled.
         if (
           pages[filter].rows ||
-          (filter === tab && pending.get("totals")?.background)
+          (filter === tab && (interrupted || pending.get("totals")?.background))
         )
           refreshNeeded.add(filter);
         if (!pages[filter].rows) pages[filter] = blank();

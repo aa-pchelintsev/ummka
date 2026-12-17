@@ -91,6 +91,49 @@ test("leaving before startup totals arrive still warms the first page", async ()
   expect(view.hasCurrentMembership(b)).toBe(true);
 });
 
+test("startup totals that settle during a visit retain the page on leave", async () => {
+  const { account, view } = setup();
+  const first = deferred<typeof totals>();
+  const list = deferred<Page>();
+  account.readFollowedThreadTotals.mockReturnValueOnce(first.promise);
+  account.readFollowedThreads.mockReturnValueOnce(list.promise);
+  const refresh = view.refreshReadState(new AbortController().signal);
+  const open = view.show("followed");
+  first.resolve(totals);
+  await refresh;
+  view.hide();
+  list.resolve(page([a]));
+  await open;
+  expect(view.getSnapshot().page.rows).toEqual([a]);
+  await view.show("followed", true);
+  expect(account.readFollowedThreads).toHaveBeenCalledOnce();
+});
+
+test("a hidden zero clears obsolete unread pages after following", async () => {
+  const { account, view } = setup();
+  account.readFollowedThreads
+    .mockResolvedValueOnce(page([a], true))
+    .mockResolvedValueOnce(page([b], true))
+    .mockResolvedValueOnce(page([]));
+  await view.show("unread");
+  await view.loadMore();
+  view.hide();
+  account.readFollowedThreadTotals.mockResolvedValue({
+    ...totals,
+    totalUnreadThreads: 0,
+    totalUnreadMentions: 0,
+    totalUnreadUrgentMentions: 0,
+  });
+  await view.confirmFollow();
+  expect(view.getSnapshot().page).toMatchObject({
+    status: "ready",
+    rows: [],
+    nextBefore: null,
+  });
+  await view.show("unread", true);
+  expect(view.getSnapshot().page.rows).toEqual([]);
+});
+
 test("a short visit does not cancel the team background read", async () => {
   const { account, view } = setup();
   const response = deferred<Page>();

@@ -390,7 +390,6 @@ export function useWorkspaceThreadInbox(
     if (!inbox || (visible && !paused)) return false;
     if (paused) {
       closeThread();
-      inbox.hide();
       setPaused(false);
     }
     const present = () => {
