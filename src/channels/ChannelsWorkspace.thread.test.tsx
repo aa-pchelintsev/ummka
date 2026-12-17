@@ -127,6 +127,7 @@ import {
   general,
   liveReply,
   liveRoot,
+  notificationHistory,
   page,
   reply,
   replyNotification,
@@ -21224,13 +21225,14 @@ test("a channel still mounted under another channel's inbox thread observes a re
   expect(screen.queryByText(root.message)).toBeNull();
 });
 
-test.each(["notification", "inbox"] as const)(
-  "a reply opened in the %s marks a thread whose previously selected row was read",
+test.each(["notification", "inbox", "late reply"] as const)(
+  "a reply opened after a previous read respects the visible boundary (%s)",
   async (entry) => {
     const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const account = mount(true);
     const post = localRoot();
     const incoming = { ...reply, userId: foreign };
+    const late = entry === "late reply";
     let unreadReplies = 0;
     const mark = () => ({
       id: post.id,
@@ -21291,35 +21293,36 @@ test.each(["notification", "inbox"] as const)(
     );
 
     unreadReplies = 1;
-    if (entry === "notification") {
-      // The permalink saves the body. The two adjacent pages exclude their cursor.
-      account.readThreadWindow
-        .mockResolvedValueOnce({ kind: "missing" })
-        .mockResolvedValue({
-          kind: "ready",
-          root: post,
-          replies: [{ ...incoming, messageSource: null }],
-          up: { kind: "end" },
-          down: { kind: "end" },
-        });
-      account.readThreadPage.mockImplementation(async ({ cursor }) => ({
-        ...page,
-        root: { ...root, isFollowing: true },
-        replies: cursor?.id === incoming.id ? [] : [incoming],
-      }));
-    }
+    if (entry !== "inbox") notificationHistory(account, post, incoming, late);
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
-    focus.mockReturnValue(entry === "notification");
+    focus.mockReturnValue(entry !== "inbox");
     account.setPosition(replyNotification(account.rid, incoming));
     await (await pane()).findByText(incoming.message);
     expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    if (late) {
+      unreadReplies = 2;
+      Object.defineProperties(
+        (await pane()).getByRole("region", { name: "Replies" }),
+        {
+          clientHeight: { value: 400 },
+          scrollHeight: { value: 1200 },
+        },
+      );
+    }
     await act(async () => membership.resolve({ ...mark(), following: true }));
-    if (entry === "notification") {
+    if (entry !== "inbox") {
       await waitFor(() =>
         expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
       );
+      if (late) {
+        expect((await pane()).getByText("Later reply")).toBeTruthy();
+        expect(account.markFollowedThreadRead.mock.calls[0][2]).toBe(
+          incoming.createAt,
+        );
+        return;
+      }
       expect(account.markFollowedThreadRead.mock.calls[0][2]).toBeGreaterThan(
         incoming.createAt,
       );

@@ -871,10 +871,18 @@ function ThreadContent({
           reachedEnd.createAt > lastViewedAt
         ? reachedEnd
         : undefined;
+  const checkingEnd = useRef<string>(undefined);
   const mark = useEffectEvent(async (signal: AbortSignal) => {
+    // An overlap can discover a reply below the linked one. Only the viewport
+    // can confirm reaching that new end, even if dispatch waits in the queue.
+    const limit =
+      checkingEnd.current === post.id &&
+      (!replyToRead || replyToRead.id === post.id)
+        ? post.id
+        : undefined;
     const confirmed = await confirmView?.(
       signal,
-      reader.readReceiptWindow,
+      () => reader.readReceiptWindow(limit),
       replyToRead,
     );
     if (confirmed && readVisit)
@@ -891,7 +899,6 @@ function ThreadContent({
     (manual?.mark ?? observed)?.unreadReplies === 0
       ? null
       : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
-  const checkingEnd = useRef<string>(undefined);
   useEffect(() => {
     if (state.down.status === "error") checkingEnd.current = undefined;
     if (

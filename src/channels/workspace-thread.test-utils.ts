@@ -1,5 +1,6 @@
-import { vi } from "vitest";
+import { type Mock, vi } from "vitest";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
+import type { LocalPost } from "../mattermost/local-history.ts";
 
 export const userId = "u".repeat(26);
 export const team = {
@@ -89,4 +90,42 @@ export function replyNotification(
       stop: vi.fn(),
     },
   };
+}
+
+type Connection = TeamWorkspace["connection"];
+export function notificationHistory(
+  account: {
+    [K in "readThreadPage" | "readThreadWindow"]: Mock<Connection[K]>;
+  },
+  post: LocalPost,
+  incoming: typeof reply,
+  late: boolean,
+) {
+  const later = {
+    ...incoming,
+    id: "b".repeat(26),
+    createAt: 300,
+    updateAt: 300,
+    message: "Later reply",
+  };
+  let replies = [incoming];
+  // The permalink saves the body. The two adjacent pages exclude their cursor.
+  account.readThreadWindow
+    .mockResolvedValueOnce({ kind: "missing" })
+    .mockImplementation(async () => ({
+      kind: "ready" as const,
+      root: post,
+      replies: replies.map((row) => ({ ...row, messageSource: null })),
+      up: { kind: "end" as const },
+      down: { kind: "end" as const },
+    }));
+  account.readThreadPage.mockImplementation(async ({ cursor }) => {
+    const adjacent = cursor?.id === incoming.id;
+    if (!adjacent && late) replies = [incoming, later];
+    return {
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies: adjacent ? [] : replies,
+    };
+  });
 }

@@ -1880,8 +1880,13 @@ export function openThreadReplyWindow(
       Boolean(localEdges[direction]?.local),
     getSnapshot: () => state,
     isReplyVerified: (id: string) => verified.has(id),
-    readReceiptWindow() {
-      const rows = state.replies.filter((row) => verified.has(row.id));
+    readReceiptWindow(throughId?: string) {
+      const end = throughId
+        ? state.replies.findIndex((row) => row.id === throughId) + 1
+        : state.replies.length;
+      const rows = state.replies.filter(
+        (row, index) => index < end && verified.has(row.id),
+      );
       return {
         atEnd:
           state.down.status === "end" &&
