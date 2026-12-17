@@ -322,11 +322,21 @@ export function useAccountPostObserver(
             delivery.throwIfAborted();
             return;
           }
-          await withAbortSignals([owner.signal, delivery], (accountSignal) =>
-            withAbortSignals([accountSignal, target.signal], async (signal) => {
-              await target.apply(notice, signal, accountSignal);
+          await withAbortSignals(
+            [owner.signal, delivery, target.signal],
+            async (signal) => {
+              if (
+                notice.kind === "reconcile" ||
+                (notice.kind === "ownReadChange" && !changedChannels(notice))
+              )
+                await withAbortSignals(
+                  [owner.signal, delivery],
+                  (accountSignal) =>
+                    target.apply(notice, signal, accountSignal),
+                );
+              else await target.apply(notice, signal);
               signal.throwIfAborted();
-            }),
+            },
           );
           return;
         } catch (error) {
