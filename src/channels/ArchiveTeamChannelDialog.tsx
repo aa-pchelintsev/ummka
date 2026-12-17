@@ -9,7 +9,6 @@ import {
 } from "./channel-archive-write.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
-import "./create-team-channel.css";
 import "./archive-channel-dialog.css";
 
 type Room = TeamSidebar["data"]["channels"][number];
@@ -160,7 +159,7 @@ export function ArchiveTeamChannelDialog({
   return (
     <WindowDialog
       presentation="alert"
-      className="window-form create-channel-dialog archive-channel-dialog"
+      className="window-form window-form--editor archive-channel-dialog"
       ref={dialog}
       aria-labelledby={id}
       aria-describedby={`${id}-note`}
@@ -189,7 +188,7 @@ export function ArchiveTeamChannelDialog({
         </p>
         <footer>
           <p
-            className="create-channel-status"
+            className="window-form-status"
             role="status"
             data-problem={(Boolean(issue) && !busy && online) || undefined}
           >

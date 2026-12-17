@@ -173,6 +173,35 @@
     min-height: 44px;
   }
 }
+.directory-create-action {
+  margin-block-start: 12px;
+}
+.directory-create-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.directory-create-action button {
+  padding: 8px 13px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.directory-create-action button:hover {
+  background: var(--row-hover);
+}
+@media (max-width: 740px) {
+  .directory-create-action button {
+    min-height: 44px;
+  }
+}
 .channel-directory p button {
   min-height: 44px;
   border: 1px solid var(--divider);

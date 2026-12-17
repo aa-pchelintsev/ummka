@@ -5,7 +5,6 @@ import { closeConversationCopy } from "./close-conversation-copy.ts";
 import { SidebarActionIcon } from "./SidebarActionMenu.tsx";
 import type { CloseConversationControl } from "./use-close-conversations.ts";
 import "./archive-channel-dialog.css";
-import "./create-team-channel.css";
 import "./close-conversation.css";
 
 export function CloseConversationItem({
@@ -59,7 +58,7 @@ export function CloseConversationPrompt({
     <WindowDialog
       presentation="alert"
       ref={dialog}
-      className="window-form create-channel-dialog archive-channel-dialog close-conversation-confirmation"
+      className="window-form window-form--editor archive-channel-dialog close-conversation-confirmation"
       aria-labelledby={id}
       aria-describedby={`${id}-detail`}
       onCancel={(event) => {

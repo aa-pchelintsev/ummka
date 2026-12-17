@@ -173,7 +173,7 @@ test("saves each section separately and returns to a draft on Keep editing", asy
     screen.getByRole("dialog", { name: "Unsaved changes" }),
   );
   expect(confirm.getByText(/changes in “Access”/)).toBeTruthy();
-  const body = checkbox.closest<HTMLElement>(".create-channel-fields");
+  const body = checkbox.closest<HTMLElement>(".window-form-fields");
   if (!body) throw new Error("Missing access scroll area");
   body.getBoundingClientRect = () => new DOMRect(0, 68, 400, 90);
   checkbox.getBoundingClientRect = () =>
@@ -548,7 +548,7 @@ test("keeps the invitation in view when the background membership read fails", a
   const dialog = open();
   const settings = dialog.section("Access");
   const invitation = await settings.findByText(url);
-  const body = invitation.closest<HTMLElement>(".create-channel-fields");
+  const body = invitation.closest<HTMLElement>(".window-form-fields");
   if (!body) throw new Error("Missing access scroll area");
   body.getBoundingClientRect = () => new DOMRect(0, 68, 400, 90);
   const feedback = within(body).getByText("Reading access settings…");
@@ -815,7 +815,7 @@ test("reveals the focused field after resizing and keeps Check separate from its
   const domains = await settings.findByRole("textbox", {
     name: "Allowed email domains",
   });
-  const body = domains.closest<HTMLDivElement>(".create-channel-fields");
+  const body = domains.closest<HTMLDivElement>(".window-form-fields");
   if (!body) throw new Error("Missing access scroll area");
   const action = settings.getByRole("button", { name: "Save" });
   let height = 190;
@@ -1135,7 +1135,7 @@ test("reveals the invitation result while keeping Check visible in a short dialo
     ':scope > [role="status"]',
   );
   if (!feedback) throw new Error("Missing invitation status");
-  const fields = rotate.closest<HTMLElement>(".create-channel-fields");
+  const fields = rotate.closest<HTMLElement>(".window-form-fields");
   if (!fields) throw new Error("Missing team profile scroll area");
   fields.getBoundingClientRect = () => new DOMRect(0, 70, 500, 94);
   rotate.getBoundingClientRect = () =>
@@ -1373,7 +1373,7 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
     const section = within(dialog.getByRole("region", { name: "Team icon" }));
     const choose = section.getByRole("button", { name: "Choose image" });
     const status = section.getByRole("status");
-    const fields = choose.closest<HTMLElement>(".create-channel-fields");
+    const fields = choose.closest<HTMLElement>(".window-form-fields");
     if (!fields) throw new Error("Missing team profile scroll area");
     fields.getBoundingClientRect = () => new DOMRect(0, 70, 500, 86);
     choose.getBoundingClientRect = () =>
@@ -1410,7 +1410,7 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
     const dialog = open();
     const save = await dialog.findByRole("button", { name: "Save" });
     const description = dialog.getByRole("textbox", { name: "Description" });
-    const fields = description.closest<HTMLElement>(".create-channel-fields");
+    const fields = description.closest<HTMLElement>(".window-form-fields");
     if (!fields) throw new Error("Missing team profile scroll area");
     let viewportHeight = 130;
     Object.defineProperty(fields, "clientHeight", {
@@ -1432,7 +1432,7 @@ test.skipIf(!hasDocumentPicker).each(["keyboard", "pointer"])(
     );
     const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
     bounds.mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains("create-channel-hint")
+      return this.classList.contains("window-form-hint")
         ? new DOMRect(0, 284 - fields.scrollTop, 400, 18)
         : new DOMRect();
     });
@@ -1612,7 +1612,7 @@ test.skipIf(isMobile).each([true, false])(
     const dialog = open();
     const heading = dialog.getByRole("heading", { name: "Team settings" });
     const name = dialog.getByRole("textbox", { name: "Team name" });
-    const fields = name.closest(".create-channel-fields");
+    const fields = name.closest(".window-form-fields");
     if (!fields) throw new Error("Missing team profile scroll area");
     fields.getBoundingClientRect = () => new DOMRect(0, 60, 500, 140);
     name.getBoundingClientRect = () =>
@@ -1870,7 +1870,7 @@ test("reveals a refused save from the name field and suppresses a held Enter", a
   const name = dialog.getByRole<HTMLInputElement>("textbox", {
     name: "Team name",
   });
-  const fields = name.closest<HTMLElement>(".create-channel-fields");
+  const fields = name.closest<HTMLElement>(".window-form-fields");
   if (!fields) throw new Error("Missing team profile scroll area");
   const feedback = dialog.getByRole("status");
   fields.getBoundingClientRect = () => new DOMRect(0, 60, 500, 130);

@@ -391,12 +391,12 @@ export function OwnProfileEditor({
           />
         </label>
         {hint && (
-          <p id={`${fieldId}-hint`} className="create-channel-hint">
+          <p id={`${fieldId}-hint`} className="window-form-hint">
             {hint}
           </p>
         )}
         {problem && (
-          <p id={`${fieldId}-error`} className="create-channel-error">
+          <p id={`${fieldId}-error`} className="window-form-error">
             {problem}
           </p>
         )}
@@ -448,14 +448,14 @@ export function OwnProfileEditor({
             void submit();
           }}
         >
-          <div className="modal-scroll create-channel-fields own-profile-fields">
+          <div className="modal-scroll window-form-fields own-profile-fields">
             <fieldset className="own-profile-names">
               <legend>{copy.names}</legend>
               <div className="own-profile-names-grid">
                 {fieldContent("firstName")}
                 {fieldContent("lastName")}
                 {groupNote && (
-                  <p className="create-channel-hint" id={`${id}-names-note`}>
+                  <p className="window-form-hint" id={`${id}-names-note`}>
                     {groupNote}
                   </p>
                 )}
@@ -465,16 +465,16 @@ export function OwnProfileEditor({
             {fieldContent("position")}
           </div>
           <footer className="own-profile-footer">
-            <p className="create-channel-status" role="status">
+            <p className="window-form-status" role="status">
               {notice}
             </p>
             {error && (
-              <p className="create-channel-error" role="alert">
+              <p className="window-form-error" role="alert">
                 {error}
               </p>
             )}
             {online && readStatus === "failed" && phase === "edit" && (
-              <p className="create-channel-error" role="status">
+              <p className="window-form-error" role="status">
                 {copy.failedLoad}{" "}
                 <button type="button" onClick={retry}>
                   {copy.retry}

@@ -1,6 +1,5 @@
 .own-status-fields {
   align-content: start;
-  gap: 12px;
 }
 .own-status-fields > label:first-child {
   margin-bottom: -7px;

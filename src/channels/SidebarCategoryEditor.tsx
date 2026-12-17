@@ -76,7 +76,7 @@ export function SidebarCategoryEditor({
       ref={dialog}
       aria-labelledby={id}
       aria-describedby={create || receipt ? undefined : `${id}-note`}
-      className="window-form create-channel-dialog sidebar-category-editor modal-layout"
+      className="window-form window-form--editor sidebar-category-editor modal-layout"
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) dismiss(true);
@@ -137,7 +137,7 @@ export function SidebarCategoryEditor({
           submit(name);
         }}
       >
-        <div className="create-channel-fields modal-scroll">
+        <div className="window-form-fields modal-scroll">
           {create ? (
             <>
               <label>

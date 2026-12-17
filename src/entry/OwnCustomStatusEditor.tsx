@@ -383,7 +383,7 @@ export function OwnCustomStatusEditor({
     <WindowDialog
       ref={dialog}
       presentation="screen"
-      className="window-form create-channel-dialog own-profile-dialog own-status-editor modal-layout"
+      className="window-form window-form--editor own-profile-dialog own-status-editor modal-layout"
       aria-labelledby={id}
       onClickCapture={(event) => {
         if (event.target !== event.currentTarget)
@@ -420,7 +420,7 @@ export function OwnCustomStatusEditor({
       >
         <div
           tabIndex={-1}
-          className="modal-scroll create-channel-fields own-profile-fields own-status-fields"
+          className="modal-scroll window-form-fields own-profile-fields own-status-fields"
         >
           <label htmlFor={id + "-status"}>{c.field}</label>
           <div className="own-status-input">
@@ -495,7 +495,7 @@ export function OwnCustomStatusEditor({
           </div>
           {model.issue === "emoji" && (
             <small
-              className="create-channel-error"
+              className="window-form-error"
               role="alert"
               id={id + "-emoji-error"}
             >
@@ -564,7 +564,7 @@ export function OwnCustomStatusEditor({
               )}
               {invalidDate && (
                 <span
-                  className="create-channel-error"
+                  className="window-form-error"
                   role="status"
                   id={id + "-date-error"}
                 >
@@ -599,7 +599,7 @@ export function OwnCustomStatusEditor({
           )}
         </div>
         <footer className="own-profile-footer">
-          <p role="status" className="create-channel-status">
+          <p role="status" className="window-form-status">
             {!workspace.online
               ? c.offline
               : model.busy
@@ -615,7 +615,7 @@ export function OwnCustomStatusEditor({
                     : ""}
           </p>
           {model.issue && model.issue !== "emoji" && (
-            <p role="alert" className="create-channel-error">
+            <p role="alert" className="window-form-error">
               {c.errors[model.issue]}{" "}
               {model.issue === "changed" &&
                 (serverStatus
