@@ -114,7 +114,7 @@ button.post-reaction:focus-visible {
   white-space: nowrap;
 }
 
-.post-reaction > .post-reaction-face {
+.post-reaction > .post-reaction-face:not([data-face="standard"]) {
   flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
