@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { openEmojiPaletteResults } from "../channels/emoji-palette-results.ts";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import * as emoji from "./account-custom-emoji.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
@@ -72,3 +73,27 @@ test.each(["page", "search"])(
     }
   },
 );
+
+test("completed searches leave no extra account listeners while the palette is open", async () => {
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    "u".repeat(26),
+  );
+  const palette = openEmojiPaletteResults(account);
+  // The shared catalog owns a subscription until the account closes.
+  const add = vi.spyOn(account.lifetime, "addEventListener");
+  const remove = vi.spyOn(account.lifetime, "removeEventListener");
+  const search = vi.spyOn(emoji, "searchCustomEmoji").mockResolvedValue(result);
+  try {
+    await palette.search("wave");
+    expect(palette.getSnapshot().search.phase).toBe("ready");
+    search.mockRejectedValueOnce(new Error("offline"));
+    await palette.search("party");
+    expect(palette.getSnapshot().search.phase).toBe("failed");
+    expect(remove.mock.calls).toHaveLength(add.mock.calls.length);
+    expect(remove.mock.calls).toEqual(expect.arrayContaining(add.mock.calls));
+  } finally {
+    palette.close();
+    await account.close();
+  }
+});

@@ -1,4 +1,5 @@
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { releaseAbortSignal } from "../device/abort-signal.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 
 export type EmojiCatalogAccount = Pick<
@@ -221,6 +222,8 @@ export function openEmojiPaletteResults(account: EmojiCatalogAccount) {
         return;
       }
       publish({ entries, term, phase: "failed" });
+    } finally {
+      releaseAbortSignal(signal);
     }
   }
 
