@@ -612,6 +612,11 @@ export function createTimelineReader(
     );
   }
 
+  function deferBookmark() {
+    deferredBookmark = true;
+    changed = true;
+  }
+
   async function readChanges(extend?: TimelineDirection) {
     if (
       !changed ||
@@ -645,8 +650,7 @@ export function createTimelineReader(
     // A covered opening still restores a bookmark. Only live updates
     // should follow the end from within the wider follow distance.
     const purpose =
-      returnPlace &&
-      (state.status === "loading" || deferredBookmark || checkingSavedCounts)
+      returnPlace && (deferredBookmark || checkingSavedCounts)
         ? "bookmark"
         : "commit";
     const before = position(pane, purpose);
@@ -1069,7 +1073,7 @@ export function createTimelineReader(
           if (needsProof || !canPublish(candidate)) return false;
           if (!moved?.()) return true;
           // Even if the event recount fails, revisit the current anchors.
-          changed = true;
+          deferBookmark();
           return false;
         };
         if (!eligible(saved)) return false;
@@ -1314,10 +1318,7 @@ export function createTimelineReader(
         // A compact thread can cover a channel scrolled away from its
         // parked end. Reproject at the real anchors once it is measurable.
         const covered = () => place?.atBottom && pane && !pane.clientHeight;
-        if (covered()) {
-          changed = true;
-          return;
-        }
+        if (covered()) return deferBookmark();
         const saved: ReadingPosition =
           !place || (place.atBottom && state.latest)
             ? "latest"
@@ -1344,18 +1345,12 @@ export function createTimelineReader(
           },
         );
         if (signal.aborted || reprojectVisiblePage()) return;
-        if (moved()) {
-          changed = true;
-          return;
-        }
+        if (moved()) return deferBookmark();
         if (result.positionLost || !result.page) clearPage("positionLost");
         else {
           const page = await preparePage(result.page, signal);
           if (signal.aborted || reprojectVisiblePage()) return;
-          if (moved()) {
-            changed = true;
-            return;
-          }
+          if (moved()) return deferBookmark();
           confirmedCutoff = Math.max(
             confirmedCutoff,
             page.firstInaccessiblePostTime,

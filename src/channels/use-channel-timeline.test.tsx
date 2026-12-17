@@ -1818,6 +1818,14 @@ test.each([
       );
       expect(view.result.current.notice).toBe("network");
       expect(native.refreshChannelHistory).toHaveBeenCalledOnce();
+      if (winner === "network") {
+        pane.scrollTop = 294;
+        await act(async () => native.notify(channelId));
+        expect(native.readChannelWindow.mock.calls.at(-1)?.[0].kind).toBe(
+          "latest",
+        );
+        expect(view.result.current.page?.posts[0].message).toBe("server edit");
+      }
       return;
     }
     if (winner === "reaction") {
