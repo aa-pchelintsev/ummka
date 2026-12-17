@@ -855,8 +855,11 @@ function ThreadContent({
   );
   const [reached, setReached] = useState<string>();
   const last = state.replies.at(-1);
+  // A permalink can land directly on the last reply. Both adjacent pages
+  // exclude it, so verify that end just as we do after a scroll.
+  const linkedEnd = post.rootId && last?.id === post.id;
   const reachedEnd =
-    state.down.status === "end" && last && last.id === reached
+    state.down.status === "end" && last && (last.id === reached || linkedEnd)
       ? last
       : undefined;
   const verifiedEnd = reachedEnd && reader.isReplyVerified(reachedEnd.id);
@@ -923,6 +926,7 @@ function ThreadContent({
       !review &&
       opened === reader &&
       reader.hasReadPage() &&
+      (!linkedEnd || !reachedEnd || verifiedEnd) &&
       reader.pendingTailCursor() === undefined &&
       (post.rootId || verifiedEnd || position?.kind !== "pending") &&
       state.isFollowing !== false &&

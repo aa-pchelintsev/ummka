@@ -21234,6 +21234,7 @@ test.each(["notification", "inbox"] as const)(
     let unreadReplies = 0;
     const mark = () => ({
       id: post.id,
+      lastReplyAt: incoming.createAt,
       lastViewedAt: unreadReplies ? incoming.createAt - 1 : incoming.createAt,
       unreadReplies,
       unreadMentions: 0,
@@ -21290,6 +21291,23 @@ test.each(["notification", "inbox"] as const)(
     );
 
     unreadReplies = 1;
+    if (entry === "notification") {
+      // The permalink saves the body. The two adjacent pages exclude their cursor.
+      account.readThreadWindow
+        .mockResolvedValueOnce({ kind: "missing" })
+        .mockResolvedValue({
+          kind: "ready",
+          root: post,
+          replies: [{ ...incoming, messageSource: null }],
+          up: { kind: "end" },
+          down: { kind: "end" },
+        });
+      account.readThreadPage.mockImplementation(async ({ cursor }) => ({
+        ...page,
+        root: { ...root, isFollowing: true },
+        replies: cursor?.id === incoming.id ? [] : [incoming],
+      }));
+    }
     const membership =
       deferred<Awaited<ReturnType<Connection["readFollowedThreadState"]>>>();
     account.readFollowedThreadState.mockReturnValueOnce(membership.promise);
@@ -21301,6 +21319,9 @@ test.each(["notification", "inbox"] as const)(
     if (entry === "notification") {
       await waitFor(() =>
         expect(account.markFollowedThreadRead).toHaveBeenCalledOnce(),
+      );
+      expect(account.markFollowedThreadRead.mock.calls[0][2]).toBeGreaterThan(
+        incoming.createAt,
       );
       await act(async () => receipt.resolve());
     } else {
