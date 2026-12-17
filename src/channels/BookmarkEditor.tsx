@@ -279,7 +279,10 @@ export function BookmarkEditor({
           void save();
         }}
       >
-        <div className="modal-scroll window-form-fields bookmark-editor-fields">
+        <div
+          className="modal-scroll window-form-fields bookmark-editor-fields"
+          data-confirmation={removing || undefined}
+        >
           {removing ? (
             <p>{existing?.name}</p>
           ) : (

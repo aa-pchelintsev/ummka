@@ -149,7 +149,7 @@
   color: var(--accent);
 }
 
-.bookmark-editor .bookmark-editor-fields p {
+.bookmark-editor-fields > p {
   margin: 0;
   color: var(--muted);
   font-size: 0.84rem;
@@ -186,15 +186,6 @@
 .bookmark-action.destructive,
 .bookmark-editor-error {
   color: var(--error);
-}
-.bookmark-editor-fields label {
-  gap: 6px;
-  min-width: auto;
-  line-height: normal;
-}
-.bookmark-editor-fields input {
-  min-height: auto;
-  padding: 9px 10px;
 }
 .bookmark-editor .bookmark-editor-fields .bookmark-editor-error {
   padding: 8px 12px;

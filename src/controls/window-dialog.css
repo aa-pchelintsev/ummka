@@ -1,4 +1,5 @@
 .window-dialog {
+  --form-gap: 14px;
   --window-dialog-safe-top: env(safe-area-inset-top);
   --window-dialog-safe-right: env(safe-area-inset-right);
   --window-dialog-safe-bottom: env(safe-area-inset-bottom);

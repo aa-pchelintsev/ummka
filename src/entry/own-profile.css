@@ -30,13 +30,7 @@
 .own-profile-dialog[data-presentation="screen"] .own-profile-fields {
   align-content: start;
 }
-.own-profile-fields .own-profile-field label {
-  gap: 6px;
-  line-height: normal;
-}
-.own-profile-fields .own-profile-field input {
-  line-height: normal;
-  padding: 9px 10px;
+.own-profile-field input {
   scroll-margin-block: 8px;
 }
 .own-profile-fields .window-form-hint {

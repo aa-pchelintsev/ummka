@@ -216,20 +216,13 @@
   padding: 4px;
   overflow-wrap: anywhere;
 }
-.sidebar-rename label {
-  display: grid;
-  gap: 6px;
-}
-.sidebar-rename input {
-  min-width: 0;
-  padding: 7px;
-  color: var(--text);
-  background: var(--canvas);
-  border: 1px solid var(--divider);
-  border-radius: 6px;
+.sidebar-rename .form-field input {
+  min-height: 32px;
+  padding: 7px 10px;
 }
 .sidebar-action-menu[data-anchored-menu-compact="short"] .sidebar-rename input {
-  padding-block: 5px;
+  min-height: 0;
+  padding: 5px 10px;
 }
 .sidebar-action-menu[data-presentation="actions"] .sidebar-rename input {
   min-height: 44px;

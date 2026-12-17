@@ -415,7 +415,9 @@ test("a successful delete waits for confirmed membership and leaves the same dra
     screen.getByRole("dialog", { name: "Delete category “Studio”?" }),
   );
   expect(
-    deletion.getByText(/“Home” will stay open with its draft/),
+    deletion
+      .getByText(/“Home” will stay open with its draft/)
+      .closest("[data-confirmation]"),
   ).toBeTruthy();
   expect(document.activeElement).toBe(
     deletion.getByRole("button", { name: "Cancel" }),

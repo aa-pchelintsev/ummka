@@ -170,6 +170,18 @@ export async function checkOwnProfileEditor(
     return { dialog, form, field };
   };
   const first = await openEditor();
+  const fields = first.dialog.querySelector(".window-form-fields");
+  const names = fields?.firstElementChild;
+  const nickname = names?.nextElementSibling;
+  if (!fields || !names || !nickname) throw Error("Missing profile fields");
+  const start = names.getBoundingClientRect();
+  const inset =
+    start.top - fields.getBoundingClientRect().top + fields.scrollTop;
+  const gap = nickname.getBoundingClientRect().top - start.bottom;
+  if (Math.abs(inset - 14) > 0.5 || Math.abs(gap - inset) > 0.5)
+    throw Error(
+      `Expected 14px above and between profile fields, got ${inset} and ${gap}`,
+    );
   enter(first.field("Nickname"), "Trail");
   const submit = first.form.getByRole("button", { name: "Save" });
   click(submit);

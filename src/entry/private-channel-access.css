@@ -103,26 +103,11 @@
 .private-access-message {
   white-space: pre-wrap;
 }
-.private-access-content label {
-  display: grid;
-  gap: 5px;
+.private-access-content .form-field {
   margin-top: 8px;
-  font-size: 0.85rem;
 }
-.private-access-content label > span:first-child {
-  font-weight: 600;
-}
-.private-channel-access textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border: 1px solid var(--strong-divider);
-  border-radius: 6px;
-  background: var(--canvas);
-  color: var(--text);
-  font: inherit;
-  line-height: 1.3;
-  resize: vertical;
+.private-access-count {
+  font-weight: 400;
 }
 .private-channel-access footer {
   flex: none;

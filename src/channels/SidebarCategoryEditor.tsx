@@ -137,7 +137,10 @@ export function SidebarCategoryEditor({
           submit(name);
         }}
       >
-        <div className="window-form-fields modal-scroll">
+        <div
+          className="window-form-fields modal-scroll"
+          data-confirmation={!create || undefined}
+        >
           {create ? (
             <>
               <label>

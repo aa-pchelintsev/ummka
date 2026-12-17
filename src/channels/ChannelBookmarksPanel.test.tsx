@@ -359,6 +359,9 @@ test("creates once, applies a replacement ID, and confirms deletion without relo
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));
   dialog = within(screen.getByRole("dialog", { name: "Delete bookmark?" }));
   expect(
+    dialog.getByText("Updated").closest("[data-confirmation]"),
+  ).toBeTruthy();
+  expect(
     dialog.getByRole("button", { name: "Delete" }).getAttribute("data-tone"),
   ).toBe("danger");
   expect(document.activeElement).toBe(

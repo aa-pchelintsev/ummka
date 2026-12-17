@@ -443,7 +443,7 @@ export function SidebarCommands({
             edit({ field: "displayName", value });
         }}
       >
-        <label>
+        <label className="form-field">
           {text.name}
           <input
             data-sidebar-menu-option="name"
