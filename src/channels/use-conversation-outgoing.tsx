@@ -6,6 +6,7 @@ import {
   conversationRows,
   type OutgoingPlacement,
   type OutgoingRow,
+  type TimelineMessage,
 } from "./conversation-rows.ts";
 import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
 import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
@@ -36,15 +37,12 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {
-  // A null alias keeps the original server key when history arrived first.
-  publishedKeys: ReadonlyMap<string, string | null>;
   records: OutgoingRow[];
   more: boolean;
   pages: number;
   failed: boolean;
 };
 const emptySlice: Slice = {
-  publishedKeys: new Map(),
   records: [],
   more: false,
   pages: 0,
@@ -77,6 +75,48 @@ async function readOutgoingPages(
   return { records, more, pages, failed: false };
 }
 
+// A server article can inherit the outgoing key once. A later stored
+// pairing may change which post suppresses the outgoing row, but must
+// never transfer a mounted article to a different server ID.
+function useArticleKeys(
+  rows: TimelineMessage[],
+  userId: string,
+  records: OutgoingRow[],
+) {
+  const [previous, remember] = useState(() => new Map<string, string>());
+  const { keys, result } = useMemo(() => {
+    const keys = new Map<string, string>();
+    const reserved = new Set<string>();
+    for (const row of rows) {
+      if (row.outgoing || row.userId !== userId) continue;
+      const key = previous.get(row.id);
+      if (key) reserved.add(key);
+    }
+    const result = rows.map((row) => {
+      if (row.userId !== userId) return row;
+      if (row.outgoing)
+        return reserved.has(row.id)
+          ? { ...row, articleKey: "outgoing-" + row.id }
+          : row;
+      const inherited =
+        row.localId && !reserved.has(row.localId) ? row.localId : row.id;
+      const key = previous.get(row.id) ?? inherited;
+      keys.set(row.id, key);
+      if (key === (row.localId ?? row.id)) return row;
+      if (!row.localId && !records.some((post) => post.pendingId === key))
+        return { ...row, localId: key };
+      return { ...row, articleKey: key };
+    });
+    return { keys, result };
+  }, [rows, userId, previous, records]);
+  if (
+    keys.size !== previous.size ||
+    [...keys].some(([id, key]) => previous.get(id) !== key)
+  )
+    remember(keys);
+  return result;
+}
+
 /** The caller keys the conversation by account, channel and root. History is newest first. */
 export function useConversationOutgoing({
   connection,
@@ -104,20 +144,10 @@ export function useConversationOutgoing({
         rootId ?? null,
         userId,
         placement,
-        visible.publishedKeys,
       ),
     [history, visible, channelId, rootId, userId, placement],
   );
   const currentHistory = useEffectEvent(() => history);
-  // The view can learn a pairing from an event or from SQLite on reopen.
-  // Keep the keys of the articles actually mounted before either update.
-  const currentKeys = useEffectEvent(() => {
-    const keys = new Map<string, string | null>();
-    for (const row of messages)
-      if (!row.outgoing && row.userId === userId)
-        keys.set(row.id, row.localId ?? null);
-    return keys;
-  });
   useEffect(() => {
     if (!enabled) {
       setSlice(emptySlice);
@@ -149,7 +179,7 @@ export function useConversationOutgoing({
             state: connection.getOutgoingPostState(post),
           }));
           const published = currentHistory();
-          setSlice({ ...result, records, publishedKeys: currentKeys() });
+          setSlice({ ...result, records });
           if (published.length && records.length) {
             const { matched } = conversationRows(
               published,
@@ -196,10 +226,8 @@ export function useConversationOutgoing({
         if (!accepted) return changed();
         // A retry keeps the pending ID. Its signed response may beat both
         // the refreshed outgoing list and the SQLite receipt.
-        const publishedKeys = currentKeys();
         setSlice((previous) => ({
           ...previous,
-          publishedKeys,
           records: previous.records.map((row) =>
             row.pendingId === accepted.pendingId &&
             row.attempt <= accepted.attempt &&
@@ -240,7 +268,7 @@ export function useConversationOutgoing({
     if (history.length && hasMatchedReceipt()) retry.current?.();
   }, [history]);
   return {
-    messages,
+    messages: useArticleKeys(messages, userId, visible.records),
     afterGap,
     ownName: copy.you,
     renderOutgoing(post: OutgoingRow) {

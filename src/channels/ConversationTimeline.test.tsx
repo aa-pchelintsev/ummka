@@ -486,7 +486,7 @@ test.each([null, "r".repeat(26)])(
   },
 );
 
-test.each(["history", "response", "reopen"])(
+test.each(["history", "response", "reopen", "stored", "next day"])(
   "the focused link survives receipt persistence (%s)",
   async (first) => {
     const url = "https://example.com/next";
@@ -504,7 +504,11 @@ test.each(["history", "response", "reopen"])(
         />
       </PublishedLinkNavigation>
     );
-    const published = server(confirmed.id, 2, { message: local.message });
+    const published = server(
+      confirmed.id,
+      first === "next day" ? 86400002 : 2,
+      { message: local.message },
+    );
     let release!: (rows: PendingPost[]) => void;
     if (first === "reopen") {
       await act(async () => respond(confirmed));
@@ -527,14 +531,33 @@ test.each(["history", "response", "reopen"])(
         : own;
     if (!link) throw Error("Missing published link");
     const article = link.closest("article");
+    if (first === "next day")
+      Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+        value: 400,
+      });
     link.focus();
     if (first === "reopen") await act(async () => release([local]));
     else await act(async () => respond(confirmed));
-    if (first === "response") rendered.rerender(timeline(published));
+    if (first !== "history" && first !== "reopen")
+      rendered.rerender(timeline(published));
+    if (first === "stored") {
+      const earlier = server("original", 1, {
+        message: url,
+        pendingPostId: local.pendingId,
+      });
+      rendered.rerender(timeline(published, earlier));
+    }
     const check = () => {
-      expect(screen.getByRole("link", { name: url })).toBe(link);
-      expect(document.activeElement).toBe(link);
-      expect(link.closest("article")).toBe(article);
+      const links = screen.getAllByRole("link", { name: url });
+      expect(links).toHaveLength(first === "stored" ? 2 : 1);
+      const target = links.find(
+        (item) => item.closest("article")?.dataset.postId === confirmed.id,
+      );
+      if (first !== "next day") {
+        expect(target === link).toBe(true);
+        expect(target?.closest("article")).toBe(article);
+      }
+      expect(document.activeElement === target).toBe(true);
     };
     check();
     store.saved[0] = { ...local, confirmedPostId: confirmed.id };

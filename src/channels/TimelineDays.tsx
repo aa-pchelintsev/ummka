@@ -38,8 +38,8 @@ export function captureTimelineDayFocus(
   const eventFocus = captureSystemEventFocus(control);
   if (eventFocus)
     return (pane: Element) => eventFocus(pane)?.focus({ preventScroll: true });
-  if (!regrouped) return;
   const post = control?.closest<HTMLElement>("article[data-post-id]");
+  if (!regrouped && !post?.dataset.outgoing) return;
   const postId = post?.dataset.postId;
   if (!control || !post || !postId) return;
   const href = control.getAttribute("href");
@@ -74,9 +74,13 @@ export function captureTimelineDayFocus(
         }
       : undefined;
   return (pane: Element) => {
-    const row = pane.querySelector<HTMLElement>(
-      `article[data-post-id="${CSS.escape(postId)}"]`,
-    );
+    const row =
+      pane.querySelector<HTMLElement>(
+        `article[data-post-id="${CSS.escape(postId)}"]`,
+      ) ??
+      pane.querySelector<HTMLElement>(
+        `article[data-local-id="${CSS.escape(postId)}"]`,
+      );
     if (!row) return;
     const candidate = index < 0 ? undefined : matchingControls(row)[index];
     const target =
