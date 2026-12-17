@@ -104,7 +104,7 @@ export function notificationHistory(
   entry: string,
   target: () => OpenEventTarget,
 ) {
-  let late = entry !== "notification" && entry !== "fits";
+  let late = entry !== "notification" && !entry.startsWith("fits");
   let retry = entry.endsWith("retry");
   const later = {
     ...incoming,
@@ -113,6 +113,10 @@ export function notificationHistory(
     updateAt: 300,
     message: "Later reply",
   };
+  const following =
+    entry === "fits pair"
+      ? [later, { ...later, id: "w".repeat(26), message: "Same time" }]
+      : [later];
   let replies = [incoming];
   // The permalink saves the body. The two adjacent pages exclude their cursor.
   account.readThreadWindow
@@ -128,7 +132,12 @@ export function notificationHistory(
     late = true;
     const current = target();
     return current.apply(
-      { kind: "posts", changes: [{ ...liveReply, postId: later.id }] },
+      {
+        kind: "posts",
+        changes: following
+          .map((row) => ({ ...liveReply, postId: row.id }))
+          .reverse(),
+      },
       current.signal,
     );
   };
@@ -138,12 +147,12 @@ export function notificationHistory(
       retry = false;
       throw new ResponseError(new Response(null, { status: 503 }));
     }
-    if (!adjacent && entry === "live" && replies.length === 1) {
+    if (!adjacent && entry.startsWith("live") && replies.length === 1) {
       void deliver();
       // Let delivery join this request. It cannot settle until this page is released.
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    if (!adjacent && late) replies = [incoming, later];
+    if (!adjacent && late) replies = [incoming, ...following];
     return {
       ...page,
       root: { ...root, isFollowing: true },
@@ -175,4 +184,31 @@ export function notificationDestination(
     rootId: null,
     post,
   });
+}
+
+export function inboxItem(post: LocalPost) {
+  return {
+    id: post.id,
+    post,
+    participantIds: [],
+    replyCount: 2,
+    lastReplyAt: 202,
+    lastViewedAt: 200,
+    unreadReplies: 1,
+    unreadMentions: 0,
+    isUrgent: false,
+  };
+}
+
+export function localRoot(): LocalPost {
+  return {
+    ...root,
+    rootId: null,
+    messageSource: null,
+    threadSummary: {
+      replyCount: 1,
+      lastReplyAt: reply.createAt,
+      participantIds: null,
+    },
+  };
 }

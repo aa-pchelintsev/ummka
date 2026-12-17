@@ -863,20 +863,24 @@ function ThreadContent({
       ? last
       : undefined;
   const verifiedEnd = reachedEnd && reader.isReplyVerified(reachedEnd.id);
-  // Keep the link boundary through retries and live events until the
-  // reader actually reaches the new end. Arrival alone is not a scroll.
+  // Keep each receipt in a link visit bounded to a signed row. A live
+  // event can identify a different reply in the same millisecond.
   const [verifyingLink, setVerifyingLink] = useState(false);
-  const limit =
-    verifyingLink && !(verifiedEnd && !linkedEnd) ? post.id : undefined;
-  const replyToRead =
-    !limit &&
-    arrival &&
-    readThrough !== undefined &&
-    arrival.createAt > readThrough
+  const limit = verifyingLink
+    ? verifiedEnd
+      ? reachedEnd.id
+      : post.id
+    : undefined;
+  const liveReply =
+    arrival && readThrough !== undefined && arrival.createAt > readThrough
       ? arrival
+      : undefined;
+  const replyToRead =
+    !verifyingLink && liveReply
+      ? liveReply
       : verifiedEnd &&
-          lastViewedAt !== undefined &&
-          reachedEnd.createAt > lastViewedAt
+          ((lastViewedAt !== undefined && reachedEnd.createAt > lastViewedAt) ||
+            liveReply)
         ? reachedEnd
         : undefined;
   const checkingEnd = useRef<string>(undefined);
@@ -901,7 +905,6 @@ function ThreadContent({
       ? null
       : reader.getUnreadPosition({ lastViewedAt: boundary, userId });
   useEffect(() => {
-    if (verifiedEnd && !linkedEnd) setVerifyingLink(false);
     if (state.down.status === "error") checkingEnd.current = undefined;
     if (
       !online ||
@@ -1557,7 +1560,7 @@ function ThreadContent({
           reader={reader}
           online={online}
           locale={locale}
-          liveEnd={verifyingLink && !linkedEnd ? arrival?.id : undefined}
+          liveEnd={Boolean(verifyingLink && !linkedEnd && liveReply)}
           onEnd={
             (lastViewedAt !== undefined && confirmView) ||
             uncertainty?.action === "auto"
@@ -2035,7 +2038,7 @@ type FeedProps = {
   reader: Reader;
   online: boolean;
   locale: EntryLanguage;
-  liveEnd?: string;
+  liveEnd?: boolean;
   onEnd?: (id: string | undefined) => void;
   openingPreview?: number;
   membershipAt?: number;
@@ -2282,8 +2285,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         this.props.onEnd &&
         !this.jumping &&
         last &&
-        (this.userNavigated ||
-          (this.props.liveEnd === last.id && pane.clientHeight > 0)) &&
+        (this.userNavigated || (this.props.liveEnd && pane.clientHeight > 0)) &&
         // At high zoom a few CSS pixels can exceed Android's physical
         // follow distance. A receipt must not pull the reader back down.
         this.lastViewport?.withinFollowDistance !== false &&

@@ -125,8 +125,10 @@ import {
   design,
   foreign,
   general,
+  inboxItem,
   liveReply,
   liveRoot,
+  localRoot,
   notificationDestination,
   notificationHistory,
   page,
@@ -7697,20 +7699,6 @@ test("a retained hidden inbox drops its mention registrations until reopened", a
   fireEvent.click(screen.getByRole("button", { name: /^Threads/ }));
   await waitFor(() => expect(lookups()).toBe(2));
 });
-
-function inboxItem(post: LocalPost) {
-  return {
-    id: post.id,
-    post,
-    participantIds: [],
-    replyCount: 2,
-    lastReplyAt: 202,
-    lastViewedAt: 200,
-    unreadReplies: 1,
-    unreadMentions: 0,
-    isUrgent: false,
-  };
-}
 
 function inboxRow(
   connection: ReturnType<typeof mount>,
@@ -16195,19 +16183,6 @@ test("an unsaved post edit keeps its attached file while channel pages replace i
   expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
 });
 
-function localRoot(): LocalPost {
-  return {
-    ...root,
-    rootId: null,
-    messageSource: null,
-    threadSummary: {
-      replyCount: 1,
-      lastReplyAt: reply.createAt,
-      participantIds: null,
-    },
-  };
-}
-
 test("a profile opened from own edit history works without the posting permission", async () => {
   const own = channelProfile({
     id: userId,
@@ -21225,6 +21200,8 @@ test.each([
   "late reply",
   "live",
   "fits",
+  "fits pair",
+  "live fits",
   "retry",
   "tie",
   "tie retry",
@@ -21296,10 +21273,10 @@ test.each([
     expect(write).not.toHaveBeenCalled();
     const feed = (await pane()).getByRole("region", { name: "Replies" });
     if (late) {
-      if (entry !== "fits") unreadReplies = 2;
+      if (!entry.startsWith("fits")) unreadReplies = 2;
       Object.defineProperties(feed, {
         clientHeight: { value: 400 },
-        scrollHeight: { value: entry === "fits" ? 400 : 1200 },
+        scrollHeight: { value: entry.includes("fits") ? 400 : 1200 },
       });
     }
     await act(async () => membership.resolve({ ...mark(), following: true }));
@@ -21312,21 +21289,27 @@ test.each([
         fireEvent.click(retry);
       }
       const tied = entry.startsWith("tie");
-      if (late && entry !== "fits")
+      if (late && !entry.startsWith("fits"))
         await (await pane()).findByText("Later reply");
       if (tied) {
         expect(write).not.toHaveBeenCalled();
         feed.scrollTop = 800;
         fireEvent.scroll(feed);
       }
+      if (entry === "live fits") {
+        await act(async () => receipt.resolve());
+        await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+        expect(write.mock.calls.map((call) => call[2])).toEqual([200, 300]);
+        return;
+      }
       await waitFor(() => expect(write).toHaveBeenCalledOnce());
       const at = write.mock.calls[0][2];
       if (!tied) expect(at).toBe(incoming.createAt);
       else expect(at).toBeGreaterThanOrEqual(incoming.createAt);
-      if (entry === "live" || entry === "fits") {
+      if (entry === "live" || entry.startsWith("fits")) {
         await act(async () => receipt.resolve());
         expect(write).toHaveBeenCalledOnce();
-        if (entry === "fits") {
+        if (entry.startsWith("fits")) {
           await act(async () => deliver?.());
           await (await pane()).findByText("Later reply");
         } else {
@@ -21334,6 +21317,7 @@ test.each([
           fireEvent.scroll(feed);
         }
         await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+        expect(write.mock.calls[1][2]).toBe(300);
       }
       if (late) return;
       await act(async () => receipt.resolve());
