@@ -80,6 +80,7 @@ async function readOutgoingPages(
 // never transfer a mounted article to a different server ID.
 function useArticleKeys(
   rows: TimelineMessage[],
+  afterGap: TimelineMessage[],
   userId: string,
   records: OutgoingRow[],
 ) {
@@ -89,7 +90,7 @@ function useArticleKeys(
     // A replacement in the same commit must not reuse a departing
     // article: React can still have focus on one of its links.
     const reserved = new Set(previous.values());
-    const result = rows.map((row) => {
+    const identify = (row: TimelineMessage) => {
       if (row.userId !== userId) return row;
       if (row.outgoing)
         return reserved.has(row.id)
@@ -103,9 +104,15 @@ function useArticleKeys(
       if (!row.localId && !records.some((post) => post.pendingId === key))
         return { ...row, localId: key };
       return { ...row, articleKey: key };
-    });
-    return { keys, result };
-  }, [rows, userId, previous, records]);
+    };
+    return {
+      keys,
+      result: {
+        messages: rows.map(identify),
+        afterGap: afterGap.map(identify),
+      },
+    };
+  }, [rows, afterGap, userId, previous, records]);
   if (
     keys.size !== previous.size ||
     [...keys].some(([id, key]) => previous.get(id) !== key)
@@ -265,8 +272,7 @@ export function useConversationOutgoing({
     if (history.length && hasMatchedReceipt()) retry.current?.();
   }, [history]);
   return {
-    messages: useArticleKeys(messages, userId, visible.records),
-    afterGap,
+    ...useArticleKeys(messages, afterGap, userId, visible.records),
     ownName: copy.you,
     renderOutgoing(post: OutgoingRow) {
       const { state } = post;

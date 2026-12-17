@@ -23,12 +23,14 @@ import {
   useChannelSwitchFade,
 } from "./ConversationTimeline.tsx";
 import {
+  articleKey,
   conversationRows,
   type OutgoingPlacement,
 } from "./conversation-rows.ts";
 import { outgoingDescription } from "./outgoing-copy.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { PostActionScope, usePostActionScope } from "./post-action-scope.ts";
+import { TimelineDays } from "./TimelineDays.tsx";
 import type { TimelineViewport } from "./timeline-viewport.ts";
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -486,133 +488,203 @@ test.each([null, "r".repeat(26)])(
   },
 );
 
-test.each(["history", "response", "reopen", "stored", "replaced", "next day"])(
-  "the focused link survives receipt persistence (%s)",
-  async (first) => {
-    const url = "https://example.com/next";
-    const { local, store, send, respond, confirmed, commit } =
-      await holdDelivery(null, url);
-    const timeline = (...posts: LocalChannelWindow["posts"]) => (
-      <PublishedLinkNavigation
-        value={{ serverUrl: "https://chat.example.com", open: vi.fn() }}
-      >
-        <ConversationTimeline
-          {...view}
-          offline={false}
-          page={page(...posts)}
-          connection={store.connection}
-        />
-      </PublishedLinkNavigation>
+test.each([
+  "history",
+  "expanded history",
+  "response",
+  "reopen",
+  "stored",
+  "replaced",
+  "next day",
+])("the focused link survives receipt persistence (%s)", async (first) => {
+  const overflow = first === "next day" || first === "expanded history";
+  const url = "https://example.com/next";
+  const { local, store, send, respond, confirmed, commit } = await holdDelivery(
+    null,
+    url,
+  );
+  const timeline = (...posts: LocalChannelWindow["posts"]) => (
+    <PublishedLinkNavigation
+      value={{ serverUrl: "https://chat.example.com", open: vi.fn() }}
+    >
+      <ConversationTimeline
+        {...view}
+        offline={false}
+        page={page(...posts)}
+        connection={store.connection}
+      />
+    </PublishedLinkNavigation>
+  );
+  const published = server(confirmed.id, first === "next day" ? 86400002 : 2, {
+    message: local.message,
+  });
+  let release!: (rows: PendingPost[]) => void;
+  if (first === "reopen") {
+    await act(async () => respond(confirmed));
+    store.connection.readPendingPosts.mockReturnValueOnce(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
     );
-    const published = server(
-      confirmed.id,
-      first === "next day" ? 86400002 : 2,
-      { message: local.message },
+  }
+  if (overflow) {
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("post-body-disclosure-content"))
+          return new DOMRect(0, 0, 500, 1300);
+        if (this.classList.contains("post-body-disclosure-viewport"))
+          return new DOMRect(
+            0,
+            0,
+            500,
+            this.hasAttribute("data-folded") ? 400 : 1300,
+          );
+        if (this.tagName === "A") return new DOMRect(0, 1000, 200, 30);
+        return new DOMRect();
+      });
+    onTestFinished(() => bounds.mockRestore());
+  }
+  const rendered = render(
+    first === "reopen" ? timeline(published) : timeline(),
+  );
+  if (overflow)
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show full message" }),
     );
-    let release!: (rows: PendingPost[]) => void;
-    if (first === "reopen") {
-      await act(async () => respond(confirmed));
-      store.connection.readPendingPosts.mockReturnValueOnce(
-        new Promise((resolve) => {
-          release = resolve;
-        }),
-      );
-    }
-    if (first === "next day") {
-      const bounds = vi
-        .spyOn(HTMLElement.prototype, "getBoundingClientRect")
-        .mockImplementation(function (this: HTMLElement) {
-          if (this.classList.contains("post-body-disclosure-content"))
-            return new DOMRect(0, 0, 500, 1300);
-          if (this.classList.contains("post-body-disclosure-viewport"))
-            return new DOMRect(
-              0,
-              0,
-              500,
-              this.hasAttribute("data-folded") ? 400 : 1300,
-            );
-          if (this.tagName === "A") return new DOMRect(0, 1000, 200, 30);
-          return new DOMRect();
-        });
-      onTestFinished(() => bounds.mockRestore());
-    }
-    const rendered = render(
-      first === "reopen" ? timeline(published) : timeline(),
-    );
-    if (first === "next day")
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Show full message" }),
-      );
-    const own = await screen.findByRole("link", { name: url });
-    if (first === "history") rendered.rerender(timeline(published));
-    const link =
-      first === "history"
-        ? screen
-            .getAllByRole("link", { name: url })
-            .find((item) => item !== own)
-        : own;
-    if (!link) throw Error("Missing published link");
-    const article = link.closest("article");
-    if (first === "next day")
-      Object.defineProperty(screen.getByRole("region"), "clientHeight", {
-        value: 400,
-      });
-    link.focus();
-    if (first === "reopen") await act(async () => release([local]));
-    else await act(async () => respond(confirmed));
-    if (first !== "history" && first !== "reopen")
-      rendered.rerender(timeline(published));
-    if (first === "replaced") {
-      const original = server("original", 1, {
-        message: "https://example.com/original",
-        pendingPostId: local.pendingId,
-      });
-      rendered.rerender(timeline(original));
-      const replacement = screen.getByRole("link", { name: original.message });
-      expect(replacement.closest("article") === article).toBe(false);
-      expect(document.activeElement === replacement).toBe(false);
-      await act(async () => {
-        commit(true);
-        await send.completion;
-      });
-      return;
-    }
-    if (first === "stored") {
-      const earlier = server("original", 1, {
-        message: url,
-        pendingPostId: local.pendingId,
-      });
-      rendered.rerender(timeline(published, earlier));
-    }
-    const check = () => {
-      const links = screen.getAllByRole("link", { name: url });
-      expect(links).toHaveLength(first === "stored" ? 2 : 1);
-      const target = links.find(
-        (item) => item.closest("article")?.dataset.postId === confirmed.id,
-      );
-      if (first === "next day") {
-        expect(
-          screen
-            .getByRole("button", { name: "Collapse message" })
-            .getAttribute("aria-expanded"),
-        ).toBe("true");
-        expect(target?.closest("[inert]")).toBeNull();
-      }
-      if (first !== "next day") {
-        expect(target === link).toBe(true);
-        expect(target?.closest("article")).toBe(article);
-      }
-      expect(document.activeElement === target).toBe(true);
-    };
-    check();
-    store.saved[0] = { ...local, confirmedPostId: confirmed.id };
+  const own = await screen.findByRole("link", { name: url });
+  if (first === "history") rendered.rerender(timeline(published));
+  const link =
+    first === "history"
+      ? screen.getAllByRole("link", { name: url }).find((item) => item !== own)
+      : own;
+  if (!link) throw Error("Missing published link");
+  const article = link.closest("article");
+  if (overflow)
+    Object.defineProperty(screen.getByRole("region"), "clientHeight", {
+      value: 400,
+    });
+  link.focus();
+  if (first === "expanded history") rendered.rerender(timeline(published));
+  if (first === "reopen") await act(async () => release([local]));
+  else await act(async () => respond(confirmed));
+  if (!first.endsWith("history") && first !== "reopen")
+    rendered.rerender(timeline(published));
+  if (first === "replaced") {
+    const original = server("original", 1, {
+      message: "https://example.com/original",
+      pendingPostId: local.pendingId,
+    });
+    rendered.rerender(timeline(original));
+    const replacement = screen.getByRole("link", { name: original.message });
+    expect(replacement.closest("article") === article).toBe(false);
+    expect(document.activeElement === replacement).toBe(false);
     await act(async () => {
       commit(true);
       await send.completion;
     });
-    check();
-  },
-);
+    return;
+  }
+  if (first === "stored") {
+    const earlier = server("original", 1, {
+      message: url,
+      pendingPostId: local.pendingId,
+    });
+    rendered.rerender(timeline(published, earlier));
+  }
+  const check = () => {
+    const links = screen.getAllByRole("link", { name: url });
+    expect(links).toHaveLength(first === "stored" ? 2 : 1);
+    const target = links.find(
+      (item) => item.closest("article")?.dataset.postId === confirmed.id,
+    );
+    if (overflow) {
+      expect(
+        screen
+          .getByRole("button", { name: "Collapse message" })
+          .getAttribute("aria-expanded"),
+      ).toBe("true");
+      expect(target?.closest("[inert]")).toBeNull();
+    }
+    if (!overflow) {
+      expect(target === link).toBe(true);
+      expect(target?.closest("article")).toBe(article);
+    }
+    expect(document.activeElement === target).toBe(true);
+  };
+  check();
+  store.saved[0] = { ...local, confirmedPostId: confirmed.id };
+  await act(async () => {
+    commit(true);
+    await send.completion;
+  });
+  check();
+});
+
+test("a retry above the gap and the original outgoing reply never share an article key", async () => {
+  const rootId = "r".repeat(26);
+  const { local, store, send, respond, confirmed, commit } =
+    await holdDelivery(rootId);
+  const props = {
+    channelId: local.channelId,
+    rootId,
+    connection: store.connection,
+    userId: "me",
+    history: [server("prior", 0, { rootId })],
+    placement: "afterGap" as const,
+    locale: "en" as const,
+    sessionIssue: vi.fn(),
+  };
+  const hook = renderHook(useConversationOutgoing, { initialProps: props });
+  await act(async () => {});
+  await act(async () => respond(confirmed));
+  const retry = server(confirmed.id, 2, { rootId });
+  hook.rerender({ ...props, history: [retry] });
+  const rows = () => [
+    ...hook.result.current.messages,
+    ...hook.result.current.afterGap,
+  ];
+  const timeline = () => (
+    <TimelineDays
+      messages={rows()}
+      surface="thread"
+      locale="en"
+      author={() => undefined}
+      unknownDate="Unknown"
+      boundary={{
+        index: hook.result.current.messages.length,
+        node: <hr key="gap" />,
+      }}
+    >
+      {(post) => <article key={articleKey(post)}>{post.id}</article>}
+    </TimelineDays>
+  );
+  const rendered = render(timeline());
+  expect(rows().map(articleKey)).toEqual([local.pendingId]);
+  store.saved[0] = { ...local, confirmedPostId: "original" };
+  await act(async () => {
+    commit(true);
+    await send.completion;
+    store.changed();
+  });
+  expect(rows().map((post) => post.id)).toEqual([retry.id, local.pendingId]);
+  rendered.rerender(timeline());
+  expect(new Set(rows().map(articleKey)).size).toBe(2);
+  expect(screen.getAllByRole("article").map((row) => row.textContent)).toEqual(
+    rows().map((post) => post.id),
+  );
+  const original = server("original", 1, {
+    rootId,
+    pendingPostId: local.pendingId,
+  });
+  hook.rerender({ ...props, history: [retry, original] });
+  expect(rows().map((post) => post.id)).toEqual([original.id, retry.id]);
+  rendered.rerender(timeline());
+  expect(new Set(rows().map(articleKey)).size).toBe(2);
+  expect(screen.getAllByRole("article").map((row) => row.textContent)).toEqual(
+    rows().map((post) => post.id),
+  );
+});
 
 test("a retry joins the older snapshot before the new attempt and receipt are read", async () => {
   const local = pending(1, { message: "Same text" });

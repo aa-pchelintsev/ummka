@@ -152,14 +152,16 @@ function updateClippedControls(text: HTMLDivElement, viewport: HTMLDivElement) {
 }
 
 // An outgoing post can remount under a different day on confirmation.
-export const ExpandedBodies = createContext<Set<string> | null>(null);
+export const ExpandedOutgoingBodies = createContext<Set<string> | null>(null);
 export function PostBodyDisclosure({
-  article,
+  pendingId,
+  outgoing,
   children,
   locale,
   maxHeight,
 }: {
-  article?: string;
+  pendingId?: string;
+  outgoing?: boolean;
   children: ReactNode;
   locale: EntryLanguage;
   maxHeight?: number;
@@ -172,14 +174,16 @@ export function PostBodyDisclosure({
   const contentChanges = useRef<MutationObserver | null>(null);
   const position = useRef<DisclosurePosition | null>(null);
   const owner = useContext(TimelineLayoutScrollOwner);
-  const remembered = useContext(ExpandedBodies);
-  const [expanded, setExpanded] = useState(() =>
-    Boolean(article && remembered?.has(article)),
-  );
+  const remembered = useContext(ExpandedOutgoingBodies);
+  // The published body might already be mounted when its pending ID
+  // becomes known. Adopt the outgoing expansion before clipping controls.
+  const [choice, setExpanded] = useState<boolean>();
+  const expanded = choice ?? Boolean(pendingId && remembered?.has(pendingId));
+  if (expanded && choice === undefined) setExpanded(true);
   function expand(value: boolean) {
-    if (article && remembered) {
-      if (value) remembered.add(article);
-      else remembered.delete(article);
+    if (outgoing && pendingId && remembered) {
+      if (value) remembered.add(pendingId);
+      else remembered.delete(pendingId);
     }
     setExpanded(value);
   }

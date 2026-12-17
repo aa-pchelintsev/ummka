@@ -8,9 +8,9 @@ import {
 import { isAndroid } from "../build-platform.ts";
 import { isChannelJoin } from "../mattermost/channel-event-details.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
-import { articleKey, type TimelineMessage } from "./conversation-rows.ts";
+import type { TimelineMessage } from "./conversation-rows.ts";
 import { useAccountTimeZone } from "./display-preferences.ts";
-import { ExpandedBodies } from "./PostBodyDisclosure.tsx";
+import { ExpandedOutgoingBodies } from "./PostBodyDisclosure.tsx";
 import {
   type PrivateNotice,
   PrivateSystemMessage,
@@ -223,7 +223,9 @@ export function TimelineDays({
   const [expandedBodies] = useState(() => new Set<string>());
   useLayoutEffect(() => {
     if (!expandedBodies.size) return;
-    const visible = new Set(messages.map(articleKey));
+    const visible = new Set(
+      messages.filter((row) => row.outgoing).map((row) => row.id),
+    );
     for (const key of expandedBodies)
       if (!visible.has(key)) expandedBodies.delete(key);
   }, [expandedBodies, messages]);
@@ -418,7 +420,7 @@ export function TimelineDays({
   });
   return (
     <PresentEventProfile value={separateEvents ? dialog.present : null}>
-      <ExpandedBodies value={expandedBodies}>
+      <ExpandedOutgoingBodies value={expandedBodies}>
         <EventProfileFocus.Provider value={setProfileGroup}>
           {boundary?.index === 0 && boundary.node}
           {days.map(({ key, full, label, iso, rows }) => (
@@ -453,7 +455,7 @@ export function TimelineDays({
             boundary.index === messages.length &&
             boundary.node}
         </EventProfileFocus.Provider>
-      </ExpandedBodies>
+      </ExpandedOutgoingBodies>
       {dialog.card}
     </PresentEventProfile>
   );
