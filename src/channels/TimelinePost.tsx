@@ -37,7 +37,8 @@ import {
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import { PublishedPostActions } from "./PublishedPostActions.tsx";
-import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { PublishedPostCards } from "./PublishedPostCards.tsx";
 import { PublishedPostReactions } from "./PublishedPostReactions.tsx";
 import {
   canUsePublishedPostActions,

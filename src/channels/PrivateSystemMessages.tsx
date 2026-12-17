@@ -18,7 +18,8 @@ import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
 import { type Invitation, OutsideMention } from "./OutsideMention.tsx";
 import { ProfileAvatar } from "./ProfileAvatar.tsx";
-import { PublishedPostBody, PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostBody } from "./PublishedPostBody.tsx";
+import { PublishedPostCards } from "./PublishedPostCards.tsx";
 import { initials } from "./profile-initials.ts";
 import {
   type PublishedBlock,

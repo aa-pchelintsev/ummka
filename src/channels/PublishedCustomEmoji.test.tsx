@@ -17,7 +17,7 @@ import {
   PublishedCustomEmoji,
   PublishedEmojiAccount,
 } from "./PublishedCustomEmoji.tsx";
-import { PublishedPostCards } from "./PublishedPostBody.tsx";
+import { PublishedPostCards } from "./PublishedPostCards.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import {
