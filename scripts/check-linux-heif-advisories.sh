@@ -4,7 +4,7 @@ set -eu
 version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' vendor/libheif/release.json)
 report=$(mktemp)
 trap 'rm -f "$report"' EXIT
-curl -fsSL --retry 3 --max-time 40 --get https://services.nvd.nist.gov/rest/json/cves/2.0 \
+curl -fsSL --retry 3 --retry-connrefused --max-time 40 --get https://services.nvd.nist.gov/rest/json/cves/2.0 \
     --data-urlencode "cpeName=cpe:2.3:a:struktur:libheif:$version:*:*:*:*:*:*:*" \
     --data-urlencode isVulnerable --output "$report"
 # Reject incomplete responses. NVD returns up to 2,000 matches on the first page.
