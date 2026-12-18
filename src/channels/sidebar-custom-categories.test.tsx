@@ -1106,6 +1106,18 @@ function moveInsideCatalog(
   );
 }
 
+test("the category toggle exposes its state and shortcuts without a hover tooltip", async () => {
+  start();
+  const toggle = await screen.findByRole("button", {
+    name: "Collapse category · Studio",
+    expanded: true,
+  });
+  expect(toggle.closest("[data-tooltip], [title]")).toBeNull();
+  expect(toggle.getAttribute("aria-keyshortcuts")).toBe(
+    "Alt+ArrowUp Alt+ArrowDown",
+  );
+});
+
 function dragBounds(element: Element, top: number, height: number) {
   vi.spyOn(element, "getBoundingClientRect").mockReturnValue(
     DOMRect.fromRect({ x: 0, y: top, width: 250, height }),

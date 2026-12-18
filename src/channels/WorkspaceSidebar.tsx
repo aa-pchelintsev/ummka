@@ -539,7 +539,7 @@ export function WorkspaceSidebar({
                 id={headingId}
                 aria-label={section.title}
                 tabIndex={-1}
-                data-tooltip={section.title}
+                data-tooltip={categoryActions ? undefined : section.title}
                 ref={(node) => {
                   if (node) headingTargets.current.set(section.id, node);
                   else headingTargets.current.delete(section.id);
@@ -556,7 +556,6 @@ export function WorkspaceSidebar({
                       !!context.actions.blocked([section.id + ":collapsed"])
                     }
                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                    data-tooltip={text.headingHelp}
                     onClick={() => void changeHeading(section)}
                     onKeyDown={(event) => {
                       if (

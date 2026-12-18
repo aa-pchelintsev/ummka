@@ -16,7 +16,6 @@ export const sidebarCategoryCopy = {
     confirmRead: "Mark read",
     privateLeave:
       "You’ll need another invitation to rejoin this private channel.",
-    headingHelp: "Expand or collapse. Alt + ↑ or ↓ moves the category.",
     muteCategory: "Mute category",
     unmuteCategory: "Unmute category",
     read: "Mark as read",
@@ -131,7 +130,6 @@ export const sidebarCategoryCopy = {
     confirmRead: "Отметить",
     privateLeave:
       "Чтобы вернуться в закрытый канал, понадобится новое приглашение.",
-    headingHelp: "Свернуть или развернуть. Alt + ↑ или ↓ перемещает категорию.",
     muteCategory: "Приглушить категорию",
     unmuteCategory: "Включить звук категории",
     read: "Отметить прочитанным",
