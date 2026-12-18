@@ -48,7 +48,7 @@ chmod +x "$UMMKA_TEST_LAUNCHER"
 
 export UMMKA_TEST_MODE="${3:-extract}"
 unset APPIMAGE_EXTRACT_AND_RUN NO_CLEANUP
-xvfb-run -a dbus-run-session -- sh -eu -s -- "$fixture" <<'SESSION'
+sh scripts/with-appimage-display.sh sh -eu -s -- "$fixture" <<'SESSION'
 export HOME="$1" GDK_BACKEND=x11 TMPDIR="$1/tmp"
 mkdir "$TMPDIR"
 case "$UMMKA_TEST_MODE" in

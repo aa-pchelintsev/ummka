@@ -103,7 +103,7 @@ jobs:
           image=ummka-linux-amd64.AppImage
           zsync -i "$image" -o reconstructed "$image.zsync"
           cmp reconstructed "$image"
-      - run: xvfb-run -a dbus-run-session -- sh scripts/check-linux-appimage.sh
+      - run: sh scripts/with-appimage-display.sh sh scripts/check-linux-appimage.sh
       - run: sh scripts/check-appimage-upgrade.sh artifacts/ummka-linux-amd64.AppImage artifacts/ummka-linux-amd64.AppImage
       - run: sh scripts/check-appimage-upgrade.sh artifacts/ummka-linux-amd64.AppImage artifacts/ummka-linux-amd64.AppImage fuse
       - name: Sign the tested AppImage
