@@ -42,6 +42,7 @@ import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.t
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import {
+  type Conversation,
   conversationName,
   directPartnerId,
   indexChannelProfiles,
@@ -138,6 +139,7 @@ import {
   draftFileAnnouncement,
 } from "./composer-file-copy.ts";
 import { composerMentionSource } from "./composer-mention-source.ts";
+import { conversationLabels, roomHeading } from "./conversation-labels.ts";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
 import { DraftComposer, type DraftSelection } from "./DraftComposer.tsx";
@@ -376,10 +378,6 @@ function ConversationRoute({
       </PublishedMentionProfiles>
     </div>
   );
-}
-
-function roomHeading(name: string, kind?: string) {
-  return kind === "O" || kind === "P" ? `# ${name}` : name;
 }
 
 function Notice({
@@ -1496,14 +1494,7 @@ export function ChannelsWorkspace({
     language,
     {
       format: settings?.nameFormat,
-      roomName: (room) =>
-        conversationName(
-          room,
-          userId,
-          profiles,
-          settings?.nameFormat ?? "username",
-          language,
-        ),
+      roomName: knownRoomName,
       channel: (id, allTeams) => {
         const room = resultRooms.get(id);
         if (!room?.title) return undefined;
@@ -1837,40 +1828,11 @@ export function ChannelsWorkspace({
   function inboxRoomName(id: string) {
     const room = inboxRooms?.get(id);
     if (!room || !settings) return undefined;
-    const display = conversationName(
-      room,
-      userId,
-      profiles,
-      settings.nameFormat,
-      language,
-    );
+    const display = knownRoomName(room);
     return (
       display &&
       (room.kind === "D" || room.kind === "G" ? display : `# ${display}`)
     );
-  }
-  const draftText = draftCopy[language];
-  function draftLabel() {
-    if (!channel) return draftText.generic;
-    if (channel.kind !== "D" && channel.kind !== "G")
-      return draftText.channel(channel.displayName || channel.name);
-    if (
-      channel.kind === "D" &&
-      directPartnerId(channel.name, userId) === userId
-    )
-      return draftText.self;
-    const name =
-      settings &&
-      conversationName(
-        channel,
-        userId,
-        profiles,
-        settings.nameFormat,
-        language,
-      );
-    return name && (channel.kind !== "G" || name !== channel.name)
-      ? draftText.direct(name)
-      : draftText.generic;
   }
   useEffect(() => {
     for (const issue of [
@@ -4364,7 +4326,7 @@ export function ChannelsWorkspace({
     const title = roomHeading(knownRoomName(room), room.kind);
     return row.rootId ? `${draftsText.thread} · ${title}` : title;
   }
-  function knownRoomName(room: NonNullable<typeof channel>) {
+  function knownRoomName(room: Conversation) {
     return conversationName(
       room,
       userId,
@@ -4381,25 +4343,18 @@ export function ChannelsWorkspace({
       currentRoomName ||
       (channel.kind === "D" ? text.conversation.D : text.nav)
     : text.choose;
-  const directPartner =
-    channel?.kind === "D" && channel.deleteAt === 0
-      ? directPartnerId(channel.name, userId)
-      : null;
-  const directProfile = directPartner
-    ? profiles.byId.get(directPartner)
+  const labels = conversationLabels(
+    channel,
+    userId,
+    language,
+    settings && knownRoomName,
+  );
+  const directProfile = labels.partner
+    ? profiles.byId.get(labels.partner)
     : undefined;
   const channelInfoId = useId();
   const topicSource = channel?.deleteAt === 0 ? channel.header : undefined;
   const channelTopic = useCompactChannelField(topicSource);
-  let channelDescription = "";
-  if (channel) {
-    const { kind } = channel;
-    if (channel.deleteAt > 0) channelDescription = text.conversation.archived;
-    else if (kind === "D" && directPartnerId(channel.name, userId) === userId)
-      channelDescription = text.conversation.self;
-    else if (kind === "O" || kind === "P" || kind === "D" || kind === "G")
-      channelDescription = text.conversation[kind];
-  }
   const roomTitle = roomHeading(channelTitle, channel?.kind);
   const pinsInCurrentRoom = pinsSource === channel?.id;
   const pinsName = pinsRoom
@@ -5398,7 +5353,7 @@ export function ChannelsWorkspace({
           reader,
           acceptedReply,
         )}
-        label={rootId ? draftText.reply : draftLabel()}
+        label={rootId ? draftCopy[language].reply : labels.composer()}
         language={language}
         online={online}
         sessionIssue={sessionIssue}
@@ -5723,7 +5678,7 @@ export function ChannelsWorkspace({
                       headingId={id}
                       headingRef={ref}
                       title={channelTitle}
-                      description={channelDescription}
+                      description={labels.description}
                       directProfile={directProfile}
                       topic={channelTopic}
                       openedTopic={
@@ -5910,11 +5865,7 @@ export function ChannelsWorkspace({
               channelId={channel.id}
               hidden={fileDestination}
               restoreButton={infoChannel.fileOrigin?.button}
-              name={
-                channel.kind === "O" || channel.kind === "P"
-                  ? "# " + channelTitle
-                  : channelTitle
-              }
+              name={roomTitle}
               language={language}
               online={online}
               back={() => backToInfo("files")}
@@ -5947,11 +5898,7 @@ export function ChannelsWorkspace({
                 groupConstrained: channel.groupConstrained,
               }}
               channelId={channel.id}
-              name={
-                channel.kind === "O" || channel.kind === "P"
-                  ? "# " + channelTitle
-                  : channelTitle
-              }
+              name={roomTitle}
               language={language}
               online={online}
               nameFormat={settings?.nameFormat ?? "username"}

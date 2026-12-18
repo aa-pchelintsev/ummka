@@ -3125,13 +3125,13 @@ test("a hidden saved page remains traversable, preserves the previous rows on re
 });
 
 test.each([
-  ["O", "Public channel", "Home"],
-  ["P", "Private channel", "Home"],
-  ["D", "Direct message", "Direct message"],
-  ["G", "Group message", "Home"],
+  ["O", "Public channel", "Home", "Message #Home…"],
+  ["P", "Private channel", "Home", "Message #Home…"],
+  ["D", "Direct message", "Direct message", "Write a message…"],
+  ["G", "Group message", "Home", "Message Home…"],
 ] as const)(
   "describes a %s conversation with no saved topic",
-  async (homeKind, description, title) => {
+  async (homeKind, description, title, composer) => {
     fixture({
       homeKind,
       homeHeader: " \n ",
@@ -3141,6 +3141,7 @@ test.each([
       name: `Channel menu, ${title}`,
       description,
     });
+    await screen.findByRole("textbox", { name: composer });
     expect(button.closest("h1")?.getAttribute("aria-label")).toBe(title);
     expect(
       button
@@ -3158,6 +3159,7 @@ test("describes the known conversation with yourself through its channel identit
       description: "Notes to yourself",
     }),
   ).toBeTruthy();
+  await screen.findByRole("textbox", { name: "Message yourself…" });
 });
 
 test("opens the formatted saved topic and restores its opener before switching conversations", async () => {

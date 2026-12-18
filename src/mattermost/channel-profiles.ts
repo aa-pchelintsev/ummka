@@ -169,7 +169,7 @@ const groupOrder = {
   en: new Intl.Collator("en", { numeric: true }),
   ru: new Intl.Collator("ru", { numeric: true }),
 };
-type Conversation = { kind: string; name: string; displayName: string };
+export type Conversation = { kind: string; name: string; displayName: string };
 
 export function conversationName(
   channel: Conversation,
