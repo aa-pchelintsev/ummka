@@ -9272,9 +9272,14 @@ test.each(["partial", "complete", "confirmed"])(
   },
 );
 
-test.each([true, false])(
-  "a post recovery probe publishes the committed snapshot (empty: %s)",
-  async (empty) => {
+test.each([
+  { empty: true, peer: true },
+  { empty: false, peer: true },
+  { empty: true, peer: false },
+  { empty: false, peer: false },
+])(
+  "a post recovery probe publishes the committed snapshot (empty: $empty, peer: $peer)",
+  async ({ empty, peer }) => {
     const userId = "a".repeat(26),
       channelId = "c".repeat(26),
       postId = "p".repeat(26);
@@ -9309,7 +9314,7 @@ test.each([true, false])(
         ];
     const body = {
       id: postId,
-      userId,
+      userId: peer ? "f".repeat(26) : userId,
       channelId,
       rootId: "r".repeat(26),
       createAt: 1,
@@ -9338,7 +9343,12 @@ test.each([true, false])(
     try {
       expect(
         await owner.probeReaction(
-          { channelId, postId, action: "dirty", revision: "10" },
+          {
+            channelId,
+            postId,
+            action: peer ? "peer" : "dirty",
+            revision: "10",
+          },
           account.lifetime,
         ),
       ).toBe(true);

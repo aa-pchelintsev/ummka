@@ -55,7 +55,7 @@ export type QueuedHistory = {
   deletions: Record<string, PostEventWrite>;
 };
 export type ReactionWork = Pick<Work, "channelId" | "postId" | "revision"> & {
-  action: "done" | "dirty" | "exact" | "body";
+  action: "done" | "dirty" | "peer" | "exact" | "body";
 };
 type ReactionBaseline = {
   captured: number;
@@ -162,7 +162,12 @@ export function accountHistorySync(
   let reactionRetry: ReturnType<typeof setTimeout> | undefined;
   const deferredReactions = new Map<
     string,
-    { channelId: string; at: number; delay: number }
+    {
+      channelId: string;
+      at: number;
+      delay: number;
+      action: ReactionWork["action"];
+    }
   >();
   let notifyCatalogWait: (() => void) | undefined;
   let connection: AbortController | undefined;
@@ -722,13 +727,21 @@ export function accountHistorySync(
         const skipped = new Set<string>();
         const failedPosts = new Set<string>();
         const unfinished = new Set<string>();
+        function defer(
+          postId: string,
+          failed: { channelId: string; action: ReactionWork["action"] },
+        ) {
+          failedPosts.add(postId);
+          // A cached peer post cannot contribute to received activity.
+          if (failed.action !== "peer")
+            for (const team of activityTeams(state, failed.channelId))
+              unfinished.add(team);
+        }
         const checked = new Set<string>();
         const now = Date.now();
         for (const [postId, failed] of deferredReactions) {
           if (failed.at <= now) continue;
-          failedPosts.add(postId);
-          for (const team of activityTeams(state, failed.channelId))
-            unfinished.add(team);
+          defer(postId, failed);
         }
         for (;;) {
           active.throwIfAborted();
@@ -799,18 +812,17 @@ export function accountHistorySync(
             } catch (error) {
               if (rateLimitedResponse(error)) throw error;
               active.throwIfAborted();
-              failedPosts.add(row.postId);
+              defer(row.postId, row);
               const delay = Math.min(
                 60000,
                 (deferredReactions.get(row.postId)?.delay ?? 500) * 2,
               );
               deferredReactions.set(row.postId, {
                 channelId,
+                action,
                 delay,
                 at: Date.now() + delay,
               });
-              for (const team of activityTeams(state, channelId))
-                unfinished.add(team);
               if (error instanceof ResponseError) void releaseErrorBody(error);
             }
           }

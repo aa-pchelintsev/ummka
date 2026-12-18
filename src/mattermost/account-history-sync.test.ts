@@ -2753,45 +2753,57 @@ test("failed reaction work skips only that post across multiple batches", async 
   }
 });
 
-test("a new reaction bypasses another post's retry in the same channel", async () => {
-  vi.useFakeTimers();
-  const { sync, owner, store, channelId, lifetime } = fixture(200);
-  const failed: ReactionWork = {
-    channelId,
-    postId: "a".repeat(26),
-    action: "dirty",
-    revision: "1",
-  };
-  const healthy = { ...failed, postId: "b".repeat(26), revision: "2" };
-  const pending = new Set([failed]);
-  store.pendingReactions.mockImplementation(async (_, posts) =>
-    [...pending].filter((row) => !posts.includes(row.postId)),
-  );
-  store.finishReaction.mockImplementation(async (row: ReactionWork) => {
-    pending.delete(row);
-  });
-  owner.reaction.mockRejectedValueOnce(
-    new ResponseError(new Response(null, { status: 502 })),
-  );
-  try {
-    sync.online(true);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(owner.reaction).toHaveBeenCalledTimes(1);
-    pending.add(healthy);
-    await sync.notice({
-      kind: "reactions",
-      addresses: [{ channelId, postId: healthy.postId }],
+test.each(["dirty", "peer"] as const)(
+  "a new reaction bypasses a %s retry and only own work holds the baseline",
+  async (action) => {
+    vi.useFakeTimers();
+    const { sync, owner, store, channelId, lifetime } = fixture(200);
+    const failed: ReactionWork = {
+      channelId,
+      postId: "a".repeat(26),
+      action,
+      revision: "1",
+    };
+    const healthy: ReactionWork = {
+      ...failed,
+      action: "dirty",
+      postId: "b".repeat(26),
+      revision: "2",
+    };
+    const pending = new Set([failed]);
+    store.pendingReactions.mockImplementation(async (_, posts) =>
+      [...pending].filter((row) => !posts.includes(row.postId)),
+    );
+    store.finishReaction.mockImplementation(async (row: ReactionWork) => {
+      pending.delete(row);
     });
-    await vi.advanceTimersByTimeAsync(999);
-    expect([...pending]).toEqual([failed]);
-    expect(owner.reaction).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(pending.size).toBe(0);
-  } finally {
-    lifetime.abort();
-    vi.useRealTimers();
-  }
-});
+    owner.reaction.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 502 })),
+    );
+    try {
+      sync.online(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(owner.reaction).toHaveBeenCalledTimes(1);
+      expect(owner.initializeActivity).toHaveBeenCalledTimes(
+        action === "peer" ? 1 : 0,
+      );
+      pending.add(healthy);
+      await sync.notice({
+        kind: "reactions",
+        addresses: [{ channelId, postId: healthy.postId }],
+      });
+      await vi.advanceTimersByTimeAsync(999);
+      expect([...pending]).toEqual([failed]);
+      expect(owner.reaction).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(pending.size).toBe(0);
+      expect(owner.initializeActivity).toHaveBeenCalledOnce();
+    } finally {
+      lifetime.abort();
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("shared reaction reads leave the page slot free but apply their rate limit across connections", async () => {
   const { accountBackgroundPages } = await import("./thread-history-sync.ts");

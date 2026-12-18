@@ -1306,7 +1306,7 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
     assert_eq!(first.as_array().unwrap().len(), 1);
     let peer = &first[0];
     assert_eq!(peer["postId"], OTHER);
-    assert_eq!(peer["action"], "dirty");
+    assert_eq!(peer["action"], "peer");
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address(OTHER), false)?
     else {
         panic!("missing pending event");
@@ -1333,7 +1333,7 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
     .apply(&mut view)?;
     let again = pending_reactions(&mut view)?;
     let removal = &again[0];
-    assert_eq!(removal["action"], "dirty");
+    assert_eq!(removal["action"], "peer");
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address(OTHER), false)?
     else {
         panic!("missing removal");

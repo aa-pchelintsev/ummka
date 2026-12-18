@@ -1648,7 +1648,7 @@ export async function openAccountRestConnection(
     postId: string,
     active: AbortSignal,
     requestedFile?: string,
-    reactionProbe = false,
+    reactionProbe?: "ownership" | "snapshot",
   ) {
     const load = await historyWriter.begin(channelId);
     const changes: ReturnType<typeof channelPostChange>[] = [];
@@ -1656,7 +1656,7 @@ export async function openAccountRestConnection(
     try {
       const post = await posts.getPost({ postId }, { signal: active });
       if (
-        reactionProbe &&
+        reactionProbe === "ownership" &&
         post.userId !== userId &&
         post.id === postId &&
         post.channelId === channelId
@@ -5146,16 +5146,22 @@ export async function openAccountRestConnection(
         historyChanges.activityChanged();
         return saved.membership === snapshot.membership;
       },
-      probeReaction({ channelId, postId }, signal) {
+      probeReaction({ channelId, postId, action }, signal) {
         return backgroundPage(signal, () =>
-          refreshStoredPost(channelId, postId, signal, undefined, true),
+          refreshStoredPost(
+            channelId,
+            postId,
+            signal,
+            undefined,
+            action === "body" ? "ownership" : "snapshot",
+          ),
         );
       },
       reaction({ channelId, postId, action }, signal) {
         return confirmAccountReaction(
           { channelId, postId },
           signal,
-          action !== "dirty",
+          action === "body" || action === "exact",
         );
       },
       async verifyPost(channelId, postId, signal) {
