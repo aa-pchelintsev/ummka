@@ -148,51 +148,66 @@ export async function checkAttachmentImages(online: boolean) {
       }
     }
     async function checkAddress(
-      request = {
-        ...box,
-        access: online ? ("obtain" as const) : ("cache" as const),
-      },
-      status = 200,
+      connection: Connection,
+      request: AttachmentImageRequest,
+      status: number,
+      revision?: number,
     ) {
-      const path = await invoke<string>("grant_image_source", {
-        rid: signed.rid,
-        source: {
-          kind: "attachment",
-          request,
-        },
-      });
+      const sources = connection.imageSources;
+      const target = { kind: "attachment" as const, request, revision };
+      const reader = new AbortController();
+      const leaving = new AbortController();
       try {
+        const [shared, address] = await Promise.all([
+          sources.acquire(target, leaving.signal),
+          sources.acquire(target, reader.signal),
+        ]);
+        check(address.url === shared.url, "readers did not share the URL");
+        leaving.abort();
         const image = new Image();
-        const origin =
-          import.meta.env.UMMKA_PLATFORM === "android"
-            ? "http://ummka-image.localhost"
-            : "ummka-image://localhost";
-        image.src = `${origin}/${path}`;
+        image.src = address.url;
         const decoded = await image.decode().then(
           () => true,
           () => false,
         );
-        const result = await invoke<{ status: number }>("image_source_result", {
-          path,
-        });
+        const result = await address.result(reader.signal);
         check(
-          result.status === status && decoded === (status === 200),
-          `image URL status ${result.status}, expected ${status}`,
+          result?.status === status && decoded === (status === 200),
+          `image URL status ${result?.status}, expected ${status}`,
         );
-        if (!decoded) return;
-        const { variant } = request;
-        check(
-          image.naturalWidth === (variant === "preview" ? 48 : 4) &&
-            image.naturalHeight === (variant === "preview" ? 32 : 2),
-          "internal " + variant + " URL",
-        );
+        if (decoded) {
+          const preview = request.variant === "preview";
+          check(
+            image.naturalWidth === (preview ? 48 : 4) &&
+              image.naturalHeight === (preview ? 32 : 2),
+            `internal ${request.variant} URL`,
+          );
+        }
+        reader.abort();
+        check(!sources.peek(target), "unused URL still registered");
+        return address.url;
       } finally {
-        await invoke("revoke_image_source", { path });
+        leaving.abort();
+        reader.abort();
       }
     }
-    await Promise.all([checkAddress(), checkAddress()]);
+    async function checkRevisions(variant: AttachmentImageRequest["variant"]) {
+      const request: AttachmentImageRequest = {
+        ...box,
+        variant,
+        access: online ? "obtain" : "cache",
+      };
+      const [first, next] = await Promise.all([
+        checkAddress(signed, request, 200),
+        checkAddress(signed, request, 200, 1),
+      ]);
+      check(first !== next, "reused a previous revision");
+    }
+    await checkRevisions("thumbnail");
+    await checkAddress(other, box, 204);
     if (online) {
       await checkAddress(
+        signed,
         {
           ...box,
           fileId: "d".repeat(26),
@@ -202,6 +217,7 @@ export async function checkAttachmentImages(online: boolean) {
         403,
       );
       await checkAddress(
+        signed,
         { ...box, fileId: "x".repeat(26), access: "obtain" },
         422,
       );
@@ -218,12 +234,7 @@ export async function checkAttachmentImages(online: boolean) {
         wide.pixels.length === 4 * 2896 * 362,
       "bounded wide image",
     );
-    const preview = {
-      ...box,
-      variant: "preview" as const,
-      access: online ? ("obtain" as const) : ("cache" as const),
-    };
-    await Promise.all([checkAddress(preview), checkAddress(preview)]);
+    await checkRevisions("preview");
     const jpeg = await signed.readAttachmentImage({
       ...box,
       variant: "preview",
