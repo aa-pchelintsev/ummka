@@ -45,6 +45,7 @@ test.each([
             unreadable: vi.fn(),
             message: "",
             change: vi.fn(),
+            onEdit: vi.fn(),
             emojiAccount: {
               readRecentEmoji: vi.fn(),
               rememberRecentEmoji: vi.fn(),

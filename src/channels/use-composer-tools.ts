@@ -56,6 +56,7 @@ export function useComposerTools({
   draft,
   message,
   change,
+  onEdit,
   emojiAccount,
   formattingKey,
   online,
@@ -71,6 +72,7 @@ export function useComposerTools({
   draft?: { pendingInput: () => AbortSignal; refresh: () => Promise<void> };
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
+  onEdit: (message: string, caret: number) => void;
   emojiAccount: ComposerEmojiHistoryAccount;
   formattingKey: FormattingBarContext;
   online: boolean;
@@ -198,7 +200,8 @@ export function useComposerTools({
     if (next.text === message) focusField();
     else {
       focus.current = "field";
-      change(next.text, undefined, recalled);
+      if (change(next.text, undefined, recalled))
+        onEdit(next.text, next.selection[1]);
     }
   }
   function format(action: ComposerFormat) {
@@ -258,6 +261,7 @@ export function useComposerTools({
     const changed = updated !== saved.text;
     if (changed && !change(updated, saved.text)) return false;
     const caret = start + insert.length;
+    if (changed) onEdit(updated, caret);
     selection.current = { text: updated, range: [caret, caret, "none"] };
     return changed;
   }

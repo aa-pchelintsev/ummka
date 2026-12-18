@@ -544,6 +544,7 @@ function DraftField({
     draft: editor,
     message: state.message,
     change: changeMessage,
+    onEdit: (value, caret) => suggestions.trackEdit(value, caret),
     emojiAccount,
     historyAccount: emojiAccount.lifetime,
     formattingKey,

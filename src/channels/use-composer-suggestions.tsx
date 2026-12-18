@@ -576,8 +576,7 @@ export function useComposerSuggestions({
   function dismiss() {
     retain(null);
   }
-  function type(node: HTMLTextAreaElement) {
-    const value = node.value;
+  function trackEdit(value: string, caret: number) {
     if (pickedMention && value !== message) {
       // An edit before the completion shifts the whole unchanged suffix,
       // including any punctuation that was present when the channel was picked.
@@ -585,7 +584,7 @@ export function useComposerSuggestions({
       const from = pickedMention.from + delta;
       if (
         delta !== 0 &&
-        node.selectionStart <= from &&
+        caret <= from &&
         value.endsWith(message.slice(pickedMention.from))
       ) {
         setPickedMention({
@@ -602,7 +601,7 @@ export function useComposerSuggestions({
         const separator = moveChannelSeparator(
           message,
           value,
-          node.selectionStart,
+          caret,
           pickedMention.from + pickedMention.text.length,
           pickedMention.separator,
         );
@@ -610,6 +609,10 @@ export function useComposerSuggestions({
           setPickedMention({ ...pickedMention, separator });
       }
     }
+  }
+  function type(node: HTMLTextAreaElement) {
+    const value = node.value;
+    trackEdit(value, node.selectionStart);
     const commandInput = source && value.startsWith("/");
     // Android keyboards can keep the current word composing until a tap.
     // Keep mention results available while the IME owns keyboard events.
@@ -868,6 +871,7 @@ export function useComposerSuggestions({
         dismiss();
     },
     type,
+    trackEdit,
     select,
     composition,
     keyDown,
