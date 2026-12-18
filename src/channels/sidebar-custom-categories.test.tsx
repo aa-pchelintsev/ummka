@@ -1279,6 +1279,35 @@ test.runIf(!isMobile).each([
 );
 
 test.runIf(!isMobile)(
+  "a press intercepted by a tooltip cannot drag the category underneath",
+  async () => {
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      },
+      { capture: true, once: true },
+    );
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const scroll = categoryDragBounds(source);
+    const drag = () => {
+      dragPointer(source, "pointerdown", 170);
+      dragPointer(scroll, "pointermove", 32);
+      dragPointer(scroll, "pointerup", 32);
+    };
+    drag();
+    expect(move).not.toHaveBeenCalled();
+    drag();
+    expect(move).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.runIf(!isMobile)(
   "opening Quick Switch cancels a category drag before a backdrop release",
   async () => {
     const { move } = categoryOrderFixture();

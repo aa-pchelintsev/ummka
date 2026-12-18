@@ -365,6 +365,7 @@ export function useSidebarDrag(
     }
 
     function pointerDown(event: PointerEvent) {
+      if (event.defaultPrevented) return;
       if (active?.kind === "keyboard") end(undefined, true);
       suppressClick = false;
       if (event.button !== 0 || !event.isPrimary || waiting || active) return;
