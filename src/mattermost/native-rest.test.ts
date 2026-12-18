@@ -8511,6 +8511,53 @@ test("confirmed languages survive cache failures without retaining old WebView a
   }
 });
 
+test("a failed language cache write does not block the next save or replace a newer stored profile", async () => {
+  const id = "u".repeat(26);
+  const failure = Error("write failed");
+  const read = vi
+    .spyOn(UsersApi.prototype, "getUser")
+    .mockResolvedValue({ id, locale: "en", updateAt: 10 });
+  const patch = vi
+    .spyOn(UsersApi.prototype, "patchUser")
+    .mockResolvedValue({ id, locale: "ru", updateAt: 11 });
+  const store = vi
+    .fn()
+    .mockRejectedValueOnce(failure)
+    .mockResolvedValueOnce({ locale: "es", profileUpdatedAt: 12 });
+  ipc.mockImplementation(async (command, args) => {
+    if (command === "open_rest_connection") return 27;
+    if (command === "store_account_display_language") return store(args);
+    if (command === "read_account_display_language") return null;
+    if (command === "close_rest_connection") return;
+    throw Error(command);
+  });
+  const account = await openAccountRestConnection(
+    "https://chat.example.test",
+    id,
+  );
+  try {
+    await expect(account.refreshAccountDisplayLanguage()).rejects.toBe(failure);
+    // The patch confirms the requested locale. The cache keeps the newest profile.
+    await expect(account.updateAccountDisplayLanguage("ru")).resolves.toBe(
+      "ru",
+    );
+    expect(store).toHaveBeenLastCalledWith({
+      rid: 27,
+      locale: "ru",
+      profileUpdatedAt: 11,
+    });
+    await expect(account.readCachedAccountDisplayLanguage()).resolves.toBe(
+      "es",
+    );
+    await expect(account.refreshAccountDisplayLanguage()).resolves.toBe("es");
+    expect(store).toHaveBeenCalledTimes(2);
+  } finally {
+    read.mockRestore();
+    patch.mockRestore();
+    await account.close();
+  }
+});
+
 test("an earlier profile read with the same timestamp cannot undo a cached language save", async () => {
   const id = "u".repeat(26);
   const url = "https://chat.example.test";
