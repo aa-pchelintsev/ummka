@@ -7995,7 +7995,7 @@ test.each(["same", "tied"] as const)(
   },
 );
 
-test.each(["composer", "directory"] as const)(
+test.each(["composer", "directory", "discarded directory"] as const)(
   "cold %s refresh reads the newer signed choice before any recovery PUT",
   async (entry) => {
     const userId = "a".repeat(26);
@@ -8030,7 +8030,9 @@ test.each(["composer", "directory"] as const)(
             recentSchedule: newer,
             emojiTone: "1F3FB",
           });
-          return command === "store_team_directory" ? true : preferences;
+          return command === "store_team_directory"
+            ? entry !== "discarded directory"
+            : preferences;
         }
         case "store_composer_preference":
           order.push("authorize");
@@ -8075,8 +8077,10 @@ test.each(["composer", "directory"] as const)(
       .spyOn(TeamsApi.prototype, "getTeamMembersForUser")
       .mockResolvedValue([]);
     try {
-      if (entry === "directory")
-        await expect(owner.refreshJoinedTeams()).resolves.toBe(true);
+      if (entry !== "composer")
+        await expect(owner.refreshJoinedTeams()).resolves.toBe(
+          entry === "directory",
+        );
       else
         await expect(owner.refreshComposerPreferences()).resolves.toMatchObject(
           {
@@ -8089,7 +8093,7 @@ test.each(["composer", "directory"] as const)(
           "reserve",
           "GET",
           "publish",
-          "authorize",
+          ...(entry === "discarded directory" ? [] : ["authorize"]),
           "release",
         ]),
       );
