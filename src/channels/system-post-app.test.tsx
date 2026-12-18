@@ -1616,19 +1616,22 @@ test.each(["up", "down", "both"])(
   "a system reply still needs a signed thread page when %s fails",
   async (failedDirection) => {
     queue.push({ id: "linked-reply", href: href(reply.id) });
-    const { account } = boot();
-    const readThreadPage = account.readThreadPage.getMockImplementation();
-    if (!readThreadPage) throw Error("Missing thread history fixture");
     const release = deferred();
-    account.readThreadPage.mockImplementation(async (query) => {
-      await release.promise;
-      if (query.direction === failedDirection || failedDirection === "both")
-        throw Error("Thread page unavailable");
-      return readThreadPage(query);
+    // Flush cold startup and link navigation while the signed pages are held.
+    const account = await act(async () => {
+      const { account } = boot();
+      const readThreadPage = account.readThreadPage.getMockImplementation();
+      if (!readThreadPage) throw Error("Missing thread history fixture");
+      account.readThreadPage.mockImplementation(async (query) => {
+        await release.promise;
+        if (query.direction === failedDirection || failedDirection === "both")
+          throw Error("Thread page unavailable");
+        return readThreadPage(query);
+      });
+      return account;
     });
 
-    // Separate cold app startup from the signed reply and focus handoff.
-    await waitFor(() => expect(account.readThreadPage).toHaveBeenCalled());
+    expect(account.readThreadPage).toHaveBeenCalled();
     expect(acks).toEqual([]);
     await act(async () => release.resolve());
 
