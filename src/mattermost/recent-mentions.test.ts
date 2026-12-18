@@ -47,6 +47,7 @@ test("captures the signed profile once and reuses the terms, zone and scope on s
   expect(search.readPostSearchPage).toHaveBeenLastCalledWith(
     {
       page: 1,
+      perPage: 60,
       teamId: null,
       terms: '"@night-owl" "aurora" "Alex"',
       includeDeletedChannels: true,
@@ -164,6 +165,7 @@ test.each(["false", "true"])(
         includeDeletedChannels: false,
         isOrSearch: true,
         page,
+        perPage: 60,
         teamId: null,
         terms: `"@night-owl" "duty" "roster" "alex"${broadcasts} "Alex"`,
         timeZoneOffsetSeconds: 20700,
