@@ -334,6 +334,10 @@ export function WorkspaceSidebar({
     const started = context.actions.run({
       target: "team",
       keys: ["category-order"],
+      onWriteFailure: () => {
+        if (document.activeElement === focus)
+          finishFocus.current = { opener: focus, reordered: true };
+      },
       preview: (data) => {
         const moving = data.categories.find((row) => row.id === id);
         const categories = data.categories.filter((row) => row.id !== id);

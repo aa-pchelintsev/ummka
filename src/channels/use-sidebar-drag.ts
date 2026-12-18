@@ -214,8 +214,12 @@ export function useSidebarDrag(
 ) {
   const current = useRef(options);
   const [drag, redraw] = useState<Drag>();
+  const rendered = useRef<Drag>(undefined);
+  const refreshCategory = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     current.current = options;
+    rendered.current = drag;
+    if (drag?.source.kind === "category") refreshCategory.current?.();
   });
 
   useLayoutEffect(() => {
@@ -236,16 +240,16 @@ export function useSidebarDrag(
     let suppressClick = false;
     let suppressSpace = false;
 
+    function lineTop(target?: Destination) {
+      return target?.edge && list
+        ? target.node.getBoundingClientRect()[target.edge] -
+            list.getBoundingClientRect().top -
+            1
+        : undefined;
+    }
+
     function publish(next: Drag | undefined) {
-      const target = next?.candidate?.destination;
-      if (next) {
-        next.lineTop =
-          target?.edge && list
-            ? target.node.getBoundingClientRect()[target.edge] -
-              list.getBoundingClientRect().top -
-              1
-            : undefined;
-      }
+      if (next) next.lineTop = lineTop(next.candidate?.destination);
       active = next;
       redraw(next);
     }
@@ -316,7 +320,7 @@ export function useSidebarDrag(
       });
     }
 
-    function updatePointer(at: Point) {
+    function updatePointer(at: Point, refreshOnly = false) {
       if (active?.kind !== "pointer" || !list || !scroll) return;
       if (!current.current.valid(active.source)) return end(undefined, true);
       const candidate = pointerTarget(
@@ -326,13 +330,23 @@ export function useSidebarDrag(
         at,
         current.current.resolve,
       );
+      if (refreshOnly) {
+        const previous = active.candidate?.destination;
+        const next = candidate?.destination;
+        if (
+          previous?.node === next?.node &&
+          previous?.edge === next?.edge &&
+          active.lineTop === lineTop(next)
+        )
+          return;
+      }
       publish({ ...active, point: at, candidate });
       wheelAt(at);
     }
 
-    function scrollCategory() {
+    function refreshBoundary() {
       if (active?.source.kind === "category" && active.point)
-        updatePointer(active.point);
+        updatePointer(active.point, true);
     }
 
     // The document tooltip handler consumes Escape when Tab reveals a clipped label.
@@ -410,11 +424,14 @@ export function useSidebarDrag(
           point(event),
           current.current.resolve,
         );
-        const shown = active.candidate?.destination;
+        const category = active.source.kind === "category";
+        const shown = (category ? rendered.current : active)?.candidate
+          ?.destination;
         const landed = target?.destination;
         const same =
           shown &&
           landed &&
+          (!category || rendered.current?.lineTop === lineTop(landed)) &&
           shown.category === landed.category &&
           shown.after === landed.after &&
           shown.edge === landed.edge &&
@@ -523,18 +540,31 @@ export function useSidebarDrag(
       signal,
       capture: true,
     });
-    scroll.addEventListener("scroll", scrollCategory, { signal });
+    refreshCategory.current = refreshBoundary;
+    scroll.addEventListener("scroll", refreshBoundary, { signal });
     list.addEventListener("touchmove", touchMove, { signal, passive: false });
     document.addEventListener("click", click, { signal, capture: true });
     document.addEventListener("keydown", keyDown, { signal, capture: true });
     document.addEventListener("keyup", keyUp, { signal, capture: true });
     document.addEventListener("focusin", focusChange, { signal });
     return () => {
+      refreshCategory.current = undefined;
       listeners.abort();
       stopWaiting();
       window.cancelAnimationFrame(scrollFrame);
     };
   }, [root]);
+
+  const draggingCategory = drag?.source.kind === "category";
+  useLayoutEffect(() => {
+    const list = root.current;
+    const scroll = list?.closest(".channels-pane-body");
+    if (!draggingCategory || !list || !scroll) return;
+    const sizes = new ResizeObserver(() => refreshCategory.current?.());
+    sizes.observe(list);
+    sizes.observe(scroll);
+    return () => sizes.disconnect();
+  }, [draggingCategory, root]);
 
   return drag;
 }

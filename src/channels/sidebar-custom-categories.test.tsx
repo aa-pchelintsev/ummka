@@ -1211,7 +1211,7 @@ function categoryDragBounds(toggle: HTMLElement) {
 
 function categoryOrderFixture() {
   const teams = "t".repeat(26);
-  const { account } = start({ extra: [category(teams, "Teams")] });
+  const { account, resize } = start({ extra: [category(teams, "Teams")] });
   const hold = deferred();
   const move = vi.fn(() => hold.promise);
   const update = vi.fn();
@@ -1220,7 +1220,7 @@ function categoryOrderFixture() {
     updateSidebarCategory: update,
   });
   onTestFinished(hold.release);
-  return { move, update, teams };
+  return { move, update, teams, resize };
 }
 
 test("category shortcuts preserve focus and block a second move", async () => {
@@ -1242,25 +1242,67 @@ test("category shortcuts preserve focus and block a second move", async () => {
   expect(move).toHaveBeenCalledTimes(1);
 });
 
-test("a failed category move restores the previous order without retrying the write", async () => {
-  const teams = "t".repeat(26);
-  const { account } = start({ extra: [category(teams, "Teams")] });
-  const move = vi.fn().mockRejectedValue(new Error("refused"));
-  Object.assign(account, { moveSidebarCategory: move });
-  const toggle = await screen.findByRole("button", {
-    name: "Collapse category · Studio",
-  });
-  toggle.scrollIntoView = vi.fn();
-  const order = () =>
-    [...document.querySelectorAll(".workspace-category__toggle")].map(
-      (node) => node.textContent,
-    );
-  const before = order();
-  fireEvent.keyDown(toggle, { key: "ArrowUp", altKey: true });
-  expect(order().indexOf("Studio")).toBeLessThan(order().indexOf("Teams"));
-  await waitFor(() => expect(order()).toEqual(before));
-  expect(move).toHaveBeenCalledTimes(1);
-});
+test.each([false, true])(
+  "a refused category move scrolls the restored opener only if focus stayed (moved %s)",
+  async (moved) => {
+    const teams = "t".repeat(26);
+    const { account } = start({ extra: [category(teams, "Teams")] });
+    const hold = deferred();
+    const move = vi.fn(async () => {
+      await hold.promise;
+      throw new ResponseError(new Response(null, { status: 400 }));
+    });
+    Object.assign(account, { moveSidebarCategory: move });
+    const input = await draft();
+    const opener = await screen.findByRole("button", {
+      name: isMobile ? "Actions for Studio" : "Collapse category · Studio",
+    });
+    opener.scrollIntoView = vi.fn();
+    const order = () =>
+      [...document.querySelectorAll(".workspace-category__toggle")].map(
+        (node) => node.textContent,
+      );
+    const before = order();
+    if (isMobile)
+      fireEvent.click(
+        (await menu("Studio")).getByRole("button", { name: "Move up" }),
+      );
+    else fireEvent.keyDown(opener, { key: "ArrowUp", altKey: true });
+    expect(order().indexOf("Studio")).toBeLessThan(order().indexOf("Teams"));
+    expect(document.activeElement).toBe(opener);
+    expect(opener.scrollIntoView).toHaveBeenCalledTimes(1);
+    if (moved) input.focus();
+    await act(async () => hold.release());
+    expect(order()).toEqual(before);
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(moved ? input : opener);
+    expect(opener.scrollIntoView).toHaveBeenCalledTimes(moved ? 1 : 2);
+  },
+);
+
+test.runIf(!isMobile)(
+  "a stationary drag tracks sidebar changes and cannot drop on a stale line",
+  async () => {
+    const { move, resize } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    const scroll = categoryDragBounds(source);
+    const first = screen.getByRole("region", { name: "Favorites" });
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(scroll, "pointermove", 32);
+    const line = () =>
+      document.querySelector<HTMLElement>(".sidebar-drop-line")?.style.top;
+    expect(line()).toBe("-1px");
+    dragBounds(first, 20, 80);
+    resize(850);
+    expect(line()).toBe("19px");
+    dragBounds(first, 30, 80);
+    dragPointer(scroll, "pointerup", 32);
+    expect(move).not.toHaveBeenCalled();
+    expect(line()).toBeUndefined();
+  },
+);
 
 test.runIf(!isMobile)(
   "dragging a category allows cancellation, skips its own slot and never collapses it",
