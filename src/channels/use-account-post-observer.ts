@@ -257,6 +257,11 @@ export function useAccountPostObserver(
         );
         return;
       }
+      if (notice.kind === "userCreated") {
+        current.lifetime.throwIfAborted();
+        authorsFor(current).invalidateMissingMentions();
+        return;
+      }
       if (notice.kind === "profileChanged") {
         current.lifetime.throwIfAborted();
         const authors = authorsFor(current);

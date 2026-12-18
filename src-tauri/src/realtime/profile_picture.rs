@@ -36,23 +36,7 @@ impl ServerEvent {
         &self,
         account_user: &str,
     ) -> Result<Option<UpdatedUser<'_>>, EventConnectionError> {
-        if self.name != "user_updated" {
-            return Ok(None);
-        }
-        let recipient = self.broadcast_address("user_id")?;
-        if !is_mattermost_id(account_user)
-            || (!recipient.is_empty() && !is_mattermost_id(recipient))
-        {
-            return Err(EventConnectionError::Protocol(StreamError::InvalidFrame));
-        }
-        if (!recipient.is_empty() && recipient != account_user)
-            || self
-                .broadcast
-                .get("omit_users")
-                .and_then(|omitted| omitted.get(account_user))
-                .and_then(Value::as_bool)
-                == Some(true)
-        {
+        if self.name != "user_updated" || !self.profile_recipient(account_user)? {
             return Ok(None);
         }
 
@@ -67,6 +51,32 @@ impl ServerEvent {
             .filter(|id| is_mattermost_id(id))
             .ok_or_else(malformed)?;
         Ok(Some(UpdatedUser { id, fields: user }))
+    }
+
+    pub(crate) fn new_user(&self, account_user: &str) -> Result<bool, EventConnectionError> {
+        Ok(self.name == "new_user"
+            && self.profile_recipient(account_user)?
+            && self
+                .data
+                .get("user_id")
+                .and_then(Value::as_str)
+                .is_some_and(is_mattermost_id))
+    }
+
+    fn profile_recipient(&self, account_user: &str) -> Result<bool, EventConnectionError> {
+        let recipient = self.broadcast_address("user_id")?;
+        if !is_mattermost_id(account_user)
+            || (!recipient.is_empty() && !is_mattermost_id(recipient))
+        {
+            return Err(EventConnectionError::Protocol(StreamError::InvalidFrame));
+        }
+        Ok((recipient.is_empty() || recipient == account_user)
+            && self
+                .broadcast
+                .get("omit_users")
+                .and_then(|omitted| omitted.get(account_user))
+                .and_then(Value::as_bool)
+                != Some(true))
     }
 }
 

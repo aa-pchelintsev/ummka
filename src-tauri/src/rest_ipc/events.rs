@@ -55,6 +55,7 @@ pub(crate) enum Notice {
     OwnScheduledPostChange(OwnScheduledPostChange),
     OwnPostReminderReceipt(OwnPostReminderReceipt),
     PersonalPost(PersonalPost),
+    UserCreated,
     ProfileChanged(ProfileChange),
     Typing {
         #[serde(flatten)]
@@ -575,6 +576,7 @@ enum Address {
     ScheduledPost(OwnScheduledPostChange),
     ReminderReceipt(OwnPostReminderReceipt),
     PersonalPost(PersonalPost),
+    UserCreated,
     ProfileChanged(ProfileChange),
     Typing(ChannelTyping, Instant),
     Reconcile,
@@ -872,6 +874,9 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(post) = event.personal_post(self.account.user_id()) {
             return Ok(Some(Address::PersonalPost(post)));
         }
+        if event.new_user(self.account.user_id())? {
+            return Ok(Some(Address::UserCreated));
+        }
         if let Some(user) = event.updated_user(self.account.user_id())? {
             if let Some(active) = user.active()?
                 && self.active_members.lock().unwrap().record(user.id, active)
@@ -1040,6 +1045,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::PersonalPost(post) => Notice::PersonalPost(post),
                 Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),
+                Address::UserCreated => Notice::UserCreated,
                 Address::ProfileChanged(change) => Notice::ProfileChanged(change),
                 Address::Typing(address, received) => Notice::Typing {
                     address,

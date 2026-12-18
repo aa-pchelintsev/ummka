@@ -895,3 +895,35 @@ test("an account profile confirmed before its first mention can supply the owner
     a.id,
   );
 });
+
+test.each(["rename", "reconnect"])(
+  "a first profile receipt crossing a %s cannot verify a stale name",
+  (event) => {
+    const store = createWarmAuthorProfiles();
+    const old = store.begin([a.id]);
+    if (event === "rename") store.invalidateMentions(a.id, "renamed");
+    else store.invalidateMentions();
+    const publish = (
+      read: ReturnType<typeof store.begin>,
+      revision: string,
+    ) => {
+      read.observeVisibility({
+        [a.id]: { deniedThrough: "0", grantedThrough: revision },
+      });
+      read.observeMentionClaims({ [a.username]: a.id }, BigInt(revision));
+      read.publish(
+        [a.id],
+        () => ({ ...a, nameObservation: revision, updateAt: 2 }),
+        "server",
+      );
+      read.stop();
+    };
+    publish(old, "2");
+    const names = new Set([a.username]);
+    store.pinMentionNames({}, names);
+    const target = store.selectMentionOwners(names);
+    expect(target().get(a.username)?.verified).not.toBe(true);
+    publish(store.begin([a.id]), "3");
+    expect(target().get(a.username)?.verified).toBe(true);
+  },
+);

@@ -128,6 +128,7 @@ export type ChannelEventNotice =
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "channelPrivacyChanged"; teamId: string; channelId: string }
   | { kind: "threadModeChanged" }
+  | { kind: "userCreated" }
   | { kind: "collapsePreference"; collapsed: boolean }
   | {
       kind: "profileChanged";

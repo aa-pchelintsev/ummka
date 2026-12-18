@@ -26045,3 +26045,52 @@ test("an active reader reuses verified mentions across channels and rechecks jus
   await waitFor(() => expect(names().at(-1)).toEqual(["sam", "vera", "vera."]));
   await screen.findByRole("button", { name: "@vera" });
 });
+
+test.each([true, false])(
+  "a new account can claim the longer punctuated name (hidden %s)",
+  async (hidden) => {
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    const longer = channelProfile({ id: "p".repeat(26), username: "vera." });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "Ask @vera." },
+      additionalProfiles: [vera],
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("vera") ? [vera] : [],
+    );
+    const choose = async (name: string) => {
+      const trigger = screen.queryByRole("button", { name: "Open channels" });
+      if (trigger) fireEvent.click(trigger);
+      fireEvent.click(await screen.findByRole("button", { name }));
+      await screen.findByRole("main", { name });
+    };
+    await screen.findByRole("button", { name: "@vera" });
+    if (hidden) await choose("Design");
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) => {
+      if (!usernames.includes("vera.")) return [];
+      account.readSavedProfiles.mockResolvedValue({
+        profiles: { [vera.id]: vera, [longer.id]: longer },
+        usernames: { vera: vera.id, "vera.": longer.id },
+        ownershipRevision: "3",
+      });
+      return [longer];
+    });
+    const batches = () =>
+      account.refreshSavedProfiles.mock.calls
+        .map(([q]) => q.usernames)
+        .filter((names) => names.length);
+    await act(async () =>
+      account.deliverAccountNotice({ kind: "userCreated" }),
+    );
+    if (hidden) {
+      expect(batches()).toEqual([["vera", "vera."]]);
+      await choose("General");
+    }
+    await screen.findByRole("button", { name: "@vera." });
+    expect(batches()).toEqual([["vera", "vera."], ["vera."]]);
+  },
+);

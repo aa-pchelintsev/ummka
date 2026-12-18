@@ -44,9 +44,10 @@ function currentOmission(
     observation?.outcome === "omitted" &&
     observation.id === undefined &&
     observation.order !== undefined &&
-    !owner?.blocksGroup &&
-    observation.ownershipAtRequest === (owner?.ownershipRevision ?? 0n) &&
-    observation.order >= (owner?.order ?? 0)
+    owner !== undefined &&
+    !owner.blocksGroup &&
+    observation.ownershipAtRequest === owner.ownershipRevision &&
+    observation.order >= owner.order
   );
 }
 
@@ -350,7 +351,7 @@ export function useWorkspaceProfiles(
             for (const [name, id] of batch) {
               seen.names.add(name);
               if (mentionNames.has(name)) seen.mentions.add(name);
-              if (id !== null) authors.observeMentionMatch(name, order);
+              authors.observeMentionLookup(name, order, id !== null);
               const previous = seen.observed.get(name);
               seen.observed.delete(name);
               seen.observed.set(name, {

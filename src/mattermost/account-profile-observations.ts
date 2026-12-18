@@ -194,6 +194,7 @@ export function createWarmAuthorProfiles() {
     server: ReturnType<typeof eligibleProfiles>;
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
+    staleClaims: Set<string> | null;
     confirmedDuringRead: Map<string, bigint>;
     cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
@@ -447,6 +448,27 @@ export function createWarmAuthorProfiles() {
     });
     changed();
   }
+  function invalidateNames(names: Set<string>) {
+    if (!names.size) return;
+    // The socket only invalidates a name. Keep ownership fences until a
+    // newer signed lookup identifies the owner, even across a late IPC reply.
+    const order = ++observationOrder;
+    for (const name of names) {
+      const previous = mentionOwners.get(name);
+      mentionOwners.set(name, {
+        ...previous,
+        order,
+        profile: undefined,
+        id: undefined,
+        invalidated: true,
+      });
+    }
+    trimMentions();
+    for (const observer of profileObservers)
+      observer.mentionsInvalidated?.(names);
+    changed();
+  }
+
   return {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
@@ -657,8 +679,24 @@ export function createWarmAuthorProfiles() {
     setMentionReader(active: boolean) {
       observingMentions = active;
     },
+    invalidateMissingMentions() {
+      if (closed) return;
+      // new_user carries no username. Recheck unresolved candidates only.
+      const names = new Set<string>();
+      for (const [name, binding] of mentionOwners)
+        if (!binding.profile && !binding.refused) names.add(name);
+      for (const visible of visibleNames.values())
+        for (const name of visible)
+          if (!mentionOwners.has(name)) names.add(name);
+      invalidateNames(names);
+    },
     invalidateMentions(userId?: string, username?: string) {
       if (closed) return;
+      // A profile read can still be learning this ID's first username.
+      for (const read of reads) {
+        if (!userId) read.staleClaims = null;
+        else if (read.visible.has(userId)) read.staleClaims?.add(userId);
+      }
       const names = new Set<string>();
       for (const [name, binding] of mentionOwners) {
         if (
@@ -672,24 +710,7 @@ export function createWarmAuthorProfiles() {
       for (const visible of visibleNames.values())
         for (const name of visible)
           if (!userId || name === username) names.add(name);
-      if (!names.size) return;
-      // The socket only invalidates a name. Keep ownership fences until a
-      // newer signed lookup identifies the owner, even across a late IPC reply.
-      const order = ++observationOrder;
-      for (const name of names) {
-        const previous = mentionOwners.get(name);
-        mentionOwners.set(name, {
-          ...previous,
-          order,
-          profile: undefined,
-          id: undefined,
-          invalidated: true,
-        });
-      }
-      trimMentions();
-      for (const observer of profileObservers)
-        observer.mentionsInvalidated?.(names);
-      changed();
+      invalidateNames(names);
     },
     clearWarmMentionProfiles() {
       let removed = false;
@@ -740,15 +761,18 @@ export function createWarmAuthorProfiles() {
       if (updated) changed();
     },
     nextMentionOrder: () => ++observationOrder,
-    observeMentionMatch(name: string, order: number) {
+    observeMentionLookup(name: string, order: number, matched: boolean) {
       if (closed) return;
       const prior = mentionOwners.get(name);
-      // The signed response orders refusals as soon as its chunk commits.
-      // Publishing the target still requires the current saved name binding.
-      if (prior) prior.order = Math.max(prior.order, order);
-      else {
-        mentionOwners.set(name, { order });
+      // Track missing candidates too, so a new account or rename can
+      // invalidate a punctuation decision even while its message is hidden.
+      // Only a signed match can supersede an earlier denial.
+      if (prior) {
+        if (matched) prior.order = Math.max(prior.order, order);
+      } else {
+        mentionOwners.set(name, { order: matched ? order : 0 });
         trimMentions();
+        changed();
       }
     },
     rememberMention(
@@ -825,6 +849,7 @@ export function createWarmAuthorProfiles() {
         server: eligibleProfiles(ids),
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
+        staleClaims: new Set<string>() as Set<string> | null,
         confirmedDuringRead: new Map<string, bigint>(),
         cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
@@ -847,6 +872,11 @@ export function createWarmAuthorProfiles() {
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
             const prior = mentionOwners.get(name);
+            if (
+              id !== null &&
+              (pending.staleClaims === null || pending.staleClaims.has(id))
+            )
+              continue;
             if (prior?.invalidated && prior.order > readOrder) continue;
             if (prior?.invalidated && id !== null) prior.invalidated = false;
             const ambiguous = ambiguousNames.includes(name);

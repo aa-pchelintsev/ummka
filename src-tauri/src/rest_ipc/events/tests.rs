@@ -471,6 +471,29 @@ async fn conversion_projects_only_the_exact_channel_and_team() {
 }
 
 #[tokio::test]
+async fn new_user_only_invalidates_missing_names_for_the_recipient() {
+    let (sink, _, _) = fixture().await;
+    let account = sink.account.user_id();
+    let peer = "n".repeat(26);
+    for (broadcast, expected) in [
+        (json!({"user_id":""}), true),
+        (json!({"user_id":account}), true),
+        (json!({"user_id":peer}), false),
+        (json!({"omit_users":{(account):true}}), false),
+    ] {
+        let event = frame("new_user", json!({"user_id":peer}), broadcast);
+        let address = sink
+            .project(event, Continuity::Continuing, &test_cursor())
+            .unwrap();
+        assert_eq!(matches!(address, Some(Address::UserCreated)), expected);
+    }
+    assert_eq!(
+        serde_json::to_value(Notice::UserCreated).unwrap(),
+        json!({"kind":"userCreated"})
+    );
+}
+
+#[tokio::test]
 async fn bulk_guest_deactivation_invalidates_and_resets_remembered_activity() {
     let (sink, _, packets) = fixture().await;
     let observed_active = || {
