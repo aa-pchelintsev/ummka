@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer, IncomingMessage } from "node:http";
 import { type AddressInfo, connect, Socket } from "node:net";
 import { PassThrough } from "node:stream";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import { readThreadPage } from "../../src/mattermost/thread-page.ts";
 import { Configuration, PostsApi } from "../../vendor/mattermost/index.js";
 import {
@@ -67,6 +67,27 @@ async function signedSocket(port: number, path: string) {
   return socket;
 }
 
+function captureSignedFrames(
+  t: TestContext,
+  fixture: ReturnType<typeof openChannelEventFixture>,
+  path: string,
+  writes: Buffer[],
+) {
+  const socket = new PassThrough();
+  const req = new IncomingMessage(new Socket());
+  socket.on("data", (chunk: Buffer) => writes.push(chunk));
+  t.after(() => {
+    socket.destroy();
+    req.destroy();
+  });
+  req.url = `${path}/websocket`;
+  req.headers = {
+    authorization: "Bearer fixture-second-session",
+    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+  };
+  assert(fixture.upgrade(req, socket));
+}
+
 test("keeps the signed root deletion ahead of an overlapping thread read in the focus fixture", async (t) => {
   const fixture = openChannelEventFixture();
   const server = createServer(async (req, res) => {
@@ -99,6 +120,8 @@ test("keeps the signed root deletion ahead of an overlapping thread read in the 
   );
   assert.equal(unreadAccount.status, 503);
   await step("flat");
+  const frames: Buffer[] = [];
+  captureSignedFrames(t, fixture, "/team/chat/secondary/api/v4", frames);
   await step("first");
   const history = read(`channels/${"c".repeat(26)}/posts`);
   await step("during");
@@ -117,10 +140,19 @@ test("keeps the signed root deletion ahead of an overlapping thread read in the 
   assert.equal((await read(exact)).status, 404);
   assert.equal((await read(`posts/${reply}`)).status, 404);
 
+  const before = frames.length;
   await step("revoke");
+  assert.equal(frames.length, before + 1);
+  // eventTextFrame writes one unmasked text frame per write.
+  const frame = frames[before];
+  const event = JSON.parse(frame.toString("utf8", frame[1] === 126 ? 4 : 2));
+  assert.equal(event.event, "posted");
+  const post = JSON.parse(event.data.post);
+  assert.match(post.id, /^[a-z0-9]{26}$/u);
+  assert.equal(post.channel_id, "c".repeat(26));
   // A missing event post alone must not stand in for the channel refusal.
-  assert.equal((await read(`posts/${"k".repeat(26)}`)).status, 404);
-  assert.equal((await read(`channels/${"c".repeat(26)}/posts`)).status, 403);
+  assert.equal((await read(`posts/${post.id}`)).status, 404);
+  assert.equal((await read(`channels/${post.channel_id}/posts`)).status, 403);
   assert.equal((await read(`channels/${"j".repeat(26)}/posts`)).status, 200);
 });
 
@@ -286,22 +318,12 @@ test("the foreground event fixture separates REST startup from the fresh socket 
   await once(server, "listening");
   const port = (server.address() as AddressInfo).port;
   const path = "/team/chat/secondary/api/v4";
-  const socket = new PassThrough();
-  const req = new IncomingMessage(new Socket());
-  socket.on("data", (chunk: Buffer) => writes.push(chunk));
   t.after(() => {
-    socket.destroy();
-    req.destroy();
     server.closeAllConnections();
     server.close();
   });
   await fixture.control("event-window-begin");
-  req.url = `${path}/websocket`;
-  req.headers = {
-    authorization: "Bearer fixture-second-session",
-    "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
-  };
-  assert(fixture.upgrade(req, socket));
+  captureSignedFrames(t, fixture, path, writes);
   assert.equal(writes.length, 1);
   assert.match(writes[0].toString(), /^HTTP\/1\.1 101.*\r\n\r\n$/s);
   const response = await fetch(
