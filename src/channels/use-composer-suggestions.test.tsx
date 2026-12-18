@@ -995,6 +995,92 @@ test("a later person trigger takes over after a channel, including after selecti
   typeAt(field, "See ~qa (@ali");
   expect(await screen.findByRole("option", { name: /@alice/ })).toBeTruthy();
 });
+test("editing prose before a picked channel keeps the rest of the sentence out of search", async () => {
+  const mentions = channelSource();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "См. ~диз");
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("См. ~design-review ");
+  typeAt(field, "См. ~design-review, чтобы");
+
+  for (const prefix of ["См. ещё один пример в ", "В "]) {
+    const value = prefix + "~design-review, чтобы";
+    fireEvent.change(field, {
+      target: {
+        value,
+        selectionStart: prefix.length,
+        selectionEnd: prefix.length,
+      },
+    });
+    for (const caret of [prefix.length + 4, value.length]) {
+      typeAt(field, value, caret);
+      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(field.getAttribute("aria-describedby")).toBeNull();
+    }
+  }
+  typeAt(field, field.value + " продолжить");
+  await settle();
+  expect(mentions.channels.search).not.toHaveBeenCalled();
+  typeAt(field, "В ~design-ops");
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.[1]).toBe("design-ops"),
+  );
+});
+
+test("prefix edits move a retained dash together with the channel", async () => {
+  const mentions = channelSource();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "Перейдите в ~диз-next", "Перейдите в ~диз".length);
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field.value).toBe("Перейдите в ~design-review-next");
+  fireEvent.change(field, {
+    target: {
+      value: "В ~design-review-next",
+      selectionStart: 2,
+      selectionEnd: 2,
+    },
+  });
+  typeAt(field, field.value, field.value.length);
+  typeAt(field, field.value + "word");
+  await settle();
+  expect(mentions.channels.search).not.toHaveBeenCalled();
+  const prefix = "В ~design-review-ops";
+  fireEvent.change(field, {
+    target: {
+      value: prefix + "-nextword",
+      selectionStart: prefix.length,
+      selectionEnd: prefix.length,
+    },
+  });
+  await waitFor(() =>
+    expect(mentions.channels.search.mock.lastCall?.[1]).toBe(
+      "design-review-ops",
+    ),
+  );
+});
+
+test("inserting text before a picked person keeps the mention completed", async () => {
+  const mentions = source();
+  render(<Editor mentions={mentions} />);
+  const field = input();
+  field.focus();
+  typeAt(field, "@ali");
+  fireEvent.click(await screen.findByRole("option", { name: /@alice/ }));
+  expect(field.value).toBe("@alice ");
+  mentions.account.readMentionPeople.mockClear();
+  fireEvent.change(field, {
+    target: { value: "Кому @alice ", selectionStart: 5, selectionEnd: 5 },
+  });
+  typeAt(field, field.value, 9);
+  typeAt(field, field.value + "привет");
+  await settle();
+  expect(mentions.account.readMentionPeople).not.toHaveBeenCalled();
+});
+
 test("replacing a completed channel's separator with a comma keeps prose out of directory searches", async () => {
   const mentions = channelSource();
   render(<Editor mentions={mentions} />);

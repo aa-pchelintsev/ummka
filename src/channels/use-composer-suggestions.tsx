@@ -579,7 +579,24 @@ export function useComposerSuggestions({
   function type(node: HTMLTextAreaElement) {
     const value = node.value;
     if (pickedMention && value !== message) {
-      if (!value.startsWith(pickedMention.text, pickedMention.from)) {
+      // An edit before the completion shifts the whole unchanged suffix,
+      // including any punctuation that was present when the channel was picked.
+      const delta = value.length - message.length;
+      const from = pickedMention.from + delta;
+      if (
+        delta !== 0 &&
+        node.selectionStart <= from &&
+        value.endsWith(message.slice(pickedMention.from))
+      ) {
+        setPickedMention({
+          ...pickedMention,
+          from,
+          separator:
+            pickedMention.separator === undefined
+              ? undefined
+              : pickedMention.separator + delta,
+        });
+      } else if (!value.startsWith(pickedMention.text, pickedMention.from)) {
         setPickedMention(null);
       } else if (pickedMention.separator !== undefined) {
         const separator = moveChannelSeparator(
