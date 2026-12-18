@@ -3519,3 +3519,53 @@ test("an earlier summary cannot close an open cursor during a replacement queue 
     vi.useRealTimers();
   }
 });
+
+test("an uncapped batch commits once while another channel repeatedly retries its catalog", async () => {
+  const { accountThreadHistorySync } = await import("./thread-history-sync.ts");
+  vi.useFakeTimers();
+  const { sync, owner, store, channelId, address, lifetime } = fixture(100);
+  const other = "p".repeat(26);
+  const open = { updated: 100, ids: [], incomplete: true };
+  await store.advance(channelId, true, await store.checkpoint(), open);
+  const changes = Array.from({ length: 240 }, (_, i) => ({
+    id: String(i + 500).padStart(26, "0"),
+    rootId: String(i).padStart(26, "0"),
+    createAt: 101,
+    version: 101,
+  }));
+  const read = vi.fn(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+  });
+  const worker = accountThreadHistorySync(lifetime.signal, vi.fn(), vi.fn());
+  owner.summary.mockImplementation((a, signal) =>
+    worker.summary(a, read, signal),
+  );
+  owner.cancel.mockImplementation(worker.cancel);
+  owner.catalog.mockImplementation(async () => ({
+    collapsed: true,
+    visits: new Map(),
+    threads: new Map(),
+    channels: new Map([
+      [channelId, address.teamId],
+      [other, address.teamId],
+    ]),
+  }));
+  owner.page.mockImplementation(async (q) => {
+    if (q.channelId === other)
+      throw new ResponseError(new Response(null, { status: 503 }));
+    return { order: [], changes, updated: 101, oldest: 101, limited: false };
+  });
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(250000);
+    expect(owner.catalog.mock.calls.length).toBeGreaterThan(5);
+    expect(read).toHaveBeenCalledTimes(240);
+    expect(await store.checkpoint()).toEqual({
+      updated: 101,
+      ids: changes.map((r) => r.id),
+    });
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
