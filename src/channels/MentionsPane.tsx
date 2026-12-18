@@ -10,6 +10,7 @@ import {
 import {
   type CollectionReading,
   CollectionScroll,
+  observeCollectionEdge,
   useCollectionPaging,
   useCollectionReading,
 } from "./CollectionScroll.tsx";
@@ -142,23 +143,10 @@ export function MentionsPane({
       state.manualPage ||
       state.status !== "ready" ||
       state.edge !== "idle" ||
-      state.nextPage === null ||
-      !edge.current
+      state.nextPage === null
     )
       return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (
-          entries.some(
-            (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
-          )
-        )
-          readNext();
-      },
-      { root: list.current },
-    );
-    observer.observe(edge.current);
-    return () => observer.disconnect();
+    return observeCollectionEdge(list.current, edge.current, readNext);
   }, [
     online,
     readNext,

@@ -175,6 +175,27 @@ export function restoreCollectionRow(
   return true;
 }
 
+export function observeCollectionEdge(
+  root: HTMLElement | null,
+  edge: HTMLElement | null,
+  load: () => void,
+) {
+  if (!edge) return;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (
+        entries.some(
+          (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
+        )
+      )
+        load();
+    },
+    { root },
+  );
+  observer.observe(edge);
+  return () => observer.disconnect();
+}
+
 export function useCollectionPaging(
   model: { load(beforeAppend?: (count: number) => void): unknown },
   items: readonly { id: string }[],

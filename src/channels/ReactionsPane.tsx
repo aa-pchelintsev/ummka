@@ -16,6 +16,7 @@ import {
   type CollectionReading,
   CollectionScroll,
   collectionRowOffset,
+  observeCollectionEdge,
   useCollectionPaging,
   useCollectionReading,
 } from "./CollectionScroll.tsx";
@@ -298,26 +299,9 @@ export function ReactionsPane({
   const dates = useSummaryDates(language);
   const today = dates.dayKey.format(Date.now());
   useEffect(() => {
-    if (
-      !edge.current ||
-      !state.next ||
-      state.edge !== "idle" ||
-      state.status !== "ready"
-    )
+    if (!state.next || state.edge !== "idle" || state.status !== "ready")
       return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (
-          entries.some(
-            (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
-          )
-        )
-          readNext();
-      },
-      { root: list.current },
-    );
-    observer.observe(edge.current);
-    return () => observer.disconnect();
+    return observeCollectionEdge(list.current, edge.current, readNext);
   }, [readNext, state.next, state.status, state.edge]);
   return (
     <aside

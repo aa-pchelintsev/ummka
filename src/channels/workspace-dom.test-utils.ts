@@ -80,7 +80,10 @@ export function mockedProfileRefresh(initial: ChannelProfile[] = []) {
 }
 
 export function observePageMarkers() {
-  const intersections = new Map<Element, (visible?: boolean) => void>();
+  const intersections = new Map<
+    Element,
+    (visible?: boolean, ratio?: number) => void
+  >();
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -88,11 +91,19 @@ export function observePageMarkers() {
       constructor(private readonly callback: IntersectionObserverCallback) {}
       observe(target: Element) {
         this.target = target;
-        intersections.set(target, (isIntersecting = true) =>
-          this.callback(
-            [{ target, isIntersecting } as IntersectionObserverEntry],
-            this as unknown as IntersectionObserver,
-          ),
+        intersections.set(
+          target,
+          (isIntersecting = true, intersectionRatio = isIntersecting ? 1 : 0) =>
+            this.callback(
+              [
+                {
+                  target,
+                  isIntersecting,
+                  intersectionRatio,
+                } as IntersectionObserverEntry,
+              ],
+              this as unknown as IntersectionObserver,
+            ),
         );
       }
       disconnect() {

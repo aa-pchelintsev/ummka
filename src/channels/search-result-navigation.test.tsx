@@ -55,7 +55,10 @@ import {
 } from "./navigation-app.test-utils.tsx";
 import { pdfViewportFixture } from "./pdf-viewport.test-utils.ts";
 import { searchHighlightName } from "./search-post-highlight.ts";
-import { workspaceCommandModifier } from "./workspace-dom.test-utils.ts";
+import {
+  observePageMarkers,
+  workspaceCommandModifier,
+} from "./workspace-dom.test-utils.ts";
 
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
@@ -4339,6 +4342,36 @@ test("reaction paging retry rebuilds a failed refreshed head before appending", 
   });
   await waitFor(() => expect(document.activeElement === appended).toBe(true));
   expect(account.refreshReceivedReactions).toHaveBeenCalledTimes(1);
+});
+
+test("the visible reactions edge reads the next local page offline", async () => {
+  resizeWorkspace(1440);
+  const markers = observePageMarkers();
+  const { account } = fixture();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    act(() => window.dispatchEvent(new Event("offline")));
+    const read = account.readReceivedReactions;
+    read.mockResolvedValue({
+      membership: "0",
+      items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
+      next: { at: 70, id: root.id },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Reactions to my messages" }),
+    );
+    const load = await screen.findByRole("button", { name: "Load more" });
+    read.mockResolvedValueOnce({
+      membership: "0",
+      items: [{ post: { ...reply, message: "Older reaction" }, at: 20 }],
+      next: null,
+    });
+    await act(async () => markers.get(load)?.());
+    await screen.findByRole("button", { name: /Older reaction/ });
+    expect(markers.has(load)).toBe(false);
+  } finally {
+    online.mockRestore();
+  }
 });
 
 test("reaction paging returns focus to retry and then the first appended post", async () => {

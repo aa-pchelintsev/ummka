@@ -17,6 +17,7 @@ import {
   type CollectionReading,
   CollectionScroll,
   collectionRowOffset,
+  observeCollectionEdge,
   restoreCollectionRow,
   useCollectionReading,
 } from "./CollectionScroll.tsx";
@@ -321,28 +322,9 @@ export function PostCollectionPane({
   const nextFailed =
     state.continuation === "network" || state.continuation === "storage";
   useEffect(() => {
-    const boundary = edge.current;
-    if (
-      !boundary ||
-      !canRead ||
-      busy ||
-      manualPage ||
-      state.continuation !== "available"
-    )
+    if (!canRead || busy || manualPage || state.continuation !== "available")
       return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (
-          entries.some(
-            (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
-          )
-        )
-          void model.loadMore();
-      },
-      { root: list.current },
-    );
-    observer.observe(boundary);
-    return () => observer.disconnect();
+    return observeCollectionEdge(list.current, edge.current, model.loadMore);
   }, [model, canRead, busy, manualPage, state.continuation]);
   useLayoutEffect(() => {
     const previous = retryRows.current;
