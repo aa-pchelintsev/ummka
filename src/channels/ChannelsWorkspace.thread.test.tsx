@@ -10890,6 +10890,41 @@ test.each([0, 3])(
   },
 );
 
+test("the retained channel receives a summary between selection and mount", async () => {
+  const account = mount(true);
+  const first = await screen.findByRole("button", {
+    name: /Open thread, 1 reply/,
+  });
+  const pane = first.closest(".timeline-scroll");
+  if (!pane) throw Error("Missing timeline");
+  Object.defineProperty(pane, "clientHeight", { value: 480 });
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("main", { name: "Design" });
+  await waitFor(() => expect(first.isConnected).toBe(false));
+  const selected = deferred<boolean>();
+  account.selectSidebarChannel
+    .mockClear()
+    .mockReturnValueOnce(selected.promise);
+  account.readChannelWindow.mockReturnValue(
+    deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>().promise,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "General" }));
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledOnce(),
+  );
+  await act(async () => {
+    selected.resolve(true);
+    await selected.promise;
+    expect(screen.queryByRole("main", { name: "General" })).toBeNull();
+    account.commitRootSummary(0, 0, []);
+  });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing restored row");
+  expect(
+    within(row).queryByRole("button", { name: /Open thread,/ }),
+  ).toBeNull();
+});
+
 test("the retained channel uses the signed reaction list before its background read returns", async () => {
   const mine = fixtureReaction(root.id, "+1");
   const peer = fixtureReaction(root.id, "wave", foreign);

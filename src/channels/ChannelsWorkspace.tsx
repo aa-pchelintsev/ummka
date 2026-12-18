@@ -1443,11 +1443,16 @@ export function ChannelsWorkspace({
     // without holding another copy of the messages in navigation state.
     if (restoration?.request.kind !== "return" || !restoration.request.window)
       return;
+    // Keep accepting history commits until the new reader has subscribed.
+    if (
+      retainedChannels.get(restoration.channelId) === restoration.request.window
+    )
+      retainedChannels.delete(restoration.channelId);
     const request = { ...restoration.request, window: undefined };
     setRestoredChannel((current) =>
       current === restoration ? { ...current, request } : current,
     );
-  }, [restoration]);
+  }, [restoration, retainedChannels]);
   const channelVisit = useChannelVisit(
     connection,
     team.id,
@@ -1945,9 +1950,11 @@ export function ChannelsWorkspace({
     if (returning) leaveSource();
     const restoreRetained = retained
       ? (accepted: boolean) => {
+          if (!accepted) {
+            retainedChannels.delete(id);
+            return;
+          }
           const window = retainedChannels.get(id);
-          retainedChannels.delete(id);
-          if (!accepted) return;
           setRestoredChannel(
             window
               ? {
