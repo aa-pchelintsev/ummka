@@ -331,6 +331,10 @@ test.each([
       threadSummaryObservation: "12",
       hasSavedEventReply: online || undefined,
     };
+    const discussion = {
+      threadSummaryObservation: "13",
+      threadSummary: { replyCount: 1, lastReplyAt: 0, participantIds: null },
+    };
     ipc.mockImplementation(async (command, args, options) => {
       if (command === "store_published_post_history_change" && retry)
         return { retry: 32 };
@@ -341,7 +345,7 @@ test.each([
         return { kind: "removed", eventRoot };
       if (command === "begin_cached_post_observation") return 35;
       if (command === "finish_cached_post_observation")
-        return { kind: "cached", changed: true };
+        return { kind: "cached", changed: true, discussion };
       return ordinary(command, args, options);
     });
     vi.spyOn(PostsApi.prototype, "deletePostRaw").mockResolvedValue(
@@ -382,6 +386,18 @@ test.each([
       ),
     );
     expect(get).toHaveBeenCalledTimes(1);
+    if (online)
+      await vi.waitFor(() =>
+        expect(updates[1]?.changes).toEqual([
+          expect.objectContaining({
+            id: rootId,
+            ...discussion,
+            kind: "save",
+            cachedProjection: true,
+          }),
+        ]),
+      );
+    else expect(updates).toHaveLength(1);
   },
 );
 

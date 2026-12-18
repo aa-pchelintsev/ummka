@@ -180,6 +180,7 @@ import {
   type PostAcknowledgements,
   type StoredChannelMentions,
   type StoredPostReminder,
+  type ThreadSummarySnapshots,
 } from "./channel-post-records.ts";
 import { type ChannelProfile, channelProfile } from "./channel-profiles.ts";
 import type { ChannelsTarget } from "./channels-link.ts";
@@ -3270,6 +3271,7 @@ export async function openAccountRestConnection(
             | ({
                 kind: "cached";
                 changed: boolean;
+                discussion?: ThreadSummarySnapshots[string];
                 cards: CardSnapshot | null;
                 acknowledgements: PostAcknowledgements | null;
               } & Partial<StoredPostReminder & StoredChannelMentions>)
@@ -3315,6 +3317,11 @@ export async function openAccountRestConnection(
               const projected = {
                 ...post,
                 ...committedCards(accepted.cards),
+                ...(accepted.discussion && {
+                  threadSummary: accepted.discussion.threadSummary ?? undefined,
+                  threadSummaryObservation:
+                    accepted.discussion.threadSummaryObservation,
+                }),
                 acknowledgements: accepted.acknowledgements ?? undefined,
                 channelMentions:
                   accepted.channelMentions ?? post.channelMentions,
@@ -3325,12 +3332,12 @@ export async function openAccountRestConnection(
                   reminderUpdateAt: accepted.reminderUpdateAt,
                 }),
               };
-              // A point observation can advance cards independently of the body.
+              // A point observation can advance cards or event counts independently of the body.
               if (accepted.changed)
                 historyChanges.notify(
                   channelId,
                   signal,
-                  accepted.cards
+                  accepted.cards || accepted.discussion
                     ? [{ ...projected, kind: "save", cachedProjection: true }]
                     : undefined,
                 );

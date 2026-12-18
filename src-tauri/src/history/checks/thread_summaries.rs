@@ -295,10 +295,19 @@ fn signed_event_counts_survive_paging_and_do_not_replace_a_newer_observation()
     let late_page = store.begin_channel_load(CHANNEL)?;
     let late_point = store.begin_cached_post_observation(ROOT.into())?;
     let current = store.begin_cached_post_observation(ROOT.into())?;
-    assert!(matches!(
-        store.observe_cached_post(current, point(1))?,
-        crate::history::CachedPostRead::Cached { changed: true, .. }
-    ));
+    let committed = |receipt| {
+        let crate::history::CachedPostRead::Cached {
+            changed: true,
+            discussion: Some(summary),
+            ..
+        } = receipt
+        else {
+            panic!("expected the committed event summary")
+        };
+        summary
+    };
+    let first = committed(store.observe_cached_post(current, point(1))?);
+    assert_eq!(first.thread_summary.as_ref().unwrap().reply_count, 1);
     store.observe_cached_post(late_point, point(0))?;
     store.apply_channel_window(late_page, &initial)?;
     drop(store);
@@ -312,7 +321,12 @@ fn signed_event_counts_survive_paging_and_do_not_replace_a_newer_observation()
     };
     assert_eq!(read(&mut store)?, 1);
     let deletion = store.begin_cached_post_observation(ROOT.into())?;
-    store.observe_cached_post(deletion, point(0))?;
+    let last = committed(store.observe_cached_post(deletion, point(0))?);
+    assert_eq!(last.thread_summary.as_ref().unwrap().reply_count, 0);
+    assert_ne!(
+        first.thread_summary_observation,
+        last.thread_summary_observation
+    );
     assert_eq!(read(&mut store)?, 0);
     Ok(())
 }
