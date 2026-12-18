@@ -1,4 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import { waitFor } from "@testing-library/dom";
+import {
+  type ImageAddress,
+  waitForImageRead,
+} from "../../src/mattermost/account-image-sources.ts";
 import type { AttachmentImageRequest } from "../../src/mattermost/attachment-image.ts";
 import {
   openAccountRestConnection,
@@ -148,51 +153,110 @@ export async function checkAttachmentImages(online: boolean) {
       }
     }
     async function checkAddress(
-      request = {
-        ...box,
-        access: online ? ("obtain" as const) : ("cache" as const),
-      },
-      status = 200,
+      connection: Connection,
+      request: AttachmentImageRequest,
+      status: number,
     ) {
-      const path = await invoke<string>("grant_image_source", {
-        rid: signed.rid,
-        source: {
-          kind: "attachment",
-          request,
-        },
-      });
-      try {
+      const sources = connection.imageSources;
+      const target = { kind: "attachment" as const, request };
+      const leaving = new AbortController();
+      const first = new AbortController();
+      const next = new AbortController();
+      const revised = { ...target, revision: 1 };
+
+      function nativeResult(url: string) {
+        const path = new URL(url).pathname.slice(1);
+        return invoke<{ status: number } | null>("image_source_result", {
+          path,
+        });
+      }
+      async function verify(address: ImageAddress, reader: AbortController) {
         const image = new Image();
-        const origin =
-          import.meta.env.UMMKA_PLATFORM === "android"
-            ? "http://ummka-image.localhost"
-            : "ummka-image://localhost";
-        image.src = `${origin}/${path}`;
+        image.src = address.url;
         const decoded = await image.decode().then(
           () => true,
           () => false,
         );
-        const result = await invoke<{ status: number }>("image_source_result", {
-          path,
-        });
+        const result = await address.result(reader.signal);
         check(
-          result.status === status && decoded === (status === 200),
-          `image URL status ${result.status}, expected ${status}`,
+          result?.status === status && decoded === (status === 200),
+          `image URL status ${result?.status}, expected ${status}`,
         );
-        if (!decoded) return;
-        const { variant } = request;
+        if (decoded) {
+          const preview = request.variant === "preview";
+          check(
+            image.naturalWidth === (preview ? 48 : 4) &&
+              image.naturalHeight === (preview ? 32 : 2),
+            `internal ${request.variant} URL`,
+          );
+        }
+      }
+      async function release(
+        reader: AbortController,
+        source: typeof target,
+        url: string,
+      ) {
+        reader.abort();
+        check(!sources.peek(source), "unused URL still registered");
+        // The account drops its local entry before native revocation completes.
+        await waitFor(
+          async () => {
+            check(
+              (await nativeResult(url)) === null,
+              "native grant still active",
+            );
+          },
+          { timeout: 3000 },
+        );
+      }
+      try {
+        const [shared, current, replacement] = await waitForImageRead(
+          Promise.all([
+            sources.acquire(target, leaving.signal),
+            sources.acquire(target, first.signal),
+            status === 200 ? sources.acquire(revised, next.signal) : undefined,
+          ]),
+          AbortSignal.timeout(10_000),
+        );
+        check(current.url === shared.url, "readers did not share the URL");
+        leaving.abort();
+        check(current.url !== replacement?.url, "reused a previous revision");
+        await Promise.all([
+          verify(current, first),
+          replacement && verify(replacement, next),
+        ]);
         check(
-          image.naturalWidth === (variant === "preview" ? 48 : 4) &&
-            image.naturalHeight === (variant === "preview" ? 32 : 2),
-          "internal " + variant + " URL",
+          (await nativeResult(current.url))?.status === status,
+          "missing native grant",
         );
+        if (replacement)
+          check(
+            (await nativeResult(replacement.url))?.status === 200,
+            "missing concurrent revision",
+          );
+        await release(first, target, current.url);
+        if (replacement) {
+          await verify(replacement, next);
+          await release(next, revised, replacement.url);
+        }
       } finally {
-        await invoke("revoke_image_source", { path });
+        leaving.abort();
+        first.abort();
+        next.abort();
       }
     }
-    await Promise.all([checkAddress(), checkAddress()]);
+    function checkRevisions(variant: AttachmentImageRequest["variant"]) {
+      return checkAddress(
+        signed,
+        { ...box, variant, access: online ? "obtain" : "cache" },
+        200,
+      );
+    }
+    await checkRevisions("thumbnail");
+    await checkAddress(other, box, 204);
     if (online) {
       await checkAddress(
+        signed,
         {
           ...box,
           fileId: "d".repeat(26),
@@ -202,6 +266,7 @@ export async function checkAttachmentImages(online: boolean) {
         403,
       );
       await checkAddress(
+        signed,
         { ...box, fileId: "x".repeat(26), access: "obtain" },
         422,
       );
@@ -218,12 +283,7 @@ export async function checkAttachmentImages(online: boolean) {
         wide.pixels.length === 4 * 2896 * 362,
       "bounded wide image",
     );
-    const preview = {
-      ...box,
-      variant: "preview" as const,
-      access: online ? ("obtain" as const) : ("cache" as const),
-    };
-    await Promise.all([checkAddress(preview), checkAddress(preview)]);
+    await checkRevisions("preview");
     const jpeg = await signed.readAttachmentImage({
       ...box,
       variant: "preview",
