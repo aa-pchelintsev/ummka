@@ -189,7 +189,7 @@ export function WorkspaceSidebar({
   const orderBlocked =
     !context.online || !!context.actions.blocked(["category-order"]);
   const menuIndex = section ? movable.indexOf(section) : -1;
-  const drag = useSidebarDrag(root, {
+  const { drag, ghost } = useSidebarDrag(root, {
     lift(id, node) {
       if (!canLift(id)) return null;
       return {
@@ -763,7 +763,7 @@ export function WorkspaceSidebar({
           style={{ top: drag.lineTop }}
         />
       )}
-      {drag?.point &&
+      {drag?.kind === "pointer" &&
         (dragRoom || dragCategory) &&
         createPortal(
           <div
@@ -772,7 +772,7 @@ export function WorkspaceSidebar({
             data-surface="navigation"
             aria-hidden="true"
             inert
-            style={{ left: drag.point.x + 14, top: drag.point.y + 10 }}
+            ref={ghost}
           >
             {dragCategory && (
               <span className="sidebar-drag-ghost__category">
