@@ -928,7 +928,14 @@ switch (ARGV[1]) {
     const uploads = () =>
       logLines("uploads").filter((line) => /^2\d\d$/.test(line)).length;
     const previous = uploads();
-    const clip = control(Atspi.Role.PUSH_BUTTON, "Attach a file");
+    // Cold start can restore Town Square before the PDF permalink resolves.
+    // Its paperclip would attach the photo to a draft we are about to leave.
+    control(Atspi.Role.LANDMARK, "Link checks");
+    waitFor(
+      (node) => hasText(node, "PDF reading check"),
+      "the linked PDF post",
+    );
+    const clip = enabledButton("Attach a file");
     if (!clip.grab_focus()) throw new Error("Cannot focus the paperclip");
     key("Return");
     control(Atspi.Role.PUSH_BUTTON, "Open");
