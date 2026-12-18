@@ -223,9 +223,6 @@ impl AccountHistory {
     ) -> Result<Vec<PostReactionAddress>, HistoryError> {
         self.database
             .access(&self.owner, TransactionBehavior::Immediate, |tx| {
-                let mut existing = tx.prepare_cached(
-                    "SELECT user_id=(SELECT user_id FROM history_owner WHERE slot=1) FROM history_post WHERE id=?1 AND channel_id=?2"
-                )?;
                 let mut queue = tx.prepare_cached(
                     "INSERT INTO history_reaction_work(channel_id,post_id,revision) VALUES(?2,?1,?3)
                      ON CONFLICT(channel_id,post_id) DO UPDATE SET revision=excluded.revision"
@@ -240,14 +237,11 @@ impl AccountHistory {
                     {
                         continue;
                     }
-                    let own: Option<bool> = existing.query_row(params![address.post_id,address.channel_id],|row|row.get(0)).optional()?;
                     let args = params![address.post_id, address.channel_id, order];
-                    if own.is_some() {
-                        invalidate.execute(args)?;
-                    }
-                    if own != Some(false) {
-                        queue.execute(args)?;
-                    }
+                    // An open view and the background worker share this dirty
+                    // marker for every cached post, regardless of its author.
+                    invalidate.execute(args)?;
+                    queue.execute(args)?;
                     marked.push(address);
                 }
                 Ok(marked)

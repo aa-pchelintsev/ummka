@@ -192,9 +192,10 @@ pub(crate) struct ReactionWork {
 // observation that overtook this event can retire work without another GET.
 pub(super) const PENDING_REACTIONS: &str = "SELECT w.channel_id,w.post_id,w.revision,
     CASE WHEN p.id IS NULL THEN 'body'
-         WHEN p.user_id<>(SELECT user_id FROM history_owner WHERE slot=1)
-           OR p.reaction_observation>=w.revision THEN 'done'
+         WHEN p.reaction_observation>=w.revision THEN 'done'
+         WHEN NOT EXISTS (SELECT 1 FROM history_visible_post v WHERE v.id=p.id) THEN 'done'
          WHEN p.reaction_event_observation>=w.revision THEN 'dirty'
+         WHEN p.user_id<>(SELECT user_id FROM history_owner WHERE slot=1) THEN 'done'
          ELSE 'exact' END
     FROM history_reaction_work w LEFT JOIN history_post p ON p.id=w.post_id AND p.channel_id=w.channel_id
     WHERE w.channel_id NOT IN (SELECT value FROM json_each(?1))
