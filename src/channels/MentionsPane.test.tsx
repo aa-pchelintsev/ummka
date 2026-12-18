@@ -10,6 +10,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { MentionsPane } from "./MentionsPane.tsx";
 import { openMentionList } from "./mention-list.ts";
+import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 
 afterEach(() => {
   cleanup();
@@ -18,7 +19,9 @@ afterEach(() => {
 
 function MentionWindow({
   model,
+  online = true,
 }: {
+  online?: boolean;
   model: ReturnType<typeof openMentionList>;
 }) {
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot);
@@ -29,7 +32,7 @@ function MentionWindow({
       model={model}
       language="en"
       team="Team"
-      online
+      online={online}
       standalone={false}
       authorName={() => undefined}
       channelName={() => undefined}
@@ -115,5 +118,45 @@ test("a hidden window keeps both edges explicit and preserves keyboard focus thr
     screen.getByRole("heading", { name: "No access to mentions" }),
   );
   expect(screen.queryByRole("button", { name: /Window mention/ })).toBeNull();
+  model.close();
+});
+
+test("only a visible edge in the current online window loads more mentions", async () => {
+  const markers = observePageMarkers();
+  const readPage = vi.fn(async (page: number) => ({
+    page,
+    items: [
+      {
+        id: String(page),
+        channelId: "a".repeat(26),
+        message: `Mention ${page}`,
+        cards: [],
+      },
+    ],
+    nextPage: page === 0 ? 1 : null,
+    firstInaccessiblePostTime: 0,
+  }));
+  const model = openMentionList(
+    { openRecentMentions: async () => ({ readPage, filterKey: "mentions" }) },
+    false,
+  );
+  await model.revalidate();
+  const view = render(<MentionWindow model={model} />);
+  const edge = () =>
+    screen.getByRole("button", { name: "Load earlier mentions" });
+  const queued = markers.get(edge());
+  expect(queued).toBeDefined();
+  await act(async () => queued?.(true, 0));
+  expect(readPage).toHaveBeenCalledTimes(1);
+
+  view.rerender(<MentionWindow model={model} online={false} />);
+  expect(markers.size).toBe(0);
+  await act(async () => queued?.());
+  expect(readPage).toHaveBeenCalledTimes(1);
+
+  view.rerender(<MentionWindow model={model} />);
+  await act(async () => markers.get(edge())?.(true, 0.1));
+  expect(readPage.mock.calls.map(([page]) => page)).toEqual([0, 1]);
+  expect(markers.size).toBe(0);
   model.close();
 });
