@@ -285,6 +285,12 @@ export function openPostCollection(account: Account, source: Source) {
       let offset = start + savedPageSize;
       let overlapped = 0;
       positions = new Map(value.items.map(({ id }) => [id, start]));
+      function visible(
+        row: Collection["items"][number],
+        removed: ReadonlySet<string>,
+      ) {
+        return !removed.has(row.id) && !deniedChannels.has(row.channelId);
+      }
       function removalsDuringRead() {
         const ids = new Set<string>();
         for (const [postId, saved] of writes)
@@ -308,21 +314,27 @@ export function openPostCollection(account: Account, source: Source) {
           window?.start === 0 && state.value?.items.length
             ? rowOffsets.get(state.value.items[0].id)
             : undefined;
+        // A confirmed removal can shift a saved page off the usual 60-row grid.
+        const matchThrough =
+          firstVisible === undefined
+            ? 0
+            : Math.min(limit, firstVisible + savedPageSize);
         const rows = new Map(value.items.map((row) => [row.id, row]));
         let cutoff = value.firstInaccessiblePostTime;
         for (
           let pageIndex = 1;
-          (offset < through &&
-            (!window || pageIndex < collectionWindowPages)) ||
-          (firstVisible !== undefined &&
-            offset < limit &&
-            pageIndex * savedPageSize <= firstVisible &&
-            !Array.from(rows.values()).some(
-              (row) => !deniedChannels.has(row.channelId),
-            ));
+          offset < Math.max(through, matchThrough);
           pageIndex++
         ) {
-          const removals = removalsDuringRead().size;
+          const removed = removalsDuringRead();
+          if (
+            window &&
+            (offset >= through || pageIndex >= collectionWindowPages) &&
+            (offset >= matchThrough ||
+              [...rows.values()].some((row) => visible(row, removed)))
+          )
+            break;
+          const removals = removed.size;
           // Overlap the last page so a single insertion doesn't expand the window by 60.
           const from = Math.max(
             start,
@@ -346,7 +358,7 @@ export function openPostCollection(account: Account, source: Source) {
           overlapped = removals;
         }
         value = {
-          items: forgetPostChannel([...rows.values()], deniedChannels),
+          items: [...rows.values()],
           firstInaccessiblePostTime: cutoff,
         };
         // A short or hidden raw page does not prove the end. Only the flags
@@ -400,10 +412,7 @@ export function openPostCollection(account: Account, source: Source) {
           removed.size || deniedChannels.size
             ? {
                 ...value,
-                items: forgetPostChannel(
-                  value.items.filter((row) => !removed.has(row.id)),
-                  deniedChannels,
-                ),
+                items: value.items.filter((row) => visible(row, removed)),
               }
             : value,
       };
