@@ -80,6 +80,7 @@ function start({
   groupConstrained = false,
   unreadHome = false,
   separateUnreads = false,
+  studioChannels = [home],
   extra: initialCategories = [] as Category[],
 } = {}) {
   let resizeWorkspace: (() => void) | undefined;
@@ -131,7 +132,7 @@ function start({
       };
     }),
   });
-  const first = category(studio, "Studio", [home]);
+  const first = category(studio, "Studio", studioChannels);
   const remote = new Map<string, Category[]>([
     [winter, [...initialCategories, first]],
   ]);
@@ -1633,6 +1634,39 @@ test.runIf(isMobile)(
     await keyboard.keyboard("{/Enter}{Enter}");
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(move).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each([
+  ["Home", "Design", 160, 180, design],
+  ["Design", "Home", 180, 160, null],
+] as const)(
+  "dragging %s skips its current place in a manual category",
+  async (name, neighbor, same, moved, after) => {
+    const { account } = start({ studioChannels: [home, design] });
+    await draft();
+    const area = screen.getByRole("region", { name: "Studio" });
+    const source = within(area).getByRole("button", { name });
+    const otherRow = within(area).getByRole("button", { name: neighbor });
+    const scroll = area.closest(".channels-pane-body");
+    if (!scroll) throw new Error("Missing sidebar");
+    dragBounds(scroll, 0, 500);
+    dragBounds(area, 120, 110);
+    dragBounds(otherRow, 150, 40);
+    account.moveSidebarChannels.mockImplementation(() => new Promise(() => {}));
+    dragPointer(source, "pointerdown", 202);
+    dragPointer(otherRow, "pointermove", same);
+    expect(document.querySelector(".sidebar-drop-line")).toBeNull();
+    dragPointer(otherRow, "pointermove", moved);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    dragPointer(otherRow, "pointerup", moved);
+    expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      studio,
+      [name === "Home" ? home : design],
+      { after },
+      expect.any(AbortSignal),
+    );
   },
 );
 

@@ -87,9 +87,10 @@ function categorySlots(
         unchanged: unchanged(null),
       },
     ];
+  const moving = new Set(compatible);
   const visible = [
     ...area.querySelectorAll<HTMLButtonElement>(rowSelector),
-  ].filter((row) => !compatible.includes(row.dataset.sidebarRoomId ?? ""));
+  ].filter((row) => !moving.has(row.dataset.sidebarRoomId ?? ""));
   const heading = area.querySelector<HTMLElement>("[data-sidebar-category-id]");
   if (!heading) return [];
   return Array.from({ length: visible.length + 1 }, (_, index) => {
