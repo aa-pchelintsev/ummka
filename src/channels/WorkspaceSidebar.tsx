@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { isAndroid, usesCommandKey } from "../build-platform.ts";
+import { isAndroid, isMobile, usesCommandKey } from "../build-platform.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { visibleSidebar } from "../mattermost/sidebar-rows.ts";
 import {
@@ -88,6 +88,7 @@ export function WorkspaceSidebar({
   const root = useRef<HTMLElement>(null);
   const finishFocus = useRef<{
     category?: string;
+    reordered?: boolean;
     menu?: Menu;
     room?: string;
     opener: HTMLButtonElement;
@@ -179,10 +180,17 @@ export function WorkspaceSidebar({
   const selectedCount =
     targetIds.length > 1 ? text.selected(targetIds.length) : undefined;
 
+  const movable = shown.filter(({ kind }) =>
+    ["channels", "favorites", "direct_messages", "custom"].includes(kind),
+  );
+  const orderBlocked =
+    !context.online || !!context.actions.blocked(["category-order"]);
+  const menuIndex = section ? movable.indexOf(section) : -1;
   const drag = useSidebarDrag(root, {
     lift(id, node) {
       if (!canLift(id)) return null;
       return {
+        kind: "rooms",
         id,
         node,
         rooms:
@@ -194,16 +202,32 @@ export function WorkspaceSidebar({
       };
     },
     didLift(source) {
-      if (!picked.includes(source.id)) {
+      if (source.kind === "rooms" && !picked.includes(source.id)) {
         setPicked([]);
         lastPicked.current = null;
       }
     },
     valid(source) {
-      return source.node.isConnected && canLift(source.id);
+      if (!source.node.isConnected) return false;
+      if (source.kind === "category")
+        return (
+          !orderBlocked &&
+          !menu &&
+          !categories.editor &&
+          movable.some((item) => item.id === source.id)
+        );
+      return canLift(source.id);
     },
     resolve: categories.dragDestination,
     drop(source, destination, keyboard) {
+      if (source.kind === "category") {
+        moveCategory(
+          source.id,
+          movable.findIndex((item) => item.id === destination.category),
+          source.node,
+        );
+        return;
+      }
       const accepted = categories.dragDestination(
         destination.category,
         destination.rooms,
@@ -240,6 +264,10 @@ export function WorkspaceSidebar({
       );
     },
     announce(source, candidate, cancelled) {
+      if (source.kind === "category") {
+        if (cancelled) announce(text.moveCancelled);
+        return;
+      }
       const room = rows.find(({ id }) => id === source.id);
       if (!room) return;
       const target = candidate?.destination;
@@ -265,58 +293,68 @@ export function WorkspaceSidebar({
       } else announce(text.moveLifted(room.title, source.rooms.length));
     },
   });
-  const dragRoom = rows.find(({ id }) => id === drag?.source.id);
+  const dragRoom =
+    drag?.source.kind === "rooms" &&
+    rows.find(({ id }) => id === drag.source.id);
+  const dragCategory =
+    drag?.source.kind === "category" &&
+    movable.find(({ id }) => id === drag.source.id);
   const dragTarget = drag?.candidate?.destination;
 
-  function changeHeading(section: Sections[number], offset = 0) {
+  function toggleCategory(section: Sections[number]) {
     if (!context.online) return;
-    if (!offset) {
-      const change = { field: "collapsed", value: !section.collapsed } as const;
-      context.actions.run({
-        target: "team",
-        keys: [section.id + ":collapsed"],
-        preview: previewCategory(section.id, { collapsed: change.value }),
-        write: (signal) =>
-          context.connection.updateSidebarCategory(
-            context.team.id,
-            section.id,
-            change,
-            signal,
-          ),
-      });
-      return;
-    }
+    const change = { field: "collapsed", value: !section.collapsed } as const;
+    context.actions.run({
+      target: "team",
+      keys: [section.id + ":collapsed"],
+      preview: previewCategory(section.id, { collapsed: change.value }),
+      write: (signal) =>
+        context.connection.updateSidebarCategory(
+          context.team.id,
+          section.id,
+          change,
+          signal,
+        ),
+    });
+  }
+
+  function moveCategory(id: string, to: number, focus: HTMLButtonElement) {
+    const from = movable.findIndex((item) => item.id === id);
+    const neighbour = movable[to];
+    if (orderBlocked || from < 0 || !neighbour || from === to) return;
     const ids =
       context.snapshot?.data.categories
-        .filter((row) => row.kind !== "managed")
-        .map((row) => row.id) ?? [];
-    const at = ids.indexOf(section.id);
-    const to = at + offset;
-    if (at < 0 || to < 0 || to >= ids.length) return;
-    const neighbour = ids[to];
-    ids.splice(at, 1);
-    context.actions.run({
+        .filter((item) => item.kind !== "managed" && item.id !== id)
+        .map((item) => item.id) ?? [];
+    const index = ids.indexOf(neighbour.id);
+    if (index < 0) return;
+    const below = to > from;
+    const after = below ? neighbour.id : (ids[index - 1] ?? null);
+    const started = context.actions.run({
       target: "team",
       keys: ["category-order"],
       preview: (data) => {
-        const moving = data.categories.find((row) => row.id === section.id);
-        const categories = data.categories.filter(
-          (row) => row.id !== section.id,
-        );
-        const index = categories.findIndex((row) => row.id === neighbour);
-        if (!moving || index < 0) return data;
-        categories.splice(index + Number(offset > 0), 0, moving);
+        const moving = data.categories.find((row) => row.id === id);
+        const categories = data.categories.filter((row) => row.id !== id);
+        const at = categories.findIndex((row) => row.id === neighbour.id);
+        if (!moving || at < 0) return data;
+        categories.splice(at + Number(below), 0, moving);
         return { ...data, categories };
       },
       write: (signal) =>
         context.connection.moveSidebarCategory(
           context.team.id,
-          section.id,
-          ids[to - 1] ?? null,
+          id,
+          after,
           signal,
         ),
     });
+    if (!started) return;
+    announce(text.movePosition(movable[from].title, to + 1, movable.length));
+    if (menu) setMenu(null);
+    finishFocus.current = { opener: focus, reordered: true };
   }
+
   function canLift(id: string) {
     return (
       !menu &&
@@ -366,9 +404,11 @@ export function WorkspaceSidebar({
       pending.category && headingTargets.current.get(pending.category);
     if (room) room.focus();
     else if (heading) heading.focus();
-    else if (pending.opener.isConnected)
+    else if (pending.opener.isConnected) {
       pending.opener.focus({ preventScroll: true });
-    else if (pending.menu) {
+      if (pending.reordered)
+        pending.opener.scrollIntoView({ block: "nearest" });
+    } else if (pending.menu) {
       const { id, section: source } = pending.menu;
       const opener = root.current?.querySelector<HTMLButtonElement>(
         `[data-sidebar-favorite="${CSS.escape(id)}"]`,
@@ -511,16 +551,18 @@ export function WorkspaceSidebar({
       )}
       {shown.map((section) => {
         const headingId = `${prefix}-${section.id}`;
-        const categoryActions =
-          section.kind === "direct_messages" ||
-          section.kind === "channels" ||
-          section.kind === "favorites" ||
-          section.kind === "custom";
+        const categoryIndex = movable.indexOf(section);
+        const categoryActions = categoryIndex >= 0;
         return (
           <section
             key={section.id}
             aria-labelledby={headingId}
             data-sidebar-drop-area={section.id}
+            data-sidebar-drag-source={
+              dragCategory && dragCategory.id === section.id
+                ? "pointer"
+                : undefined
+            }
             data-sidebar-drop={
               drag?.candidate?.area === section.id
                 ? drag.candidate.rejected
@@ -556,34 +598,25 @@ export function WorkspaceSidebar({
                       !!context.actions.blocked([section.id + ":collapsed"])
                     }
                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                    onClick={() => void changeHeading(section)}
+                    data-sidebar-move-category={
+                      !isMobile ? section.id : undefined
+                    }
+                    onClick={() => toggleCategory(section)}
                     onKeyDown={(event) => {
                       if (
                         event.altKey &&
                         ["ArrowUp", "ArrowDown"].includes(event.key)
                       ) {
                         event.preventDefault();
-                        void changeHeading(
-                          section,
-                          event.key === "ArrowUp" ? -1 : 1,
+                        moveCategory(
+                          section.id,
+                          categoryIndex + (event.key === "ArrowUp" ? -1 : 1),
+                          event.currentTarget,
                         );
                       }
                     }}
                   >
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 16 16"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="m3 6 5 5 5-5"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                      />
-                    </svg>
-                    <span>{section.title}</span>
+                    <CategoryLabel section={section} />
                   </button>
                 ) : (
                   section.title
@@ -710,7 +743,7 @@ export function WorkspaceSidebar({
         />
       )}
       {drag?.point &&
-        dragRoom &&
+        (dragRoom || dragCategory) &&
         createPortal(
           <div
             className="sidebar-drag-ghost"
@@ -720,11 +753,18 @@ export function WorkspaceSidebar({
             inert
             style={{ left: drag.point.x + 14, top: drag.point.y + 10 }}
           >
-            <SidebarConversationRow
-              row={{ ...dragRoom, current: false }}
-              language={language}
-              choose={() => {}}
-            />
+            {dragCategory && (
+              <span className="sidebar-drag-ghost__category">
+                <CategoryLabel section={dragCategory} />
+              </span>
+            )}
+            {dragRoom && (
+              <SidebarConversationRow
+                row={{ ...dragRoom, current: false }}
+                language={language}
+                choose={() => {}}
+              />
+            )}
             {drag.source.rooms.length > 1 && (
               <span className="sidebar-drag-count">
                 {text.selected(drag.source.rooms.length)}
@@ -747,6 +787,17 @@ export function WorkspaceSidebar({
         <SidebarCommands
           key={menu.kind + menu.id}
           context={context}
+          categoryMove={
+            isMobile && menu.kind === "category" && menuIndex >= 0
+              ? {
+                  up: menuIndex > 0,
+                  down: menuIndex < movable.length - 1,
+                  disabled: orderBlocked,
+                  run: (step) =>
+                    moveCategory(menu.section, menuIndex + step, menu.opener),
+                }
+              : undefined
+          }
           category={
             menu.kind === "category"
               ? context.snapshot?.data.categories.find(
@@ -945,5 +996,27 @@ export function WorkspaceSidebar({
         </SidebarCommands>
       ) : null}
     </section>
+  );
+}
+
+function CategoryLabel({ section }: { section: Sections[number] }) {
+  return (
+    <>
+      <svg
+        style={section.collapsed ? { transform: "rotate(-90deg)" } : undefined}
+        width="12"
+        height="12"
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+      >
+        <path
+          d="m3 6 5 5 5-5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+        />
+      </svg>
+      <span>{section.title}</span>
+    </>
   );
 }

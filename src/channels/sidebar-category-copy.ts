@@ -37,6 +37,8 @@ export const sidebarCategoryCopy = {
     createButton: "Create",
     remove: "Delete category",
     removeButton: "Delete",
+    moveUp: "Move up",
+    moveDown: "Move down",
     move: "Move to…",
     moving: "Moving…",
     moveLifted: (name: string, count: number) =>
@@ -151,6 +153,8 @@ export const sidebarCategoryCopy = {
     createButton: "Создать",
     remove: "Удалить категорию",
     removeButton: "Удалить",
+    moveUp: "Переместить выше",
+    moveDown: "Переместить ниже",
     move: "Переместить в…",
     moving: "Перемещаем…",
     moveLifted: (name: string, count: number) =>

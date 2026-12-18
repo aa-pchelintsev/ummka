@@ -160,9 +160,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.workspace-category__toggle[aria-expanded="false"] svg {
-  transform: rotate(-90deg);
-}
 @media (max-width: 740px), (orientation: landscape) and (max-height: 740px) {
   .sidebar-action-menu[data-presentation="actions"]::backdrop {
     background: #06183966;

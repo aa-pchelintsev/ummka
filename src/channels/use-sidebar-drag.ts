@@ -3,7 +3,12 @@ import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts
 
 type Point = { x: number; y: number };
 type Motion = "touch" | "mouse";
-type Source = { id: string; node: HTMLButtonElement; rooms: string[] };
+type Source = {
+  kind: "rooms" | "category";
+  id: string;
+  node: HTMLButtonElement;
+  rooms: string[];
+};
 type Destination = {
   category: string;
   after: string | null;
@@ -42,6 +47,7 @@ type Options = {
 };
 
 const rowSelector = "button[data-sidebar-room-id]";
+const headingSelector = "button[data-sidebar-move-category]";
 const areaSelector = "[data-sidebar-drop-area]";
 const touchHold = 450;
 const scrollEdge = 28;
@@ -96,6 +102,38 @@ function categorySlots(
   });
 }
 
+function categoryTarget(
+  root: HTMLElement,
+  source: Source,
+  y: number,
+): Candidate | undefined {
+  const groups = [...root.querySelectorAll<HTMLElement>(areaSelector)].filter(
+    (group) => group.querySelector(headingSelector),
+  );
+  const from = groups.findIndex((group) => group.contains(source.node));
+  if (from < 0) return;
+  const others = groups.filter((_, i) => i !== from);
+  const next = others.findIndex((group) => {
+    const box = group.getBoundingClientRect();
+    return y < box.top + box.height / 2;
+  });
+  const to = next < 0 ? others.length : next;
+  if (from === to) return;
+  const node = groups[to];
+  const category = node.dataset.sidebarDropArea;
+  if (!category) return;
+  return {
+    area: category,
+    destination: {
+      category,
+      node,
+      edge: to < from ? "top" : "bottom",
+      after: null,
+      rooms: [],
+    },
+  };
+}
+
 function pointerTarget(
   root: HTMLElement,
   source: Source,
@@ -111,6 +149,7 @@ function pointerTarget(
     at.y >= view.bottom
   )
     return;
+  if (source.kind === "category") return categoryTarget(root, source, at.y);
   const area = [...root.querySelectorAll<HTMLElement>(areaSelector)].find(
     (area) => {
       const { top, bottom } = area.getBoundingClientRect();
@@ -290,10 +329,17 @@ export function useSidebarDrag(
       if (active?.kind === "keyboard") end(undefined, true);
       suppressClick = false;
       if (event.button !== 0 || !event.isPrimary || waiting || active) return;
-      const node = rowUnder(event.target);
-      const id = node?.dataset.sidebarRoomId;
+      const heading =
+        event.pointerType === "mouse" && event.target instanceof Element
+          ? event.target.closest<HTMLButtonElement>(headingSelector)
+          : null;
+      const node = heading ?? rowUnder(event.target);
+      const id =
+        node?.dataset.sidebarMoveCategory ?? node?.dataset.sidebarRoomId;
       if (!node || !id || !list?.contains(node)) return;
-      const source = current.current.lift(id, node);
+      const source: Source | null = heading
+        ? { kind: "category", id, node, rooms: [] }
+        : current.current.lift(id, node);
       if (!source) return;
       const at = point(event);
       const motion = event.pointerType === "touch" ? "touch" : "mouse";

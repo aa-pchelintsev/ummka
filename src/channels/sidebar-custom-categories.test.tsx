@@ -1,3 +1,4 @@
+import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
   act,
   fireEvent,
@@ -1140,6 +1141,138 @@ function dragPointer(node: Element, type: string, y: number) {
   );
 }
 
+function categoryOrderFixture() {
+  const teams = "t".repeat(26);
+  const { account } = start({ extra: [category(teams, "Teams")] });
+  const hold = deferred();
+  const move = vi.fn(() => hold.promise);
+  const update = vi.fn();
+  Object.assign(account, {
+    moveSidebarCategory: move,
+    updateSidebarCategory: update,
+  });
+  onTestFinished(hold.release);
+  return { move, update, teams };
+}
+
+test("category shortcuts preserve focus and block a second move", async () => {
+  const { move } = categoryOrderFixture();
+  const toggle = await screen.findByRole("button", {
+    name: "Collapse category · Studio",
+  });
+  toggle.scrollIntoView = vi.fn();
+  toggle.focus();
+  fireEvent.keyDown(toggle, { key: "ArrowUp", altKey: true });
+  expect(move).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    studio,
+    "favorites",
+    expect.any(AbortSignal),
+  );
+  expect(document.activeElement).toBe(toggle);
+  fireEvent.keyDown(toggle, { key: "ArrowDown", altKey: true });
+  expect(move).toHaveBeenCalledTimes(1);
+});
+
+test("a failed category move restores the previous order without retrying the write", async () => {
+  const teams = "t".repeat(26);
+  const { account } = start({ extra: [category(teams, "Teams")] });
+  const move = vi.fn().mockRejectedValue(new Error("refused"));
+  Object.assign(account, { moveSidebarCategory: move });
+  const toggle = await screen.findByRole("button", {
+    name: "Collapse category · Studio",
+  });
+  toggle.scrollIntoView = vi.fn();
+  const order = () =>
+    [...document.querySelectorAll(".workspace-category__toggle")].map(
+      (node) => node.textContent,
+    );
+  const before = order();
+  fireEvent.keyDown(toggle, { key: "ArrowUp", altKey: true });
+  expect(order().indexOf("Studio")).toBeLessThan(order().indexOf("Teams"));
+  await waitFor(() => expect(order()).toEqual(before));
+  expect(move).toHaveBeenCalledTimes(1);
+});
+
+test.runIf(!isMobile)(
+  "dragging a category allows cancellation, skips its own slot and never collapses it",
+  async () => {
+    const { move, update } = categoryOrderFixture();
+    const toggle = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    toggle.scrollIntoView = vi.fn();
+    const scroll = toggle.closest(".channels-pane-body");
+    if (!scroll) throw new Error("Missing sidebar");
+    dragBounds(scroll, 0, 500);
+    scroll.querySelectorAll("[data-sidebar-drop-area]").forEach((el, i) => {
+      dragBounds(el, i * 80, 80);
+    });
+    const drag = (y: number) => {
+      dragPointer(toggle, "pointerdown", 170);
+      dragPointer(scroll, "pointermove", y);
+    };
+    drag(185);
+    expect(document.querySelector(".sidebar-drop-line")).toBeNull();
+    dragPointer(scroll, "pointerup", 185);
+    drag(10);
+    expect(document.querySelector(".sidebar-drag-ghost")?.textContent).toBe(
+      "Studio",
+    );
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    dragPointer(scroll, "pointerup", 10);
+    drag(10);
+    dragPointer(scroll, "pointerup", 505);
+    expect(move).not.toHaveBeenCalled();
+    drag(10);
+    dragPointer(scroll, "pointerup", 10);
+    fireEvent.click(toggle, { detail: 1 });
+    expect(update).not.toHaveBeenCalled();
+    expect(move).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      studio,
+      null,
+      expect.any(AbortSignal),
+    );
+    expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  },
+);
+
+test.runIf(isMobile)(
+  "category menu moves one slot, restores the opener and hides impossible moves",
+  async () => {
+    const { move, teams } = categoryOrderFixture();
+    const opener = await screen.findByRole("button", {
+      name: "Actions for Favorites",
+    });
+    opener.scrollIntoView = vi.fn();
+    if (isAndroid) {
+      await menu("Favorites");
+      const listener = vi.mocked(onBackButtonPress).mock.lastCall;
+      if (!listener) throw new Error("Missing Android Back listener");
+      await act(async () => listener[0]({ canGoBack: false }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(move).not.toHaveBeenCalled();
+    }
+    const first = await menu("Favorites");
+    expect(first.queryByRole("button", { name: "Move up" })).toBeNull();
+    fireEvent.click(first.getByRole("button", { name: "Move down" }));
+    expect(move).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      "favorites",
+      teams,
+      expect.any(AbortSignal),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Actions for Favorites" }),
+    );
+    expect(opener.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(document.querySelector("[data-sidebar-move-category]")).toBeNull();
+  },
+);
+
 test("a drag only confirms the exact predecessor and never repeats the PUT while checking", async () => {
   const teamsId = "t".repeat(26);
   const { account, remote } = start({
@@ -1764,7 +1897,12 @@ test("the direct message menu saves the account limit, and custom sorting follow
       .getAllByRole("button")
       .map((item) => item.textContent)
       .filter(Boolean),
-  ).toEqual(["Sort byMost recent activity", "Show40", "Write a message"]);
+  ).toEqual([
+    ...(isMobile ? ["Move up", "Move down"] : []),
+    "Sort byMost recent activity",
+    "Show40",
+    "Write a message",
+  ]);
   fireEvent.click(dialog().getByRole("button", { name: /^Show/ }));
   expect(
     dialog().getByRole("button", { name: "40" }).getAttribute("aria-current"),

@@ -2,6 +2,7 @@
   position: relative;
 }
 
+[data-sidebar-move-category],
 .sidebar-conversation-row[data-sidebar-room-id] {
   -webkit-user-select: none;
   user-select: none;
@@ -72,5 +73,23 @@
   color: var(--on-selected);
   background: var(--selected);
   font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.sidebar-drag-ghost__category {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--navigation-hover);
+  font-size: 0.77rem;
+  font-weight: 620;
+}
+
+.sidebar-drag-ghost__category > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
