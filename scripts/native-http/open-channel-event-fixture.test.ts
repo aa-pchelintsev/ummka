@@ -116,6 +116,12 @@ test("keeps the signed root deletion ahead of an overlapping thread read in the 
   assert.equal((await overlap).status, 404);
   assert.equal((await read(exact)).status, 404);
   assert.equal((await read(`posts/${reply}`)).status, 404);
+
+  await step("revoke");
+  // A missing event post alone must not stand in for the channel refusal.
+  assert.equal((await read(`posts/${"k".repeat(26)}`)).status, 404);
+  assert.equal((await read(`channels/${"c".repeat(26)}/posts`)).status, 403);
+  assert.equal((await read(`channels/${"j".repeat(26)}/posts`)).status, 200);
 });
 
 test("the signed emoji fixture waits for CRT even when the new config trails the inherited flat read", async (t) => {
