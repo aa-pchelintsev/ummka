@@ -1183,7 +1183,13 @@ function dragBounds(element: Element, top: number, height: number) {
   );
 }
 
-function dragPointer(node: Element, type: string, y: number) {
+function dragPointer(
+  node: Element,
+  type: string,
+  y: number,
+  buttons = type === "pointerup" ? 0 : 1,
+  button = 0,
+) {
   fireEvent(
     node,
     new PointerEvent(type, {
@@ -1192,7 +1198,8 @@ function dragPointer(node: Element, type: string, y: number) {
       isPrimary: true,
       pointerId: 1,
       pointerType: "mouse",
-      button: 0,
+      button,
+      buttons,
       clientX: 24,
       clientY: y,
     }),
@@ -1241,6 +1248,30 @@ test("category shortcuts preserve focus and block a second move", async () => {
   fireEvent.keyDown(toggle, { key: "ArrowDown", altKey: true });
   expect(move).toHaveBeenCalledTimes(1);
 });
+
+test.runIf(!isMobile).each([
+  [1, 4],
+  [2, 2],
+])(
+  "a second mouse button (%i) cancels the category drag before the last release",
+  async (button, mask) => {
+    const { move, update } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    const scroll = categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(scroll, "pointermove", 32);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    dragPointer(scroll, "pointermove", 32, 1 | mask, button);
+    dragPointer(scroll, "pointermove", 510, mask, 0);
+    dragPointer(scroll, "pointermove", 32, mask, -1);
+    dragPointer(scroll, "pointerup", 32, 0, button);
+    expect(move).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  },
+);
 
 test.runIf(!isMobile)(
   "a blocked category drag consumes its release click but allows a new click",

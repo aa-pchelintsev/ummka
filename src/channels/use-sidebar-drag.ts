@@ -402,6 +402,9 @@ export function useSidebarDrag(
 
     function pointerMove(event: PointerEvent) {
       if (!waiting || waiting.id !== event.pointerId) return;
+      // With multiple mouse buttons the browser sends pointerup only for the last release.
+      if (waiting.source.kind === "category" && event.buttons !== 1)
+        return cancel();
       const at = point(event);
       waiting.last = at;
       if (!active) {
@@ -422,6 +425,8 @@ export function useSidebarDrag(
 
     function pointerUp(event: PointerEvent) {
       if (waiting?.id !== event.pointerId) return;
+      if (waiting.source.kind === "category" && event.button !== 0)
+        return cancel();
       if (active?.kind === "pointer" && list && scroll) {
         const target = pointerTarget(
           list,
@@ -452,7 +457,8 @@ export function useSidebarDrag(
     }
 
     function cancel() {
-      end(undefined, true);
+      if (active) end(undefined, true);
+      else cancelPress();
     }
 
     function touchMove(event: TouchEvent) {
