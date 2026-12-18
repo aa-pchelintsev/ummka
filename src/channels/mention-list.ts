@@ -105,6 +105,8 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       const bound =
         newer || (!first && state.manualPage) ? from + 1 : window?.through;
       let rows = new Map<string, Page["items"][number]>();
+      const visibleRows = () =>
+        forgetPostChannel([...rows.values()], deniedChannels);
       let positions = first ? new Map<string, number>() : rowPages;
       let cutoff = first || changed ? 0 : state.firstInaccessiblePostTime;
       let next: number | null = from;
@@ -113,7 +115,7 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
         through: number | undefined,
         untilVisible = false,
       ) {
-        while (next !== null && (!untilVisible || !rows.size)) {
+        while (next !== null && (!untilVisible || !visibleRows().length)) {
           const current = next;
           const result = await session.readPage(current, signal, through);
           signal.throwIfAborted();
@@ -132,7 +134,7 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       signal.throwIfAborted();
       if (
         window?.start === 0 &&
-        !rows.size &&
+        !visibleRows().length &&
         next !== null &&
         state.items.length
       ) {
@@ -144,7 +146,9 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       }
       // Only a read at the start can establish that a search is empty.
       const restart =
-        next === null && !rows.size && ((first && from > 0) || newer);
+        next === null &&
+        !visibleRows().length &&
+        ((first && from > 0) || newer);
       if (restart) {
         // Only the start can confirm emptiness. A raw end above the retained
         // window rules out its older rows even if the head request fails.
@@ -168,7 +172,7 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       if (first || newer) start = from;
       if (!newer || restart || changed) rawThrough = last + 1;
       rowPages = positions;
-      const items = forgetPostChannel([...rows.values()], deniedChannels);
+      const items = visibleRows();
       publish({
         status: "ready",
         edge: "idle",

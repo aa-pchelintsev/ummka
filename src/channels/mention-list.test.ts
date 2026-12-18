@@ -158,6 +158,30 @@ test("reopening at the head reaches the first visible mention after filtered pag
   ]);
 });
 
+test("losing access to a buffered mention while checking the head keeps the first accessible match", async () => {
+  const match = row("a", "first");
+  const denied = { ...row("b", "hidden"), channelId: "d".repeat(26) };
+  const readPage = vi
+    .fn()
+    .mockResolvedValueOnce(page([match], 5))
+    .mockResolvedValueOnce(page([denied], 1))
+    .mockImplementationOnce(async () => {
+      list.setChannelDenied(denied.channelId, true);
+      return page([], 3);
+    })
+    .mockResolvedValueOnce(page([denied], 4))
+    .mockResolvedValueOnce(page([match], 5));
+  const list = openMentionList(
+    { openRecentMentions: async () => ({ readPage, filterKey: "mentions" }) },
+    false,
+  );
+  await list.revalidate();
+  list.suspend();
+  list.retainReading();
+  await list.revalidate();
+  expect(list.getSnapshot()).toMatchObject({ items: [match], nextPage: 5 });
+});
+
 test("ordinary mention refresh bounds its exact scan, prepends newer unique rows, and discards old filter data", async () => {
   const rows = Array.from({ length: 9 }, (_, n) =>
     row(String(n), `mention ${n}`),
