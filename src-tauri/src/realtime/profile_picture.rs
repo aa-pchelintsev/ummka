@@ -53,14 +53,34 @@ impl ServerEvent {
         Ok(Some(UpdatedUser { id, fields: user }))
     }
 
-    pub(crate) fn new_user(&self, account_user: &str) -> Result<bool, EventConnectionError> {
-        Ok(self.name == "new_user"
-            && self.profile_recipient(account_user)?
-            && self
-                .data
-                .get("user_id")
-                .and_then(Value::as_str)
-                .is_some_and(is_mattermost_id))
+    pub(crate) fn directory_expanded(&self, user: &str) -> Result<bool, EventConnectionError> {
+        let field = |key| self.data.get(key).and_then(Value::as_str);
+        let matches = match self.name.as_str() {
+            "new_user" => field("user_id").is_some_and(is_mattermost_id),
+            "group_added" => {
+                self.broadcast_address("user_id")? == user
+                    && is_mattermost_id(self.broadcast_address("channel_id")?)
+                    && field("teammate_ids")
+                        .and_then(|ids| serde_json::from_str::<Vec<String>>(ids).ok())
+                        .is_some_and(|ids| {
+                            ids.iter().any(|id| id == user)
+                                && ids.iter().all(|id| is_mattermost_id(id))
+                        })
+            }
+            "direct_added" => {
+                is_mattermost_id(self.broadcast_address("channel_id")?)
+                    && [field("creator_id"), field("teammate_id")].contains(&Some(user))
+            }
+            _ => false,
+        };
+        Ok(matches && self.profile_recipient(user)?)
+    }
+
+    pub(crate) fn own_role_updated(&self, user: &str) -> Result<bool, EventConnectionError> {
+        Ok(self.name == "user_role_updated"
+            && self.broadcast_address("user_id")? == user
+            && self.data.get("user_id").and_then(Value::as_str) == Some(user)
+            && self.profile_recipient(user)?)
     }
 
     fn profile_recipient(&self, account_user: &str) -> Result<bool, EventConnectionError> {

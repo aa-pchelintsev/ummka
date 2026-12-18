@@ -1608,3 +1608,30 @@ test("a hidden mention changes owner only after revalidation, including a delaye
     expect(view.result.current.mentionUsernames?.member).toBe(replacement.id),
   );
 });
+
+test("a rename crossing the first username batch invalidates the match and its saved echo", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  const old = deferred<(typeof member)[]>();
+  const fresh = deferred<(typeof member)[]>();
+  connection.profileReads
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const view = renderHook(() =>
+    useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [], mentions: ["member"] },
+      true,
+      sessionIssue,
+    ),
+  );
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledOnce());
+  act(() => authors.invalidateMentions(member.id, "renamed"));
+  await act(async () => old.resolve([member]));
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+  await act(async () => fresh.resolve([]));
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+});

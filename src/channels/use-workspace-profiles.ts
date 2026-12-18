@@ -346,12 +346,12 @@ export function useWorkspaceProfiles(
             }
           },
           matched(batch) {
-            if (signal.aborted) return;
+            if (signal.aborted || !read.observeMentionLookup(batch, order))
+              return;
             observedAliases = true;
             for (const [name, id] of batch) {
               seen.names.add(name);
               if (mentionNames.has(name)) seen.mentions.add(name);
-              authors.observeMentionLookup(name, order, id !== null);
               const previous = seen.observed.get(name);
               seen.observed.delete(name);
               seen.observed.set(name, {

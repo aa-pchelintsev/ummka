@@ -55,7 +55,8 @@ pub(crate) enum Notice {
     OwnScheduledPostChange(OwnScheduledPostChange),
     OwnPostReminderReceipt(OwnPostReminderReceipt),
     PersonalPost(PersonalPost),
-    UserCreated,
+    DirectoryExpanded,
+    DirectoryAccessChanged,
     ProfileChanged(ProfileChange),
     Typing {
         #[serde(flatten)]
@@ -576,7 +577,8 @@ enum Address {
     ScheduledPost(OwnScheduledPostChange),
     ReminderReceipt(OwnPostReminderReceipt),
     PersonalPost(PersonalPost),
-    UserCreated,
+    DirectoryExpanded,
+    DirectoryAccessChanged,
     ProfileChanged(ProfileChange),
     Typing(ChannelTyping, Instant),
     Reconcile,
@@ -843,7 +845,7 @@ impl crate::realtime::EventConsumer for WindowSink {
         {
             self.active_members.lock().unwrap().clear();
             self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
-            return Ok(None);
+            return Ok(Some(Address::DirectoryAccessChanged));
         }
         if let Some(change) = event.own_read_change(self.account.user_id())? {
             // Both the pooled desktop reader and the direct mobile reader can
@@ -875,8 +877,11 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(post) = event.personal_post(self.account.user_id()) {
             return Ok(Some(Address::PersonalPost(post)));
         }
-        if event.new_user(self.account.user_id())? {
-            return Ok(Some(Address::UserCreated));
+        if event.directory_expanded(self.account.user_id())? {
+            return Ok(Some(Address::DirectoryExpanded));
+        }
+        if event.own_role_updated(self.account.user_id())? {
+            return Ok(Some(Address::DirectoryAccessChanged));
         }
         if let Some(user) = event.updated_user(self.account.user_id())? {
             if let Some(active) = user.active()?
@@ -1046,7 +1051,8 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::PersonalPost(post) => Notice::PersonalPost(post),
                 Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),
-                Address::UserCreated => Notice::UserCreated,
+                Address::DirectoryExpanded => Notice::DirectoryExpanded,
+                Address::DirectoryAccessChanged => Notice::DirectoryAccessChanged,
                 Address::ProfileChanged(change) => Notice::ProfileChanged(change),
                 Address::Typing(address, received) => Notice::Typing {
                     address,

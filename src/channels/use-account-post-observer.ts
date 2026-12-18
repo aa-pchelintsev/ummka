@@ -257,7 +257,12 @@ export function useAccountPostObserver(
         );
         return;
       }
-      if (notice.kind === "userCreated") {
+      if (notice.kind === "directoryAccessChanged") {
+        current.lifetime.throwIfAborted();
+        authorsFor(current).invalidateMentions();
+        return;
+      }
+      if (notice.kind === "directoryExpanded") {
         current.lifetime.throwIfAborted();
         authorsFor(current).invalidateMissingMentions();
         return;

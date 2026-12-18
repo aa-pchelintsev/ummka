@@ -164,6 +164,8 @@ export function createWarmAuthorProfiles() {
     ambiguous?: boolean;
     refused?: boolean;
     invalidated?: boolean;
+    // A matched chunk can still be waiting for its saved profile echo.
+    matchedId?: string;
     verified?: boolean;
   };
   const mentionOwners = new Map<string, Binding>();
@@ -194,7 +196,7 @@ export function createWarmAuthorProfiles() {
     server: ReturnType<typeof eligibleProfiles>;
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
-    staleClaims: Set<string> | null;
+    staleClaims: Map<string, number> | null;
     confirmedDuringRead: Map<string, bigint>;
     cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
@@ -461,6 +463,7 @@ export function createWarmAuthorProfiles() {
         profile: undefined,
         id: undefined,
         invalidated: true,
+        matchedId: undefined,
       });
     }
     trimMentions();
@@ -695,7 +698,7 @@ export function createWarmAuthorProfiles() {
       // A profile read can still be learning this ID's first username.
       for (const read of reads) {
         if (!userId) read.staleClaims = null;
-        else if (read.visible.has(userId)) read.staleClaims?.add(userId);
+        else read.staleClaims?.set(userId, observationOrder);
       }
       const names = new Set<string>();
       for (const [name, binding] of mentionOwners) {
@@ -703,6 +706,7 @@ export function createWarmAuthorProfiles() {
           !userId ||
           binding.id === userId ||
           binding.lookup?.id === userId ||
+          binding.matchedId === userId ||
           name === username
         )
           names.add(name);
@@ -761,20 +765,6 @@ export function createWarmAuthorProfiles() {
       if (updated) changed();
     },
     nextMentionOrder: () => ++observationOrder,
-    observeMentionLookup(name: string, order: number, matched: boolean) {
-      if (closed) return;
-      const prior = mentionOwners.get(name);
-      // Track missing candidates too, so a new account or rename can
-      // invalidate a punctuation decision even while its message is hidden.
-      // Only a signed match can supersede an earlier denial.
-      if (prior) {
-        if (matched) prior.order = Math.max(prior.order, order);
-      } else {
-        mentionOwners.set(name, { order: matched ? order : 0 });
-        trimMentions();
-        changed();
-      }
-    },
     rememberMention(
       name: string,
       order: number,
@@ -849,7 +839,7 @@ export function createWarmAuthorProfiles() {
         server: eligibleProfiles(ids),
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
-        staleClaims: new Set<string>() as Set<string> | null,
+        staleClaims: new Map<string, number>() as Map<string, number> | null,
         confirmedDuringRead: new Map<string, bigint>(),
         cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
@@ -861,6 +851,46 @@ export function createWarmAuthorProfiles() {
       if (!closed) reads.add(pending);
       return {
         order: readOrder,
+        observeMentionLookup(
+          batch: ReadonlyMap<string, string | null>,
+          order: number,
+        ) {
+          if (!reads.has(pending)) return false;
+          // A first lookup only learns its IDs on return. A rename can have
+          // crossed the request without matching any previously known name.
+          const stale = new Set<string>();
+          for (const [name, id] of batch)
+            if (
+              id !== null &&
+              (!pending.staleClaims ||
+                (pending.staleClaims.get(id) ?? 0) >= order)
+            )
+              stale.add(name);
+          if (stale.size) {
+            invalidateNames(stale);
+            return false;
+          }
+          let added = false;
+          for (const [name, id] of batch) {
+            // Remember omissions so a directory change can invalidate hidden
+            // punctuation. Only a signed match orders an earlier refusal.
+            let binding = mentionOwners.get(name);
+            if (!binding) {
+              binding = { order: 0 };
+              mentionOwners.set(name, binding);
+              added = true;
+            }
+            if (id !== null && order >= binding.order) {
+              binding.order = order;
+              binding.matchedId = id;
+            }
+          }
+          if (added) {
+            trimMentions();
+            changed();
+          }
+          return true;
+        },
         observeMentionClaims(
           claims: Readonly<Record<string, string | null>>,
           revision: bigint,

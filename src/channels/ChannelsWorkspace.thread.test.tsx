@@ -26043,8 +26043,8 @@ test("an active reader reuses verified mentions across channels and rechecks jus
 });
 
 test.each([
-  { hidden: true, source: "creation" },
-  { hidden: false, source: "creation" },
+  { hidden: true, source: "directory" },
+  { hidden: false, source: "directory" },
   { hidden: true, source: "membership" },
   { hidden: false, source: "membership" },
 ])(
@@ -26079,8 +26079,8 @@ test.each([
         .map(([q]) => q.usernames)
         .filter((names) => names.length);
     await act(async () => {
-      if (source === "creation")
-        await account.deliverAccountNotice({ kind: "userCreated" });
+      if (source === "directory")
+        await account.deliverAccountNotice({ kind: "directoryExpanded" });
       else {
         const audience = account.observeChannelEvents.mock.calls[0][3];
         if (!audience) throw Error("Missing membership observer");
@@ -26146,5 +26146,42 @@ test.each([
     await waitFor(() => expect(batches()).toEqual([["sam", "vera"], ["vera"]]));
     expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
     expect(screen.getByRole("button", { name: "@sam" })).toBeTruthy();
+  },
+);
+
+test.each([true, false])(
+  "losing directory access invalidates a verified guest mention (hidden %s)",
+  async (hidden) => {
+    const guest = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      roles: "system_guest",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "Ask @vera" },
+      additionalProfiles: [guest],
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("vera") ? [guest] : [],
+    );
+    await screen.findByRole("button", { name: "@vera" });
+    if (hidden) await chooseMentionChannel("Design");
+    account.refreshSavedProfiles.mockResolvedValue([]);
+    await act(async () =>
+      account.deliverAccountNotice({ kind: "directoryAccessChanged" }),
+    );
+    if (hidden) await chooseMentionChannel("General");
+    await waitFor(() =>
+      expect(
+        account.refreshSavedProfiles.mock.calls.filter(([q]) =>
+          q.usernames.includes("vera"),
+        ),
+      ).toHaveLength(2),
+    );
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
   },
 );
