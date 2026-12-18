@@ -83,12 +83,14 @@ export const reactionCopy = {
 export function ActivityTabs({
   prefix,
   selected,
+  pending,
   language,
   fresh,
   onSelect,
 }: {
   prefix: string;
   selected: ActivityTab;
+  pending?: ActivityTab;
   language: EntryLanguage;
   fresh: boolean;
   onSelect: (tab: ActivityTab) => Promise<boolean | undefined>;
@@ -106,7 +108,7 @@ export function ActivityTabs({
     };
   }, []);
   async function change(tab: ActivityTab) {
-    if (tab === selected || !(await onSelect(tab))) return;
+    if (!(await onSelect(tab))) return;
     requestAnimationFrame(() =>
       document
         .querySelector<HTMLButtonElement>(".activity-tabs [aria-selected=true]")
@@ -140,7 +142,7 @@ export function ActivityTabs({
                 ? "mentions"
                 : event.key === "End"
                   ? "reactions"
-                  : tab === "mentions"
+                  : (pending ?? tab) === "mentions"
                     ? "reactions"
                     : "mentions",
             );

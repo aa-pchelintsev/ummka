@@ -807,8 +807,13 @@ export function ChannelsWorkspace({
             prefix={prefix}
             language={language}
             selected={currentActivity.kind}
+            pending={collections.preparingReactions ? "reactions" : undefined}
             fresh={activity.hasNew}
             onSelect={async (tab) => {
+              if (tab === currentActivity.kind) {
+                collections.cancelPreparation();
+                return false;
+              }
               const opened = await showActivity(
                 tab,
                 mentionOpener.current ?? currentActivity.opener,

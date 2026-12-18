@@ -4625,6 +4625,40 @@ test("reactions from the Threads list use the main area even with a retained cha
   ).toBe(true);
 });
 
+test("the opposite arrow cancels a pending compact Reactions switch", async () => {
+  resizeWorkspace(390);
+  const { account } = fixture();
+  account.readReactionActivity.mockResolvedValue({
+    membership: "0",
+    hasNew: false,
+    compactTab: "mentions",
+    seenThrough: 50,
+  });
+  let finish!: () => void;
+  account.readReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ membership: "0", items: [], next: null });
+      }),
+  );
+  const entry = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
+  await waitFor(() => expect(entry.hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(entry);
+  const mentions = await screen.findByRole("tab", {
+    name: "Mentions",
+    selected: true,
+  });
+  mentions.focus();
+  await userEvent.setup().keyboard("{ArrowRight}{ArrowLeft}");
+  await act(async () => finish());
+  expect(account.readReceivedReactions).toHaveBeenCalledOnce();
+  expect(mentions.getAttribute("aria-selected")).toBe("true");
+  expect(document.activeElement).toBe(mentions);
+  expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
+});
+
 test.each(["tab", "search", "interim"])(
   "reaction tabs retain selection and scrolling without stealing focus from %s when SQLite returns",
   async (target) => {
