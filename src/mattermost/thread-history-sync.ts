@@ -124,8 +124,9 @@ export function accountThreadHistorySync(
   let resumeAt = 0;
   let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   let opening: string | undefined;
+  // Direct and group conversations can appear under multiple teams.
   const keyOf = (a: ThreadHistoryAddress) =>
-    JSON.stringify([a.teamId, a.channelId, a.rootId, a.collapsedThreads]);
+    JSON.stringify([a.channelId, a.rootId, a.collapsedThreads]);
 
   async function step(job: Job) {
     const { address, signal: controller } = job;
@@ -416,6 +417,7 @@ export function accountThreadHistorySync(
       // Further callers give a capped check an independent lifetime.
       existing.summaryOwner = undefined;
       const promoted = !readSummary && existing.readSummary;
+      if (visit || promoted) existing.address = address;
       if (promoted) {
         existing.readSummary = undefined;
         // A foreground read does its own reconciliation. Only the account

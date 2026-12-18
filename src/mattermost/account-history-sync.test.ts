@@ -3188,3 +3188,64 @@ test("a capped check waiting on a full fill cannot block recovery or reject a li
     lifetime.abort();
   }
 });
+
+test("a capped scan keeps both cursors while a second channel retries, and stops on exclusion", async () => {
+  const { accountThreadHistorySync } = await import("./thread-history-sync.ts");
+  vi.useFakeTimers();
+  const { sync, owner, store, channelId, address, lifetime } = fixture(100);
+  const other = "p".repeat(26);
+  const roots = Array.from({ length: 240 }, (_, i) =>
+    String(i).padStart(26, "0"),
+  );
+  let joined = true;
+  const read = vi.fn(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 500));
+  });
+  const worker = accountThreadHistorySync(lifetime.signal, vi.fn(), vi.fn());
+  owner.summary.mockImplementation((a, signal) =>
+    worker.summary(a, read, signal),
+  );
+  owner.cancel.mockImplementation(worker.cancel);
+  owner.catalog.mockImplementation(async () => ({
+    collapsed: true,
+    visits: new Map(),
+    threads: new Map(),
+    channels: new Map(
+      (joined ? [channelId, other] : [other]).map((id) => [id, address.teamId]),
+    ),
+  }));
+  owner.page.mockImplementation(async (q) => {
+    if (q.channelId === other)
+      throw new ResponseError(new Response(null, { status: 503 }));
+    return {
+      order: [],
+      changes: [],
+      updated: 102,
+      oldest: 101,
+      limited: q.kind === "since",
+    };
+  });
+  store.members.mockImplementation(async (_channel, _root, after) => {
+    const start = after ? roots.indexOf(after) + 1 : 0;
+    return roots.slice(start, start + 40).map((id) => ({ id, reply: false }));
+  });
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(121000);
+    expect(owner.catalog.mock.calls.length).toBeGreaterThan(5);
+    expect(owner.summary.mock.calls.map(([a]) => a.rootId)).toEqual(roots);
+    expect(
+      store.members.mock.calls.filter(([, , after]) => !after),
+    ).toHaveLength(2);
+    expect(store.advance).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(3000);
+    const active = owner.summary.mock.calls.at(-1)?.[1];
+    expect(active?.aborted).toBe(false);
+    joined = false;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(active?.aborted).toBe(true);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});

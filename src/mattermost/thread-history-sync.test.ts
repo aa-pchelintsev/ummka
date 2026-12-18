@@ -651,3 +651,27 @@ test.each([503, 429])(
     }
   },
 );
+
+test("opening a shared conversation under another team takes over its queued summary", async () => {
+  const opening = { ...address, teamId: "other" };
+  const visit = vi.fn(async () => ({ verify: false }));
+  const fetch = vi.fn(async () => ({ kind: "inaccessible" as const }));
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({ kind: "missing" }),
+    fetch,
+    visit,
+  );
+  const read = vi.fn(async () => {});
+  const busy = sync.ensure({ ...address, rootId: "first" });
+  const queued = sync.summary(address, read);
+  const opened = sync.ensure(opening, true, false, true);
+  expect(opened).toBe(queued);
+  await Promise.all([busy, opened]);
+  expect(read).not.toHaveBeenCalled();
+  expect(visit).toHaveBeenCalledWith(opening, expect.any(AbortSignal));
+  expect(fetch).toHaveBeenCalledWith(
+    expect.objectContaining(opening),
+    expect.any(AbortSignal),
+  );
+});

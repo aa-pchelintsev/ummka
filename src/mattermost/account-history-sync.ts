@@ -174,6 +174,29 @@ export function accountHistorySync(
   let retryAt = 0;
   let rateLimited = false;
   const cappedChecks = new Map<string, AbortController>();
+  function cancelCapped(channelId: string) {
+    cappedChecks.get(channelId)?.abort();
+    cappedChecks.delete(channelId);
+  }
+  function retainCapped(previous: Catalog | undefined, state: Catalog) {
+    if (!cappedChecks.size) return;
+    // The two cursors partition saved rows by subscription. Restart only
+    // when that partition or the membership used by the scan has changed.
+    for (const [id, check] of cappedChecks) {
+      if (
+        check.signal.aborted ||
+        !state.collapsed ||
+        !state.channels.has(id) ||
+        state.channels.get(id) !== previous?.channels.get(id)
+      )
+        cancelCapped(id);
+    }
+    if (!previous || !cappedChecks.size) return;
+    for (const [id, address] of previous.threads)
+      if (!state.threads.has(id)) cancelCapped(address.channelId);
+    for (const [id, address] of state.threads)
+      if (!previous.threads.has(id)) cancelCapped(address.channelId);
+  }
   let activeChannel: { id: string; controller: AbortController } | undefined;
   let journalHead: typeof activeChannel;
   let queueGeneration: number | undefined;
@@ -340,6 +363,7 @@ export function accountHistorySync(
       while (!(await next())) active.throwIfAborted();
     }
     if (!state.collapsed) return scan(signal, yieldToJournal);
+    if (cappedChecks.has(channelId)) return;
     // Keep at most one queued root per capped channel. The account journal
     // must not wait behind full fills, a visit or a summary in backoff.
     const controller = new AbortController();
@@ -769,8 +793,6 @@ export function accountHistorySync(
       const incompleteHeads = new Set<string>();
       const awaitingCatalog = new Set<string>();
       if (!catalog || checking) {
-        for (const check of cappedChecks.values()) check.abort();
-        cappedChecks.clear();
         const revision = catalogRevision;
         const viewTimes = new Map<string, number>();
         viewsDuringCatalog = viewTimes;
@@ -797,6 +819,7 @@ export function accountHistorySync(
         await store.retain([...state.channels.keys()]);
         signal.throwIfAborted();
         if (revision !== catalogRevision) continue;
+        retainCapped(previous, state);
         owner.cancel(
           (a, fromVisit) =>
             a.collapsedThreads !== state.collapsed ||
@@ -1178,6 +1201,7 @@ export function accountHistorySync(
             const team = state.channels.get(channelId);
             if (team && (await owner.confirmAbsent(team, channelId, signal))) {
               signal.throwIfAborted();
+              cancelCapped(channelId);
               state.channels.delete(channelId);
               work.delete(channelId);
               for (const [id, a] of state.threads)
@@ -1321,6 +1345,7 @@ export function accountHistorySync(
     }
     if (lifetime.aborted) receipts.cancel(lifetime.reason);
     connection?.abort();
+    cappedChecks.clear();
     connection = undefined;
   }
   function disconnect() {
@@ -1374,6 +1399,7 @@ export function accountHistorySync(
     freshQueue(generation: number) {
       if (queueGeneration === generation || lifetime.aborted) return;
       queueGeneration = generation;
+      for (const id of cappedChecks.keys()) cancelCapped(id);
       recover = true;
       wake();
     },
@@ -1489,8 +1515,7 @@ export function accountHistorySync(
       } else if (notice.kind === "channelStateChanged") {
         catalogRevision++;
         if (notice.archived) {
-          cappedChecks.get(notice.channelId)?.abort();
-          cappedChecks.delete(notice.channelId);
+          cancelCapped(notice.channelId);
           for (const task of [activeChannel, journalHead])
             if (task?.id === notice.channelId) task.controller.abort();
           catalog?.channels.delete(notice.channelId);
@@ -1514,6 +1539,8 @@ export function accountHistorySync(
         else {
           if (notice.change === "following") catalogRevision++;
           if (notice.change === "following" && !notice.following) {
+            const address = catalog?.threads.get(notice.threadId);
+            if (address) cancelCapped(address.channelId);
             catalog?.threads.delete(notice.threadId);
             owner.cancel(
               (a, fromVisit) => !fromVisit && a.rootId === notice.threadId,
