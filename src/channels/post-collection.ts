@@ -304,11 +304,22 @@ export function openPostCollection(account: Account, source: Source) {
         const limit = account.getSavedPostUpperBound();
         if (limit === undefined) throw "cancelled";
         const through = Math.min(limit, window?.through ?? depth);
+        const firstVisible =
+          window?.start === 0 && state.value?.items.length
+            ? rowOffsets.get(state.value.items[0].id)
+            : undefined;
         const rows = new Map(value.items.map((row) => [row.id, row]));
         let cutoff = value.firstInaccessiblePostTime;
         for (
           let pageIndex = 1;
-          offset < through && (!window || pageIndex < collectionWindowPages);
+          (offset < through &&
+            (!window || pageIndex < collectionWindowPages)) ||
+          (firstVisible !== undefined &&
+            offset < limit &&
+            pageIndex * savedPageSize <= firstVisible &&
+            !Array.from(rows.values()).some(
+              (row) => !deniedChannels.has(row.channelId),
+            ));
           pageIndex++
         ) {
           const removals = removalsDuringRead().size;

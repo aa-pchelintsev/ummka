@@ -109,8 +109,11 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       let cutoff = first || changed ? 0 : state.firstInaccessiblePostTime;
       let next: number | null = from;
       let last = from;
-      async function readPages(through: number | undefined) {
-        while (next !== null) {
+      async function readPages(
+        through: number | undefined,
+        untilVisible = false,
+      ) {
+        while (next !== null && (!untilVisible || !rows.size)) {
           const current = next;
           const result = await session.readPage(current, signal, through);
           signal.throwIfAborted();
@@ -127,6 +130,18 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       }
       await readPages(bound);
       signal.throwIfAborted();
+      if (
+        window?.start === 0 &&
+        !rows.size &&
+        next !== null &&
+        state.items.length
+      ) {
+        const firstVisible = rowPages.get(state.items[0].id);
+        if (firstVisible !== undefined && next <= firstVisible) {
+          await readPages(firstVisible + 1, true);
+          signal.throwIfAborted();
+        }
+      }
       // Only a read at the start can establish that a search is empty.
       const restart =
         next === null && !rows.size && ((first && from > 0) || newer);
