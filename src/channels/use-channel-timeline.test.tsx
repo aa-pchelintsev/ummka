@@ -1355,6 +1355,71 @@ test("notifies only the scoped open account and coalesces commits during local r
   expect(native.refreshChannelHistory).toHaveBeenCalledTimes(1);
 });
 
+test("a fresh window owns system event visibility even with the same summary version", async () => {
+  const native = account();
+  const event = {
+    ...root,
+    type: "system_join_channel",
+    threadSummaryObservation: "12",
+  };
+  native.readChannelWindow.mockResolvedValue(end(event));
+  const view = open(native, {
+    request: retained(end({ ...event, hasSavedEventReply: true }), []),
+  });
+  view.result.current.viewport.current = viewport([root.id], true);
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  expect(view.result.current.page?.posts[0].hasSavedEventReply).toBeUndefined();
+});
+
+test.each([true, false])(
+  "a committed removal wins over the delayed return window (mounted: %s)",
+  async (mounted) => {
+    const native = account();
+    const discussion = (n: number, v: string) => ({
+      ...root,
+      threadSummaryObservation: v,
+      threadSummary: {
+        replyCount: n,
+        lastReplyAt: n * 100,
+        participantIds: [],
+      },
+    });
+    const previous = page(mounted ? discussion(2, "10") : old);
+    const held = deferred<LocalChannelWindow>(),
+      again = deferred<LocalChannelWindow>();
+    native.readChannelWindow
+      .mockReturnValueOnce(held.promise)
+      .mockReturnValue(again.promise);
+    const view = open(native, { request: retained(previous) });
+    view.result.current.viewport.current = viewport(
+      [previous.posts[0].id],
+      false,
+    );
+    await waitFor(() =>
+      expect(native.readChannelWindow).toHaveBeenCalledOnce(),
+    );
+    act(() =>
+      native.notify(channelId, undefined, [
+        { ...discussion(0, "12"), kind: "save" },
+      ]),
+    );
+    if (mounted)
+      expect(view.result.current.page?.posts[0].threadSummary?.replyCount).toBe(
+        0,
+      );
+    await act(async () =>
+      held.resolve(page({ ...discussion(3, "11"), message: "Edited" }, old)),
+    );
+    expect(
+      view.result.current.page?.posts.find((p) => p.id === root.id),
+    ).toMatchObject({
+      message: "Edited",
+      threadSummaryObservation: "12",
+      threadSummary: { replyCount: 0 },
+    });
+  },
+);
+
 test("a late channel page can change the body without rewinding the retained discussion", async () => {
   const native = account();
   const summary = {

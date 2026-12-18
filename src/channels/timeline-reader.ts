@@ -82,17 +82,22 @@ export type RetainedChannelWindow = {
   composerHeight?: number;
 };
 
-// The first frame on return comes from memory. Only project committed fields
-// onto existing rows; a body or membership change needs a fresh SQLite window.
-export function updateRetainedPage(
-  page: LocalChannelWindow,
-  changes?: readonly ChannelPostChange[],
-  reaction?: ReactionPublication,
+type Discussion = Pick<
+  LocalPost,
+  "channelId" | "threadSummary" | "threadSummaryObservation"
+>;
+function pageObservations() {
+  return {
+    reactions: new Map<string, ReactionPublication>(),
+    discussions: new Map<string, Discussion>(),
+  };
+}
+type PageObservations = ReturnType<typeof pageObservations>;
+
+function rememberDiscussions(
+  changes: readonly ChannelPostChange[],
+  summaries: Map<string, Discussion>,
 ) {
-  if (reaction) page = applyChannelReactionPublication(page, reaction);
-  if (!changes?.length) return page;
-  let indices: Map<string, number> | undefined;
-  let posts: LocalPost[] | undefined;
   for (const change of changes) {
     if (
       change.kind !== "save" ||
@@ -100,17 +105,50 @@ export function updateRetainedPage(
       change.threadSummaryObservation === undefined
     )
       continue;
-    indices ??= new Map(page.posts.map((post, i) => [post.id, i]));
-    const i = indices.get(change.id);
-    if (i === undefined) continue;
-    const post = (posts ?? page.posts)[i];
-    if (post.rootId || post.channelId !== change.channelId) continue;
-    const updated = withStoredDiscussion(post, change);
-    if (updated === post) continue;
-    posts ??= page.posts.slice();
-    posts[i] = updated;
+    const { id, channelId, threadSummary, threadSummaryObservation } = change;
+    const previous = summaries.get(id);
+    const current = { channelId, threadSummary, threadSummaryObservation };
+    summaries.set(
+      id,
+      previous ? withStoredDiscussion(previous, current) : current,
+    );
   }
-  return posts ? { ...page, posts } : page;
+}
+
+function applyDiscussion(post: LocalPost, summary?: Discussion) {
+  if (
+    post.rootId ||
+    summary?.threadSummaryObservation === undefined ||
+    summary.channelId !== post.channelId
+  )
+    return post;
+  // SQLite derives this fallback from visible replies, independently of the
+  // signed summary. A late observation cannot restore access to a hidden row.
+  return withStoredDiscussion(post, {
+    threadSummary: summary.threadSummary,
+    threadSummaryObservation: summary.threadSummaryObservation,
+    hasSavedEventReply: post.hasSavedEventReply,
+  });
+}
+
+// The first frame on return comes from memory. Only project committed fields
+// onto existing rows; a body or membership change needs a fresh SQLite window.
+export function updateRetainedPage(
+  page: LocalChannelWindow,
+  changes?: readonly ChannelPostChange[],
+  reaction?: ReactionPublication,
+  summaries = new Map<string, Discussion>(),
+) {
+  if (reaction) page = applyChannelReactionPublication(page, reaction);
+  if (!changes?.length) return page;
+  rememberDiscussions(changes, summaries);
+  if (!summaries.size) return page;
+  const posts = page.posts.map((post) =>
+    applyDiscussion(post, summaries.get(post.id)),
+  );
+  return posts.some((post, i) => post !== page.posts[i])
+    ? { ...page, posts }
+    : page;
 }
 
 export type ChannelHistoryAccess = {
@@ -336,7 +374,7 @@ export function createTimelineReader(
     | {
         controller: AbortController;
         request: "channel" | "unread" | "latest" | Edge;
-        reactions?: Map<string, ReactionPublication>;
+        observations?: PageObservations;
       }
     | undefined;
   let savedEndCheck: AbortController | undefined;
@@ -358,7 +396,7 @@ export function createTimelineReader(
   let projection:
     | {
         controller: AbortController;
-        reactions: Map<string, ReactionPublication>;
+        observations: PageObservations;
       }
     | undefined;
   let changed = false;
@@ -681,8 +719,8 @@ export function createTimelineReader(
     }
     changed = false;
     const operation = new AbortController();
-    const reactions = new Map<string, ReactionPublication>();
-    projection = { controller: operation, reactions };
+    const observations = pageObservations();
+    projection = { controller: operation, observations };
     // A covered opening still restores a bookmark. Only live updates
     // should follow the end from within the wider follow distance.
     const purpose =
@@ -809,7 +847,7 @@ export function createTimelineReader(
             latest: page?.newer.kind === "end",
             firstInaccessiblePostTime: page?.firstInaccessiblePostTime ?? 0,
           },
-          reactions,
+          observations,
         );
       }
       retryChange = false;
@@ -841,10 +879,7 @@ export function createTimelineReader(
     };
   }
 
-  function publish(
-    next: Snapshot,
-    reactions?: ReadonlyMap<string, ReactionPublication>,
-  ) {
+  function publish(next: Snapshot, observations?: PageObservations) {
     // A channel-only recovery replaces the channel window, even while the
     // thread pane is still reading the linked reply.
     const detached =
@@ -866,23 +901,20 @@ export function createTimelineReader(
     )
       next = { ...next, focus: detached };
     // A late page may carry a new body and older reactions or discussion data.
-    if (
-      next.page &&
-      (state.page || reactions?.size) &&
-      next.page !== state.page
-    ) {
+    if (next.page && (state.page || observations) && next.page !== state.page) {
       const previous = new Map(
         state.page?.posts.map((post) => [post.id, post]),
       );
       const incoming = next.page.posts;
       const posts = incoming.map((post) => {
         const prior = previous.get(post.id);
-        const body =
-          prior?.threadSummaryObservation !== undefined && !post.rootId
-            ? withStoredDiscussion(post, prior)
-            : post;
-        const row = preserveReactions(body, prior);
-        const reaction = reactions?.get(post.id);
+        const body = applyDiscussion(post, prior);
+        const latest = applyDiscussion(
+          body,
+          observations?.discussions.get(post.id),
+        );
+        const row = preserveReactions(latest, prior);
+        const reaction = observations?.reactions.get(post.id);
         return reaction ? applyReactionPublication(row, reaction) : row;
       });
       if (posts.some((post, index) => post !== incoming[index]))
@@ -1037,10 +1069,13 @@ export function createTimelineReader(
     retryChange = false;
     projection?.controller.abort();
     const operation = new AbortController();
-    // A claimed page or warm return can gain reactions outside the mounted window.
-    const reactions =
-      edge || returnPlace ? new Map<string, ReactionPublication>() : undefined;
-    pending = { controller: operation, request: edge ?? "channel", reactions };
+    // A claimed page or warm return can gain observations outside the mounted window.
+    const observations = edge || returnPlace ? pageObservations() : undefined;
+    pending = {
+      controller: operation,
+      request: edge ?? "channel",
+      observations,
+    };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
     if (preparedEdge)
@@ -1093,7 +1128,7 @@ export function createTimelineReader(
           notice: null,
           firstInaccessiblePostTime: page.firstInaccessiblePostTime,
         },
-        reactions,
+        observations,
       );
     }
     let recoverEdge: TimelineDirection | undefined;
@@ -1317,7 +1352,7 @@ export function createTimelineReader(
                     page: prepared,
                     firstInaccessiblePostTime: confirmedCutoff,
                   },
-                  reactions,
+                  observations,
                 );
               })
               .catch((error) => {
@@ -1408,7 +1443,7 @@ export function createTimelineReader(
               edges: state.edges,
               firstInaccessiblePostTime: page.firstInaccessiblePostTime,
             },
-            reactions,
+            observations,
           );
         }
       } else if (restored) {
@@ -1576,9 +1611,23 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
+          const observations =
+            pending?.observations ?? projection?.observations;
+          if (posts?.length) {
+            if (state.page) {
+              const page = updateRetainedPage(
+                state.page,
+                posts,
+                undefined,
+                observations?.discussions,
+              );
+              if (page !== state.page) publish({ ...state, page });
+            } else if (observations)
+              rememberDiscussions(posts, observations.discussions);
+          }
           if (reaction) {
-            const reactions = pending?.reactions ?? projection?.reactions;
-            if (reactions) retainNewestReaction(reactions, reaction);
+            if (observations)
+              retainNewestReaction(observations.reactions, reaction);
             applyReactions(reaction);
             return;
           }
