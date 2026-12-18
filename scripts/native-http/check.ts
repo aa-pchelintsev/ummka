@@ -70,6 +70,7 @@ try {
             "native_http::checks::wire",
             "--",
             "--exact",
+            "--ignored",
             "--nocapture",
           ],
           {

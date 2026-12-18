@@ -87,7 +87,7 @@ check-macos: check-scripts check-macos-fullscreen-pointer .check-tools/macos-not
 	codesign -d --entitlements :- src-tauri/target/release/bundle/macos/Ummka.app/Contents/XPCServices/Reader.xpc | plutil -convert json -o - - | jq -es '. == [{"com.apple.security.app-sandbox": true}]'
 	cd src-tauri && cargo fmt --all -- --check
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D warnings
-	cd src-tauri && cargo test --locked
+	cd src-tauri && cargo test --locked --features native-http-check
 	node --test scripts/webview-check/macos.test.ts
 	$(if $(filter github-hosted,$(RUNNER_ENVIRONMENT)),UMMKA_CHECK_MACOS_INBOX_FOCUS=1) npm run test:native-http -- macos
 	sh scripts/check-security.sh
