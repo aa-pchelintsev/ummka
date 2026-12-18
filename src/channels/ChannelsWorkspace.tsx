@@ -2701,6 +2701,7 @@ export function ChannelsWorkspace({
       workspace.messages.dialogOpen
     )
       return;
+    cancelCollectionOpen();
     openCollectionPost(postId, control);
   }
   function openCollectionPost(id: string, control: HTMLElement) {
@@ -6217,6 +6218,7 @@ export function ChannelsWorkspace({
                     team={teamName}
                     attempt={browser.attempt}
                     open={(delta, control, fromButton) => {
+                      cancelCollectionOpen();
                       void browser.step(delta, (target, signal, refuse) =>
                         openTraversalResult(
                           traversalSource,

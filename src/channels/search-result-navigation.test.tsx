@@ -4119,6 +4119,66 @@ test.each([0, 1, 39])(
   },
 );
 
+test.each(["list", "post"])(
+  "stepping to the next result cancels a Reactions revisit when the %s finishes first",
+  async (first) => {
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    const page = {
+      membership: "0",
+      items: [
+        { post: { ...root, message: "First result" }, at: 120 },
+        { post: reply, at: 100 },
+      ],
+      next: null,
+    };
+    account.readReceivedReactions.mockResolvedValue(page);
+    const entry = await screen.findByRole("button", {
+      name: "Reactions to my messages",
+    });
+    fireEvent.click(entry);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /First result/ }),
+    );
+    const back = await screen.findByRole("button", {
+      name: "Back to reactions",
+    });
+    let finishList!: () => void;
+    let finishPost!: () => void;
+    account.refreshReceivedReactions.mockClear();
+    account.readReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishList = () => resolve(page);
+        }),
+    );
+    const read = account.readPostAnchor.getMockImplementation();
+    if (!read) throw Error("Missing post fixture");
+    account.readPostAnchor.mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => {
+        finishPost = resolve;
+      });
+      return read(...args);
+    });
+    fireEvent.click(entry);
+    fireEvent.keyDown(window, {
+      key: "g",
+      code: "KeyG",
+      ...workspaceCommandModifier(),
+    });
+    await waitFor(() =>
+      expect(account.readPostAnchor.mock.calls.at(-1)?.[0]).toBe(reply.id),
+    );
+    if (first === "list") await act(async () => finishList());
+    expect(back.isConnected).toBe(true);
+    await act(async () => finishPost());
+    await screen.findByText("2 of 2");
+    if (first === "post") await act(async () => finishList());
+    expect(screen.getByText("2 of 2")).toBeTruthy();
+    expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
+  },
+);
+
 test("canceling a pending Reactions revisit preserves the result return route and row", async () => {
   resizeWorkspace(1440);
   const { account } = fixture();
