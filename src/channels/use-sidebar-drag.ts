@@ -259,6 +259,11 @@ export function useSidebarDrag(
       waiting = undefined;
     }
 
+    function cancelPress() {
+      if (waiting?.source.kind === "category") suppressClick = true;
+      stopWaiting();
+    }
+
     function start(source: Source, kind: Drag["kind"], at?: Point) {
       if (!source.node.isConnected || !current.current.valid(source))
         return false;
@@ -356,10 +361,7 @@ export function useSidebarDrag(
       if (active?.kind === "pointer") {
         event.preventDefault();
         cancel();
-      } else if (waiting) {
-        suppressClick = waiting.source.kind === "category";
-        stopWaiting();
-      }
+      } else cancelPress();
     }
 
     function pointerDown(event: PointerEvent) {
@@ -412,7 +414,7 @@ export function useSidebarDrag(
           return;
         }
         if (distance < 5) return;
-        if (!start(waiting.source, "pointer", at)) return stopWaiting();
+        if (!start(waiting.source, "pointer", at)) return cancelPress();
       }
       event.preventDefault();
       updatePointer(at);

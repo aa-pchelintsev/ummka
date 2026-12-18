@@ -1242,6 +1242,34 @@ test("category shortcuts preserve focus and block a second move", async () => {
   expect(move).toHaveBeenCalledTimes(1);
 });
 
+test.runIf(!isMobile)(
+  "a blocked category drag consumes its release click but allows a new click",
+  async () => {
+    const { move, update } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    fireEvent.keyDown(source, { key: "ArrowUp", altKey: true });
+    categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 90);
+    dragPointer(source, "pointermove", 112);
+    dragPointer(source, "pointerup", 90);
+    fireEvent.click(source, { detail: 1 });
+    expect(update).not.toHaveBeenCalled();
+    expect(move).toHaveBeenCalledTimes(1);
+    dragPointer(source, "pointerdown", 90);
+    dragPointer(source, "pointerup", 90);
+    fireEvent.click(source, { detail: 1 });
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      studio,
+      { field: "collapsed", value: true },
+      expect.any(AbortSignal),
+    );
+  },
+);
+
 test.each([
   ["write", false],
   ["write", true],
