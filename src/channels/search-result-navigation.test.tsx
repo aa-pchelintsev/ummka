@@ -17,6 +17,7 @@ import { App } from "../App.tsx";
 import * as androidMotion from "../appearance/android-screen-motion.ts";
 import * as buildPlatform from "../build-platform.ts";
 import { isAndroid, isMobile } from "../build-platform.ts";
+import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { accountPostCollections } from "../mattermost/account-post-collections.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { accountSearch } from "../mattermost/account-search.ts";
@@ -4559,29 +4560,57 @@ test("pressing a modifier while Reactions opens does not cancel keyboard activat
   ).toBeTruthy();
 });
 
-test("canceling a pending Reactions open leaves Threads visible", async () => {
-  resizeWorkspace(1440);
-  const { account } = fixture();
-  let finish!: () => void;
-  account.readReceivedReactions.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => resolve({ membership: "0", items: [], next: null });
-      }),
-  );
-  const threads = await screen.findByRole("button", { name: /^Threads/ });
-  fireEvent.click(threads);
-  const entry = await screen.findByRole("button", {
-    name: "Reactions to my messages",
-  });
-  expect(threads.getAttribute("aria-current")).toBe("page");
-  fireEvent.click(entry);
-  expect(threads.getAttribute("aria-current")).toBe("page");
-  fireEvent.keyDown(entry, { key: "Escape" });
-  await act(async () => finish());
-  expect(threads.getAttribute("aria-current")).toBe("page");
-  expect(screen.queryByRole("heading", { name: "Reactions" })).toBeNull();
-});
+test.each(["Escape", "tooltip", "switcher"])(
+  "canceling a pending Reactions open via %s leaves Threads visible",
+  async (via) => {
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    let finish!: () => void;
+    account.readReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ membership: "0", items: [], next: null });
+        }),
+    );
+    const threads = await screen.findByRole("button", { name: /^Threads/ });
+    fireEvent.click(threads);
+    const entry = await screen.findByRole("button", {
+      name: "Reactions to my messages",
+    });
+    expect(threads.getAttribute("aria-current")).toBe("page");
+    if (via === "tooltip") {
+      const stop = observeTextTooltips(window);
+      onTestFinished(() => {
+        stop();
+        document.documentElement.removeAttribute("data-keyboard-navigation");
+      });
+      const rect = new DOMRect(100, 50, 24, 24);
+      vi.spyOn(entry, "getClientRects").mockReturnValue(
+        Object.assign([rect], { item: () => rect }),
+      );
+      document.documentElement.setAttribute("data-keyboard-navigation", "");
+      entry.focus();
+      await userEvent.setup().keyboard("{Enter}");
+      expect(document.querySelector<HTMLElement>(".text-tooltip")?.hidden).toBe(
+        false,
+      );
+    } else fireEvent.click(entry);
+    expect(threads.getAttribute("aria-current")).toBe("page");
+    if (via === "switcher") {
+      fireEvent.keyDown(document, findChannelShortcut);
+      await screen.findByRole("dialog", { name: "Find a channel" });
+    } else fireEvent.keyDown(entry, { key: "Escape" });
+    if (via === "tooltip")
+      expect(document.querySelector<HTMLElement>(".text-tooltip")?.hidden).toBe(
+        true,
+      );
+    await act(async () => finish());
+    if (via === "switcher") fireEvent.keyDown(document, findChannelShortcut);
+    expect(threads.getAttribute("aria-current")).toBe("page");
+    expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "Reactions" })).toBeNull();
+  },
+);
 
 test("reactions from the Threads list use the main area even with a retained channel", async () => {
   resizeWorkspace(1440);

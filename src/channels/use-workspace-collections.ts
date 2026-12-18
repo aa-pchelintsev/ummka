@@ -91,6 +91,18 @@ export function useWorkspaceCollections(
     preparing.current = null;
     setPreparingReactions(false);
   }, []);
+  useLayoutEffect(() => {
+    if (!preparingReactions) return;
+    // The tooltip consumes Escape during document capture. Let it hide too.
+    function cancelOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing || !preparing.current)
+        return;
+      event.preventDefault();
+      cancelPreparation();
+    }
+    window.addEventListener("keydown", cancelOnEscape, true);
+    return () => window.removeEventListener("keydown", cancelOnEscape, true);
+  }, [preparingReactions, cancelPreparation]);
   const mentionOpener = useRef<HTMLButtonElement>(null);
   const reactionOpener = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<

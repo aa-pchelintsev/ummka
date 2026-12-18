@@ -1565,11 +1565,6 @@ export function ChannelsWorkspace({
       },
     },
   );
-  const cancelCollectionOpen = collections.cancelPreparation;
-  useLayoutEffect(() => {
-    if (workspace.systemPost || search.dialog || settingsOpen)
-      cancelCollectionOpen();
-  }, [workspace.systemPost, search.dialog, settingsOpen, cancelCollectionOpen]);
   const mentionItems = collections.mentionState?.items;
   const collectionItems = savedItems ?? mentionItems ?? reactionItems;
   const resultItems = useMemo(
@@ -4872,15 +4867,18 @@ export function ChannelsWorkspace({
     composerEmoji !== null ||
     mentionDialog !== null ||
     Boolean(ownPublished.form && ownPublished.form.kind !== "edit");
+  const dialogOpen =
+    overlayOpen || Boolean(search.dialog || settingsOpen || channelMenuOpen);
+  const cancelCollectionOpen = collections.cancelPreparation;
+  useLayoutEffect(() => {
+    if (workspace.systemPost || dialogOpen) cancelCollectionOpen();
+  }, [workspace.systemPost, dialogOpen, cancelCollectionOpen]);
   // A new message request or dialog keeps its source while a prior channel write finishes.
   if (
     switchingChannel &&
     ((mobilePage.choice &&
       mobilePage.choice.requestId !== workspace.messages.requestId) ||
-      overlayOpen ||
-      search.dialog ||
-      settingsOpen ||
-      channelMenuOpen ||
+      dialogOpen ||
       (ownPublished.form?.kind === "edit" &&
         ownPublished.form.key !== mobilePage.choice?.editKey))
   )
@@ -4957,7 +4955,7 @@ export function ChannelsWorkspace({
   });
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
-    collections.preparingReactions ? cancelCollectionOpen : back.escape,
+    back.escape,
     collections.preparingReactions
       ? () => {
           cancelCollectionOpen();
