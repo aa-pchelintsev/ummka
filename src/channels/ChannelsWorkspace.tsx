@@ -717,6 +717,7 @@ export function ChannelsWorkspace({
     renderPage(page);
   }, []);
   function claimVisibleSource() {
+    collections.cancelPreparation();
     inbox.cancelPreparation();
     const current = latestPage.current;
     if (typeof current !== "string" && "from" in current && current.choice)
@@ -1564,6 +1565,11 @@ export function ChannelsWorkspace({
       },
     },
   );
+  const cancelCollectionOpen = collections.cancelPreparation;
+  useLayoutEffect(() => {
+    if (workspace.systemPost || search.dialog || settingsOpen)
+      cancelCollectionOpen();
+  }, [workspace.systemPost, search.dialog, settingsOpen, cancelCollectionOpen]);
   const mentionItems = collections.mentionState?.items;
   const collectionItems = savedItems ?? mentionItems ?? reactionItems;
   const resultItems = useMemo(

@@ -1772,6 +1772,70 @@ test("manual channel selection cancels a delayed result, including a late 401", 
   expect(screen.getByRole("heading", { name: "Third channel" })).toBeTruthy();
 });
 
+async function openSystemReply() {
+  const watcher = vi.mocked(watchSystemChannelsLinks).mock.lastCall;
+  if (!watcher) throw Error("Missing system permalink watcher");
+  const [receive, , lifetime] = watcher;
+  const serverUrl = "https://example.test";
+  vi.mocked(readInstallationSelection).mockResolvedValueOnce({
+    installations: [serverUrl],
+    selected: serverUrl,
+  });
+  vi.mocked(listInstallations).mockResolvedValueOnce([serverUrl]);
+  vi.mocked(getCurrentAccountId).mockResolvedValueOnce(user);
+  await act(async () => {
+    void receive(
+      {
+        id: "fixture-system-link",
+        href: `${serverUrl}/winter/pl/${reply.id}`,
+        resolveRoute: async () => ({
+          status: "ready",
+          userId: user,
+          target: {
+            kind: "permalink",
+            serverUrl,
+            team: "winter",
+            postId: reply.id,
+          },
+        }),
+      },
+      lifetime,
+    );
+  });
+}
+
+test("a system permalink supersedes a pending compact Reactions visit", async () => {
+  resizeWorkspace(390);
+  const { account } = fixture();
+  account.readReactionActivity.mockResolvedValue({
+    membership: "0",
+    hasNew: false,
+    compactTab: "reactions",
+    seenThrough: 50,
+  });
+  let finish!: () => void;
+  account.readReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ membership: "0", items: [], next: null });
+      }),
+  );
+  const entry = await screen.findByRole("button", {
+    name: "Mentions and reactions",
+  });
+  await waitFor(() => expect(entry.hasAttribute("aria-disabled")).toBe(false));
+  fireEvent.click(entry);
+  expect(account.readReceivedReactions).toHaveBeenCalledOnce();
+  await openSystemReply();
+  const exact = await screen.findByText(reply.message);
+  expect(exact.closest("article[data-navigation-target]")).toBeTruthy();
+  await act(async () => finish());
+  expect(screen.queryByRole("tab", { name: "Reactions" })).toBeNull();
+  expect(exact.isConnected).toBe(true);
+  expect(exact.closest("article[data-navigation-target]")).toBeTruthy();
+  expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
+});
+
 test.each(["channel", "team", "system permalink"] as const)(
   "%s navigation cancels the signed GET for the next search result",
   async (target) => {
@@ -1816,35 +1880,7 @@ test.each(["channel", "team", "system permalink"] as const)(
     expect(signal?.aborted).toBe(false);
 
     if (target === "system permalink") {
-      const watcher = vi.mocked(watchSystemChannelsLinks).mock.lastCall;
-      if (!watcher) throw Error("Missing system permalink watcher");
-      const [receive, , lifetime] = watcher;
-      const serverUrl = "https://example.test";
-      vi.mocked(readInstallationSelection).mockResolvedValueOnce({
-        installations: [serverUrl],
-        selected: serverUrl,
-      });
-      vi.mocked(listInstallations).mockResolvedValueOnce([serverUrl]);
-      vi.mocked(getCurrentAccountId).mockResolvedValueOnce(user);
-      await act(async () => {
-        void receive(
-          {
-            id: "fixture-system-link",
-            href: `${serverUrl}/winter/pl/${reply.id}`,
-            resolveRoute: async () => ({
-              status: "ready",
-              userId: user,
-              target: {
-                kind: "permalink",
-                serverUrl,
-                team: "winter",
-                postId: reply.id,
-              },
-            }),
-          },
-          lifetime,
-        );
-      });
+      await openSystemReply();
       const exact = await screen.findByText(reply.message);
       expect(signal?.aborted).toBe(true);
       await act(async () => replyToGet(new Response(null, { status: 401 })));
