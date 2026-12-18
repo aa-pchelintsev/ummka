@@ -23,6 +23,15 @@ function* localCandidates(handle: string) {
     yield handle.slice(0, end);
 }
 
+export function hasKnownMentionPrefix(
+  handle: string,
+  known: (name: string) => boolean,
+) {
+  for (const name of localCandidates(handle))
+    if (name !== handle && known(name)) return true;
+  return false;
+}
+
 export function requestedMentionNames(handles: Iterable<string>) {
   const usernames = new Set<string>();
   for (const handle of handles)

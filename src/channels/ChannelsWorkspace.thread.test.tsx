@@ -25952,3 +25952,40 @@ test.each(["inbox", "channel"] as const)(
     );
   },
 );
+
+test("a punctuated person stays clickable when returning before the next username check", async () => {
+  const person = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const account = mount(true, true, {
+    contents: { message: "Ask @vera." },
+    additionalProfiles: [person],
+  });
+  const held = deferred<ReturnType<typeof channelProfile>[]>();
+  const lookups = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([q]) =>
+      q.usernames.includes("vera"),
+    );
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    usernames.includes("vera")
+      ? lookups().length === 1
+        ? [person]
+        : held.promise
+      : [],
+  );
+  try {
+    await screen.findByRole("button", { name: "@vera" });
+    const choose = async (name: string) => {
+      const trigger = screen.queryByRole("button", { name: "Open channels" });
+      if (trigger) fireEvent.click(trigger);
+      fireEvent.click(await screen.findByRole("button", { name }));
+    };
+    await choose("Design");
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "@vera" })).toBeNull(),
+    );
+    await choose("General");
+    await waitFor(() => expect(lookups()).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeTruthy();
+  } finally {
+    await act(async () => held.resolve([person]));
+  }
+});

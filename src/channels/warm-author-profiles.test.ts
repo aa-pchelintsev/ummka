@@ -878,3 +878,20 @@ test("saved lookup revisions fence crossed empty and positive replies without gr
   snapshot(null, 11n);
   expect(target().get(a.username)?.profile?.id).toBeUndefined();
 });
+
+test("an account profile confirmed before its first mention can supply the owner", () => {
+  const store = createWarmAuthorProfiles();
+  const accepted = { ...a, nameObservation: "2", updateAt: 2 };
+  const write = store.begin([a.id]);
+  write.observeVisibility({
+    [a.id]: { deniedThrough: "0", grantedThrough: "2" },
+  });
+  write.observeMentionClaims({ [a.username]: a.id }, 2n);
+  write.publish([a.id], () => accepted, "server");
+  write.stop();
+  const names = new Set([a.username]);
+  store.pinMentionNames({}, names);
+  expect(store.selectMentionOwners(names)().get(a.username)?.profile?.id).toBe(
+    a.id,
+  );
+});

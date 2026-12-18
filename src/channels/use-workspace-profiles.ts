@@ -13,6 +13,7 @@ import {
   type ObserveProfileAliases,
   type VisibleProfileQuery,
 } from "../mattermost/visible-profiles.ts";
+import { hasKnownMentionPrefix } from "./published-mentions.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceFailure } from "./workspace-data.ts";
@@ -26,6 +27,7 @@ type AliasObservation = {
   outcome: "matched" | "omitted" | "refused";
   order?: number;
   ownershipAtRequest?: bigint;
+  mentionCycle?: object;
   matchedId?: string;
   id?: string;
 };
@@ -323,6 +325,7 @@ export function useWorkspaceProfiles(
                 outcome: id === null ? "omitted" : "matched",
                 ownershipAtRequest:
                   ownersAtRequest.get(name)?.ownershipRevision ?? 0n,
+                mentionCycle: mentionNames.has(name) ? cycle : undefined,
                 matchedId: id ?? undefined,
                 id: id ?? previous?.id,
               });
@@ -528,8 +531,12 @@ export function useWorkspaceProfiles(
               // username ownership snapshot is current.
               const owner = knownOwners.get(name);
               return (
-                result.confirmed.has(name) &&
                 observation?.outcome === "omitted" &&
+                (result.confirmed.has(name) ||
+                  (observation.mentionCycle === cycle &&
+                    hasKnownMentionPrefix(name, (shorter) =>
+                      Object.hasOwn(mentionUsernames, shorter),
+                    ))) &&
                 observation.id === undefined &&
                 observation.order !== undefined &&
                 !owner?.blocksGroup &&

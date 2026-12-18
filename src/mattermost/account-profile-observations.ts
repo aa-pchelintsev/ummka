@@ -269,10 +269,13 @@ export function createWarmAuthorProfiles() {
     revision: bigint,
     id: string | null,
     ambiguous: boolean,
+    committed = false,
   ) {
     const prior = mentionOwners.get(name);
+    // A profile write can confirm an owner before a mention ever mounts.
+    // Saved projections alone cannot establish that authority.
     if (
-      (!prior && !isMentionVisible(name)) ||
+      (!prior && !committed && !isMentionVisible(name)) ||
       revision < (prior?.claimFloor ?? 0n) ||
       revision < (prior?.lookup?.revision ?? 0n)
     )
@@ -790,6 +793,7 @@ export function createWarmAuthorProfiles() {
               revision,
               id,
               ambiguous,
+              true,
             );
             if (id !== null) {
               // A later read can already have confirmed this commit's owner.
@@ -806,7 +810,7 @@ export function createWarmAuthorProfiles() {
               replaced = true;
             }
           }
-          if (replaced) changed();
+          if (trimMentions() || replaced) changed();
         },
         publishCard(
           id: string,
