@@ -376,8 +376,8 @@ export function useAccountPostObserver(
                   personal?.discardPersonal(change.channelId);
                 // Sharing a channel can expose a previously hidden login.
                 // Leaving it can also revoke access to an existing owner.
-                if (change.own === "left")
-                  authorsFor(current).invalidateMentions();
+                if (change.own === "left" || change.departedUserId)
+                  authorsFor(current).invalidateMentions(change.departedUserId);
                 else authorsFor(current).invalidateMissingMentions();
                 audience.membership(change.channelId, change.own);
                 break;
@@ -386,7 +386,7 @@ export function useAccountPostObserver(
                 // a loss of team access when ownership cannot be established.
                 if (change.own && !change.replayedMembership)
                   personal?.discardPersonal();
-                if (change.own) authorsFor(current).invalidateMentions();
+                authorsFor(current).invalidateMentions(change.departedUserId);
                 audience.teamDeparture(change.teamId, change.own);
                 break;
               case "activeMembersChanged":

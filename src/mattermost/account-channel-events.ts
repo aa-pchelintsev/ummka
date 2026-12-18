@@ -47,12 +47,14 @@ type MembershipAudienceChange =
       kind: "membership";
       channelId: string;
       own?: "joined" | "left";
+      departedUserId?: string;
       replayedMembership?: true;
     }
   | {
       kind: "teamDeparture";
       teamId: string;
       own: boolean;
+      departedUserId?: string;
       replayedMembership?: true;
     }
   | { kind: "readingPaused" }

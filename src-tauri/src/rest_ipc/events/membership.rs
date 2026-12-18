@@ -29,10 +29,14 @@ pub(crate) enum ChannelAudienceChange {
         channel_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         own: Option<&'static str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        departed_user_id: Option<String>,
     },
     TeamDeparture {
         team_id: String,
         own: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        departed_user_id: Option<String>,
     },
     ReadingPaused,
     ActiveMembersChanged,
@@ -65,6 +69,9 @@ impl From<&ChannelMembershipEvent<'_>> for ChannelAudienceChange {
         Self::Membership {
             channel_id: membership.channel_id.to_owned(),
             own,
+            departed_user_id: (!membership.own
+                && matches!(membership.change, MembershipChange::Left { .. }))
+            .then(|| membership.user_id.to_owned()),
         }
     }
 }
@@ -119,7 +126,7 @@ mod tests {
     use serde_json::{Value, json};
 
     #[test]
-    fn membership_keeps_own_changes_and_only_the_address_of_other_changes() {
+    fn membership_identifies_only_departing_peers_for_profile_revalidation() {
         let user = "u".repeat(26);
         let peer = "p".repeat(26);
         let channel = "c".repeat(26);
@@ -187,6 +194,11 @@ mod tests {
                     assert_eq!(change["kind"], "membership");
                     assert_eq!(change["channelId"], channel);
                     assert!(change.get("userId").is_none());
+                    assert!(change.get("removerId").is_none());
+                    assert_eq!(
+                        change.get("departedUserId").and_then(Value::as_str),
+                        (!membership.own && name == "user_removed").then_some(peer.as_str())
+                    );
                     if let Some(own) = own_membership(membership) {
                         let notice =
                             serde_json::to_value(Notice::OwnChannelMembership(own)).unwrap();

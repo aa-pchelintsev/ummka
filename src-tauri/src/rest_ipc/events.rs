@@ -821,7 +821,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             self.audience_event(audience, departure)?;
             return Ok(own.map(|change| Address::Membership(change, cursor.clone())));
         }
-        if let Some((team_id, own)) = event
+        if let Some((team_id, subject, own)) = event
             .departed_team(&self.account)
             .map_err(EventConnectionError::Protocol)?
         {
@@ -829,6 +829,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 ChannelAudienceChange::TeamDeparture {
                     team_id: team_id.to_owned(),
                     own,
+                    departed_user_id: (!own).then(|| subject.to_owned()),
                 },
                 own.then(|| membership_id(cursor)),
             )?;

@@ -25953,6 +25953,13 @@ test.each(["inbox", "channel"] as const)(
   },
 );
 
+async function chooseMentionChannel(name: string) {
+  const trigger = screen.queryByRole("button", { name: "Open channels" });
+  if (trigger) fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("button", { name }));
+  await screen.findByRole("main", { name });
+}
+
 test("a punctuated person stays clickable when returning before the next username check", async () => {
   const person = channelProfile({ id: "v".repeat(26), username: "vera" });
   const account = mount(true, true, {
@@ -25973,16 +25980,11 @@ test("a punctuated person stays clickable when returning before the next usernam
   );
   try {
     await screen.findByRole("button", { name: "@vera" });
-    const choose = async (name: string) => {
-      const trigger = screen.queryByRole("button", { name: "Open channels" });
-      if (trigger) fireEvent.click(trigger);
-      fireEvent.click(await screen.findByRole("button", { name }));
-    };
-    await choose("Design");
+    await chooseMentionChannel("Design");
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "@vera" })).toBeNull(),
     );
-    await choose("General");
+    await chooseMentionChannel("General");
     await waitFor(() => expect(lookups()).toHaveLength(2));
     expect(screen.queryByRole("button", { name: "@vera" })).toBeTruthy();
   } finally {
@@ -26008,15 +26010,9 @@ test("an active reader reuses verified mentions across channels and rechecks jus
   account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
     [person, sam].filter((p) => usernames.includes(p.username)),
   );
-  const choose = async (name: string) => {
-    const trigger = screen.queryByRole("button", { name: "Open channels" });
-    if (trigger) fireEvent.click(trigger);
-    fireEvent.click(await screen.findByRole("button", { name }));
-    await screen.findByRole("main", { name });
-  };
   await screen.findByRole("button", { name: "@vera" });
-  await choose("Design");
-  await choose("General");
+  await chooseMentionChannel("Design");
+  await chooseMentionChannel("General");
   await screen.findByRole("button", { name: "@vera" });
   await act(async () =>
     account.deliverAccountNotice({
@@ -26067,14 +26063,8 @@ test.each([
     account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
       usernames.includes("vera") ? [vera] : [],
     );
-    const choose = async (name: string) => {
-      const trigger = screen.queryByRole("button", { name: "Open channels" });
-      if (trigger) fireEvent.click(trigger);
-      fireEvent.click(await screen.findByRole("button", { name }));
-      await screen.findByRole("main", { name });
-    };
     await screen.findByRole("button", { name: "@vera" });
-    if (hidden) await choose("Design");
+    if (hidden) await chooseMentionChannel("Design");
     account.refreshSavedProfiles.mockImplementation(async ({ usernames }) => {
       if (!usernames.includes("vera.")) return [];
       account.readSavedProfiles.mockResolvedValue({
@@ -26099,9 +26089,62 @@ test.each([
     });
     if (hidden) {
       expect(batches()).toEqual([["vera", "vera."]]);
-      await choose("General");
+      await chooseMentionChannel("General");
     }
     await screen.findByRole("button", { name: "@vera." });
     expect(batches()).toEqual([["vera", "vera."], ["vera."]]);
+  },
+);
+
+test.each([
+  { hidden: false, team: false },
+  { hidden: true, team: false },
+  { hidden: true, team: true },
+])(
+  "a departing peer loses only their own mention until confirmed (hidden $hidden, team $team)",
+  async ({ hidden, team }) => {
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    const sam = channelProfile({ id: "s".repeat(26), username: "sam" });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "@sam and @vera" },
+      additionalProfiles: [vera, sam],
+    });
+    const [, , , audience, reader] = account.observeChannelEvents.mock.calls[0];
+    if (!reader || !audience) throw Error("Missing membership observer");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      [vera, sam].filter((p) => usernames.includes(p.username)),
+    );
+    await screen.findByRole("button", { name: "@vera" });
+    if (hidden) await chooseMentionChannel("Design");
+    account.refreshSavedProfiles.mockResolvedValue([]);
+    const batches = () =>
+      account.refreshSavedProfiles.mock.calls
+        .map(([q]) => q.usernames)
+        .filter((names) => names.length);
+    act(() =>
+      audience(
+        team
+          ? {
+              kind: "teamDeparture",
+              teamId: "t".repeat(26),
+              own: false,
+              departedUserId: vera.id,
+            }
+          : {
+              kind: "membership",
+              channelId: "c".repeat(26),
+              departedUserId: vera.id,
+            },
+      ),
+    );
+    if (hidden) {
+      expect(batches()).toEqual([["sam", "vera"]]);
+      await chooseMentionChannel("General");
+    }
+    await waitFor(() => expect(batches()).toEqual([["sam", "vera"], ["vera"]]));
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+    expect(screen.getByRole("button", { name: "@sam" })).toBeTruthy();
   },
 );
