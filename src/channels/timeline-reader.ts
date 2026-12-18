@@ -1,4 +1,7 @@
-import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
+import {
+  type ChannelPostChange,
+  withStoredDiscussion,
+} from "../mattermost/channel-post-records.ts";
 import {
   applyChannelReactionPublication,
   applyReactionPublication,
@@ -78,6 +81,84 @@ export type RetainedChannelWindow = {
   place: TimelinePlace;
   composerHeight?: number;
 };
+
+type Discussion = Pick<
+  LocalPost,
+  | "channelId"
+  | "threadSummary"
+  | "threadSummaryObservation"
+  | "hasSavedEventReply"
+>;
+function pageObservations() {
+  return {
+    reactions: new Map<string, ReactionPublication>(),
+    discussions: new Map<string, Discussion>(),
+  };
+}
+type PageObservations = ReturnType<typeof pageObservations>;
+
+function rememberDiscussions(
+  changes: readonly ChannelPostChange[],
+  summaries: Map<string, Discussion>,
+) {
+  for (const change of changes) {
+    if (
+      change.kind !== "save" ||
+      change.rootId ||
+      change.threadSummaryObservation === undefined
+    )
+      continue;
+    const {
+      id,
+      channelId,
+      threadSummary,
+      threadSummaryObservation,
+      hasSavedEventReply,
+    } = change;
+    const previous = summaries.get(id);
+    const current = {
+      channelId,
+      threadSummary,
+      threadSummaryObservation,
+      hasSavedEventReply,
+    };
+    summaries.set(
+      id,
+      previous ? withStoredDiscussion(previous, current) : current,
+    );
+  }
+}
+
+function applyDiscussion(post: LocalPost, summary?: Discussion) {
+  if (
+    post.rootId ||
+    summary?.threadSummaryObservation === undefined ||
+    summary.channelId !== post.channelId
+  )
+    return post;
+  return withStoredDiscussion(post, summary);
+}
+
+// The first frame on return comes from memory. Only project committed fields
+// onto existing rows; a body or membership change needs a fresh SQLite window.
+export function updateRetainedPage(
+  page: LocalChannelWindow,
+  changes?: readonly ChannelPostChange[],
+  reaction?: ReactionPublication,
+  summaries = new Map<string, Discussion>(),
+) {
+  if (reaction) page = applyChannelReactionPublication(page, reaction);
+  if (!changes?.length) return page;
+  rememberDiscussions(changes, summaries);
+  if (!summaries.size) return page;
+  const posts = page.posts.map((post) =>
+    applyDiscussion(post, summaries.get(post.id)),
+  );
+  return posts.some((post, i) => post !== page.posts[i])
+    ? { ...page, posts }
+    : page;
+}
+
 export type ChannelHistoryAccess = {
   revoked: boolean;
   cutoff: number;
@@ -301,7 +382,7 @@ export function createTimelineReader(
     | {
         controller: AbortController;
         request: "channel" | "unread" | "latest" | Edge;
-        reactions?: Map<string, ReactionPublication>;
+        observations: PageObservations;
       }
     | undefined;
   let savedEndCheck: AbortController | undefined;
@@ -323,7 +404,7 @@ export function createTimelineReader(
   let projection:
     | {
         controller: AbortController;
-        reactions: Map<string, ReactionPublication>;
+        observations: PageObservations;
       }
     | undefined;
   let changed = false;
@@ -646,8 +727,8 @@ export function createTimelineReader(
     }
     changed = false;
     const operation = new AbortController();
-    const reactions = new Map<string, ReactionPublication>();
-    projection = { controller: operation, reactions };
+    const observations = pageObservations();
+    projection = { controller: operation, observations };
     // A covered opening still restores a bookmark. Only live updates
     // should follow the end from within the wider follow distance.
     const purpose =
@@ -774,7 +855,7 @@ export function createTimelineReader(
             latest: page?.newer.kind === "end",
             firstInaccessiblePostTime: page?.firstInaccessiblePostTime ?? 0,
           },
-          reactions,
+          observations,
         );
       }
       retryChange = false;
@@ -806,10 +887,11 @@ export function createTimelineReader(
     };
   }
 
-  function publish(
-    next: Snapshot,
-    reactions?: ReadonlyMap<string, ReactionPublication>,
-  ) {
+  function notify() {
+    for (const listener of listeners) listener();
+  }
+
+  function publish(next: Snapshot, observations = pending?.observations) {
     // A channel-only recovery replaces the channel window, even while the
     // thread pane is still reading the linked reply.
     const detached =
@@ -830,19 +912,29 @@ export function createTimelineReader(
       next.notice !== "forbidden"
     )
       next = { ...next, focus: detached };
-    // A page read dispatched before a durable reaction update can arrive later.
-    if (
-      next.page &&
-      (state.page || reactions?.size) &&
-      next.page !== state.page
-    ) {
+    // A late page may carry a new body and older reactions or discussion data.
+    if (next.page && (state.page || observations) && next.page !== state.page) {
       const previous = new Map(
         state.page?.posts.map((post) => [post.id, post]),
       );
       const incoming = next.page.posts;
       const posts = incoming.map((post) => {
-        const row = preserveReactions(post, previous.get(post.id));
-        const reaction = reactions?.get(post.id);
+        const prior = previous.get(post.id);
+        // Visibility is computed from the replies in this SQLite window.
+        // Preserve only the versioned fields from the previous window.
+        const body = applyDiscussion(post, prior);
+        const current =
+          body.hasSavedEventReply === post.hasSavedEventReply
+            ? body
+            : { ...body, hasSavedEventReply: post.hasSavedEventReply };
+        const notice = observations?.discussions.get(post.id);
+        const latest =
+          notice &&
+          notice.threadSummaryObservation !== post.threadSummaryObservation
+            ? applyDiscussion(current, notice)
+            : current;
+        const row = preserveReactions(latest, prior);
+        const reaction = observations?.reactions.get(post.id);
         return reaction ? applyReactionPublication(row, reaction) : row;
       });
       if (posts.some((post, index) => post !== incoming[index]))
@@ -917,27 +1009,41 @@ export function createTimelineReader(
       savedNewer: !pageChanged && next.savedNewer,
       savedNewerEdge: !pageChanged && next.savedNewerEdge,
     };
-    for (const listener of listeners) listener();
+    notify();
     if (pageChanged) {
       adjacent.cancel();
       checkSavedEnd();
     }
   }
 
-  function applyReactions(reaction: ReactionPublication) {
+  // A field commit cannot change membership, cursors or access. Keep the
+  // offline edge probe and its result until a window actually replaces them.
+  function applyFields(
+    changes?: readonly ChannelPostChange[],
+    reaction?: ReactionPublication,
+  ) {
+    const observations = pending?.observations ?? projection?.observations;
+    if (reaction && observations)
+      retainNewestReaction(observations.reactions, reaction);
     const { page, focus } = state;
+    if (!page && changes && observations)
+      rememberDiscussions(changes, observations.discussions);
+    const updatedPage =
+      page &&
+      updateRetainedPage(page, changes, reaction, observations?.discussions);
     const reply = focus?.focusedReply;
-    const updatedReply = reply && applyReactionPublication(reply, reaction);
-    const updatedPage = page && applyChannelReactionPublication(page, reaction);
-    if (updatedReply === reply && updatedPage === page) return;
-    publish({
+    const updatedReply =
+      reply && reaction ? applyReactionPublication(reply, reaction) : reply;
+    if (updatedPage === page && updatedReply === reply) return;
+    state = {
       ...state,
       page: updatedPage,
       focus:
-        focus && updatedReply
+        focus && updatedReply !== reply
           ? { ...focus, focusedReply: updatedReply }
           : focus,
-    });
+    };
+    notify();
   }
 
   function clearPage(status: Status, cutoff = 0) {
@@ -997,10 +1103,13 @@ export function createTimelineReader(
     retryChange = false;
     projection?.controller.abort();
     const operation = new AbortController();
-    // A claimed page or warm return can gain reactions outside the mounted window.
-    const reactions =
-      edge || returnPlace ? new Map<string, ReactionPublication>() : undefined;
-    pending = { controller: operation, request: edge ?? "channel", reactions };
+    // Any new window can gain observations outside the mounted rows.
+    const observations = pageObservations();
+    pending = {
+      controller: operation,
+      request: edge ?? "channel",
+      observations,
+    };
     const { signal } = operation;
     const scope = { channelId, collapsedThreads };
     if (preparedEdge)
@@ -1053,7 +1162,7 @@ export function createTimelineReader(
           notice: null,
           firstInaccessiblePostTime: page.firstInaccessiblePostTime,
         },
-        reactions,
+        observations,
       );
     }
     let recoverEdge: TimelineDirection | undefined;
@@ -1277,7 +1386,7 @@ export function createTimelineReader(
                     page: prepared,
                     firstInaccessiblePostTime: confirmedCutoff,
                   },
-                  reactions,
+                  observations,
                 );
               })
               .catch((error) => {
@@ -1368,7 +1477,7 @@ export function createTimelineReader(
               edges: state.edges,
               firstInaccessiblePostTime: page.firstInaccessiblePostTime,
             },
-            reactions,
+            observations,
           );
         }
       } else if (restored) {
@@ -1536,12 +1645,8 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
-          if (reaction) {
-            const reactions = pending?.reactions ?? projection?.reactions;
-            if (reactions) retainNewestReaction(reactions, reaction);
-            applyReactions(reaction);
-            return;
-          }
+          if (posts?.length || reaction) applyFields(posts, reaction);
+          if (reaction) return;
           // A catch-up commit can touch an entering row even when none of
           // the mounted rows need reprojection. Invalidate before filtering.
           historyRevision++;
@@ -1719,7 +1824,11 @@ export function createTimelineReader(
         if (pending?.controller === operation) pending = undefined;
       };
       request.addEventListener("abort", cancel, { once: true });
-      pending = { controller: operation, request: "latest" };
+      pending = {
+        controller: operation,
+        request: "latest",
+        observations: pageObservations(),
+      };
       const { signal } = operation;
       const scope = { channelId, collapsedThreads };
       if (Object.keys(state.edges).length || state.status === "refreshing")
@@ -1818,7 +1927,11 @@ export function createTimelineReader(
       const operation = new AbortController();
       const interrupted = pending?.request;
       pending?.controller.abort();
-      pending = { controller: operation, request: "unread" };
+      pending = {
+        controller: operation,
+        request: "unread",
+        observations: pageObservations(),
+      };
       projection?.controller.abort();
       if (typeof interrupted === "object") {
         const edges = { ...state.edges };

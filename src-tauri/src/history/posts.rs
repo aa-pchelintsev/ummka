@@ -406,7 +406,7 @@ pub(crate) enum PublishedPostWrite {
     },
     Removed {
         #[serde(rename = "eventRoot", skip_serializing_if = "Option::is_none")]
-        event_root: Option<String>,
+        event_root: Option<Box<StoredPost>>,
     },
     Unavailable,
 }
@@ -450,6 +450,8 @@ pub(crate) enum CachedPostRead {
     Superseded,
     Cached {
         changed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        discussion: Option<Box<StoredThreadSummary>>,
         #[serde(flatten)]
         channel_mentions: Option<Box<StoredChannelMentions>>,
         cards: Option<CardSnapshot>,
@@ -1326,7 +1328,9 @@ impl AccountHistory {
                     PostChange::Remove { .. } => {
                         let event_root = if let Some(root) = &target.root_id {
                             ThreadSummary::invalidate_event(tx, channel, root)?
-                                .then(|| root.clone())
+                                .then(|| read.query_row([root], StoredPost::from_row))
+                                .transpose()?
+                                .map(Box::new)
                         } else {
                             // Even an unsaved editor needs a new revision after this deletion.
                             super::drafts::write_draft(
@@ -1727,7 +1731,18 @@ impl AccountHistory {
                     .optional()?;
                 Ok(match snapshot {
                     Some((cards, acknowledgements, reminder, channel_mentions)) => {
+                        let discussion = if counted
+                            && super::read_access::visible(tx, &ticket.post_id)?
+                        {
+                            Some(Box::new(
+                                tx.prepare_cached(StoredThreadSummary::READ)?
+                                    .query_row([&ticket.post_id], StoredThreadSummary::from_row)?,
+                            ))
+                        } else {
+                            None
+                        };
                         CachedPostRead::Cached {
+                            discussion,
                             changed: wrote_reply
                                 || counted
                                 || accepted_cards
@@ -2203,6 +2218,18 @@ fn write_page(
     Ok(PageWrite::Applied)
 }
 
+impl StoredThreadSummary {
+    const READ: &str = "SELECT s.reply_count,s.last_reply_at,s.participant_ids,s.point_reply_count,CAST(clock.priority AS TEXT)
+         FROM history_post_observation clock LEFT JOIN history_thread_summary s ON s.post_id=?1 WHERE clock.owner=1";
+
+    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            thread_summary: ThreadSummary::from_row(row, 0)?,
+            thread_summary_observation: row.get(4)?,
+        })
+    }
+}
+
 fn confirmed_thread_summary_snapshots(
     tx: &Transaction<'_>,
     changes: &[PostChange],
@@ -2210,21 +2237,13 @@ fn confirmed_thread_summary_snapshots(
 ) -> rusqlite::Result<HashMap<String, StoredThreadSummary>> {
     let confirmed: HashSet<_> = confirmed.iter().map(String::as_str).collect();
     let mut snapshots = HashMap::new();
-    let mut read = tx.prepare_cached(
-        "SELECT s.reply_count,s.last_reply_at,s.participant_ids,s.point_reply_count,CAST(clock.priority AS TEXT)
-         FROM history_post_observation clock LEFT JOIN history_thread_summary s ON s.post_id=?1 WHERE clock.owner=1",
-    )?;
+    let mut read = tx.prepare_cached(StoredThreadSummary::READ)?;
     for change in changes {
         if let PostChange::Save(post) = change
             && post.thread_summary.is_some()
             && confirmed.contains(post.id.as_str())
         {
-            let committed = read.query_row([&post.id], |row| {
-                Ok(StoredThreadSummary {
-                    thread_summary: ThreadSummary::from_row(row, 0)?,
-                    thread_summary_observation: row.get(4)?,
-                })
-            })?;
+            let committed = read.query_row([&post.id], StoredThreadSummary::from_row)?;
             snapshots.insert(post.id.clone(), committed);
         }
     }

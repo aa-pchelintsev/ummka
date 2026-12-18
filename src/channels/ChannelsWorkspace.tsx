@@ -49,7 +49,6 @@ import {
   teammateName,
 } from "../mattermost/channel-profiles.ts";
 import { disclosureScope } from "../mattermost/image-disclosure.ts";
-import { applyChannelReactionPublication } from "../mattermost/live-post-reactions.ts";
 import type {
   LiveHistoryAccess,
   LocalPost,
@@ -255,6 +254,7 @@ import {
   firstChannelUnread,
   type RetainedChannelWindow,
   type TimelineRequest,
+  updateRetainedPage,
 } from "./timeline-reader.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
@@ -1443,11 +1443,16 @@ export function ChannelsWorkspace({
     // without holding another copy of the messages in navigation state.
     if (restoration?.request.kind !== "return" || !restoration.request.window)
       return;
+    // Keep accepting history commits until the new reader has subscribed.
+    if (
+      retainedChannels.get(restoration.channelId) === restoration.request.window
+    )
+      retainedChannels.delete(restoration.channelId);
     const request = { ...restoration.request, window: undefined };
     setRestoredChannel((current) =>
       current === restoration ? { ...current, request } : current,
     );
-  }, [restoration]);
+  }, [restoration, retainedChannels]);
   const channelVisit = useChannelVisit(
     connection,
     team.id,
@@ -1945,9 +1950,11 @@ export function ChannelsWorkspace({
     if (returning) leaveSource();
     const restoreRetained = retained
       ? (accepted: boolean) => {
+          if (!accepted) {
+            retainedChannels.delete(id);
+            return;
+          }
           const window = retainedChannels.get(id);
-          retainedChannels.delete(id);
-          if (!accepted) return;
           setRestoredChannel(
             window
               ? {
@@ -1984,7 +1991,7 @@ export function ChannelsWorkspace({
               window.page = { ...page, posts: prepared };
               return;
             }
-            // Reactions and access changes can update the retained page during
+            // Committed observations can update the retained page during
             // the SQLite read. Project only cards that still belong to its rows.
             const cards = new Map(
               page.posts.map((post, index) => [
@@ -3689,11 +3696,8 @@ export function ChannelsWorkspace({
               receiveSourceDeletion(channelId, change.id);
           }
           const retained = retainedChannels.get(channelId);
-          if (retained && reaction)
-            retained.page = applyChannelReactionPublication(
-              retained.page,
-              reaction,
-            );
+          if (retained)
+            retained.page = updateRetainedPage(retained.page, rows, reaction);
           const previous = channelHistoryAccess.get(channelId);
           if (previous && rows?.length) {
             const unavailablePosts = new Map(previous.unavailablePosts);

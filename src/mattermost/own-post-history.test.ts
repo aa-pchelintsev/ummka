@@ -312,19 +312,40 @@ test("sends a signed reply's parent with its deletion to the same history transa
   );
 });
 
-test.each([true, false])(
-  "refreshes the saved event count after own deletion without a socket (online %s)",
-  async (online) => {
-    const { account } = await fixture();
+test.each([
+  { online: true, retry: false },
+  { online: true, retry: true },
+  { online: false, retry: false },
+  { online: false, retry: true },
+])(
+  "refreshes the saved event count after own deletion without a socket (online $online, retry $retry)",
+  async ({ online, retry }) => {
+    const { account, updates } = await fixture();
     const ordinary = ipc.getMockImplementation();
     if (!ordinary) throw new Error("Missing history fixture");
     const rootId = "r".repeat(26);
+    const eventRoot = {
+      ...local("Renamed", 2),
+      id: rootId,
+      type: "system_displayname_change",
+      threadSummaryObservation: "12",
+      hasSavedEventReply: online || undefined,
+    };
+    const discussion = {
+      threadSummaryObservation: "13",
+      threadSummary: { replyCount: 1, lastReplyAt: 0, participantIds: null },
+    };
     ipc.mockImplementation(async (command, args, options) => {
-      if (command === "store_published_post_history_change")
-        return { kind: "removed", eventRoot: rootId };
+      if (command === "store_published_post_history_change" && retry)
+        return { retry: 32 };
+      if (
+        command === "store_published_post_history_change" ||
+        command === "retry_published_post_history_change"
+      )
+        return { kind: "removed", eventRoot };
       if (command === "begin_cached_post_observation") return 35;
       if (command === "finish_cached_post_observation")
-        return { kind: "cached", changed: true };
+        return { kind: "cached", changed: true, discussion };
       return ordinary(command, args, options);
     });
     vi.spyOn(PostsApi.prototype, "deletePostRaw").mockResolvedValue(
@@ -339,7 +360,20 @@ test.each([true, false])(
         replyCount: 1,
       });
     else get.mockRejectedValue(new Error("offline"));
-    await account.deletePublishedPost({ ...target, rootId });
+    const deletion = account.deletePublishedPost({ ...target, rootId });
+    if (!retry) await deletion;
+    else {
+      const failed = await deletion.catch(
+        (error: ConfirmedPostHistoryError) => error,
+      );
+      if (!(failed instanceof ConfirmedPostHistoryError))
+        throw Error("Expected storage retry");
+      await expect(failed.retry?.apply()).resolves.toBe("applied");
+    }
+    expect(updates[0].changes).toEqual([
+      { kind: "remove", id: target.id, channelId },
+      { ...eventRoot, kind: "save", cachedProjection: true },
+    ]);
     await vi.waitFor(() =>
       expect(ipc).toHaveBeenCalledWith(
         "finish_cached_post_observation",
@@ -352,6 +386,18 @@ test.each([true, false])(
       ),
     );
     expect(get).toHaveBeenCalledTimes(1);
+    if (online)
+      await vi.waitFor(() =>
+        expect(updates[1]?.changes).toEqual([
+          expect.objectContaining({
+            id: rootId,
+            ...discussion,
+            kind: "save",
+            cachedProjection: true,
+          }),
+        ]),
+      );
+    else expect(updates).toHaveLength(1);
   },
 );
 
