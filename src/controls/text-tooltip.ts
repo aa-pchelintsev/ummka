@@ -284,7 +284,8 @@ export function observeTextTooltips(target: Window) {
     (event) => {
       if (event.pointerType !== "mouse") return;
       pointerY = event.clientY;
-      if (overTip !== containsPoint(tip, event)) followMouse(event);
+      if (event.buttons || overTip !== containsPoint(tip, event))
+        followMouse(event);
     },
     { signal, passive: true },
   );

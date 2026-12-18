@@ -77,22 +77,31 @@ function pointer(
   node.dispatchEvent(event);
 }
 
-test("hover starts on release after entering with a mouse button down", () => {
-  const trigger = button("Clipped");
-  pointer(trigger, "pointerover", undefined, "mouse", { buttons: 1 });
-  vi.advanceTimersByTime(600);
-  expect(tip.hidden).toBe(true);
-  pointer(trigger, "pointerup");
-  vi.advanceTimersByTime(499);
-  expect(tip.hidden).toBe(true);
-  vi.advanceTimersByTime(1);
-  expect(tip.textContent).toBe("Clipped");
-  expect(tip.hidden).toBe(false);
-  pointer(trigger, "pointerdown", undefined, "mouse", { buttons: 1 });
-  pointer(trigger, "pointerup");
-  vi.advanceTimersByTime(600);
-  expect(tip.hidden).toBe(true);
-});
+test.each(["pointerover", "pointermove"] as const)(
+  "hover restarts after %s with a mouse button down",
+  (action) => {
+    const trigger = button("Clipped");
+    if (action === "pointermove") {
+      pointer(trigger, "pointerover");
+      vi.advanceTimersByTime(600);
+      expect(tip.hidden).toBe(false);
+      pointer(trigger, "pointerdown", undefined, "mouse", { buttons: 1 });
+    }
+    pointer(trigger, action, undefined, "mouse", { buttons: 1, clientX: 16 });
+    vi.advanceTimersByTime(600);
+    expect(tip.hidden).toBe(true);
+    pointer(trigger, "pointerup");
+    vi.advanceTimersByTime(499);
+    expect(tip.hidden).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(tip.textContent).toBe("Clipped");
+    expect(tip.hidden).toBe(false);
+    pointer(trigger, "pointerdown", undefined, "mouse", { buttons: 1 });
+    pointer(trigger, "pointerup");
+    vi.advanceTimersByTime(600);
+    expect(tip.hidden).toBe(true);
+  },
+);
 
 test("waits on first hover, lets the pointer enter the hint, and switches to a neighbor immediately", () => {
   const first = button("First");
