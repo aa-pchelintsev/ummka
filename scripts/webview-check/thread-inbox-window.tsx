@@ -279,6 +279,39 @@ async function controlStep(
   }
 }
 
+// Profile resolution can reflow previews without changing the thread rows.
+async function checkThreadPreviewAnchor() {
+  if (!CSS.supports("overflow-anchor", "auto")) return;
+  const list = document.createElement("div");
+  list.className = "inbox-scroll";
+  list.style.cssText =
+    "position:fixed;inset:0 auto auto 0;width:180px;height:80px;opacity:0";
+  const preview = document.createElement("span");
+  preview.className = "inbox-excerpt panel-text--body";
+  preview.textContent = "@vera";
+  const reading = document.createElement("div");
+  reading.style.height = "160px";
+  reading.textContent = "Reading this thread";
+  list.append(preview, reading);
+  document.body.append(list);
+  try {
+    const height = preview.offsetHeight;
+    list.scrollTop = height + 4;
+    const top = reading.getBoundingClientRect().top;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    preview.textContent = "@Vera Alexandria Montgomery Walker";
+    if (
+      preview.offsetHeight <= height ||
+      Math.abs(reading.getBoundingClientRect().top - top) > 1
+    )
+      throw Error(
+        "A resolved mention above the viewport moved the reading row",
+      );
+  } finally {
+    list.remove();
+  }
+}
+
 async function checkEnlargedMentionCount(row: HTMLElement) {
   const author = await within(row).findByText("alexandria-montgomery");
   const badge = within(row).getByRole("img", { name: "Mentions: 99" });
@@ -415,6 +448,7 @@ export async function checkThreadInboxWindow(url: string) {
     if (rowStyle.userSelect !== "none" && rowStyle.webkitUserSelect !== "none")
       throw Error("Dragging across thread navigation must not select its text");
     await checkEnlargedMentionCount(opener);
+    await checkThreadPreviewAnchor();
     if (present) {
       await present.show();
       shown = true;

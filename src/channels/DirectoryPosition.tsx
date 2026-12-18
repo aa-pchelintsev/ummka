@@ -1,4 +1,5 @@
 import { Component, type ReactNode, type RefObject } from "react";
+import { atListStart, firstVisibleRowIndex } from "./list-viewport.ts";
 
 type Rows = readonly { id: string }[];
 type Props = {
@@ -25,13 +26,7 @@ function firstRow(pane: HTMLElement) {
   const rows = pane.querySelector("[data-directory-rows]")?.children;
   if (!rows?.length) return null;
   const top = pane.getBoundingClientRect().top;
-  let index = 0;
-  let end = rows.length;
-  while (index < end) {
-    const middle = index + Math.floor((end - index) / 2);
-    if (rows[middle].getBoundingClientRect().bottom <= top) index = middle + 1;
-    else end = middle;
-  }
+  const index = firstVisibleRowIndex(rows, top);
   const row = rows[index]?.firstElementChild;
   return row instanceof HTMLElement ? { row, index, top } : null;
 }
@@ -45,7 +40,7 @@ export function directoryFocusFallback(pane: HTMLElement) {
 
 function capture(pane: HTMLElement, rows: Rows): Position {
   const scrollTop = pane.scrollTop;
-  const first = scrollTop > 1 && firstRow(pane);
+  const first = !atListStart(scrollTop) && firstRow(pane);
   if (!first) return { scrollTop };
   const { row, index, top } = first;
   return {

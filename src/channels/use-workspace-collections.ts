@@ -12,6 +12,7 @@ import {
   type CollectionReadingPlace,
   collectionReadingPlace,
 } from "./CollectionScroll.tsx";
+import { atListStart } from "./list-viewport.ts";
 import { openMentionList } from "./mention-list.ts";
 import { openPostCollection, returnedPostRemoved } from "./post-collection.ts";
 import { openReactionList, waitingForReactionRows } from "./reaction-list.ts";
@@ -140,7 +141,7 @@ export function useWorkspaceCollections(
     const readingPlace = (pane: HTMLElement): CollectionReadingPlace => {
       // The first visible match can be several raw pages past the head.
       // Only a window with newer pages above it needs an anchor at zero.
-      if (pane.scrollTop <= 1 && view.kind !== "pins") {
+      if (atListStart(pane.scrollTop) && view.kind !== "pins") {
         const snapshot = view.model.getSnapshot();
         if (!("newer" in snapshot && snapshot.newer)) return { scroll: 0 };
       }

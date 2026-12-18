@@ -54,9 +54,11 @@ function item(key: string, message: string): ThreadInboxRow {
 }
 function Harness({
   model,
+  visible,
   place,
   restoring,
 }: {
+  visible?: boolean;
   restoring?: boolean;
   model: ThreadInboxModel;
   place?: ThreadInboxPlace;
@@ -66,6 +68,7 @@ function Harness({
   return (
     <ThreadInboxPane
       model={model}
+      visible={visible}
       selected={place?.id}
       finishListReturn={() => {}}
       returnViewport={
@@ -139,6 +142,8 @@ function setup(place?: ThreadInboxPlace, restoring = false, timeZone?: string) {
   return {
     model,
     read,
+    setVisible: (visible: boolean) =>
+      view.rerender(<Harness model={model} visible={visible} />),
     finishedReturn: () =>
       view.rerender(<Harness model={model} place={place} />),
   };
@@ -824,10 +829,17 @@ test("the row keeps one status marker even when discussion actions are unavailab
 
 for (const tab of ["followed", "unread"] as const) {
   for (const change of ["insert", "promote"] as const) {
-    test.each([0, 60])(
-      `keeps the top or visible row on ${tab} after ${change} at %i`,
-      async (top) => {
-        const { model, read } = setup();
+    test.each([
+      [0, true],
+      [1, true],
+      [60, true],
+      [0, false],
+      [1, false],
+      [60, false],
+    ] as const)(
+      `keeps the top or visible row on ${tab} after ${change} at %i (visible: %s)`,
+      async (top, visible) => {
+        const { model, read, setVisible } = setup();
         const rows = ["a", "b", "c"].map((key, index) => ({
           ...item(key, "Discussion " + key),
           lastReplyAt: 30 - index,
@@ -855,6 +867,7 @@ for (const tab of ["followed", "unread"] as const) {
         list.scrollTop = top;
         const focused = buttons()[1];
         focused.focus();
+        if (!visible) setVisible(false);
         const first = {
           ...(change === "insert" ? item("d", "Discussion d") : rows[2]),
           lastReplyAt: 40,
@@ -865,8 +878,9 @@ for (const tab of ["followed", "unread"] as const) {
           nextBefore: null,
         });
         await act(() => model.refreshReadState());
+        if (!visible) setVisible(true);
         expect(buttons()[0]?.dataset.inboxId).toBe(first.id);
-        expect(list.scrollTop).toBe(top === 0 ? 0 : top + 50);
+        expect(list.scrollTop).toBe(top <= 1 ? 0 : top + 50);
         expect(document.activeElement).toBe(focused);
         act(() => model.close());
       },
