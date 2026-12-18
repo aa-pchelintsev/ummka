@@ -489,3 +489,189 @@ test.each([true, false])(
     );
   },
 );
+
+test("a summary coalesces later changes and never walks the full history", async () => {
+  const read = vi.fn(),
+    fetch = vi.fn();
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    read,
+    fetch,
+  );
+  const summary = vi.fn(async () => {});
+  const first = sync.summary(address, summary);
+  expect(sync.summary(address, summary)).toBe(first);
+  expect(sync.summary(address, summary)).toBe(first);
+  await first;
+  expect(summary).toHaveBeenCalledTimes(2);
+  expect(read).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("opening a thread promotes a pending summary, further events cannot demote it", async () => {
+  const read = vi.fn(async () => ({ kind: "missing" as const })),
+    fetch = vi.fn(async () => ({ kind: "inaccessible" as const }));
+  const visit = vi.fn(async () => ({ verify: false }));
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    read,
+    fetch,
+    visit,
+  );
+  const summary = vi.fn(async () => {});
+  const first = sync.summary(address, summary);
+  expect(sync.ensure(address, false, false, true)).toBe(first);
+  expect(sync.summary(address, summary)).toBe(first);
+  await first;
+  expect(summary).toHaveBeenCalledOnce();
+  expect(visit).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+test("cancelling a summary aborts its read without resuming it as a visit", async () => {
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    vi.fn(),
+    vi.fn(),
+  );
+  const summary = vi.fn(
+    async (_address: typeof address, _signal: AbortSignal) => {},
+  );
+  const first = sync.summary(address, summary);
+  expect(sync.cancel((a) => a.rootId === address.rootId)).toEqual([]);
+  expect(summary.mock.calls[0][1].aborted).toBe(true);
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+});
+
+test("a queued full fill gets the next turn before unrelated summaries", async () => {
+  const order: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async (q) => {
+      order.push(q.rootId);
+      return { kind: "unavailable", reason: "root" };
+    },
+    vi.fn(),
+  );
+  async function summary(a: typeof address) {
+    order.push(a.rootId);
+  }
+  await Promise.all([
+    worker.summary(address, summary),
+    worker.summary(
+      { ...address, rootId: "other" },
+      summary,
+      new AbortController().signal,
+    ),
+    worker.ensure({ ...address, rootId: "full" }),
+  ]);
+  expect(order).toEqual(["root", "full", "other"]);
+});
+
+test.each([true, false])(
+  "cancelling capped recovery retires only its exclusive check (shared: %s)",
+  async (shared) => {
+    const scope = new AbortController();
+    const sync = accountThreadHistorySync(
+      new AbortController().signal,
+      vi.fn(),
+      vi.fn(),
+    );
+    const read = vi.fn(
+      async (_address: typeof address, _signal: AbortSignal) => {},
+    );
+    const capped = sync.summary(address, read, scope.signal);
+    const ongoing = shared ? sync.summary(address, read) : undefined;
+    scope.abort();
+    expect(read.mock.calls[0][1].aborted).toBe(!shared);
+    await expect(capped).rejects.toMatchObject({ name: "AbortError" });
+    if (ongoing) await ongoing;
+    expect(read).toHaveBeenCalledTimes(shared ? 2 : 1);
+  },
+);
+
+test("a warm opening still refreshes the signed tail after a promoted summary fails", async () => {
+  const read = vi.fn(
+    async (): Promise<LocalThreadWindow> => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(1)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+  );
+  const fetch = vi.fn(async () => ({ kind: "inaccessible" as const }));
+  const visit = vi.fn(async () => ({ verify: false }));
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    read,
+    fetch,
+    visit,
+  );
+  const first = worker.summary(address, async () => {
+    throw "history_storage_unavailable";
+  });
+  const opening = worker.ensure(address, false, false, true);
+  await Promise.all([first, opening]);
+  expect(visit).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+test.each([503, 429])(
+  "a visit skips only the local retry delay of a failed summary (%s)",
+  async (status) => {
+    vi.useFakeTimers();
+    const lifetime = new AbortController();
+    try {
+      const visit = vi.fn(async () => ({ verify: false }));
+      const worker = accountThreadHistorySync(
+        lifetime.signal,
+        async () => ({ kind: "missing" }),
+        async () => ({ kind: "inaccessible" }),
+        visit,
+      );
+      const first = worker.summary(address, async () => {
+        throw new ResponseError(
+          new Response(null, { status, headers: { "retry-after": "3" } }),
+        );
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      const opening = worker.ensure(address, true, false, true);
+      await vi.advanceTimersByTimeAsync(0);
+      if (status === 429) {
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(visit).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(visit).toHaveBeenCalledOnce();
+      await Promise.all([first, opening]);
+    } finally {
+      lifetime.abort();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("opening a shared conversation under another team takes over its queued summary", async () => {
+  const opening = { ...address, teamId: "other" };
+  const visit = vi.fn(async () => ({ verify: false }));
+  const fetch = vi.fn(async () => ({ kind: "inaccessible" as const }));
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({ kind: "missing" }),
+    fetch,
+    visit,
+  );
+  const read = vi.fn(async () => {});
+  const busy = sync.ensure({ ...address, rootId: "first" });
+  const queued = sync.summary(address, read);
+  const opened = sync.ensure(opening, true, false, true);
+  expect(opened).toBe(queued);
+  await Promise.all([busy, opened]);
+  expect(read).not.toHaveBeenCalled();
+  expect(visit).toHaveBeenCalledWith(opening, expect.any(AbortSignal));
+  expect(fetch).toHaveBeenCalledWith(
+    expect.objectContaining(opening),
+    expect.any(AbortSignal),
+  );
+});

@@ -18,7 +18,13 @@ export type VisitReconciliation = {
   refresh?: boolean;
   afterFill?: () => Promise<void>;
 };
+type SummaryRead = (
+  address: ThreadHistoryAddress,
+  signal: AbortSignal,
+) => Promise<void>;
 type Job = {
+  readSummary?: SummaryRead;
+  summaryOwner?: AbortSignal;
   address: ThreadHistoryAddress;
   signal: AbortController;
   refresh: boolean;
@@ -118,12 +124,19 @@ export function accountThreadHistorySync(
   let resumeAt = 0;
   let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   let opening: string | undefined;
+  // Direct and group conversations can appear under multiple teams.
   const keyOf = (a: ThreadHistoryAddress) =>
-    JSON.stringify([a.teamId, a.channelId, a.rootId, a.collapsedThreads]);
+    JSON.stringify([a.channelId, a.rootId, a.collapsedThreads]);
 
   async function step(job: Job) {
     const { address, signal: controller } = job;
     const signal = controller.signal;
+    if (job.readSummary) {
+      job.refresh = false;
+      await job.readSummary(address, signal);
+      signal.throwIfAborted();
+      return true;
+    }
     if (job.checkVisit && reconcileVisit) {
       const { verify, refresh, afterFill, checkNext } = await reconcileVisit(
         address,
@@ -284,7 +297,10 @@ export function accountThreadHistorySync(
         const eligible = [...jobs.entries()].filter(
           ([, job]) => job.retryAt <= now,
         );
-        const first = eligible.find(([key]) => key === opening) ?? eligible[0];
+        const first =
+          eligible.find(([key]) => key === opening) ??
+          eligible.find(([, job]) => !job.readSummary) ??
+          eligible[0];
         if (!first || resumeAt > now) {
           const earliest = [...jobs.values()].reduce(
             (min, job) => Math.min(min, job.retryAt),
@@ -302,8 +318,11 @@ export function accountThreadHistorySync(
         const refresh = job.refresh;
         const olderTurn = job.olderTurn;
         let complete: boolean;
+        const summary = job.readSummary;
         try {
           complete = await step(job);
+          // A new event or a full fill can join while the summary is in flight.
+          if (summary && (!job.readSummary || job.refresh)) complete = false;
           if (complete && job.afterFill && jobs.get(key) === job) {
             await job.afterFill();
             job.afterFill = undefined;
@@ -314,6 +333,12 @@ export function accountThreadHistorySync(
           resumeAt = Math.max(resumeAt, Date.now() + historyRetryAfter(error));
           if (error instanceof ResponseError) await releaseErrorBody(error);
           if (jobs.get(key) !== job) continue;
+          // A promoted fill must reconcile for itself, even when the previous
+          // saved-root lookup failed. The account deadline still applies.
+          if (summary && !job.readSummary) {
+            job.refresh = true;
+            continue;
+          }
           // The signed page reader has already committed the loss of access.
           // This root is finished for this sweep and has no verified watermark.
           if (
@@ -370,28 +395,49 @@ export function accountThreadHistorySync(
     },
     { once: true },
   );
-  function ensure(
+  function schedule(
     address: ThreadHistoryAddress,
-    refresh = true,
-    verify = false,
-    visit = false,
+    {
+      refresh = true,
+      verify = false,
+      visit = false,
+      readSummary,
+    }: {
+      refresh?: boolean;
+      verify?: boolean;
+      visit?: boolean;
+      readSummary?: SummaryRead;
+    },
   ) {
     lifetime.throwIfAborted();
     const key = keyOf(address);
     if (visit) opening = key;
     const existing = jobs.get(key);
     if (existing) {
+      // Further callers give a capped check an independent lifetime.
+      existing.summaryOwner = undefined;
+      const promoted = !readSummary && existing.readSummary;
+      if (visit || promoted) existing.address = address;
+      if (promoted) {
+        existing.readSummary = undefined;
+        // A foreground read does its own reconciliation. Only the account
+        // Retry-After deadline carries over from the failed summary.
+        existing.retryAt = 0;
+        existing.backoff = 1000;
+      }
       if (visit && !existing.fromVisit) {
         existing.fromVisit = true;
         existing.checkVisit = true;
       }
       if (verify) existing.verify = true;
       if (refresh) existing.refresh = true;
+      if (promoted) void drain();
       return existing.promise;
     }
     const promise: Promise<void> = new Promise<void>((resolve, reject) => {
       jobs.set(key, {
         address,
+        readSummary,
         refresh,
         backoff: 1000,
         retryAt: 0,
@@ -410,7 +456,38 @@ export function accountThreadHistorySync(
     return promise;
   }
   return {
-    ensure,
+    ensure(
+      address: ThreadHistoryAddress,
+      refresh = true,
+      verify = false,
+      visit = false,
+    ) {
+      return schedule(address, { refresh, verify, visit });
+    },
+    summary(
+      address: ThreadHistoryAddress,
+      readSummary: SummaryRead,
+      owner?: AbortSignal,
+    ) {
+      owner?.throwIfAborted();
+      const key = keyOf(address);
+      const shared = jobs.has(key);
+      const work = schedule(address, { readSummary });
+      if (!owner) return work;
+      if (shared) return waitForActiveRead(owner, work);
+      const job = jobs.get(key);
+      if (!job) return work;
+      job.summaryOwner = owner;
+      const stop = () => {
+        if (jobs.get(key) === job && job.summaryOwner === owner)
+          cancel((a) => a === job.address);
+      };
+      owner.addEventListener("abort", stop, { once: true });
+      if (owner.aborted) stop();
+      return waitForActiveRead(owner, work).finally(() =>
+        owner.removeEventListener("abort", stop),
+      );
+    },
     cancel,
   };
 }

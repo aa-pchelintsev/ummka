@@ -3858,6 +3858,14 @@ mod thread_evidence {
                 .query_map(params![CHANNEL, "", A], |r| r.get(0))?
                 .collect::<rusqlite::Result<Vec<String>>>()?;
             assert!(ids.iter().any(|id| id == B));
+            let bodies = tx
+                .prepare(CHANNEL_BODIES)?
+                .query_map(params![CHANNEL, ""], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(bodies.contains(&(A.into(), false)));
+            assert!(bodies.contains(&(B.into(), true)));
             let steps = tx
                 .prepare(&format!("EXPLAIN QUERY PLAN {CHANNEL_BODIES}"))?
                 .query_map(params![CHANNEL, ""], |r| r.get::<_, String>(3))?

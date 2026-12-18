@@ -400,6 +400,7 @@ import {
 import {
   accountBackgroundPages,
   accountThreadHistorySync,
+  type ThreadHistoryAddress,
 } from "./thread-history-sync.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
 import {
@@ -3190,10 +3191,8 @@ export async function openAccountRestConnection(
       );
     },
     readThreadPage: sharedThreadPage,
-    completeThreadHistory: (
-      address: import("./thread-history-sync.ts").ThreadHistoryAddress,
-      refresh = true,
-    ) => threadHistorySync.ensure(address, refresh, false, true),
+    completeThreadHistory: (address: ThreadHistoryAddress, refresh = true) =>
+      threadHistorySync.ensure(address, refresh, false, true),
     readSearchTimezone(signal?: AbortSignal) {
       return readWhileOpen(
         () => readSearchTimezone(config, userId, signal),
@@ -4849,14 +4848,7 @@ export async function openAccountRestConnection(
       sourceTeam?: string,
     ) {
       return runAccountRequest(async (active) => {
-        const cached = () =>
-          invoke<LocalPost | null>("read_saved_post", {
-            rid,
-            channelId,
-            postId,
-            requireMembership: true,
-            sourceTeam,
-          });
+        const cached = () => readMemberPost(channelId, postId, sourceTeam);
         if (!online) return cached();
         if (sourceTeam && !(await verifySourceChannel(sourceTeam, channelId)))
           return null;
@@ -4951,6 +4943,52 @@ export async function openAccountRestConnection(
   };
   const syncState = <T>(operation: Record<string, unknown>) =>
     invoke<T>("history_sync", { rid, operation });
+  function readMemberPost(
+    channelId: string,
+    postId: string,
+    sourceTeam?: string,
+  ) {
+    return invoke<LocalPost | null>("read_saved_post", {
+      rid,
+      channelId,
+      postId,
+      requireMembership: true,
+      sourceTeam,
+    });
+  }
+  async function checkThreadHead(
+    address: ThreadHistoryAddress,
+    signal: AbortSignal,
+  ) {
+    try {
+      const page = await backgroundPage(signal, () =>
+        sharedThreadPage({ ...address, direction: "up", perPage: 1 }, signal),
+      );
+      return page.kind === "page" && page.root.isFollowing === true;
+    } catch (error) {
+      if (!(error instanceof ResponseError) || !deniesPost(error)) throw error;
+      await releaseErrorBody(error);
+      return false;
+    }
+  }
+  async function readSummary(
+    address: ThreadHistoryAddress,
+    signal: AbortSignal,
+  ) {
+    const { channelId, rootId } = address;
+    const root = await readMemberPost(channelId, rootId);
+    signal.throwIfAborted();
+    if (root && !root.rootId) await checkThreadHead(address, signal);
+  }
+  async function verifyPost(
+    channelId: string,
+    postId: string,
+    signal: AbortSignal,
+  ) {
+    await backgroundPage(signal, () =>
+      refreshStoredPost(channelId, postId, signal),
+    );
+  }
   const historySync = accountHistorySync(
     {
       queue: (changes) =>
@@ -5036,10 +5074,7 @@ export async function openAccountRestConnection(
         const channels = new Map<string, string>();
         const sharedTeams = new Map<string, string[]>();
         const visits = new Map<string, { at: number; unread: boolean }>();
-        const threads = new Map<
-          string,
-          import("./thread-history-sync.ts").ThreadHistoryAddress
-        >();
+        const threads = new Map<string, ThreadHistoryAddress>();
         for (const team of roster.teams) {
           const stored = await sidebarReadsFor(
             accountLifetime.signal,
@@ -5091,22 +5126,9 @@ export async function openAccountRestConnection(
         "member",
       confirmAbsent: (teamId, channelId, signal) =>
         api.reconcileChannelMembership(teamId, channelId, "absent", signal),
-      async following(address, signal) {
-        try {
-          const page = await backgroundPage(signal, () =>
-            sharedThreadPage(
-              { ...address, direction: "up", perPage: 1 },
-              signal,
-            ),
-          );
-          return page.kind === "page" && page.root.isFollowing === true;
-        } catch (error) {
-          if (!(error instanceof ResponseError) || !deniesPost(error))
-            throw error;
-          await releaseErrorBody(error);
-          return false;
-        }
-      },
+      following: checkThreadHead,
+      summary: (address, owner) =>
+        threadHistorySync.summary(address, readSummary, owner),
       async page(query, signal) {
         let receipt:
           | import("./channel-history-refresh.ts").HistoryPageReceipt
@@ -5188,11 +5210,7 @@ export async function openAccountRestConnection(
           action === "body" || action === "exact",
         );
       },
-      async verifyPost(channelId, postId, signal) {
-        await backgroundPage(signal, () =>
-          refreshStoredPost(channelId, postId, signal),
-        );
-      },
+      verifyPost,
       resumeVisit: api.completeThreadHistory,
       thread: threadHistorySync.ensure,
       cancel: threadHistorySync.cancel,

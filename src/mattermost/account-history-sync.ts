@@ -92,8 +92,9 @@ type Store = {
     channelId: string,
     rootId: string | null,
     after: string,
-  ): Promise<string[]>;
+  ): Promise<SavedBody[]>;
 };
+type SavedBody = { id: string; reply: boolean };
 type Owner = {
   probeReaction(
     row: ReactionWork,
@@ -140,6 +141,7 @@ type Owner = {
     refresh: boolean,
     verify?: boolean,
   ): Promise<void>;
+  summary(address: ThreadHistoryAddress, owner?: AbortSignal): Promise<void>;
   resumeVisit(address: ThreadHistoryAddress): Promise<void>;
   cancel(
     test: (address: ThreadHistoryAddress, fromVisit: boolean) => boolean,
@@ -182,6 +184,41 @@ export function accountHistorySync(
   let backoff = 1000;
   let retryAt = 0;
   let rateLimited = false;
+  const channelChecks = new Map<
+    string,
+    { controller: AbortController; capped: boolean }
+  >();
+  function cancelChannelChecks(channelId: string) {
+    channelChecks.get(channelId)?.controller.abort();
+    channelChecks.delete(channelId);
+  }
+  function finishChannelChecks(channelId: string, controller: AbortController) {
+    const check = channelChecks.get(channelId);
+    if (check?.controller !== controller) return;
+    channelChecks.delete(channelId);
+    if (check.capped && baseline.size && !reactionsPending && !reactionTurn) {
+      reactionsPending = true;
+      wake();
+    }
+  }
+  function retainChannelChecks(previous: Catalog | undefined, state: Catalog) {
+    if (!channelChecks.size) return;
+    // Both full deltas and capped scans partition work by subscription.
+    // An unrelated catalog retry must not re-enqueue the same summaries.
+    for (const id of channelChecks.keys()) {
+      if (
+        !state.collapsed ||
+        !state.channels.has(id) ||
+        state.channels.get(id) !== previous?.channels.get(id)
+      )
+        cancelChannelChecks(id);
+    }
+    if (!previous || !channelChecks.size) return;
+    for (const [id, address] of previous.threads)
+      if (!state.threads.has(id)) cancelChannelChecks(address.channelId);
+    for (const [id, address] of state.threads)
+      if (!previous.threads.has(id)) cancelChannelChecks(address.channelId);
+  }
   let activeChannel: { id: string; controller: AbortController } | undefined;
   let journalHead: typeof activeChannel;
   let queueGeneration: number | undefined;
@@ -190,8 +227,41 @@ export function accountHistorySync(
   // Keep the first snapshot across interruptions of this account sweep.
   const baseline = new Map<string, ReactionBaseline>();
   const interruptedVisits = new Map<string, ThreadHistoryAddress>();
-  const refreshRoots = new Set<string>();
+  const refreshRoots = new Map<string, string>(); // root ID → channel ID
   const verifyRoots = new Set<string>();
+  function discussion(state: Catalog, channelId: string, rootId: string) {
+    const teamId = state.channels.get(channelId);
+    if (!teamId || !state.collapsed || state.threads.has(rootId)) return;
+    return { teamId, channelId, rootId, collapsedThreads: true };
+  }
+  function summary(
+    state: Catalog,
+    channelId: string,
+    rootId: string,
+    source: "live" | "recovery" = "live",
+  ) {
+    const address = discussion(state, channelId, rootId);
+    if (!address) return;
+    const active = connection;
+    const pending = owner.summary(address);
+    void pending.catch((error) => {
+      if (
+        !active ||
+        active !== connection ||
+        active.signal.aborted ||
+        (source === "live" && error?.name === "AbortError") ||
+        !catalog ||
+        !discussion(catalog, channelId, rootId)
+      )
+        return;
+      // Reconcile a cancelled batch after a root deletion while the channel
+      // stays active. A disconnect instead leaves replay to the next catalog.
+      if (source === "recovery") recover = true;
+      else refreshRoots.set(rootId, channelId);
+      later(error);
+    });
+    return pending;
+  }
   const activeFills = new Map<string, Promise<void>>();
   function prepare(
     address: ThreadHistoryAddress,
@@ -212,7 +282,7 @@ export function accountHistorySync(
           !active.signal.aborted &&
           catalog?.threads.has(address.rootId)
         ) {
-          refreshRoots.add(address.rootId);
+          refreshRoots.set(address.rootId, address.channelId);
           if (verify) verifyRoots.add(address.rootId);
           later(error);
         }
@@ -243,26 +313,53 @@ export function accountHistorySync(
   function savedBodyChecks(
     channelId: string,
     rootId: string | null,
-    delta: HistoryPageReceipt,
+    confirmed: ReadonlySet<string>,
     signal: AbortSignal,
-    yieldToJournal?: () => Promise<void>,
+    channel?: {
+      state: Catalog;
+      summaries: boolean;
+      yieldToJournal: () => Promise<void>;
+    },
   ) {
-    const confirmed = new Set(delta.changes.map((row) => row.id));
     let after = "";
-    let remaining: string[] = [];
+    let remaining: SavedBody[] = [];
     return async function checkNext() {
       signal.throwIfAborted();
       if (!remaining.length) {
-        const ids = await store.members(channelId, rootId, after);
+        const rows = await store.members(channelId, rootId, after);
         signal.throwIfAborted();
-        if (!ids.length) return true;
-        after = ids[ids.length - 1];
-        remaining = ids.filter((id) => !confirmed.has(id));
+        if (!rows.length) return true;
+        after = rows[rows.length - 1].id;
+        remaining = rows.filter(({ id, reply }) => {
+          if (confirmed.has(id)) return false;
+          if (!channel) return true;
+          return (
+            channel.summaries ===
+            Boolean(!reply && discussion(channel.state, channelId, id))
+          );
+        });
       }
       if (remaining.length) {
-        if (yieldToJournal) await yieldToJournal();
+        await channel?.yieldToJournal();
         signal.throwIfAborted();
-        await owner.verifyPost(channelId, remaining[0], signal);
+        const { id } = remaining[0];
+        if (channel?.summaries) {
+          const address = discussion(channel.state, channelId, id);
+          if (!address) {
+            remaining.shift();
+            return false;
+          }
+          try {
+            await owner.summary(address, signal);
+          } catch (error) {
+            // Deleting this root cancels only its own check.
+            if (
+              signal.aborted ||
+              !(error instanceof DOMException && error.name === "AbortError")
+            )
+              throw error;
+          }
+        } else await owner.verifyPost(channelId, id, signal);
         remaining.shift();
       }
       return false;
@@ -270,18 +367,74 @@ export function accountHistorySync(
   }
   async function verifyChannelBodies(
     channelId: string,
-    delta: HistoryPageReceipt,
+    state: Catalog,
+    confirmed: ReadonlySet<string>,
     signal: AbortSignal,
     yieldToJournal: () => Promise<void>,
+    generation: number | undefined,
   ) {
-    const next = savedBodyChecks(
-      channelId,
-      null,
-      delta,
-      signal,
-      yieldToJournal,
+    // A replacement queue can arrive before this sweep registers a scan.
+    // Only its own pages can exclude bodies from the new verification.
+    if (generation !== queueGeneration) return;
+    if (!state.collapsed) {
+      const next = savedBodyChecks(channelId, null, confirmed, signal, {
+        state,
+        summaries: false,
+        yieldToJournal,
+      });
+      while (!(await next())) signal.throwIfAborted();
+      return;
+    }
+    const controller = new AbortController();
+    channelChecks.set(channelId, { controller, capped: true });
+    const active = AbortSignal.any([signal, controller.signal]);
+    // Each cursor holds one SQLite page and one outstanding read. A retry
+    // stays at that row even if the catalog or the other pass is unavailable.
+    async function pass(summaries: boolean) {
+      const next = savedBodyChecks(channelId, null, confirmed, active, {
+        state,
+        summaries,
+        async yieldToJournal() {
+          if (journalQueued && running) await running;
+        },
+      });
+      let delay = 1000;
+      let due = 0;
+      while (!active.aborted) {
+        const wait = Math.max(due, rateLimited ? retryAt : 0) - Date.now();
+        if (wait > 0) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(done, wait);
+            function done() {
+              clearTimeout(timer);
+              active.removeEventListener("abort", done);
+              resolve();
+            }
+            active.addEventListener("abort", done, { once: true });
+          });
+          continue;
+        }
+        try {
+          if (await next()) return;
+          delay = 1000;
+        } catch (error) {
+          if (active.aborted) return;
+          if (rateLimitedResponse(error)) later(error);
+          else if (error instanceof ResponseError) {
+            void releaseErrorBody(error);
+            if ([403, 404].includes(error.response.status)) {
+              recover = true;
+              later();
+            }
+          }
+          due = Date.now() + delay;
+          delay = Math.min(delay * 2, 60000);
+        }
+      }
+    }
+    void Promise.all([pass(false), pass(true)]).then(() =>
+      finishChannelChecks(channelId, controller),
     );
-    while (!(await next())) signal.throwIfAborted();
   }
   async function readRecoveryPage(
     state: Catalog,
@@ -342,6 +495,8 @@ export function accountHistorySync(
     signal: AbortSignal,
     yieldToJournal: () => Promise<void>,
   ) {
+    if (channelChecks.has(channelId)) return;
+    const generation = queueGeneration;
     const collapsedThreads = state.collapsed;
     const scope = { channelId, collapsedThreads };
     const readPage = async (query: ChannelRefreshRequest) => {
@@ -426,7 +581,14 @@ export function accountHistorySync(
     // reconciliation evidence. A subsequent reconnect must check them again.
     if (!mark) {
       if (cutHead)
-        await verifyChannelBodies(channelId, cutHead, signal, yieldToJournal);
+        await verifyChannelBodies(
+          channelId,
+          state,
+          new Set(cutHead.changes.map((row) => row.id)),
+          signal,
+          yieldToJournal,
+          generation,
+        );
       return;
     }
     const tail = await owner.tail(channelId, collapsedThreads);
@@ -469,12 +631,27 @@ export function accountHistorySync(
         throw new PostObservationSuperseded();
       boundary = open;
     };
-    if (delta.limited) await keepOpen();
+    // A flat capped delta confirms bodies but cannot prove that the last
+    // reply of an older root was not deleted outside the returned rows.
+    const confirmed = new Set<string>();
+    if (delta.limited) {
+      await keepOpen();
+      for (const row of delta.changes)
+        if (
+          row.id !== row.rootId ||
+          row.deleted ||
+          !discussion(state, channelId, row.id)
+        )
+          confirmed.add(row.id);
+    }
     if (delta.limited || expected.size) {
       let page = await readPage({ ...scope, kind: "latest" });
       let previousTime = Infinity;
       for (;;) {
-        for (const row of page.changes) expected.delete(row.id);
+        for (const row of page.changes) {
+          expected.delete(row.id);
+          if (delta.limited) confirmed.add(row.id);
+        }
         if (
           page.limited ||
           page.order.length < historyPageSize ||
@@ -493,10 +670,33 @@ export function accountHistorySync(
       }
     }
     if (delta.limited) {
-      await verifyChannelBodies(channelId, delta, signal, yieldToJournal);
+      await verifyChannelBodies(
+        channelId,
+        state,
+        confirmed,
+        signal,
+        yieldToJournal,
+        generation,
+      );
       for (const address of state.threads.values())
         if (address.channelId === channelId) prepare(address, false, true);
       return;
+    }
+    if (generation !== queueGeneration || signal.aborted) return;
+    const summaries: Promise<void>[] = [];
+    if (collapsedThreads) {
+      const changed = new Set(
+        fresh
+          .filter(
+            (row) =>
+              row.id !== row.rootId && (row.deleted || row.createAt >= mark),
+          )
+          .map((row) => row.rootId),
+      );
+      for (const id of changed) {
+        const pending = summary(state, channelId, id, "recovery");
+        if (pending) summaries.push(pending);
+      }
     }
     for (const id of new Set(fresh.map((row) => row.rootId))) {
       const address = state.threads.get(id);
@@ -507,27 +707,61 @@ export function accountHistorySync(
       return;
     }
     const nextMarks = { ...boundary.threads };
-    for (const id of ready)
-      nextMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
-    await checkpoint(delta, nextMarks);
-    // A held or failed fill must neither block the channel journal nor certify
-    // that root. A later successful completion can advance just its own mark.
-    for (const [id, fill] of fills) {
-      if (nextMarks[id] === Math.max(threadMarks[id], mark, delta.updated))
-        continue;
-      const address = state.threads.get(id);
-      if (!address) continue;
-      void fill
-        .then(async () => {
-          if (!signal.aborted && catalog?.threads.has(id))
-            await saveThreadMark(
-              address,
-              Math.max(threadMarks[id], mark, delta.updated),
-              signal,
-            );
-        })
-        .catch(() => {});
+    async function finishRecovery() {
+      // A replacement queue keeps the connection alive and can reuse the
+      // same open checkpoint. Its gap needs its own signed verification.
+      if (generation !== queueGeneration) return;
+      for (const id of ready)
+        nextMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
+      await checkpoint(delta, nextMarks);
+      // A held or failed fill must neither block the channel journal nor certify
+      // that root. A later successful completion can advance just its own mark.
+      for (const [id, fill] of fills) {
+        if (nextMarks[id] === Math.max(threadMarks[id], mark, delta.updated))
+          continue;
+        const address = state.threads.get(id);
+        if (!address) continue;
+        void fill
+          .then(async () => {
+            if (
+              !signal.aborted &&
+              generation === queueGeneration &&
+              catalog?.threads.has(id)
+            )
+              await saveThreadMark(
+                address,
+                Math.max(threadMarks[id], mark, delta.updated),
+                signal,
+              );
+          })
+          .catch(() => {});
+      }
     }
+    // A slow summary must not block other channels or a live receipt. If the
+    // account disconnects, replay this delta before advancing its watermark.
+    if (!summaries.length) return finishRecovery();
+    const controller = new AbortController();
+    channelChecks.set(channelId, { controller, capped: false });
+    void Promise.all(summaries)
+      .then(
+        async () => {
+          if (signal.aborted || controller.signal.aborted) return;
+          await finishRecovery();
+          finishChannelChecks(channelId, controller);
+        },
+        () => {
+          // The failed summary schedules its own recovery sweep.
+          if (!controller.signal.aborted && !signal.aborted)
+            cancelChannelChecks(channelId);
+        },
+      )
+      .catch((error) => {
+        if (!signal.aborted && !controller.signal.aborted) {
+          cancelChannelChecks(channelId);
+          recover = true;
+          later(error);
+        }
+      });
   }
   // The directory can be waiting for a visible sidebar on a different team.
   // Keep one journal reader and recheck each prior membership before serving it.
@@ -646,6 +880,7 @@ export function accountHistorySync(
         await store.retain([...state.channels.keys()]);
         signal.throwIfAborted();
         if (revision !== catalogRevision) continue;
+        retainChannelChecks(previous, state);
         owner.cancel(
           (a, fromVisit) =>
             a.collapsedThreads !== state.collapsed ||
@@ -687,11 +922,12 @@ export function accountHistorySync(
           if (snapshot) baseline.set(teamId, snapshot);
         }
       }
-      for (const id of [...refreshRoots]) {
+      for (const [id, channelId] of refreshRoots) {
         refreshRoots.delete(id);
         const address = state.threads.get(id);
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
+        else summary(state, channelId, id);
       }
       async function recoverReaction(row: ReactionWork, active: AbortSignal) {
         if (row.action === "body") {
@@ -951,13 +1187,16 @@ export function accountHistorySync(
                   rows.map((r) => r.rootId ?? r.postId),
                 )) {
                   const a = state.threads.get(id);
+                  if (rows.some((r) => r.postId === id && r.kind === "deleted"))
+                    continue;
                   if (
-                    a &&
-                    !rows.some((r) => r.postId === id && r.kind === "deleted")
-                  ) {
-                    if (probe) refreshRoots.add(id);
-                    else prepare(a);
-                  }
+                    !a &&
+                    !rows.some((r) => r.rootId === id && r.kind === "created")
+                  )
+                    continue;
+                  if (probe) refreshRoots.set(id, channelId);
+                  else if (a) prepare(a);
+                  else summary(state, channelId, id);
                 }
               } else {
                 await registration;
@@ -1047,6 +1286,7 @@ export function accountHistorySync(
             const team = state.channels.get(channelId);
             if (team && (await owner.confirmAbsent(team, channelId, signal))) {
               signal.throwIfAborted();
+              cancelChannelChecks(channelId);
               state.channels.delete(channelId);
               work.delete(channelId);
               for (const [id, a] of state.threads)
@@ -1094,6 +1334,9 @@ export function accountHistorySync(
         }
         retryReactions();
         if (requested && recover) return;
+        // A complete delta already covers activity while summaries settle.
+        for (const [id, check] of channelChecks)
+          if (check.capped) incompleteHeads.add(id);
         // An unrelated page failure must not hold back a healthy team.
         for (const id of [...incompleteHeads, ...deferredChannels])
           for (const team of activityTeams(state, id)) unfinished.add(team);
@@ -1187,6 +1430,7 @@ export function accountHistorySync(
     }
     if (lifetime.aborted) receipts.cancel(lifetime.reason);
     connection?.abort();
+    channelChecks.clear();
     connection = undefined;
   }
   function disconnect() {
@@ -1225,7 +1469,12 @@ export function accountHistorySync(
       if (delta.limited) {
         return {
           verify: true,
-          checkNext: savedBodyChecks(channelId, rootId, delta, signal),
+          checkNext: savedBodyChecks(
+            channelId,
+            rootId,
+            new Set(delta.changes.map((row) => row.id)),
+            signal,
+          ),
         };
       }
       const updated = Math.max(since, delta.updated);
@@ -1243,6 +1492,7 @@ export function accountHistorySync(
     freshQueue(generation: number) {
       if (queueGeneration === generation || lifetime.aborted) return;
       queueGeneration = generation;
+      for (const id of channelChecks.keys()) cancelChannelChecks(id);
       recover = true;
       wake();
     },
@@ -1291,8 +1541,11 @@ export function accountHistorySync(
                     },
               );
               for (const r of rows)
-                if (r.rootId && catalog?.threads.has(r.rootId))
-                  refreshRoots.add(r.rootId);
+                if (
+                  r.rootId &&
+                  (commit.kind === "applied" || catalog?.threads.has(r.rootId))
+                )
+                  refreshRoots.set(r.rootId, channelId);
             }
           },
           (error) => {
@@ -1306,6 +1559,7 @@ export function accountHistorySync(
         notifyCatalogWait?.();
         for (const r of changes)
           if (r.kind === "deleted" && !r.rootId) {
+            refreshRoots.delete(r.postId);
             interruptedVisits.delete(r.postId);
             owner.cancel((a) => a.rootId === r.postId);
           }
@@ -1354,6 +1608,7 @@ export function accountHistorySync(
       } else if (notice.kind === "channelStateChanged") {
         catalogRevision++;
         if (notice.archived) {
+          cancelChannelChecks(notice.channelId);
           for (const task of [activeChannel, journalHead])
             if (task?.id === notice.channelId) task.controller.abort();
           catalog?.channels.delete(notice.channelId);
@@ -1373,10 +1628,12 @@ export function accountHistorySync(
           catalog?.threads.get(notice.address.threadId)?.channelId ===
             notice.address.channelId
         )
-          refreshRoots.add(notice.address.threadId);
+          refreshRoots.set(notice.address.threadId, notice.address.channelId);
         else {
           if (notice.change === "following") catalogRevision++;
           if (notice.change === "following" && !notice.following) {
+            const address = catalog?.threads.get(notice.threadId);
+            if (address) cancelChannelChecks(address.channelId);
             catalog?.threads.delete(notice.threadId);
             owner.cancel(
               (a, fromVisit) => !fromVisit && a.rootId === notice.threadId,

@@ -149,7 +149,7 @@ pub(crate) enum Operation {
 pub(crate) enum State {
     Reactions(Vec<ReactionWork>),
     Work(Vec<Work>),
-    Members(Vec<String>),
+    Members(Vec<SavedBody>),
     Continuation(Option<Continuation>),
     Oldest(Option<i64>),
     Checkpoint(Option<Boundary>),
@@ -168,15 +168,27 @@ pub(crate) struct Continuation {
     pub(super) window_id: String,
 }
 
-pub(super) const CHANNEL_BODIES: &str =
-    "SELECT id FROM history_visible_post WHERE channel_id=?1 AND id>?2 ORDER BY id LIMIT 60";
+#[derive(Serialize)]
+pub(crate) struct SavedBody {
+    id: String,
+    reply: bool,
+}
+
+fn saved_body(row: &rusqlite::Row<'_>) -> rusqlite::Result<SavedBody> {
+    Ok(SavedBody {
+        id: row.get(0)?,
+        reply: row.get(1)?,
+    })
+}
+
+pub(super) const CHANNEL_BODIES: &str = "SELECT id,root_id IS NOT NULL FROM history_visible_post WHERE channel_id=?1 AND id>?2 ORDER BY id LIMIT 60";
 
 // Walk the root's ID range directly. An optional root filter on CHANNEL_BODIES
 // makes SQLite visit every post in the channel for even a one-reply thread.
 pub(super) const THREAD_BODIES: &str =
-    "SELECT id FROM history_visible_post WHERE id=?3 AND channel_id=?1 AND id>?2
+    "SELECT id,root_id IS NOT NULL FROM history_visible_post WHERE id=?3 AND channel_id=?1 AND id>?2
      UNION ALL
-     SELECT r.id FROM history_post r INDEXED BY history_post_replies
+     SELECT r.id,1 FROM history_post r INDEXED BY history_post_replies
      CROSS JOIN history_visible_post v ON v.id=r.id
      WHERE r.root_id=?3 AND r.channel_id=?1 AND r.id>?2 AND r.id<>?3
      ORDER BY 1 LIMIT 60";
@@ -343,16 +355,16 @@ impl Operation {
                     validate(&after)?;
                 }
                 history.read(|tx| {
-                    let ids = if let Some(root) = root_id {
+                    let bodies = if let Some(root) = root_id {
                         tx.prepare_cached(THREAD_BODIES)?
-                            .query_map(params![channel_id, after, root], |r| r.get(0))?
+                            .query_map(params![channel_id, after, root], saved_body)?
                             .collect::<rusqlite::Result<_>>()?
                     } else {
                         tx.prepare_cached(CHANNEL_BODIES)?
-                            .query_map(params![channel_id, after], |r| r.get(0))?
+                            .query_map(params![channel_id, after], saved_body)?
                             .collect::<rusqlite::Result<_>>()?
                     };
-                    Ok(State::Members(ids))
+                    Ok(State::Members(bodies))
                 })
             }
             Self::PendingReactions {
