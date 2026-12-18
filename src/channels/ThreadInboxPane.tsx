@@ -37,7 +37,12 @@ import "./thread-inbox.css";
 type State = ReturnType<ThreadInboxModel["getSnapshot"]>;
 type ScrollPlace = ThreadInboxPlace["position"];
 
-function listPlace(list: HTMLElement | null): ScrollPlace {
+function listPlace(list: HTMLElement): ScrollPlace {
+  return list.scrollTop <= 1 ? { top: 0, offset: 0 } : rowPlace(list);
+}
+
+// An explicit return to an opened discussion follows the original row even at the top.
+function rowPlace(list: HTMLElement | null): ScrollPlace {
   if (!list) return { top: 0, offset: 0 };
   const top = list.getBoundingClientRect().top;
   const row = Array.from(
@@ -98,7 +103,7 @@ class ThreadInboxPosition extends Component<
       return null;
     const active = list.ownerDocument.activeElement;
     const snapshot: PositionSnapshot = {
-      place: list.scrollTop <= 0 ? { top: 0, offset: 0 } : listPlace(list),
+      place: listPlace(list),
     };
     if (previous.rows !== rows && active && list.contains(active)) {
       const buttons = Array.from(
@@ -340,7 +345,7 @@ export function ThreadInboxPane({
           index,
           // Include the next row so the old position still has a neighbor if the opener disappears.
           restoreRowLimit: Math.max(index, rawIndex ?? index) + 2,
-          position: listPlace(scroller.current),
+          position: rowPlace(scroller.current),
         };
       }
       lastSelection.current = row.id;
