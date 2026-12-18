@@ -112,7 +112,7 @@ check-android-package:
 
 check-android-unit:
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/system-post-app.test.tsx -t "cancels a slow saved server|an Android saved server resumes language confirmation|keeps the team icon check|a system reply still needs a signed thread page"
-	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/close-conversation.test.tsx src/channels/ChannelsWorkspace.thread.test.tsx src/channels/search-result-navigation.test.tsx src/channels/sidebar-custom-categories.test.tsx
+	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/close-conversation.test.tsx src/channels/ChannelsWorkspace.*.test.tsx src/channels/search-result-navigation.test.tsx src/channels/sidebar-custom-categories.test.tsx
 	node --test scripts/native-http/*.test.ts
 	cd src-tauri/gen/android && ./gradlew -PummkaCompanionOnly=true :viewer-check:testDebugUnitTest --max-workers=2
 
