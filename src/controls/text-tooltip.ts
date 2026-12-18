@@ -91,6 +91,7 @@ export function observeTextTooltips(target: Window) {
   let leaving = 0;
   let warmUntil = 0;
   let overTip = false;
+  let deferredHover: HTMLElement | null = null;
   let coveredMousePress = false;
   let touchTarget: HTMLElement | null = null;
   let focusFrame: number | null = null;
@@ -271,9 +272,10 @@ export function observeTextTooltips(target: Window) {
       containsPoint(tip, event);
     if (overTip) target.clearTimeout(leaving);
     else {
-      // A tooltip opened over a drop target would consume Escape before the drag.
-      if (event.buttons) return;
       const next = anchor(event.target);
+      // Wait until release to start the hover delay over a drop target.
+      deferredHover = event.buttons ? next : null;
+      if (event.buttons) return;
       if (next || !keyboard()) request(next);
     }
   }
@@ -397,6 +399,7 @@ export function observeTextTooltips(target: Window) {
     "pointerdown",
     (event) => {
       nativeScrollOrigin = null;
+      deferredHover = null;
       touchTarget = null;
       coveredMousePress =
         passThrough &&
@@ -419,8 +422,15 @@ export function observeTextTooltips(target: Window) {
   );
   document.addEventListener(
     "pointerup",
-    () => {
+    (event) => {
       nativeScrollOrigin = null;
+      if (event.pointerType !== "mouse" || event.buttons) return;
+      const next = deferredHover;
+      deferredHover = null;
+      if (next && next === anchor(event.target)) {
+        warmUntil = 0;
+        followMouse(event);
+      }
     },
     { signal, capture: true },
   );

@@ -1242,18 +1242,28 @@ test("category shortcuts preserve focus and block a second move", async () => {
   expect(move).toHaveBeenCalledTimes(1);
 });
 
-test.each([false, true])(
-  "a refused category move scrolls the restored opener only if focus stayed (moved %s)",
-  async (moved) => {
+test.each([
+  ["write", false],
+  ["write", true],
+  ["refresh", false],
+  ["refresh", true],
+] as const)(
+  "category %s failure scrolls the restored opener only if focus stayed (moved %s)",
+  async (failure, moved) => {
     const teams = "t".repeat(26);
     const { account } = start({ extra: [category(teams, "Teams")] });
     const hold = deferred();
     const move = vi.fn(async () => {
       await hold.promise;
-      throw new ResponseError(new Response(null, { status: 400 }));
+      if (failure === "write")
+        throw new ResponseError(new Response(null, { status: 400 }));
     });
     Object.assign(account, { moveSidebarCategory: move });
     const input = await draft();
+    if (failure === "refresh")
+      account.refreshTeamSidebar.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 500 })),
+      );
     const opener = await screen.findByRole("button", {
       name: isMobile ? "Actions for Studio" : "Collapse category · Studio",
     });
@@ -1274,6 +1284,10 @@ test.each([false, true])(
     if (moved) input.focus();
     await act(async () => hold.release());
     expect(order()).toEqual(before);
+    if (failure === "refresh")
+      expect(
+        screen.getByRole("button", { name: "Check the list" }),
+      ).toBeTruthy();
     expect(move).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(moved ? input : opener);
     expect(opener.scrollIntoView).toHaveBeenCalledTimes(moved ? 1 : 2);

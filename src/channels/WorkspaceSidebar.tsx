@@ -89,11 +89,13 @@ export function WorkspaceSidebar({
   const root = useRef<HTMLElement>(null);
   const finishFocus = useRef<{
     category?: string;
-    reordered?: boolean;
     menu?: Menu;
     room?: string;
     opener: HTMLButtonElement;
   }>(null);
+  const reorderFocus = useRef<{ opener: HTMLButtonElement; order?: string }>(
+    null,
+  );
   const waitingMoveMenu = useRef<MoveMenu | null>(null);
   const headingTargets = useRef(new Map<string, HTMLHeadingElement>());
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -334,10 +336,6 @@ export function WorkspaceSidebar({
     const started = context.actions.run({
       target: "team",
       keys: ["category-order"],
-      onWriteFailure: () => {
-        if (document.activeElement === focus)
-          finishFocus.current = { opener: focus, reordered: true };
-      },
       preview: (data) => {
         const moving = data.categories.find((row) => row.id === id);
         const categories = data.categories.filter((row) => row.id !== id);
@@ -357,7 +355,8 @@ export function WorkspaceSidebar({
     if (!started) return;
     announce(text.movePosition(movable[from].title, to + 1, movable.length));
     if (menu) setMenu(null);
-    finishFocus.current = { opener: focus, reordered: true };
+    finishFocus.current = { opener: focus };
+    reorderFocus.current = { opener: focus };
   }
 
   function canLift(id: string) {
@@ -411,8 +410,6 @@ export function WorkspaceSidebar({
     else if (heading) heading.focus();
     else if (pending.opener.isConnected) {
       pending.opener.focus({ preventScroll: true });
-      if (pending.reordered)
-        pending.opener.scrollIntoView({ block: "nearest" });
     } else if (pending.menu) {
       const { id, section: source } = pending.menu;
       const opener = root.current?.querySelector<HTMLButtonElement>(
@@ -434,6 +431,22 @@ export function WorkspaceSidebar({
         headingTargets.current.values().next().value
       )?.focus({ preventScroll: true });
     }
+  });
+  // A refused write or a failed readback can move the same focused button again.
+  useLayoutEffect(() => {
+    const moved = reorderFocus.current;
+    if (!moved) return;
+    if (moved.opener !== document.activeElement) {
+      reorderFocus.current = null;
+      return;
+    }
+    const order = movable.map((item) => item.id).join(",");
+    if (moved.order !== order) {
+      moved.order = order;
+      moved.opener.scrollIntoView({ block: "nearest" });
+    }
+    if (!context.actions.blocked(["category-order"]))
+      reorderFocus.current = null;
   });
   useLayoutEffect(() => {
     if (!compact || !picked.length) return;
