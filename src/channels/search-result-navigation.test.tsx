@@ -60,6 +60,7 @@ import {
   observePageMarkers,
   workspaceCommandModifier,
 } from "./workspace-dom.test-utils.ts";
+import { inboxItem } from "./workspace-thread.test-utils.ts";
 
 vi.mock("../mattermost/device-launch.ts", () => ({
   getDeviceLaunchContext: vi.fn(),
@@ -4593,7 +4594,7 @@ test("pressing a modifier while Reactions opens does not cancel keyboard activat
   ).toBeTruthy();
 });
 
-test.each(["Escape", "tooltip", "switcher", "unread"])(
+test.each(["Escape", "tooltip", "switcher", "unread", "next thread"])(
   "canceling a pending Reactions open via %s leaves Threads visible",
   async (via) => {
     resizeWorkspace(1440);
@@ -4605,6 +4606,14 @@ test.each(["Escape", "tooltip", "switcher", "unread"])(
           finish = () => resolve({ membership: "0", items: [], next: null });
         }),
     );
+    if (via === "next thread")
+      account.readFollowedThreads.mockResolvedValue({
+        items: [
+          inboxItem(root),
+          inboxItem({ ...root, id: "z".repeat(26), message: "Another topic" }),
+        ],
+        nextBefore: null,
+      });
     const threads = await screen.findByRole("button", { name: /^Threads/ });
     fireEvent.click(threads);
     const entry = await screen.findByRole("button", {
@@ -4616,6 +4625,20 @@ test.each(["Escape", "tooltip", "switcher", "unread"])(
         ? await screen.findByRole("tab", { name: "Followed threads" })
         : null;
     followed?.focus();
+    const first =
+      via === "next thread"
+        ? await screen.findByRole("button", { name: /Published root/ })
+        : null;
+    if (first) {
+      fireEvent.click(first);
+      await waitFor(() =>
+        expect(first.getAttribute("aria-current")).toBe("true"),
+      );
+      first.focus();
+      account.readThreadWindow
+        .mockClear()
+        .mockImplementation(() => new Promise(() => {}));
+    }
     if (via === "tooltip") {
       const stop = observeTextTooltips(window);
       onTestFinished(() => {
@@ -4634,7 +4657,10 @@ test.each(["Escape", "tooltip", "switcher", "unread"])(
       );
     } else fireEvent.click(entry);
     expect(threads.getAttribute("aria-current")).toBe("page");
-    if (followed) {
+    if (first) {
+      fireEvent.keyDown(first, { key: "ArrowDown" });
+      await waitFor(() => expect(account.readThreadWindow).toHaveBeenCalled());
+    } else if (followed) {
       fireEvent.keyDown(followed, { key: "ArrowRight" });
       await screen.findByRole("tab", { name: /^Unread/, selected: true });
     } else if (via === "switcher") {

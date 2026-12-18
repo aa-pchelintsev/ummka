@@ -330,6 +330,7 @@ export function ThreadInboxPane({
         ? previous.getBoundingClientRect().top -
           target.getBoundingClientRect().top
         : 0;
+    onNavigate?.();
     choose(row, selected === row.id ? undefined : offset, () => {
       if (!origin.current || place) {
         const rawIndex = page.rows?.findIndex((item) => item.id === row.id);
