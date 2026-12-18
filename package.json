@@ -41,7 +41,7 @@
     "test:reaction-surfaces": "node scripts/webview-check/reaction-surface.ts && node scripts/webview-check/reaction-surface.ts --pen",
     "contract:emoji": "node scripts/contract/standard-emoji.ts",
     "contract:build": "node scripts/contract/schema.ts",
-    "contract:test": "node --test scripts/contract/contract.test.ts",
+    "contract:test": "node --test scripts/contract/contract.test.ts scripts/contract/download.test.ts",
     "tauri": "tauri"
   },
   "dependencies": {
