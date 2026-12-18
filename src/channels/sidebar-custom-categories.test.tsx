@@ -1161,6 +1161,16 @@ function dragPointer(node: Element, type: string, y: number) {
   );
 }
 
+function categoryDragBounds(toggle: HTMLElement) {
+  const scroll = toggle.closest(".channels-pane-body");
+  if (!scroll) throw new Error("Missing sidebar");
+  dragBounds(scroll, 0, 500);
+  scroll.querySelectorAll("[data-sidebar-drop-area]").forEach((el, i) => {
+    dragBounds(el, i * 80, 80);
+  });
+  return scroll;
+}
+
 function categoryOrderFixture() {
   const teams = "t".repeat(26);
   const { account } = start({ extra: [category(teams, "Teams")] });
@@ -1222,12 +1232,7 @@ test.runIf(!isMobile)(
       name: "Collapse category · Studio",
     });
     toggle.scrollIntoView = vi.fn();
-    const scroll = toggle.closest(".channels-pane-body");
-    if (!scroll) throw new Error("Missing sidebar");
-    dragBounds(scroll, 0, 500);
-    scroll.querySelectorAll("[data-sidebar-drop-area]").forEach((el, i) => {
-      dragBounds(el, i * 80, 80);
-    });
+    const scroll = categoryDragBounds(toggle);
     const drag = (y: number) => {
       dragPointer(toggle, "pointerdown", 170);
       dragPointer(scroll, "pointermove", y);
@@ -1259,6 +1264,40 @@ test.runIf(!isMobile)(
       expect.any(AbortSignal),
     );
     expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  },
+);
+
+test.runIf(!isMobile)(
+  "Escape cancels a drag after hovering over a clipped category name",
+  async () => {
+    onTestFinished(observeTextTooltips(window));
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const target = screen.getByRole("button", {
+      name: "Collapse category · Teams",
+    });
+    const label = within(target).getByText("Teams");
+    vi.spyOn(label, "clientWidth", "get").mockReturnValue(80);
+    vi.spyOn(label, "scrollWidth", "get").mockReturnValue(120);
+    categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(target, "pointermove", 90);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.pointerOver(label, { pointerType: "mouse", buttons: 1 });
+      vi.advanceTimersByTime(600);
+      expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+      dragPointer(target, "pointerup", 90);
+      expect(move).not.toHaveBeenCalled();
+      expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 

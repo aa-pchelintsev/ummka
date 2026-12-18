@@ -271,8 +271,9 @@ export function observeTextTooltips(target: Window) {
       containsPoint(tip, event);
     if (overTip) target.clearTimeout(leaving);
     else {
+      // A tooltip opened over a drop target would consume Escape before the drag.
+      if (event.buttons) return;
       const next = anchor(event.target);
-      if (next?.dataset.tooltipPlacement === "side" && event.buttons) return;
       if (next || !keyboard()) request(next);
     }
   }
