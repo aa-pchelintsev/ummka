@@ -1272,6 +1272,52 @@ test("a failed channel search can be retried without modifying the draft", async
   expect(field.value).toBe("~qa");
 });
 
+test("moving through channel choices keeps the live name and current insertion point", () => {
+  const mentions = channelSource();
+  const displayName = vi.fn(() => ownRoom.displayName);
+  const joined = [
+    {
+      ...ownRoom,
+      get displayName() {
+        return displayName();
+      },
+    },
+    otherRoom,
+  ];
+  const editor = (rows: typeof joined) => (
+    <Editor
+      mentions={{
+        ...mentions,
+        channels: { ...mentions.channels, joined: rows },
+      }}
+      online={false}
+    />
+  );
+  const view = render(editor(joined));
+  const field = input();
+  field.focus();
+  typeAt(field, "~");
+  const second = screen.getAllByRole("option")[1];
+  expect(displayName).toHaveBeenCalled();
+  displayName.mockClear();
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(displayName).not.toHaveBeenCalled();
+  expect(field.getAttribute("aria-activedescendant")).toBe(second.id);
+  const updated = joined.map((room) => ({
+    ...room,
+    displayName: `Новый ${room.displayName}`,
+  }));
+  view.rerender(editor(updated));
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "Новый",
+  );
+  typeAt(field, "См. ~, далее", 5);
+  fireEvent.click(screen.getByRole("option", { name: /~qa/ }));
+  expect(field.value).toBe("См. ~qa, далее");
+  expect(field.selectionStart).toBe(7);
+  expect(mentions.channels.search).not.toHaveBeenCalled();
+});
+
 test("late channel results belong to the exact team and do not replace the keyboard choice", async () => {
   const mentions = channelSource();
   let late!: (
