@@ -2815,37 +2815,6 @@ test.each([true, false])(
   },
 );
 
-test("shared reaction reads leave the page slot free but apply their rate limit across connections", async () => {
-  const { accountBackgroundPages } = await import("./thread-history-sync.ts");
-  const account = accountBackgroundPages("https://chat.test", "shared");
-  const peer = accountBackgroundPages("https://chat.test", "shared");
-  const signal = new AbortController().signal;
-  vi.useFakeTimers();
-  try {
-    const held = pending<void>();
-    const reaction = account.concurrent(signal, async () => {
-      await held.promise;
-      throw new ResponseError(
-        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
-      );
-    });
-    expect(await peer(signal, async () => 42)).toBe(42);
-    held.resolve();
-    await expect(reaction).rejects.toBeInstanceOf(ResponseError);
-    const read = vi.fn(async () => 43);
-    const pages = Promise.all([
-      peer(signal, read),
-      peer.concurrent(signal, read),
-    ]);
-    await vi.advanceTimersByTimeAsync(119999);
-    expect(read).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await pages).toEqual([43, 43]);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
 test.each([true, false])(
   "hidden work waits for a new channel commit, including one racing the queue read (racing: %s)",
   async (racing) => {
@@ -2892,3 +2861,34 @@ test.each([true, false])(
     lifetime.abort();
   },
 );
+
+test("shared reaction reads leave the page slot free but apply their rate limit across connections", async () => {
+  const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+  const account = accountBackgroundPages("https://chat.test", "shared");
+  const peer = accountBackgroundPages("https://chat.test", "shared");
+  const signal = new AbortController().signal;
+  vi.useFakeTimers();
+  try {
+    const held = pending<void>();
+    const reaction = account.concurrent(signal, async () => {
+      await held.promise;
+      throw new ResponseError(
+        new Response(null, { status: 429, headers: { "retry-after": "120" } }),
+      );
+    });
+    expect(await peer(signal, async () => 42)).toBe(42);
+    held.resolve();
+    await expect(reaction).rejects.toBeInstanceOf(ResponseError);
+    const read = vi.fn(async () => 43);
+    const pages = Promise.all([
+      peer(signal, read),
+      peer.concurrent(signal, read),
+    ]);
+    await vi.advanceTimersByTimeAsync(119999);
+    expect(read).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await pages).toEqual([43, 43]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
