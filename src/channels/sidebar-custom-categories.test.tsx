@@ -15,6 +15,7 @@ import {
 } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
 import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { accountCategoryEdits } from "../mattermost/account-category-edits.ts";
 import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
 import { ChannelMembershipChanged } from "../mattermost/own-channel-membership.ts";
@@ -1107,13 +1108,32 @@ function moveInsideCatalog(
   );
 }
 
-test("the category toggle exposes its state and shortcuts without a hover tooltip", async () => {
+test("the category toggle shows only the full name when clipped", async () => {
   start();
   const toggle = await screen.findByRole("button", {
     name: "Collapse category · Studio",
     expanded: true,
   });
-  expect(toggle.closest("[data-tooltip], [title]")).toBeNull();
+  const label = within(toggle).getByText("Studio");
+  const width = vi.spyOn(label, "scrollWidth", "get").mockReturnValue(80);
+  vi.spyOn(label, "clientWidth", "get").mockReturnValue(80);
+  onTestFinished(observeTextTooltips(window));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const hover = () => {
+      fireEvent.pointerOver(label, { pointerType: "mouse" });
+      vi.advanceTimersByTime(600);
+    };
+    hover();
+    expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
+    width.mockReturnValue(140);
+    hover();
+    expect(
+      document.querySelector(".text-tooltip:not([hidden])")?.textContent,
+    ).toBe("Studio");
+  } finally {
+    vi.useRealTimers();
+  }
   expect(toggle.getAttribute("aria-keyshortcuts")).toBe(
     "Alt+ArrowUp Alt+ArrowDown",
   );
@@ -1221,7 +1241,10 @@ test.runIf(!isMobile)(
     );
     expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
     fireEvent.keyDown(document, { key: "Escape" });
-    dragPointer(scroll, "pointerup", 10);
+    fireEvent.keyDown(document, { key: "Shift" });
+    dragPointer(toggle, "pointerup", 170);
+    fireEvent.click(toggle, { detail: 1 });
+    expect(update).not.toHaveBeenCalled();
     drag(10);
     dragPointer(scroll, "pointerup", 505);
     expect(move).not.toHaveBeenCalled();

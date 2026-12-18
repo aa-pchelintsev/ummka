@@ -428,7 +428,6 @@ export function useSidebarDrag(
     function keyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || !list) return;
       if (!active) {
-        suppressClick = false;
         if (event.key === "Escape") stopWaiting();
         if (
           event.key !== " " ||

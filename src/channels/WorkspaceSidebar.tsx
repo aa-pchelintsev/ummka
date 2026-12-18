@@ -598,6 +598,8 @@ export function WorkspaceSidebar({
                       !!context.actions.blocked([section.id + ":collapsed"])
                     }
                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                    data-tooltip={section.title}
+                    data-tooltip-overflow="span"
                     data-sidebar-move-category={
                       !isMobile ? section.id : undefined
                     }
