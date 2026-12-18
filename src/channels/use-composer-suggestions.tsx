@@ -576,7 +576,7 @@ export function useComposerSuggestions({
   function dismiss() {
     retain(null);
   }
-  function trackEdit(value: string, caret: number) {
+  function trackEdit(value: string, editEnd: number) {
     if (pickedMention && value !== message) {
       // An edit before the completion shifts the whole unchanged suffix,
       // including any punctuation that was present when the channel was picked.
@@ -584,7 +584,7 @@ export function useComposerSuggestions({
       const from = pickedMention.from + delta;
       if (
         delta !== 0 &&
-        caret <= from &&
+        editEnd <= from &&
         value.endsWith(message.slice(pickedMention.from))
       ) {
         setPickedMention({
@@ -601,7 +601,7 @@ export function useComposerSuggestions({
         const separator = moveChannelSeparator(
           message,
           value,
-          caret,
+          editEnd,
           pickedMention.from + pickedMention.text.length,
           pickedMention.separator,
         );

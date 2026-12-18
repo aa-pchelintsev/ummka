@@ -49,6 +49,18 @@ export function useComposerFormatting(formattingKey: FormattingBarContext) {
   return { preferences, snapshot, hidden };
 }
 
+// A formatting command can leave the selection inside the inserted markup.
+// The edit ends where the unchanged suffix starts, after any closing marks.
+function editEnd(previous: string, next: string) {
+  let end = next.length;
+  let before = previous.length;
+  while (end > 0 && before > 0 && next[end - 1] === previous[before - 1]) {
+    end--;
+    before--;
+  }
+  return end;
+}
+
 export function useComposerTools({
   attach,
   unreadable,
@@ -72,7 +84,7 @@ export function useComposerTools({
   draft?: { pendingInput: () => AbortSignal; refresh: () => Promise<void> };
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
-  onEdit: (message: string, caret: number) => void;
+  onEdit: (message: string, editEnd: number) => void;
   emojiAccount: ComposerEmojiHistoryAccount;
   formattingKey: FormattingBarContext;
   online: boolean;
@@ -201,7 +213,7 @@ export function useComposerTools({
     else {
       focus.current = "field";
       if (change(next.text, undefined, recalled))
-        onEdit(next.text, next.selection[1]);
+        onEdit(next.text, editEnd(message, next.text));
     }
   }
   function format(action: ComposerFormat) {

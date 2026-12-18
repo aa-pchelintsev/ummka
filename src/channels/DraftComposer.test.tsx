@@ -301,7 +301,7 @@ test.each([
   },
 );
 
-test("formatting before a completed channel keeps subsequent prose out of search", async () => {
+async function channelDraft() {
   const { connection } = storage();
   const props = inputs(connection);
   const post = props.sendContext.post;
@@ -331,6 +331,11 @@ test("formatting before a completed channel keeps subsequent prose out of search
   render(<DraftComposer {...props} online mentions={mentions} />);
   const input = await field();
   input.focus();
+  return { input, search };
+}
+
+test("formatting before a completed channel keeps subsequent prose out of search", async () => {
+  const { input, search } = await channelDraft();
   fireEvent.change(input, { target: { value: "See ~design" } });
   fireEvent.click(screen.getByRole("option", { name: /~design-review/ }));
   expect(input.value).toBe("See ~design-review ");
@@ -344,6 +349,34 @@ test("formatting before a completed channel keeps subsequent prose out of search
   expect(
     input.closest(".draft-box")?.querySelector(".draft-command-popup"),
   ).toBeNull();
+});
+
+test("formatting after a retained dash keeps it outside the channel address", async () => {
+  const { input, search } = await channelDraft();
+  const term = "See ~design";
+  fireEvent.change(input, {
+    target: {
+      value: term + "-next",
+      selectionStart: term.length,
+      selectionEnd: term.length,
+    },
+  });
+  fireEvent.click(screen.getByRole("option", { name: /~design-review/ }));
+  const prefix = "See ~design-review-";
+  expect(input.value).toBe(prefix + "next");
+  input.setSelectionRange(prefix.length, prefix.length + 1);
+  fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+  expect(input.value).toBe(prefix + "**n**ext");
+  const caret = prefix.length + 1;
+  fireEvent.change(input, {
+    target: {
+      value: prefix + "x**n**ext",
+      selectionStart: caret,
+      selectionEnd: caret,
+    },
+  });
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 250)));
+  expect(search).not.toHaveBeenCalled();
 });
 
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
