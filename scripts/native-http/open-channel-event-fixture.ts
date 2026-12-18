@@ -24,6 +24,7 @@ const typingChannel = "typingroom0000000000000000";
 const one = "a".repeat(26),
   two = "z".repeat(26),
   reply = "q".repeat(26);
+const refusalPost = "k".repeat(26);
 const typingRoot = "typingroot".padEnd(26, "0"),
   typingReply = "typingreply".padEnd(26, "0"),
   typingArrival = "typingarrival".padEnd(26, "0"),
@@ -1290,7 +1291,12 @@ export function openChannelEventFixture(
         emit("post_deleted", post);
       } else if (op === "revoke") {
         channelDenied = true;
-        emit("posted", row("k".repeat(26), "Now outside the old membership"));
+        emit("posted", row(refusalPost, "Now outside the old membership"));
+        console.log("Channel refusal event", {
+          seq,
+          connected: Boolean(socket?.writable),
+          connections: socketConnects.length,
+        });
       } else if (op === "complete") {
         assert.equal(pendingRootDeletion, undefined);
         assert.equal(
@@ -1368,6 +1374,21 @@ export function openChannelEventFixture(
       }
       assert.equal(req.headers.authorization, "Bearer fixture-second-session");
       assert.equal(req.headers.cookie, undefined);
+      if (
+        channelDenied &&
+        (path === `posts/${refusalPost}` ||
+          path === `channels/${channel}/posts`)
+      ) {
+        const scope = path.startsWith("posts/") ? "post" : "history";
+        console.log("Channel refusal request", scope);
+        res.once("close", () => {
+          console.log(
+            "Channel refusal response",
+            scope,
+            res.writableFinished ? res.statusCode : "interrupted",
+          );
+        });
+      }
       if (path === "posts" && req.method === "POST") submitAttempts++;
       function send(result: unknown) {
         res

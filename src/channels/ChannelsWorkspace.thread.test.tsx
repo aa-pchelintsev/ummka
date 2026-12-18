@@ -42,6 +42,7 @@ import * as historySync from "../mattermost/account-history-sync.ts";
 import { accountPresence } from "../mattermost/account-presence.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import type { RecentEmoji } from "../mattermost/account-recent-emoji.ts";
+import { accountPostReceipts } from "../mattermost/channel-event-receipts.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-event.ts";
 import { channelPostChange } from "../mattermost/channel-post-records.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -12771,6 +12772,55 @@ test("a different account opening the same IDs gets no deleted draft or late eve
   expect(pane.queryByText("Message deleted")).toBeNull();
   expect(next.account.applyChannelPostEvents).not.toHaveBeenCalled();
 });
+
+test.each(["history", "membership"])(
+  "a signed channel denial for a new post closes the deleted thread draft without a second history read (%s)",
+  async (source) => {
+    const { account, openThread, deliver } = liveWorkspace();
+    const pane = within(await openThread());
+    const field = pane.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Reply in thread…",
+    });
+    const message = "Copy this until access is revoked";
+    fireEvent.change(field, { target: { value: message } });
+    account.applyChannelPostEvents.mockResolvedValue({
+      result: { kind: "applied" },
+      changes: [{ kind: "remove", id: root.id, channelId: general }],
+    });
+    await deliver(removedOpenRoot);
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe(message);
+    account.refreshChannelHistory
+      .mockClear()
+      .mockResolvedValue({ kind: "applied" });
+
+    const event: ChannelPostChange = {
+      kind: "created",
+      channelId: general,
+      postId: "k".repeat(26),
+      rootId: null,
+      audience: { mentioned: null, following: null },
+      notification: {},
+    };
+    const receipts = accountPostReceipts();
+    const [receipt] = receipts.track([event]);
+    if (source === "membership") {
+      receipts.retain(new Map());
+    } else {
+      receipt.revision = "1";
+      receipts.commit([{ ...event, revision: "1" }], {
+        result: { kind: "applied" },
+        changes: [],
+        refused: [event.postId],
+        channelDenied: true,
+      });
+    }
+    await deliver(event);
+    expect(account.refreshChannelHistory).not.toHaveBeenCalled();
+    expect(field.isConnected).toBe(false);
+    expect(screen.queryByDisplayValue(message)).toBeNull();
+  },
+);
 
 test.each([
   ["channel", "403", "open"],
