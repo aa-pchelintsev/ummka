@@ -96,6 +96,8 @@ Opening a thread hands a committed SQLite window to the pane. If an access chang
 
 Channel and thread rows [apply the same reaction observation](../src/mattermost/live-post-reactions.ts) only if its channel and post match and its revision advances. A thread reader also keeps the highest accepted revision across page changes.
 
+The account journals reaction changes for cached messages by any author. A signed page or a shared reaction read can cover the event before the conversation opens. The received-reactions index still selects only the account owner’s posts. Missing bodies retain the ownership probe. A temporary cutoff leaves uncovered work in the journal until another channel commit restores access. A page that first caches the body after the event needs an exact read if its snapshot predates that event.
+
 A WebSocket event can announce a reply or change a known body. A single event does not establish a page of consecutive replies. A followed-thread list supplies a root preview and unread counts. Receiving the preview does not populate that thread's reply window. Databases upgraded from an earlier format can contain individual replies before any window has been established. [REST and native bridge](../src/mattermost/native-rest.ts) · [Post writes](../src-tauri/src/history/posts.rs) · [Thread window writes](../src-tauri/src/history/thread_windows.rs) · [Body access](../src-tauri/src/history/read_access.rs)
 
 ## What happens before a visit

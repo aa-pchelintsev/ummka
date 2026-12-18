@@ -124,6 +124,8 @@ pub(crate) enum Operation {
         channel_id: String,
         post_id: String,
         revision: String,
+        #[serde(default)]
+        ownership_only: bool,
     },
     Retain {
         channels: Vec<String>,
@@ -186,20 +188,26 @@ pub(crate) struct ReactionWork {
     post_id: String,
     revision: String,
     action: String,
+    peer: bool,
 }
 
 // The address alone proves neither ownership nor visibility. A signed
 // observation that overtook this event can retire work without another GET.
 pub(super) const PENDING_REACTIONS: &str = "SELECT w.channel_id,w.post_id,w.revision,
     CASE WHEN p.id IS NULL THEN 'body'
-         WHEN p.user_id<>(SELECT user_id FROM history_owner WHERE slot=1)
-           OR p.reaction_observation>=w.revision THEN 'done'
+         WHEN p.reaction_observation>=w.revision THEN 'done'
+         WHEN NOT EXISTS (SELECT 1 FROM history_visible_post v WHERE v.id=p.id) THEN 'hidden'
          WHEN p.reaction_event_observation>=w.revision THEN 'dirty'
-         ELSE 'exact' END
+         ELSE 'exact' END,
+    p.id IS NOT NULL AND p.user_id<>(SELECT user_id FROM history_owner WHERE slot=1)
     FROM history_reaction_work w LEFT JOIN history_post p ON p.id=w.post_id AND p.channel_id=w.channel_id
     WHERE w.channel_id NOT IN (SELECT value FROM json_each(?1))
     AND w.post_id NOT IN (SELECT value FROM json_each(?2))
     ORDER BY w.channel_id,w.post_id LIMIT 32";
+
+pub(super) const FINISH_UNCACHED_REACTION: &str =
+    "DELETE FROM history_reaction_work WHERE channel_id=?1 AND post_id=?2 AND revision=?3
+     AND NOT EXISTS (SELECT 1 FROM history_post WHERE id=?2 AND channel_id=?1)";
 
 impl Operation {
     pub(crate) fn apply(self, history: &mut AccountHistory) -> Result<State, HistoryError> {
@@ -367,6 +375,7 @@ impl Operation {
                                 post_id: row.get(1)?,
                                 revision: row.get::<_, i64>(2)?.to_string(),
                                 action: row.get(3)?,
+                                peer: row.get(4)?,
                             })
                         })?
                         .collect::<rusqlite::Result<_>>()?;
@@ -412,6 +421,7 @@ impl Operation {
                 channel_id,
                 post_id,
                 revision,
+                ownership_only,
             } => {
                 validate(&channel_id)?;
                 validate(&post_id)?;
@@ -421,7 +431,14 @@ impl Operation {
                     .filter(|r| *r > 0)
                     .ok_or(HistoryError::InvalidPost)?;
                 history.write(|tx| {
-                    let args=params![channel_id,post_id,rev];
+                    let args = params![channel_id, post_id, rev];
+                    // A point GET that established only authorship cannot cover a
+                    // body first cached while it was in flight. Reclassify it.
+                    if ownership_only {
+                        return Ok(State::Changed(tx.execute(
+                            FINISH_UNCACHED_REACTION, args,
+                        )? > 0));
+                    }
                     // Revisions come from the same owner-wide sequence.
                     Ok(State::Changed(tx.execute("DELETE FROM history_sync_work WHERE channel_id=?1 AND post_id=?2 AND revision=?3",args)?>0 ||
                         tx.execute("DELETE FROM history_reaction_work WHERE channel_id=?1 AND post_id=?2 AND revision=?3",args)?>0))
