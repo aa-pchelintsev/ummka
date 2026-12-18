@@ -900,6 +900,11 @@ test.each(["rename", "reconnect"])(
   "a first profile receipt crossing a %s cannot verify a stale name",
   (event) => {
     const store = createWarmAuthorProfiles();
+    const names = new Set([a.username]);
+    const pane = {};
+    store.pinMentionNames(pane, names);
+    store.observeSavedNames([a.username], {}, [], 1n);
+    store.pinMentionNames(pane, new Set());
     const old = store.begin([a.id]);
     if (event === "rename") store.invalidateMentions(a.id, "renamed");
     else store.invalidateMentions();
@@ -919,10 +924,11 @@ test.each(["rename", "reconnect"])(
       read.stop();
     };
     publish(old, "2");
-    const names = new Set([a.username]);
-    store.pinMentionNames({}, names);
+    store.pinMentionNames(pane, names);
     const target = store.selectMentionOwners(names);
+    store.observeSavedNames([a.username], { [a.username]: a.id }, [], 2n);
     expect(target().get(a.username)?.verified).not.toBe(true);
+    expect(target().get(a.username)?.profile).toBeFalsy();
     publish(store.begin([a.id]), "3");
     expect(target().get(a.username)?.verified).toBe(true);
   },

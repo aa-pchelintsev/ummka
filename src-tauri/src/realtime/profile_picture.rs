@@ -57,6 +57,11 @@ impl ServerEvent {
         let field = |key| self.data.get(key).and_then(Value::as_str);
         let matches = match self.name.as_str() {
             "new_user" => field("user_id").is_some_and(is_mattermost_id),
+            "added_to_team" => {
+                self.broadcast_address("user_id")? == user
+                    && field("user_id") == Some(user)
+                    && field("team_id").is_some_and(is_mattermost_id)
+            }
             "group_added" => {
                 self.broadcast_address("user_id")? == user
                     && is_mattermost_id(self.broadcast_address("channel_id")?)
@@ -76,11 +81,40 @@ impl ServerEvent {
         Ok(matches && self.profile_recipient(user)?)
     }
 
-    pub(crate) fn own_role_updated(&self, user: &str) -> Result<bool, EventConnectionError> {
-        Ok(self.name == "user_role_updated"
-            && self.broadcast_address("user_id")? == user
-            && self.data.get("user_id").and_then(Value::as_str) == Some(user)
-            && self.profile_recipient(user)?)
+    pub(crate) fn directory_roles_changed(&self, user: &str) -> Result<bool, EventConnectionError> {
+        let payload = |name| {
+            self.data
+                .get(name)
+                .and_then(Value::as_str)
+                .and_then(|raw| serde_json::from_str::<Map<String, Value>>(raw).ok())
+        };
+        let matches = match self.name.as_str() {
+            "user_role_updated" => {
+                self.broadcast_address("user_id")? == user
+                    && self.data.get("user_id").and_then(Value::as_str) == Some(user)
+            }
+            "memberrole_updated" => {
+                self.broadcast_address("user_id")? == user
+                    && payload("member").is_some_and(|member| {
+                        member.get("user_id").and_then(Value::as_str) == Some(user)
+                            && member
+                                .get("team_id")
+                                .and_then(Value::as_str)
+                                .is_some_and(is_mattermost_id)
+                    })
+            }
+            // A role definition can be broadcast globally or to its team or channel.
+            "role_updated" => {
+                self.broadcast_address("user_id")?.is_empty()
+                    && payload("role").is_some_and(|role| {
+                        role.get("id")
+                            .and_then(Value::as_str)
+                            .is_some_and(is_mattermost_id)
+                    })
+            }
+            _ => false,
+        };
+        Ok(matches && self.profile_recipient(user)?)
     }
 
     fn profile_recipient(&self, account_user: &str) -> Result<bool, EventConnectionError> {

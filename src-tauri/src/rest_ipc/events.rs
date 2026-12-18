@@ -880,7 +880,7 @@ impl crate::realtime::EventConsumer for WindowSink {
         if event.directory_expanded(self.account.user_id())? {
             return Ok(Some(Address::DirectoryExpanded));
         }
-        if event.own_role_updated(self.account.user_id())? {
+        if event.directory_roles_changed(self.account.user_id())? {
             return Ok(Some(Address::DirectoryAccessChanged));
         }
         if let Some(user) = event.updated_user(self.account.user_id())? {

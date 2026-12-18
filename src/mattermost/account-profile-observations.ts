@@ -899,14 +899,25 @@ export function createWarmAuthorProfiles() {
         ) {
           if (!reads.has(pending)) return;
           aliasReceipt = claims;
+          const stale = new Set<string>();
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
             const prior = mentionOwners.get(name);
             if (
               id !== null &&
               (pending.staleClaims === null || pending.staleClaims.has(id))
-            )
+            ) {
+              // This write may already be visible through SQLite. Fence the
+              // spelling learned after the event as well as its late receipt.
+              if (
+                !prior?.invalidated &&
+                (prior?.order ?? 0) <= readOrder &&
+                (prior?.claimFloor ?? 0n) <= revision &&
+                (prior?.lookup?.revision ?? 0n) <= revision
+              )
+                stale.add(name);
               continue;
+            }
             if (prior?.invalidated && prior.order > readOrder) continue;
             if (prior?.invalidated && id !== null) prior.invalidated = false;
             const ambiguous = ambiguousNames.includes(name);
@@ -932,7 +943,8 @@ export function createWarmAuthorProfiles() {
               replaced = true;
             }
           }
-          if (trimMentions() || replaced) changed();
+          if (stale.size) invalidateNames(stale);
+          else if (trimMentions() || replaced) changed();
         },
         publishCard(
           id: string,
