@@ -1355,6 +1355,44 @@ test("notifies only the scoped open account and coalesces commits during local r
   expect(native.refreshChannelHistory).toHaveBeenCalledTimes(1);
 });
 
+test("a late channel page can change the body without rewinding the retained discussion", async () => {
+  const native = account();
+  const summary = {
+    replyCount: 4,
+    lastReplyAt: 500,
+    participantIds: [root.userId],
+  };
+  const previous = end({
+    ...root,
+    threadSummary: summary,
+    threadSummaryObservation: "12",
+  });
+  native.readChannelWindow.mockResolvedValue(
+    end({
+      ...root,
+      message: "Updated",
+      threadSummary: { ...summary, replyCount: 2 },
+      threadSummaryObservation: "11",
+    }),
+  );
+  const view = open(native, { request: retained(previous, []) });
+  view.result.current.viewport.current = viewport([root.id], true);
+  await waitFor(() => expect(view.result.current.status).toBe("ready"));
+  expect(view.result.current.page?.posts[0]).toMatchObject({
+    message: "Updated",
+    threadSummary: summary,
+    threadSummaryObservation: "12",
+  });
+  native.readChannelWindow.mockResolvedValue(
+    end({ ...root, threadSummary: undefined, threadSummaryObservation: "13" }),
+  );
+  await act(async () => native.notify(channelId));
+  expect(view.result.current.page?.posts[0].threadSummaryObservation).toBe(
+    "13",
+  );
+  expect(view.result.current.page?.posts[0].threadSummary).toBeUndefined();
+});
+
 test("a late channel page and old targeted notification cannot rewind a newer reaction", async () => {
   const native = account();
   const initial = end({ ...root, reactions: [], reactionObservation: "10" });

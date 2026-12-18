@@ -10819,6 +10819,77 @@ test("switching again during a retained quote read cancels the author lookup", a
   expect(screen.getByRole("main", { name: "Design" })).toBeTruthy();
 });
 
+test.each([0, 3])(
+  "the retained channel shows %i replies before SQLite responds",
+  async (count) => {
+    const account = mount(true, true, {
+      directoryPermissions: ["add_reaction", "remove_reaction"],
+      contents: retainedMessageWithLink(),
+      reactions: [fixtureReaction(root.id, "wave", foreign)],
+    });
+    const first = await screen.findByRole("button", {
+      name: /Open thread, 1 reply/,
+    });
+    await screen.findByRole("button", { name: /^Reaction wave, 1/ });
+    const viewport = first.closest(".timeline-scroll");
+    if (!viewport) throw Error("Missing channel timeline");
+    Object.defineProperty(viewport, "clientHeight", { value: 480 });
+    fireEvent.click(screen.getByRole("button", { name: "Design" }));
+    await screen.findByRole("main", { name: "Design" });
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    act(() => account.commitRootSummary(2, 400, [foreign]));
+    const prepare = deferred<void>();
+    account.prepareOpeningPosts
+      .mockClear()
+      .mockImplementation(async (posts) => {
+        await prepare.promise;
+        return posts;
+      });
+    const held =
+      deferred<Awaited<ReturnType<Connection["readChannelWindow"]>>>();
+    account.readChannelWindow.mockReturnValue(held.promise);
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await waitFor(() =>
+      expect(account.prepareOpeningPosts).toHaveBeenCalledOnce(),
+    );
+    await act(async () => {
+      account.deliverReaction(root.id, [], "32");
+      account.commitRootSummary(count, count ? 500 : 0, count ? [foreign] : []);
+      account.notifyChannelHistoryChanged(general, undefined, [
+        {
+          ...localRoot(),
+          kind: "save",
+          message: "stale body",
+          threadSummaryObservation: "1",
+          threadSummary: {
+            replyCount: 2,
+            lastReplyAt: 400,
+            participantIds: [foreign],
+          },
+        },
+      ]);
+      prepare.resolve();
+    });
+    const reopened = (await screen.findByText(root.message)).closest("article");
+    if (!reopened) throw Error("Missing retained message");
+    const current = within(reopened);
+    expect(
+      current.queryByRole("button", { name: /^Reaction wave,/ }),
+    ).toBeNull();
+    if (count) {
+      const button = current.getByRole("button", {
+        name: /Open thread, 3 replies/,
+      });
+      expect(button.querySelector("time")?.dateTime).toBe(
+        new Date(500).toISOString(),
+      );
+    } else
+      expect(
+        current.queryByRole("button", { name: /Open thread,/ }),
+      ).toBeNull();
+  },
+);
+
 test("the retained channel uses the signed reaction list before its background read returns", async () => {
   const mine = fixtureReaction(root.id, "+1");
   const peer = fixtureReaction(root.id, "wave", foreign);

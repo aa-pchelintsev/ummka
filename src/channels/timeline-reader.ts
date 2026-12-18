@@ -1,4 +1,7 @@
-import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
+import {
+  type ChannelPostChange,
+  withStoredDiscussion,
+} from "../mattermost/channel-post-records.ts";
 import {
   applyChannelReactionPublication,
   applyReactionPublication,
@@ -78,6 +81,38 @@ export type RetainedChannelWindow = {
   place: TimelinePlace;
   composerHeight?: number;
 };
+
+// The first frame on return comes from memory. Only project committed fields
+// onto existing rows; a body or membership change needs a fresh SQLite window.
+export function updateRetainedPage(
+  page: LocalChannelWindow,
+  changes?: readonly ChannelPostChange[],
+  reaction?: ReactionPublication,
+) {
+  if (reaction) page = applyChannelReactionPublication(page, reaction);
+  if (!changes?.length) return page;
+  let indices: Map<string, number> | undefined;
+  let posts: LocalPost[] | undefined;
+  for (const change of changes) {
+    if (
+      change.kind !== "save" ||
+      change.rootId ||
+      change.threadSummaryObservation === undefined
+    )
+      continue;
+    indices ??= new Map(page.posts.map((post, i) => [post.id, i]));
+    const i = indices.get(change.id);
+    if (i === undefined) continue;
+    const post = (posts ?? page.posts)[i];
+    if (post.rootId || post.channelId !== change.channelId) continue;
+    const updated = withStoredDiscussion(post, change);
+    if (updated === post) continue;
+    posts ??= page.posts.slice();
+    posts[i] = updated;
+  }
+  return posts ? { ...page, posts } : page;
+}
+
 export type ChannelHistoryAccess = {
   revoked: boolean;
   cutoff: number;
@@ -830,7 +865,7 @@ export function createTimelineReader(
       next.notice !== "forbidden"
     )
       next = { ...next, focus: detached };
-    // A page read dispatched before a durable reaction update can arrive later.
+    // A late page may carry a new body and older reactions or discussion data.
     if (
       next.page &&
       (state.page || reactions?.size) &&
@@ -841,7 +876,12 @@ export function createTimelineReader(
       );
       const incoming = next.page.posts;
       const posts = incoming.map((post) => {
-        const row = preserveReactions(post, previous.get(post.id));
+        const prior = previous.get(post.id);
+        const body =
+          prior?.threadSummaryObservation !== undefined && !post.rootId
+            ? withStoredDiscussion(post, prior)
+            : post;
+        const row = preserveReactions(body, prior);
         const reaction = reactions?.get(post.id);
         return reaction ? applyReactionPublication(row, reaction) : row;
       });
