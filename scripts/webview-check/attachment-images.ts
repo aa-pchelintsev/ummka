@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { waitFor } from "@testing-library/dom";
+import {
+  type ImageAddress,
+  waitForImageRead,
+} from "../../src/mattermost/account-image-sources.ts";
 import type { AttachmentImageRequest } from "../../src/mattermost/attachment-image.ts";
 import {
   openAccountRestConnection,
@@ -152,19 +156,21 @@ export async function checkAttachmentImages(online: boolean) {
       connection: Connection,
       request: AttachmentImageRequest,
       status: number,
-      revision?: number,
     ) {
       const sources = connection.imageSources;
-      const target = { kind: "attachment" as const, request, revision };
-      const reader = new AbortController();
+      const target = { kind: "attachment" as const, request };
       const leaving = new AbortController();
-      try {
-        const [shared, address] = await Promise.all([
-          sources.acquire(target, leaving.signal),
-          sources.acquire(target, reader.signal),
-        ]);
-        check(address.url === shared.url, "readers did not share the URL");
-        leaving.abort();
+      const first = new AbortController();
+      const next = new AbortController();
+      const revised = { ...target, revision: 1 };
+
+      function nativeResult(url: string) {
+        const path = new URL(url).pathname.slice(1);
+        return invoke<{ status: number } | null>("image_source_result", {
+          path,
+        });
+      }
+      async function verify(address: ImageAddress, reader: AbortController) {
         const image = new Image();
         image.src = address.url;
         const decoded = await image.decode().then(
@@ -184,39 +190,67 @@ export async function checkAttachmentImages(online: boolean) {
             `internal ${request.variant} URL`,
           );
         }
-        // The account drops its local entry before native revocation completes.
-        const path = new URL(address.url).pathname.slice(1);
-        const nativeResult = () =>
-          invoke<{ status: number } | null>("image_source_result", { path });
-        check(
-          (await nativeResult())?.status === status,
-          "missing native grant",
-        );
+      }
+      async function release(
+        reader: AbortController,
+        source: typeof target,
+        url: string,
+      ) {
         reader.abort();
-        check(!sources.peek(target), "unused URL still registered");
+        check(!sources.peek(source), "unused URL still registered");
+        // The account drops its local entry before native revocation completes.
         await waitFor(
           async () => {
-            check((await nativeResult()) === null, "native grant still active");
+            check(
+              (await nativeResult(url)) === null,
+              "native grant still active",
+            );
           },
           { timeout: 3000 },
         );
-        return address.url;
+      }
+      try {
+        const [shared, current, replacement] = await waitForImageRead(
+          Promise.all([
+            sources.acquire(target, leaving.signal),
+            sources.acquire(target, first.signal),
+            status === 200 ? sources.acquire(revised, next.signal) : undefined,
+          ]),
+          AbortSignal.timeout(10_000),
+        );
+        check(current.url === shared.url, "readers did not share the URL");
+        leaving.abort();
+        check(current.url !== replacement?.url, "reused a previous revision");
+        await Promise.all([
+          verify(current, first),
+          replacement && verify(replacement, next),
+        ]);
+        check(
+          (await nativeResult(current.url))?.status === status,
+          "missing native grant",
+        );
+        if (replacement)
+          check(
+            (await nativeResult(replacement.url))?.status === 200,
+            "missing concurrent revision",
+          );
+        await release(first, target, current.url);
+        if (replacement) {
+          await verify(replacement, next);
+          await release(next, revised, replacement.url);
+        }
       } finally {
         leaving.abort();
-        reader.abort();
+        first.abort();
+        next.abort();
       }
     }
-    async function checkRevisions(variant: AttachmentImageRequest["variant"]) {
-      const request: AttachmentImageRequest = {
-        ...box,
-        variant,
-        access: online ? "obtain" : "cache",
-      };
-      const [first, next] = await Promise.all([
-        checkAddress(signed, request, 200),
-        checkAddress(signed, request, 200, 1),
-      ]);
-      check(first !== next, "reused a previous revision");
+    function checkRevisions(variant: AttachmentImageRequest["variant"]) {
+      return checkAddress(
+        signed,
+        { ...box, variant, access: online ? "obtain" : "cache" },
+        200,
+      );
     }
     await checkRevisions("thumbnail");
     await checkAddress(other, box, 204);
