@@ -13,7 +13,10 @@ import {
   systemRequestChannel,
   systemRoot,
 } from "../webview-check/link-examples.ts";
-import { isGitHubHostedMac, type KeyDriver } from "../webview-check/macos.ts";
+import {
+  isGitHubHostedMac,
+  type KeyDriver,
+} from "../webview-check/macos-environment.ts";
 import {
   type FullscreenPointer,
   fullscreenPointerSteps,

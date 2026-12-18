@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { postLinks } from "./link-examples.ts";
+import { isGitHubHostedMac, type KeyDriver } from "./macos-environment.ts";
 import { checkMacFileExport, seedCachedExport } from "./macos-file-export.ts";
 import {
   checkMacFullscreen,
@@ -21,30 +22,12 @@ const exec = promisify(execFile);
 // AppKit reads these from the argument domain before it attempts window restoration.
 const freshAppArgs = ["-ApplePersistenceIgnoreState", "YES"];
 
-type SendMacKey = (
-  key: "right-down" | "right-up" | "escape" | "enter" | "find",
-) => Promise<void>;
-export type KeyDriver = (
-  send: SendMacKey,
-  completed?: (stage: string) => void,
-) => () => void;
 type InteractiveFixture = {
   registerKey: KeyDriver;
   registerFullscreenPointer: (pointer: FullscreenPointer) => () => void;
   progress: () => string;
 };
 const windowStepTimeout = 10_000;
-
-export function isGitHubHostedMac(
-  platform: NodeJS.Platform,
-  env: NodeJS.ProcessEnv,
-) {
-  return (
-    platform === "darwin" &&
-    env.GITHUB_ACTIONS === "true" &&
-    env.RUNNER_ENVIRONMENT === "github-hosted"
-  );
-}
 
 export function watchWebviewSteps(expire: () => void, timeoutMs: number) {
   const steps = new Set<string>();

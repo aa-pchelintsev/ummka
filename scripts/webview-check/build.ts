@@ -3,7 +3,7 @@ import { cp, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "vite";
 import appConfig from "../../src-tauri/tauri.conf.json" with { type: "json" };
-import { isGitHubHostedMac } from "./macos.ts";
+import { isGitHubHostedMac } from "./macos-environment.ts";
 
 export async function buildWebviewFixture(
   dir: string,
