@@ -16,7 +16,6 @@ export const sidebarCategoryCopy = {
     confirmRead: "Mark read",
     privateLeave:
       "You’ll need another invitation to rejoin this private channel.",
-    headingHelp: "Expand or collapse. Alt + ↑ or ↓ moves the category.",
     muteCategory: "Mute category",
     unmuteCategory: "Unmute category",
     read: "Mark as read",
@@ -38,6 +37,8 @@ export const sidebarCategoryCopy = {
     createButton: "Create",
     remove: "Delete category",
     removeButton: "Delete",
+    moveUp: "Move up",
+    moveDown: "Move down",
     move: "Move to…",
     moving: "Moving…",
     moveLifted: (name: string, count: number) =>
@@ -131,7 +132,6 @@ export const sidebarCategoryCopy = {
     confirmRead: "Отметить",
     privateLeave:
       "Чтобы вернуться в закрытый канал, понадобится новое приглашение.",
-    headingHelp: "Свернуть или развернуть. Alt + ↑ или ↓ перемещает категорию.",
     muteCategory: "Приглушить категорию",
     unmuteCategory: "Включить звук категории",
     read: "Отметить прочитанным",
@@ -153,6 +153,8 @@ export const sidebarCategoryCopy = {
     createButton: "Создать",
     remove: "Удалить категорию",
     removeButton: "Удалить",
+    moveUp: "Переместить выше",
+    moveDown: "Переместить ниже",
     move: "Переместить в…",
     moving: "Перемещаем…",
     moveLifted: (name: string, count: number) =>

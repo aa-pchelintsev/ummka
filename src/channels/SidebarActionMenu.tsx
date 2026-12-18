@@ -43,6 +43,8 @@ const paths = {
   teams: "M3 21V10l5-4 5 4v11H3Zm8-13V3h10v18h-8m3-14h2m-2 4h2m-2 4h2",
   folder: "M3 19h18V7h-9l-2-2H3z",
   create: "M3 19h18V7h-9l-2-2H3zM12 10v6m-3-3h6",
+  up: "M12 19V5m-6 6 6-6 6 6",
+  down: "M12 5v14m-6-6 6 6 6-6",
   move: "M4 12h15m-6-6 6 6-6 6",
   back: "M19 12H5m7-7-7 7 7 7",
   close: "m6 6 12 12M18 6 6 18",

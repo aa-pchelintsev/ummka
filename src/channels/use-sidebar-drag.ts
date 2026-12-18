@@ -3,7 +3,12 @@ import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts
 
 type Point = { x: number; y: number };
 type Motion = "touch" | "mouse";
-type Source = { id: string; node: HTMLButtonElement; rooms: string[] };
+type Source = {
+  kind: "rooms" | "category";
+  id: string;
+  node: HTMLButtonElement;
+  rooms: string[];
+};
 type Destination = {
   category: string;
   after: string | null;
@@ -42,6 +47,7 @@ type Options = {
 };
 
 const rowSelector = "button[data-sidebar-room-id]";
+const headingSelector = "button[data-sidebar-move-category]";
 const areaSelector = "[data-sidebar-drop-area]";
 const touchHold = 450;
 const scrollEdge = 28;
@@ -96,6 +102,42 @@ function categorySlots(
   });
 }
 
+function categoryTarget(
+  root: HTMLElement,
+  source: Source,
+  y: number,
+  view: DOMRect,
+): Candidate | undefined {
+  const groups = [...root.querySelectorAll<HTMLElement>(areaSelector)].filter(
+    (group) => group.querySelector(headingSelector),
+  );
+  const from = groups.findIndex((group) => group.contains(source.node));
+  if (from < 0) return;
+  const others = groups.filter((_, i) => i !== from);
+  const next = others.findIndex((group) => {
+    const box = group.getBoundingClientRect();
+    return y < box.top + box.height / 2;
+  });
+  const to = next < 0 ? others.length : next;
+  if (from === to) return;
+  const node = groups[to];
+  const category = node.dataset.sidebarDropArea;
+  if (!category) return;
+  const edge = to < from ? "top" : "bottom";
+  const boundary = node.getBoundingClientRect()[edge];
+  if (boundary < view.top || boundary > view.bottom) return;
+  return {
+    area: category,
+    destination: {
+      category,
+      node,
+      edge,
+      after: null,
+      rooms: [],
+    },
+  };
+}
+
 function pointerTarget(
   root: HTMLElement,
   source: Source,
@@ -111,6 +153,8 @@ function pointerTarget(
     at.y >= view.bottom
   )
     return;
+  if (source.kind === "category")
+    return categoryTarget(root, source, at.y, view);
   const area = [...root.querySelectorAll<HTMLElement>(areaSelector)].find(
     (area) => {
       const { top, bottom } = area.getBoundingClientRect();
@@ -170,8 +214,12 @@ export function useSidebarDrag(
 ) {
   const current = useRef(options);
   const [drag, redraw] = useState<Drag>();
+  const rendered = useRef<Drag>(undefined);
+  const refreshCategory = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     current.current = options;
+    rendered.current = drag;
+    if (drag?.source.kind === "category") refreshCategory.current?.();
   });
 
   useLayoutEffect(() => {
@@ -192,16 +240,16 @@ export function useSidebarDrag(
     let suppressClick = false;
     let suppressSpace = false;
 
+    function lineTop(target?: Destination) {
+      return target?.edge && list
+        ? target.node.getBoundingClientRect()[target.edge] -
+            list.getBoundingClientRect().top -
+            1
+        : undefined;
+    }
+
     function publish(next: Drag | undefined) {
-      const target = next?.candidate?.destination;
-      if (next) {
-        next.lineTop =
-          target?.edge && list
-            ? target.node.getBoundingClientRect()[target.edge] -
-              list.getBoundingClientRect().top -
-              1
-            : undefined;
-      }
+      if (next) next.lineTop = lineTop(next.candidate?.destination);
       active = next;
       redraw(next);
     }
@@ -209,6 +257,11 @@ export function useSidebarDrag(
     function stopWaiting() {
       window.clearTimeout(waiting?.touch);
       waiting = undefined;
+    }
+
+    function cancelPress() {
+      if (waiting?.source.kind === "category") suppressClick = true;
+      stopWaiting();
     }
 
     function start(source: Source, kind: Drag["kind"], at?: Point) {
@@ -272,7 +325,7 @@ export function useSidebarDrag(
       });
     }
 
-    function updatePointer(at: Point) {
+    function updatePointer(at: Point, refreshOnly = false) {
       if (active?.kind !== "pointer" || !list || !scroll) return;
       if (!current.current.valid(active.source)) return end(undefined, true);
       const candidate = pointerTarget(
@@ -282,18 +335,51 @@ export function useSidebarDrag(
         at,
         current.current.resolve,
       );
+      if (refreshOnly) {
+        const previous = active.candidate?.destination;
+        const next = candidate?.destination;
+        if (
+          previous?.node === next?.node &&
+          previous?.edge === next?.edge &&
+          active.lineTop === lineTop(next)
+        )
+          return;
+      }
       publish({ ...active, point: at, candidate });
       wheelAt(at);
     }
 
+    function refreshBoundary() {
+      if (active?.source.kind === "category" && active.point)
+        updatePointer(active.point, true);
+    }
+
+    // The document tooltip handler consumes Escape when Tab reveals a clipped label.
+    // Cancel first, then let that same key dismiss the tooltip.
+    function cancelPointerDrag(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      if (active?.kind === "pointer") {
+        event.preventDefault();
+        cancel();
+      } else cancelPress();
+    }
+
     function pointerDown(event: PointerEvent) {
+      if (event.defaultPrevented) return;
       if (active?.kind === "keyboard") end(undefined, true);
       suppressClick = false;
       if (event.button !== 0 || !event.isPrimary || waiting || active) return;
-      const node = rowUnder(event.target);
-      const id = node?.dataset.sidebarRoomId;
+      const heading =
+        event.pointerType === "mouse" && event.target instanceof Element
+          ? event.target.closest<HTMLButtonElement>(headingSelector)
+          : null;
+      const node = heading ?? rowUnder(event.target);
+      const id =
+        node?.dataset.sidebarMoveCategory ?? node?.dataset.sidebarRoomId;
       if (!node || !id || !list?.contains(node)) return;
-      const source = current.current.lift(id, node);
+      const source: Source | null = heading
+        ? { kind: "category", id, node, rooms: [] }
+        : current.current.lift(id, node);
       if (!source) return;
       const at = point(event);
       const motion = event.pointerType === "touch" ? "touch" : "mouse";
@@ -317,6 +403,9 @@ export function useSidebarDrag(
 
     function pointerMove(event: PointerEvent) {
       if (!waiting || waiting.id !== event.pointerId) return;
+      // With multiple mouse buttons the browser sends pointerup only for the last release.
+      if (waiting.source.kind === "category" && event.buttons !== 1)
+        return cancel();
       const at = point(event);
       waiting.last = at;
       if (!active) {
@@ -329,7 +418,7 @@ export function useSidebarDrag(
           return;
         }
         if (distance < 5) return;
-        if (!start(waiting.source, "pointer", at)) return stopWaiting();
+        if (!start(waiting.source, "pointer", at)) return cancelPress();
       }
       event.preventDefault();
       updatePointer(at);
@@ -337,6 +426,12 @@ export function useSidebarDrag(
 
     function pointerUp(event: PointerEvent) {
       if (waiting?.id !== event.pointerId) return;
+      if (
+        waiting.source.kind === "category" &&
+        (event.button !== 0 ||
+          !(event.target instanceof Node && scroll?.contains(event.target)))
+      )
+        return cancel();
       if (active?.kind === "pointer" && list && scroll) {
         const target = pointerTarget(
           list,
@@ -345,11 +440,14 @@ export function useSidebarDrag(
           point(event),
           current.current.resolve,
         );
-        const shown = active.candidate?.destination;
+        const category = active.source.kind === "category";
+        const shown = (category ? rendered.current : active)?.candidate
+          ?.destination;
         const landed = target?.destination;
         const same =
           shown &&
           landed &&
+          (!category || rendered.current?.lineTop === lineTop(landed)) &&
           shown.category === landed.category &&
           shown.after === landed.after &&
           shown.edge === landed.edge &&
@@ -364,7 +462,8 @@ export function useSidebarDrag(
     }
 
     function cancel() {
-      end(undefined, true);
+      if (active) end(undefined, true);
+      else cancelPress();
     }
 
     function touchMove(event: TouchEvent) {
@@ -382,8 +481,6 @@ export function useSidebarDrag(
     function keyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || !list) return;
       if (!active) {
-        suppressClick = false;
-        if (event.key === "Escape") stopWaiting();
         if (
           event.key !== " " ||
           event.repeat ||
@@ -438,6 +535,12 @@ export function useSidebarDrag(
     }
 
     function focusChange(event: FocusEvent) {
+      if (
+        waiting?.source.kind === "category" &&
+        event.target instanceof Element &&
+        event.target.closest("dialog[open]")
+      )
+        return cancel();
       if (active?.kind === "keyboard" && event.target !== active.source.node)
         cancel();
     }
@@ -455,17 +558,35 @@ export function useSidebarDrag(
     window.addEventListener("pointerup", pointerUp, { signal });
     window.addEventListener("pointercancel", pointerCancel, { signal });
     window.addEventListener("blur", cancel, { signal });
+    window.addEventListener("keydown", cancelPointerDrag, {
+      signal,
+      capture: true,
+    });
+    refreshCategory.current = refreshBoundary;
+    scroll.addEventListener("scroll", refreshBoundary, { signal });
     list.addEventListener("touchmove", touchMove, { signal, passive: false });
     document.addEventListener("click", click, { signal, capture: true });
     document.addEventListener("keydown", keyDown, { signal, capture: true });
     document.addEventListener("keyup", keyUp, { signal, capture: true });
     document.addEventListener("focusin", focusChange, { signal });
     return () => {
+      refreshCategory.current = undefined;
       listeners.abort();
       stopWaiting();
       window.cancelAnimationFrame(scrollFrame);
     };
   }, [root]);
+
+  const draggingCategory = drag?.source.kind === "category";
+  useLayoutEffect(() => {
+    const list = root.current;
+    const scroll = list?.closest(".channels-pane-body");
+    if (!draggingCategory || !list || !scroll) return;
+    const sizes = new ResizeObserver(() => refreshCategory.current?.());
+    sizes.observe(list);
+    sizes.observe(scroll);
+    return () => sizes.disconnect();
+  }, [draggingCategory, root]);
 
   return drag;
 }

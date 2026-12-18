@@ -93,6 +93,7 @@ type Page = "sort" | "show" | "rename" | "readAll" | "leave";
 export function SidebarCommands({
   context,
   category,
+  categoryMove,
   channel,
   unread,
   start,
@@ -103,6 +104,12 @@ export function SidebarCommands({
   children?: ReactNode;
   context: SidebarCommandContext;
   category?: Category;
+  categoryMove?: {
+    up: boolean;
+    down: boolean;
+    disabled: boolean;
+    run: (step: -1 | 1) => void;
+  };
   channel?: Channel;
   unread: boolean;
   quickActions?: (tiles: ReactNode, rows: ReactNode) => ReactNode;
@@ -501,6 +508,22 @@ export function SidebarCommands({
           />
         )}
         {category.kind === "custom" && next("rename", "edit")}
+        {categoryMove?.up && (
+          <SidebarMenuItem
+            icon="up"
+            label={text.moveUp}
+            disabled={categoryMove.disabled}
+            onClick={() => categoryMove.run(-1)}
+          />
+        )}
+        {categoryMove?.down && (
+          <SidebarMenuItem
+            icon="down"
+            label={text.moveDown}
+            disabled={categoryMove.disabled}
+            onClick={() => categoryMove.run(1)}
+          />
+        )}
         {next("sort", sort, text[sort])}
         {direct && next("show", "group", String(limit))}
         {direct && (

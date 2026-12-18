@@ -1,3 +1,4 @@
+import { onBackButtonPress } from "@tauri-apps/api/app";
 import {
   act,
   fireEvent,
@@ -13,7 +14,13 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
-import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  usesCommandKey,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
+import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { accountCategoryEdits } from "../mattermost/account-category-edits.ts";
 import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
 import { ChannelMembershipChanged } from "../mattermost/own-channel-membership.ts";
@@ -1106,13 +1113,88 @@ function moveInsideCatalog(
   );
 }
 
+test.each([false, true])(
+  "a newly created heading reveals its full name on keyboard focus only when clipped (%s)",
+  async (clipped) => {
+    start();
+    const name = "W".repeat(22);
+    await create(name);
+    onTestFinished(observeTextTooltips(window));
+    function measureHeading(event: FocusEvent) {
+      const heading = event.target;
+      if (!(heading instanceof HTMLHeadingElement)) return;
+      const label = within(heading).getByText(name);
+      vi.spyOn(label, "clientWidth", "get").mockReturnValue(89);
+      vi.spyOn(label, "scrollWidth", "get").mockReturnValue(clipped ? 256 : 89);
+      const bounds = new DOMRect(100, 100, 89, 24);
+      vi.spyOn(heading, "getClientRects").mockReturnValue(
+        Object.assign([bounds], {
+          item: (i: number) => (i === 0 ? bounds : null),
+        }),
+      );
+    }
+    document.addEventListener("focus", measureHeading, true);
+    onTestFinished(() =>
+      document.removeEventListener("focus", measureHeading, true),
+    );
+    document.documentElement.setAttribute("data-keyboard-navigation", "");
+    onTestFinished(() =>
+      document.documentElement.removeAttribute("data-keyboard-navigation"),
+    );
+    save().focus();
+    await userEvent.keyboard("{Enter}");
+    const heading = await screen.findByRole("heading", { name });
+    expect(document.activeElement).toBe(heading);
+    expect(
+      document.querySelector(".text-tooltip:not([hidden])")?.textContent,
+    ).toBe(clipped ? name : undefined);
+  },
+);
+
+test("the category toggle shows only the full name when clipped", async () => {
+  start();
+  const toggle = await screen.findByRole("button", {
+    name: "Collapse category · Studio",
+    expanded: true,
+  });
+  const label = within(toggle).getByText("Studio");
+  const width = vi.spyOn(label, "scrollWidth", "get").mockReturnValue(80);
+  vi.spyOn(label, "clientWidth", "get").mockReturnValue(80);
+  onTestFinished(observeTextTooltips(window));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const hover = () => {
+      fireEvent.pointerOver(label, { pointerType: "mouse" });
+      vi.advanceTimersByTime(600);
+    };
+    hover();
+    expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
+    width.mockReturnValue(140);
+    hover();
+    expect(
+      document.querySelector(".text-tooltip:not([hidden])")?.textContent,
+    ).toBe("Studio");
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(toggle.getAttribute("aria-keyshortcuts")).toBe(
+    "Alt+ArrowUp Alt+ArrowDown",
+  );
+});
+
 function dragBounds(element: Element, top: number, height: number) {
   vi.spyOn(element, "getBoundingClientRect").mockReturnValue(
     DOMRect.fromRect({ x: 0, y: top, width: 250, height }),
   );
 }
 
-function dragPointer(node: Element, type: string, y: number) {
+function dragPointer(
+  node: Element,
+  type: string,
+  y: number,
+  buttons = type === "pointerup" ? 0 : 1,
+  button = 0,
+) {
   fireEvent(
     node,
     new PointerEvent(type, {
@@ -1121,12 +1203,399 @@ function dragPointer(node: Element, type: string, y: number) {
       isPrimary: true,
       pointerId: 1,
       pointerType: "mouse",
-      button: 0,
+      button,
+      buttons,
       clientX: 24,
       clientY: y,
     }),
   );
 }
+
+function categoryDragBounds(toggle: HTMLElement) {
+  const scroll = toggle.closest(".channels-pane-body");
+  if (!scroll) throw new Error("Missing sidebar");
+  dragBounds(scroll, 0, 500);
+  scroll.querySelectorAll("[data-sidebar-drop-area]").forEach((el, i) => {
+    dragBounds(el, i * 80, 80);
+  });
+  return scroll;
+}
+
+function categoryOrderFixture() {
+  const teams = "t".repeat(26);
+  const { account, resize } = start({ extra: [category(teams, "Teams")] });
+  const hold = deferred();
+  const move = vi.fn(() => hold.promise);
+  const update = vi.fn();
+  Object.assign(account, {
+    moveSidebarCategory: move,
+    updateSidebarCategory: update,
+  });
+  onTestFinished(hold.release);
+  return { move, update, teams, resize };
+}
+
+test("category shortcuts preserve focus and block a second move", async () => {
+  const { move } = categoryOrderFixture();
+  const toggle = await screen.findByRole("button", {
+    name: "Collapse category · Studio",
+  });
+  toggle.scrollIntoView = vi.fn();
+  toggle.focus();
+  fireEvent.keyDown(toggle, { key: "ArrowUp", altKey: true });
+  expect(move).toHaveBeenCalledExactlyOnceWith(
+    winter,
+    studio,
+    "favorites",
+    expect.any(AbortSignal),
+  );
+  expect(document.activeElement).toBe(toggle);
+  fireEvent.keyDown(toggle, { key: "ArrowDown", altKey: true });
+  expect(move).toHaveBeenCalledTimes(1);
+});
+
+test.runIf(!isMobile).each([
+  [1, 4],
+  [2, 2],
+])(
+  "a second mouse button (%i) cancels the category drag before the last release",
+  async (button, mask) => {
+    const { move, update } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    const scroll = categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(scroll, "pointermove", 32);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    dragPointer(scroll, "pointermove", 32, 1 | mask, button);
+    dragPointer(scroll, "pointermove", 510, mask, 0);
+    dragPointer(scroll, "pointermove", 32, mask, -1);
+    dragPointer(scroll, "pointerup", 32, 0, button);
+    expect(move).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  },
+);
+
+test.runIf(!isMobile)(
+  "a press intercepted by a tooltip cannot drag the category underneath",
+  async () => {
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      },
+      { capture: true, once: true },
+    );
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const scroll = categoryDragBounds(source);
+    const drag = () => {
+      dragPointer(source, "pointerdown", 170);
+      dragPointer(scroll, "pointermove", 32);
+      dragPointer(scroll, "pointerup", 32);
+    };
+    drag();
+    expect(move).not.toHaveBeenCalled();
+    drag();
+    expect(move).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.runIf(!isMobile)(
+  "opening Quick Switch cancels a category drag before a backdrop release",
+  async () => {
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const scroll = categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(scroll, "pointermove", 32);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    fireEvent.keyDown(document, {
+      code: "KeyK",
+      key: "k",
+      metaKey: usesCommandKey,
+      ctrlKey: !usesCommandKey,
+    });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Find a channel",
+    });
+    expect(document.querySelector(".sidebar-drop-line")).toBeNull();
+    dragPointer(dialog, "pointerup", 32);
+    expect(move).not.toHaveBeenCalled();
+    expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  },
+);
+
+test.runIf(!isMobile)(
+  "a blocked category drag consumes its release click but allows a new click",
+  async () => {
+    const { move, update } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    fireEvent.keyDown(source, { key: "ArrowUp", altKey: true });
+    categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 90);
+    dragPointer(source, "pointermove", 112);
+    dragPointer(source, "pointerup", 90);
+    fireEvent.click(source, { detail: 1 });
+    expect(update).not.toHaveBeenCalled();
+    expect(move).toHaveBeenCalledTimes(1);
+    dragPointer(source, "pointerdown", 90);
+    dragPointer(source, "pointerup", 90);
+    fireEvent.click(source, { detail: 1 });
+    expect(update).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      studio,
+      { field: "collapsed", value: true },
+      expect.any(AbortSignal),
+    );
+  },
+);
+
+test.each([
+  ["write", false],
+  ["write", true],
+  ["refresh", false],
+  ["refresh", true],
+] as const)(
+  "category %s failure scrolls the restored opener only if focus stayed (moved %s)",
+  async (failure, moved) => {
+    const teams = "t".repeat(26);
+    const { account } = start({ extra: [category(teams, "Teams")] });
+    const hold = deferred();
+    const move = vi.fn(async () => {
+      await hold.promise;
+      if (failure === "write")
+        throw new ResponseError(new Response(null, { status: 400 }));
+    });
+    Object.assign(account, { moveSidebarCategory: move });
+    const input = await draft();
+    if (failure === "refresh")
+      account.refreshTeamSidebar.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 500 })),
+      );
+    const opener = await screen.findByRole("button", {
+      name: isMobile ? "Actions for Studio" : "Collapse category · Studio",
+    });
+    opener.scrollIntoView = vi.fn();
+    const order = () =>
+      [...document.querySelectorAll(".workspace-category__toggle")].map(
+        (node) => node.textContent,
+      );
+    const before = order();
+    if (isMobile)
+      fireEvent.click(
+        (await menu("Studio")).getByRole("button", { name: "Move up" }),
+      );
+    else fireEvent.keyDown(opener, { key: "ArrowUp", altKey: true });
+    expect(order().indexOf("Studio")).toBeLessThan(order().indexOf("Teams"));
+    expect(document.activeElement).toBe(opener);
+    expect(opener.scrollIntoView).toHaveBeenCalledTimes(1);
+    if (moved) input.focus();
+    await act(async () => hold.release());
+    expect(order()).toEqual(before);
+    if (failure === "refresh")
+      expect(
+        screen.getByRole("button", { name: "Check the list" }),
+      ).toBeTruthy();
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(moved ? input : opener);
+    expect(opener.scrollIntoView).toHaveBeenCalledTimes(moved ? 1 : 2);
+  },
+);
+
+test.runIf(!isMobile)(
+  "a stationary drag tracks sidebar changes and cannot drop on a stale line",
+  async () => {
+    const { move, resize } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    const scroll = categoryDragBounds(source);
+    const first = screen.getByRole("region", { name: "Favorites" });
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(scroll, "pointermove", 32);
+    const line = () =>
+      document.querySelector<HTMLElement>(".sidebar-drop-line")?.style.top;
+    expect(line()).toBe("-1px");
+    dragBounds(first, 20, 80);
+    resize(850);
+    expect(line()).toBe("19px");
+    dragBounds(first, 30, 80);
+    dragPointer(scroll, "pointerup", 32);
+    expect(move).not.toHaveBeenCalled();
+    expect(line()).toBeUndefined();
+  },
+);
+
+test.runIf(!isMobile)(
+  "dragging a category allows cancellation, skips its own slot and never collapses it",
+  async () => {
+    const { move, update } = categoryOrderFixture();
+    const toggle = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    toggle.scrollIntoView = vi.fn();
+    const scroll = categoryDragBounds(toggle);
+    const drag = (y: number) => {
+      dragPointer(toggle, "pointerdown", 170);
+      dragPointer(scroll, "pointermove", y);
+    };
+    drag(185);
+    expect(document.querySelector(".sidebar-drop-line")).toBeNull();
+    dragPointer(scroll, "pointerup", 185);
+    drag(10);
+    expect(document.querySelector(".sidebar-drag-ghost")?.textContent).toBe(
+      "Studio",
+    );
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(document, { key: "Shift" });
+    dragPointer(toggle, "pointerup", 170);
+    fireEvent.click(toggle, { detail: 1 });
+    expect(update).not.toHaveBeenCalled();
+    drag(10);
+    dragPointer(scroll, "pointerup", 505);
+    expect(move).not.toHaveBeenCalled();
+    drag(10);
+    dragPointer(scroll, "pointerup", 10);
+    fireEvent.click(toggle, { detail: 1 });
+    expect(update).not.toHaveBeenCalled();
+    expect(move).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      studio,
+      null,
+      expect.any(AbortSignal),
+    );
+    expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  },
+);
+
+test.runIf(!isMobile)(
+  "a category drop requires a visible insertion boundary, including after scrolling",
+  async () => {
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const scroll = categoryDragBounds(source);
+    dragBounds(scroll, 0, 360);
+    const target = screen.getByRole("region", { name: "Channels" });
+    dragBounds(target, 190, 260);
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(target, "pointermove", 330);
+    expect(document.querySelector(".sidebar-drop-line")).toBeNull();
+    dragPointer(target, "pointerup", 330);
+    expect(move).not.toHaveBeenCalled();
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(target, "pointermove", 330);
+    dragBounds(target, 90, 260);
+    fireEvent.scroll(scroll);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    dragPointer(target, "pointerup", 330);
+    expect(move).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.runIf(!isMobile).each([false, true])(
+  "Escape dismisses a clipped name and cancels the category press (drag started %s)",
+  async (started) => {
+    onTestFinished(observeTextTooltips(window));
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const target = screen.getByRole("button", {
+      name: "Collapse category · Teams",
+    });
+    const label = within(target).getByText("Teams");
+    vi.spyOn(label, "clientWidth", "get").mockReturnValue(80);
+    vi.spyOn(label, "scrollWidth", "get").mockReturnValue(120);
+    categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 170);
+    if (started) {
+      dragPointer(target, "pointermove", 90);
+      expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      if (started)
+        fireEvent.pointerOver(label, { pointerType: "mouse", buttons: 1 });
+      vi.advanceTimersByTime(600);
+      expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
+      fireEvent.keyDown(source, { key: "Tab" });
+      document.documentElement.setAttribute("data-keyboard-navigation", "");
+      act(() => target.focus());
+      expect(
+        document.querySelector(".text-tooltip:not([hidden])")?.textContent,
+      ).toBe("Teams");
+      fireEvent.keyDown(target, { key: "Escape" });
+      expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
+      dragPointer(target, "pointermove", 90);
+      dragPointer(target, "pointerup", 90);
+      expect(move).not.toHaveBeenCalled();
+      expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+    } finally {
+      document.documentElement.removeAttribute("data-keyboard-navigation");
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.runIf(isMobile)(
+  "category menu moves one slot, restores the opener and hides impossible moves",
+  async () => {
+    const { move, teams } = categoryOrderFixture();
+    const opener = await screen.findByRole("button", {
+      name: "Actions for Favorites",
+    });
+    opener.scrollIntoView = vi.fn();
+    if (isAndroid) {
+      await menu("Favorites");
+      const listener = vi.mocked(onBackButtonPress).mock.lastCall;
+      if (!listener) throw new Error("Missing Android Back listener");
+      await act(async () => listener[0]({ canGoBack: false }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(move).not.toHaveBeenCalled();
+    }
+    const first = await menu("Favorites");
+    expect(first.queryByRole("button", { name: "Move up" })).toBeNull();
+    first.getByRole("button", { name: "Move down" }).focus();
+    const keyboard = userEvent.setup();
+    await keyboard.keyboard("{Enter>}");
+    expect(move).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      "favorites",
+      teams,
+      expect.any(AbortSignal),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Actions for Favorites" }),
+    );
+    expect(opener.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(document.querySelector("[data-sidebar-move-category]")).toBeNull();
+    expect(fireEvent.keyDown(opener, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    await keyboard.keyboard("{/Enter}{Enter}");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(move).toHaveBeenCalledTimes(1);
+  },
+);
 
 test("a drag only confirms the exact predecessor and never repeats the PUT while checking", async () => {
   const teamsId = "t".repeat(26);
@@ -1752,7 +2221,12 @@ test("the direct message menu saves the account limit, and custom sorting follow
       .getAllByRole("button")
       .map((item) => item.textContent)
       .filter(Boolean),
-  ).toEqual(["Sort byMost recent activity", "Show40", "Write a message"]);
+  ).toEqual([
+    ...(isMobile ? ["Move up", "Move down"] : []),
+    "Sort byMost recent activity",
+    "Show40",
+    "Write a message",
+  ]);
   fireEvent.click(dialog().getByRole("button", { name: /^Show/ }));
   expect(
     dialog().getByRole("button", { name: "40" }).getAttribute("aria-current"),
