@@ -1,3 +1,7 @@
+import type {
+  ChannelEventNotice,
+  MembershipAudienceChange,
+} from "./account-channel-events.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type {
   CustomUserStatus,
@@ -11,6 +15,14 @@ const accounts = new WeakMap<
   AbortSignal,
   ReturnType<typeof createWarmAuthorProfiles>
 >();
+
+export function directoryNotice(notice: ChannelEventNotice) {
+  return (
+    notice.kind === "profileChanged" ||
+    notice.kind === "directoryAccessChanged" ||
+    notice.kind === "directoryExpanded"
+  );
+}
 
 export function mountedStatusIdsFor(lifetime: AbortSignal) {
   return accounts.get(lifetime)?.mountedStatusIds() ?? [];
@@ -62,6 +74,7 @@ export type ProfileVisibility = {
 };
 
 type ProfileObserver = {
+  mentionsInvalidated?: (names: ReadonlySet<string>) => void;
   changed: (
     id: string,
     profile: ChannelProfile | null,
@@ -162,8 +175,16 @@ export function createWarmAuthorProfiles() {
     lookup?: { revision: bigint; id: string | null; ambiguous: boolean };
     ambiguous?: boolean;
     refused?: boolean;
+    invalidated?: boolean;
+    omission?: { order: number; ownership: bigint };
+    retiredId?: string;
+    // A matched chunk can still be waiting for its saved profile echo.
+    matchedId?: string;
+    verified?: boolean;
   };
   const mentionOwners = new Map<string, Binding>();
+  let observingMentions = false;
+  let interrupted = false;
   const visibleNames = new Map<object, ReadonlySet<string>>();
   function isMentionVisible(name: string) {
     return [...visibleNames.values()].some((names) => names.has(name));
@@ -190,6 +211,7 @@ export function createWarmAuthorProfiles() {
     server: ReturnType<typeof eligibleProfiles>;
     partial: ReturnType<typeof eligibleProfiles>;
     visible: ReturnType<typeof eligibleProfiles>;
+    staleClaims: Map<string, number> | null;
     confirmedDuringRead: Map<string, bigint>;
     cardDuringRead: Map<string, bigint>;
     deniedThrough: Map<string, bigint>;
@@ -269,10 +291,13 @@ export function createWarmAuthorProfiles() {
     revision: bigint,
     id: string | null,
     ambiguous: boolean,
+    committed = false,
   ) {
     const prior = mentionOwners.get(name);
+    // A profile write can confirm an owner before a mention ever mounts.
+    // Saved projections alone cannot establish that authority.
     if (
-      (!prior && !isMentionVisible(name)) ||
+      (!prior && !committed && !isMentionVisible(name)) ||
       revision < (prior?.claimFloor ?? 0n) ||
       revision < (prior?.lookup?.revision ?? 0n)
     )
@@ -321,9 +346,11 @@ export function createWarmAuthorProfiles() {
     name: string,
     id: string,
     grant: bigint,
-    committed = false,
+    source: "projection" | "saved" | "signed" = "projection",
   ) {
+    const committed = source !== "projection";
     const binding = mentionOwners.get(name);
+    if (binding?.invalidated && !committed) return false;
     const floor = binding?.claimFloor ?? 0n;
     if (!grant || grant < floor || conflictsWithSnapshot(binding, id, grant))
       return false;
@@ -331,6 +358,7 @@ export function createWarmAuthorProfiles() {
       // A projected profile can arrive before the native ownership receipt.
       if (!committed || !binding || binding.id || binding.refused) return false;
       binding.id = id;
+      binding.verified = source === "signed";
       binding.ambiguous = false;
       return true;
     }
@@ -347,6 +375,7 @@ export function createWarmAuthorProfiles() {
       lookup: binding?.lookup,
       order: binding?.order ?? 0,
       id: committed && !binding?.refused ? id : undefined,
+      verified: source === "signed" && !binding?.refused,
       ambiguous: !committed && binding?.ambiguous,
       claimFloor: grant,
       refused: binding?.refused,
@@ -354,9 +383,24 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
-  function reconcileOwner(name: string, id: string, revision: bigint) {
-    const changed = recordClaim(name, id, revision, true);
+  function reconcileOwner(
+    name: string,
+    id: string,
+    revision: bigint,
+    source: "saved" | "signed",
+  ) {
+    let changed = recordClaim(name, id, revision, source);
     const binding = mentionOwners.get(name);
+    if (
+      source === "signed" &&
+      binding?.id === id &&
+      binding.claimFloor === revision &&
+      !binding.verified &&
+      !binding.refused
+    ) {
+      binding.verified = true;
+      changed = true;
+    }
     const accepted = rows.get(id);
     // The profile body and its username receipt may arrive in either order.
     if (
@@ -438,6 +482,34 @@ export function createWarmAuthorProfiles() {
     });
     changed();
   }
+  function invalidateNames(names: Set<string>) {
+    if (!names.size) return;
+    // The socket only invalidates a name. Keep ownership fences until a
+    // newer signed lookup identifies the owner, even across a late IPC reply.
+    const order = ++observationOrder;
+    for (const name of names) {
+      const previous = mentionOwners.get(name);
+      mentionOwners.set(name, {
+        ...previous,
+        order,
+        retiredId:
+          previous?.id ??
+          previous?.matchedId ??
+          previous?.lookup?.id ??
+          previous?.retiredId,
+        profile: undefined,
+        id: undefined,
+        invalidated: true,
+        omission: undefined,
+        matchedId: undefined,
+      });
+    }
+    trimMentions();
+    for (const observer of profileObservers)
+      observer.mentionsInvalidated?.(names);
+    changed();
+  }
+
   return {
     isClosed: () => closed,
     knows: (id: string) => rows.has(id),
@@ -589,6 +661,9 @@ export function createWarmAuthorProfiles() {
         profile: ChannelProfile | null | undefined;
         lookup?: Binding["lookup"];
         order: number;
+        verified: boolean;
+        omitted: boolean;
+        retiredId?: string;
         blocksGroup: boolean;
         withholdsAlias: boolean;
         ownershipRevision: bigint;
@@ -608,15 +683,28 @@ export function createWarmAuthorProfiles() {
             !binding.order &&
             binding.claimFloor === undefined;
           const profile = lookupOnly ? undefined : (binding.profile ?? null);
+          const verified = !!profile && !!binding.verified;
           const blocksGroup = Boolean(binding.ambiguous || binding.id);
           const withholdsAlias =
-            !profile && Boolean(binding.refused || blocksGroup);
+            !profile &&
+            Boolean(binding.refused || binding.invalidated || blocksGroup);
           const ownershipRevision = binding.claimFloor ?? 0n;
+          const omitted = Boolean(
+            binding.omission &&
+              binding.omission.order >= binding.order &&
+              binding.omission.ownership === ownershipRevision &&
+              !blocksGroup &&
+              !binding.refused &&
+              (!binding.lookup?.id || binding.lookup.id === binding.retiredId),
+          );
           next.set(
             name,
             previous?.order === binding.order &&
               previous.profile === profile &&
               previous.lookup === binding.lookup &&
+              previous.verified === verified &&
+              previous.omitted === omitted &&
+              previous.retiredId === binding.retiredId &&
               previous.blocksGroup === blocksGroup &&
               previous.withholdsAlias === withholdsAlias &&
               previous.ownershipRevision === ownershipRevision
@@ -625,6 +713,9 @@ export function createWarmAuthorProfiles() {
                   profile,
                   lookup: binding.lookup,
                   order: binding.order,
+                  verified,
+                  omitted,
+                  retiredId: binding.retiredId,
                   blocksGroup,
                   withholdsAlias,
                   ownershipRevision,
@@ -639,9 +730,88 @@ export function createWarmAuthorProfiles() {
         return selected;
       };
     },
+    observesMentions: () => observingMentions && !closed,
+    // A view can detach between connection loss and recovery. Each reader
+    // and socket pair shares a single interruption across view lifetimes.
+    mentionConnectionChanged(available: boolean) {
+      const reconnect = interrupted && available;
+      interrupted = !available;
+      if (reconnect) this.invalidateMentions();
+    },
+    setMentionReader(active: boolean) {
+      observingMentions = active;
+    },
+    invalidateDirectory(
+      change: Extract<
+        ChannelEventNotice | MembershipAudienceChange,
+        {
+          kind:
+            | "membership"
+            | "teamDeparture"
+            | "profileChanged"
+            | "directoryExpanded"
+            | "directoryAccessChanged";
+        }
+      >,
+    ) {
+      if (change.kind === "profileChanged") {
+        this.invalidateMentions(change.userId, change.username);
+      } else if (
+        change.kind === "directoryExpanded" ||
+        (change.kind === "membership" &&
+          change.own !== "left" &&
+          !change.departedUserId)
+      ) {
+        this.invalidateMissingMentions();
+      } else {
+        this.invalidateMentions(
+          change.kind === "directoryAccessChanged"
+            ? undefined
+            : change.departedUserId,
+        );
+      }
+    },
+    invalidateMissingMentions() {
+      if (closed) return;
+      // New accounts and channel joins expose no login. Keep known owners.
+      const names = new Set<string>();
+      for (const [name, binding] of mentionOwners)
+        if (!binding.profile && !binding.refused) names.add(name);
+      for (const visible of visibleNames.values())
+        for (const name of visible)
+          if (!mentionOwners.has(name)) names.add(name);
+      invalidateNames(names);
+    },
+    invalidateMentions(userId?: string, username?: string) {
+      if (closed) return;
+      // A profile read can still be learning this ID's first username.
+      for (const read of reads) {
+        if (!userId) read.staleClaims = null;
+        else read.staleClaims?.set(userId, observationOrder);
+      }
+      const names = new Set<string>();
+      for (const [name, binding] of mentionOwners) {
+        if (
+          !userId ||
+          binding.id === userId ||
+          binding.lookup?.id === userId ||
+          binding.matchedId === userId ||
+          name === username
+        )
+          names.add(name);
+      }
+      for (const visible of visibleNames.values())
+        for (const name of visible)
+          if (!userId || name === username) names.add(name);
+      invalidateNames(names);
+    },
     clearWarmMentionProfiles() {
       let removed = false;
       for (const [name, binding] of mentionOwners) {
+        if (binding.omission) {
+          binding.omission = undefined;
+          removed = true;
+        }
         if (binding.profile) {
           // A disconnect ends the signed lookup cycle. SQLite's ordered
           // username binding still applies to aliases held by open windows.
@@ -673,7 +843,11 @@ export function createWarmAuthorProfiles() {
           ? binding.profile.id !== id
           : ownershipChanged;
         if (id !== null) {
-          if (changedOwner && reconcileOwner(name, id, revision))
+          if (
+            !binding.invalidated &&
+            changedOwner &&
+            reconcileOwner(name, id, revision, "saved")
+          )
             updated = true;
         } else if (
           (contested || (changedOwner && (!binding.id || binding.profile))) &&
@@ -684,17 +858,6 @@ export function createWarmAuthorProfiles() {
       if (updated) changed();
     },
     nextMentionOrder: () => ++observationOrder,
-    observeMentionMatch(name: string, order: number) {
-      if (closed) return;
-      const prior = mentionOwners.get(name);
-      // The signed response orders refusals as soon as its chunk commits.
-      // Publishing the target still requires the current saved name binding.
-      if (prior) prior.order = Math.max(prior.order, order);
-      else {
-        mentionOwners.set(name, { order });
-        trimMentions();
-      }
-    },
     rememberMention(
       name: string,
       order: number,
@@ -717,7 +880,7 @@ export function createWarmAuthorProfiles() {
             current.profile.deleteAt)
         )
           return;
-        if (previous?.refused && !matched) return;
+        if ((previous?.refused || previous?.invalidated) && !matched) return;
         if (
           revision < (previous?.claimFloor ?? 0n) ||
           conflictsWithSnapshot(previous, profile.id, revision)
@@ -727,6 +890,10 @@ export function createWarmAuthorProfiles() {
           return;
         if (previous?.profile === profile && previous.order === signedOrder) {
           previous.claimFloor = revision;
+          if (matched && !previous.verified) {
+            previous.verified = true;
+            changed();
+          }
           return;
         }
       }
@@ -736,6 +903,8 @@ export function createWarmAuthorProfiles() {
         order: signedOrder,
         id: profile?.id,
         profile,
+        verified:
+          matched || (previous?.id === profile?.id && previous?.verified),
         claimFloor: profile ? revision : previous?.claimFloor,
         refused: !profile,
         ambiguous: !profile && previous?.ambiguous,
@@ -763,6 +932,7 @@ export function createWarmAuthorProfiles() {
         server: eligibleProfiles(ids),
         partial: eligibleProfiles(ids),
         visible: eligibleProfiles(ids),
+        staleClaims: new Map<string, number>() as Map<string, number> | null,
         confirmedDuringRead: new Map<string, bigint>(),
         cardDuringRead: new Map<string, bigint>(),
         deniedThrough: new Map<string, bigint>(),
@@ -774,29 +944,129 @@ export function createWarmAuthorProfiles() {
       if (!closed) reads.add(pending);
       return {
         order: readOrder,
+        observeMentionLookup(
+          batch: ReadonlyMap<string, string | null>,
+          order: number,
+          omissionRevision: (name: string) => bigint | undefined,
+        ) {
+          if (!reads.has(pending)) return false;
+          // A first lookup only learns its IDs on return. A rename can have
+          // crossed the request without matching any previously known name.
+          const stale = new Set<string>();
+          for (const [name, id] of batch)
+            if (
+              id !== null &&
+              (!pending.staleClaims ||
+                (pending.staleClaims.get(id) ?? 0) >= order)
+            )
+              stale.add(name);
+          if (stale.size) {
+            invalidateNames(stale);
+            return false;
+          }
+          let added = false;
+          for (const [name, id] of batch) {
+            // Remember omissions so a directory change can invalidate hidden
+            // punctuation. Only a signed match orders an earlier refusal.
+            let binding = mentionOwners.get(name);
+            if (!binding) {
+              binding = { order: 0 };
+              mentionOwners.set(name, binding);
+              added = true;
+            }
+            if (order < binding.order || order < (binding.omission?.order ?? 0))
+              continue;
+            if (id !== null) {
+              binding.order = order;
+              binding.matchedId = id;
+              if (binding.omission) {
+                binding.omission = undefined;
+                added = true;
+              }
+            } else {
+              const ownership = omissionRevision(name);
+              if (observingMentions && ownership !== undefined) {
+                binding.omission = { order, ownership };
+                added = true;
+              }
+            }
+          }
+          if (added) {
+            trimMentions();
+            changed();
+          }
+          return true;
+        },
         observeMentionClaims(
           claims: Readonly<Record<string, string | null>>,
           revision: bigint,
           ambiguousNames: readonly string[] = [],
           withdrawnId?: string,
+          signed: readonly ChannelProfile[] = [],
         ) {
           if (!reads.has(pending)) return;
           aliasReceipt = claims;
+          const stale = new Set<string>();
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
+            const prior = mentionOwners.get(name);
+            if (
+              id !== null &&
+              (pending.staleClaims === null || pending.staleClaims.has(id))
+            ) {
+              // This write may already be visible through SQLite. Fence the
+              // spelling learned after the event as well as its late receipt.
+              if (
+                !prior?.invalidated &&
+                (prior?.order ?? 0) <= readOrder &&
+                (prior?.claimFloor ?? 0n) <= revision &&
+                (prior?.lookup?.revision ?? 0n) <= revision
+              )
+                stale.add(name);
+              continue;
+            }
+            if (prior?.invalidated && prior.order > readOrder) continue;
             const ambiguous = ambiguousNames.includes(name);
             const snapshot = applyOwnershipSnapshot(
               name,
               revision,
               id,
               ambiguous,
+              true,
             );
             if (id !== null) {
+              // SQLite can report a surviving owner outside the signed read.
+              // A refusal of a rival grants no access to the survivor.
+              const confirmed = signed.some(
+                (profile) =>
+                  profile.id === id &&
+                  profile.username === name &&
+                  !profile.deleteAt,
+              );
+              if (!confirmed && (prior?.invalidated || withdrawnId)) {
+                if (snapshot && !(prior?.id === id && prior.verified)) {
+                  snapshot.binding.invalidated = true;
+                  snapshot.binding.retiredId = id;
+                  withholdName(snapshot.binding, revision, ambiguous);
+                  replaced = true;
+                }
+                continue;
+              }
+              if (prior?.invalidated) {
+                if (!snapshot) continue;
+                prior.invalidated = false;
+                prior.retiredId = undefined;
+              }
               // A later read can already have confirmed this commit's owner.
               const current = mentionOwners.get(name)?.lookup;
               if (
                 current?.id === id &&
-                reconcileOwner(name, id, current.revision)
+                reconcileOwner(
+                  name,
+                  id,
+                  current.revision,
+                  confirmed ? "signed" : "saved",
+                )
               )
                 replaced = true;
             } else if (
@@ -806,7 +1076,8 @@ export function createWarmAuthorProfiles() {
               replaced = true;
             }
           }
-          if (replaced) changed();
+          if (stale.size) invalidateNames(stale);
+          else if (trimMentions() || replaced) changed();
         },
         publishCard(
           id: string,

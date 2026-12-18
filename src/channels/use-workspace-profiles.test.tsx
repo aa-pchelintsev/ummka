@@ -1558,3 +1558,117 @@ test("reopening a mention shows the confirmed owner while a background lookup ch
     await act(async () => held.resolve([]));
   }
 });
+
+test("a hidden mention changes owner only after revalidation, including a delayed old grant", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  const replacement = { ...member, id: "n".repeat(26) };
+  const held = deferred<(typeof member)[]>();
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  connection.profileReads
+    .mockResolvedValueOnce([member])
+    .mockReturnValueOnce(held.promise);
+  const view = renderHook(
+    (visible: boolean) =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: visible ? ["member"] : [] },
+        true,
+        sessionIssue,
+      ),
+    { initialProps: true },
+  );
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  view.rerender(false);
+  const late = authors.begin([member.id]);
+  act(() => {
+    authors.invalidateMentions(replacement.id, "member");
+    late.observeMentionClaims({ member: member.id }, 2n);
+    late.publish(
+      [member.id],
+      () => ({ ...member, nameObservation: "2" }),
+      "server",
+    );
+    late.stop();
+  });
+  expect(connection.profileReads).toHaveBeenCalledOnce();
+  view.rerender(true);
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+  connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [replacement.id]: replacement },
+    usernames: { member: replacement.id },
+    ownershipRevision: "3",
+  });
+  await act(async () => held.resolve([replacement]));
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(replacement.id),
+  );
+});
+
+test("a rename crossing the first username batch invalidates the match and its saved echo", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  const old = deferred<(typeof member)[]>();
+  const fresh = deferred<(typeof member)[]>();
+  connection.profileReads
+    .mockReturnValueOnce(old.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const view = renderHook(() =>
+    useWorkspaceProfiles(
+      connection,
+      { ids: [], usernames: [], mentions: ["member"] },
+      true,
+      sessionIssue,
+    ),
+  );
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledOnce());
+  act(() => authors.invalidateMentions(member.id, "renamed"));
+  await act(async () => old.resolve([member]));
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+  await act(async () => fresh.resolve([]));
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+});
+
+test("checked punctuation survives a team remount until a directory change", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  const held = deferred<(typeof member)[]>();
+  connection.profileReads
+    .mockResolvedValueOnce([member])
+    .mockReturnValueOnce(held.promise);
+  const mount = () =>
+    renderHook(() =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: ["member", "member."] },
+        true,
+        sessionIssue,
+      ),
+    );
+  const first = mount();
+  await waitFor(() =>
+    expect(first.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  expect(first.result.current.unmatchedMentions?.has("member.")).toBe(true);
+  first.unmount();
+  authors.setMentionReader(false);
+  authors.setMentionReader(true);
+  const second = mount();
+  expect(second.result.current.unmatchedMentions?.has("member.")).toBe(true);
+  await act(async () => {});
+  expect(connection.profileReads).toHaveBeenCalledOnce();
+  act(() => authors.invalidateMissingMentions());
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(second.result.current.unmatchedMentions?.has("member.")).toBe(false);
+  await act(async () => held.resolve([]));
+  expect(second.result.current.unmatchedMentions?.has("member.")).toBe(true);
+});

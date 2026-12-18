@@ -1,6 +1,10 @@
 import { withAbortSignals } from "../device/abort-signal.ts";
 import { directoryProblem } from "./account-directory-error.ts";
 import {
+  accountProfilesFor,
+  directoryNotice,
+} from "./account-profile-observations.ts";
+import {
   channelPostEventBatchSize,
   postActivity,
 } from "./channel-post-event.ts";
@@ -277,7 +281,9 @@ function channelViewDelivery(
           }
         });
       }
+      // History recovery cannot replay directory changes for hidden mentions.
       if (
+        directoryNotice(notice) ||
         notice.kind === "channelReadIntent" ||
         notice.kind === "postActivity"
       ) {
@@ -347,6 +353,11 @@ function shareAccountEvents(
   signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
   let failure: { error: unknown } | undefined;
   let failView: ((error: unknown) => void) | undefined;
+  // A desktop account keeps its reader and profile cache across view switches.
+  function detachedProfiles() {
+    if (!signal.aborted && (!view || view[1].aborted))
+      return accountProfilesFor(connection.lifetime);
+  }
 
   function start() {
     if (signal.aborted || running) return;
@@ -363,12 +374,18 @@ function shareAccountEvents(
             notice.change !== "deleted"
           )
             notice.commands?.retire();
+          if (directoryNotice(notice))
+            detachedProfiles()?.invalidateDirectory(notice);
           listener.notice(account, notice, delivery);
           if (notice.kind !== "persistentNotification")
             await deliveryToView?.receive(notice, delivery);
         },
         signal,
         (value) => {
+          if (!signal.aborted && (socket !== null || value !== null))
+            accountProfilesFor(connection.lifetime).mentionConnectionChanged(
+              value !== null,
+            );
           socket = value;
           view?.[2]?.(value);
         },
@@ -378,10 +395,18 @@ function shareAccountEvents(
             policy = change;
             if (change.policyGeneration > previous) backgroundPolicyChanged();
           }
+          if (change.kind === "membership" || change.kind === "teamDeparture")
+            detachedProfiles()?.invalidateDirectory(change);
+          else if (change.kind === "policyChanged" && change.freshQueue)
+            detachedProfiles()?.invalidateMentions();
           if (!signal.aborted) listener.audience?.(account, change);
           view?.[3]?.(change);
         },
         (value) => {
+          if (!signal.aborted && reader !== value)
+            accountProfilesFor(connection.lifetime).mentionConnectionChanged(
+              value,
+            );
           reader = value;
           view?.[4]?.(value);
         },

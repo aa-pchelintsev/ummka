@@ -483,7 +483,7 @@ test("shows one live custom status in the message, DM header and sidebar", async
   await act(() =>
     dispatch(
       {
-        kind: "profileStatus",
+        kind: "profileChanged",
         userId: peer,
         updateAt: 11,
         customStatus: JSON.stringify({
@@ -501,7 +501,7 @@ test("shows one live custom status in the message, DM header and sidebar", async
   ).toBe(true);
   await act(() =>
     dispatch(
-      { kind: "profileStatus", userId: peer, updateAt: 12, customStatus: "" },
+      { kind: "profileChanged", userId: peer, updateAt: 12, customStatus: "" },
       signal,
     ),
   );
@@ -509,7 +509,7 @@ test("shows one live custom status in the message, DM header and sidebar", async
   await act(() =>
     dispatch(
       {
-        kind: "profileStatus",
+        kind: "profileChanged",
         userId: peer,
         updateAt: 13,
         customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),

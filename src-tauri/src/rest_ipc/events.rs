@@ -3,7 +3,7 @@ use crate::realtime::{
     ChannelPostChange, ChannelTyping, Continuity, EventActivity, EventAvailability,
     EventConnectionError, EventRoute, EventSettings, FollowedThreadChange, OwnDraftChange,
     OwnPostReminderReceipt, OwnReadChange, OwnScheduledPostChange, PersonalPost,
-    PostReactionAddress, ProfilePictureChange, ProfileStatusChange, TypingSlot,
+    PostReactionAddress, ProfileChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
@@ -55,8 +55,9 @@ pub(crate) enum Notice {
     OwnScheduledPostChange(OwnScheduledPostChange),
     OwnPostReminderReceipt(OwnPostReminderReceipt),
     PersonalPost(PersonalPost),
-    ProfilePicture(ProfilePictureChange),
-    ProfileStatus(ProfileStatusChange),
+    DirectoryExpanded,
+    DirectoryAccessChanged,
+    ProfileChanged(ProfileChange),
     Typing {
         #[serde(flatten)]
         address: ChannelTyping,
@@ -576,8 +577,9 @@ enum Address {
     ScheduledPost(OwnScheduledPostChange),
     ReminderReceipt(OwnPostReminderReceipt),
     PersonalPost(PersonalPost),
-    ProfilePicture(ProfilePictureChange),
-    ProfileStatus(ProfileStatusChange, Option<ProfilePictureChange>),
+    DirectoryExpanded,
+    DirectoryAccessChanged,
+    ProfileChanged(ProfileChange),
     Typing(ChannelTyping, Instant),
     Reconcile,
 }
@@ -821,7 +823,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             self.audience_event(audience, departure)?;
             return Ok(own.map(|change| Address::Membership(change, cursor.clone())));
         }
-        if let Some((team_id, own)) = event
+        if let Some((team_id, subject, own)) = event
             .departed_team(&self.account)
             .map_err(EventConnectionError::Protocol)?
         {
@@ -829,6 +831,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 ChannelAudienceChange::TeamDeparture {
                     team_id: team_id.to_owned(),
                     own,
+                    departed_user_id: (!own).then(|| subject.to_owned()),
                 },
                 own.then(|| membership_id(cursor)),
             )?;
@@ -842,7 +845,7 @@ impl crate::realtime::EventConsumer for WindowSink {
         {
             self.active_members.lock().unwrap().clear();
             self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
-            return Ok(None);
+            return Ok(Some(Address::DirectoryAccessChanged));
         }
         if let Some(change) = event.own_read_change(self.account.user_id())? {
             // Both the pooled desktop reader and the direct mobile reader can
@@ -874,18 +877,19 @@ impl crate::realtime::EventConsumer for WindowSink {
         if let Some(post) = event.personal_post(self.account.user_id()) {
             return Ok(Some(Address::PersonalPost(post)));
         }
+        if event.directory_expanded(self.account.user_id())? {
+            return Ok(Some(Address::DirectoryExpanded));
+        }
+        if event.directory_access_changed(self.account.user_id())? {
+            return Ok(Some(Address::DirectoryAccessChanged));
+        }
         if let Some(user) = event.updated_user(self.account.user_id())? {
             if let Some(active) = user.active()?
                 && self.active_members.lock().unwrap().record(user.id, active)
             {
                 self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
             }
-            let picture = user.picture_change()?;
-            return Ok(if let Some(status) = user.status_change() {
-                Some(Address::ProfileStatus(status, picture))
-            } else {
-                picture.map(Address::ProfilePicture)
-            });
+            return Ok(Some(Address::ProfileChanged(user.change()?)));
         }
         if let Some(change) = event.post_reaction_address(self.account.user_id())? {
             return Ok(Some(Address::Reaction(change)));
@@ -1047,20 +1051,9 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::PersonalPost(post) => Notice::PersonalPost(post),
                 Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),
-                Address::ProfilePicture(change) => Notice::ProfilePicture(change),
-                Address::ProfileStatus(status, picture) => {
-                    if let Some(change) = picture {
-                        deliver(
-                            &self.owner,
-                            &self.observer,
-                            &self.events,
-                            Notice::ProfilePicture(change),
-                            None,
-                        )
-                        .await?;
-                    }
-                    Notice::ProfileStatus(status)
-                }
+                Address::DirectoryExpanded => Notice::DirectoryExpanded,
+                Address::DirectoryAccessChanged => Notice::DirectoryAccessChanged,
+                Address::ProfileChanged(change) => Notice::ProfileChanged(change),
                 Address::Typing(address, received) => Notice::Typing {
                     address,
                     decoded_offset_ms: u64::try_from(

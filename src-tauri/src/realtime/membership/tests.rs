@@ -214,8 +214,8 @@ fn malformed_or_contradictory_addresses_do_not_become_a_membership_change() {
 #[test]
 fn a_team_departure_must_match_its_team_or_personal_route() {
     for (subject, route_team, recipient, expected) in [
-        (PEER, TEAM, "", Ok(Some((TEAM, false)))),
-        (ME, "", ME, Ok(Some((TEAM, true)))),
+        (PEER, TEAM, "", Ok(Some((TEAM, PEER, false)))),
+        (ME, "", ME, Ok(Some((TEAM, ME, true)))),
         (PEER, "", PEER, Ok(None)),
         (PEER, "", ME, Err(StreamError::InvalidFrame)),
         (PEER, CHANNEL, "", Err(StreamError::InvalidFrame)),

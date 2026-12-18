@@ -42,17 +42,19 @@ export type ChannelReactionNotice = {
   addresses: PostReactionAddress[];
 };
 
-type MembershipAudienceChange =
+export type MembershipAudienceChange =
   | {
       kind: "membership";
       channelId: string;
       own?: "joined" | "left";
+      departedUserId?: string;
       replayedMembership?: true;
     }
   | {
       kind: "teamDeparture";
       teamId: string;
       own: boolean;
+      departedUserId?: string;
       replayedMembership?: true;
     }
   | { kind: "readingPaused" }
@@ -128,13 +130,16 @@ export type ChannelEventNotice =
   | { kind: "channelStateChanged"; channelId: string; archived: boolean }
   | { kind: "channelPrivacyChanged"; teamId: string; channelId: string }
   | { kind: "threadModeChanged" }
+  | { kind: "directoryAccessChanged" }
+  | { kind: "directoryExpanded" }
   | { kind: "collapsePreference"; collapsed: boolean }
-  | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
-      kind: "profileStatus";
+      kind: "profileChanged";
       userId: string;
-      updateAt: number;
-      customStatus: string;
+      username?: string;
+      lastPictureUpdate?: number;
+      updateAt?: number;
+      customStatus?: string;
     }
   | {
       kind: "ownChannelMembership";

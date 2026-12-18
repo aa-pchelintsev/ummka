@@ -471,6 +471,144 @@ async fn conversion_projects_only_the_exact_channel_and_team() {
 }
 
 #[tokio::test]
+async fn new_user_only_invalidates_missing_names_for_the_recipient() {
+    let (sink, _, _) = fixture().await;
+    let account = sink.account.user_id();
+    let peer = "n".repeat(26);
+    for (broadcast, expected) in [
+        (json!({"user_id":""}), true),
+        (json!({"user_id":account}), true),
+        (json!({"user_id":peer}), false),
+        (json!({"omit_users":{(account):true}}), false),
+    ] {
+        let event = frame("new_user", json!({"user_id":peer}), broadcast);
+        let address = sink
+            .project(event, Continuity::Continuing, &test_cursor())
+            .unwrap();
+        assert_eq!(
+            matches!(address, Some(Address::DirectoryExpanded)),
+            expected
+        );
+    }
+    assert_eq!(
+        serde_json::to_value(Notice::DirectoryExpanded).unwrap(),
+        json!({"kind":"directoryExpanded"})
+    );
+}
+
+#[tokio::test]
+async fn directory_changes_only_reach_the_addressed_account_without_member_or_role_data() {
+    let (sink, _, _) = fixture().await;
+    let user = sink.account.user_id();
+    let peer = "n".repeat(26);
+    let channel = "c".repeat(26);
+    let project = |name, data, broadcast| {
+        sink.project(
+            frame(name, data, broadcast),
+            Continuity::Continuing,
+            &test_cursor(),
+        )
+        .unwrap()
+    };
+    let role = json!({"user_id":user, "roles":"system_user"});
+    assert!(matches!(
+        project("user_role_updated", role.clone(), json!({"user_id":user})),
+        Some(Address::DirectoryAccessChanged)
+    ));
+    assert!(project("user_role_updated", role, json!({"user_id":peer})).is_none());
+    assert!(
+        project(
+            "user_role_updated",
+            json!({"user_id":peer}),
+            json!({"user_id":user})
+        )
+        .is_none()
+    );
+    let group = json!({"teammate_ids":json!([user,peer]).to_string()});
+    let target = json!({"user_id":user,"channel_id":channel});
+    assert!(matches!(
+        project("group_added", group.clone(), target.clone()),
+        Some(Address::DirectoryExpanded)
+    ));
+    assert!(
+        project(
+            "group_added",
+            group,
+            json!({"user_id":peer,"channel_id":channel})
+        )
+        .is_none()
+    );
+    assert!(project("group_added", json!({"teammate_ids":"[]"}), target).is_none());
+    assert!(matches!(
+        project(
+            "direct_added",
+            json!({"creator_id":peer,"teammate_id":user}),
+            json!({"channel_id":channel})
+        ),
+        Some(Address::DirectoryExpanded)
+    ));
+    assert_eq!(
+        serde_json::to_value(Notice::DirectoryAccessChanged).unwrap(),
+        json!({"kind":"directoryAccessChanged"})
+    );
+}
+
+#[tokio::test]
+async fn team_grants_and_role_definitions_refresh_directory_permissions() {
+    let (sink, _, _) = fixture().await;
+    let user = sink.account.user_id();
+    let peer = "n".repeat(26);
+    let team = "t".repeat(26);
+    let project = |name, data, broadcast| {
+        sink.project(
+            frame(name, data, broadcast),
+            Continuity::Continuing,
+            &test_cursor(),
+        )
+        .unwrap()
+    };
+    let member = |id: &str| json!({"member":json!({"team_id":team,"user_id":id,"roles":"team_user"}).to_string()});
+    assert!(matches!(
+        project("memberrole_updated", member(user), json!({"user_id":user})),
+        Some(Address::DirectoryAccessChanged)
+    ));
+    assert!(project("memberrole_updated", member(user), json!({"user_id":peer})).is_none());
+    assert!(project("memberrole_updated", member(&peer), json!({"user_id":user})).is_none());
+    assert!(
+        project(
+            "memberrole_updated",
+            json!({"member":"bad"}),
+            json!({"user_id":user})
+        )
+        .is_none()
+    );
+    let role = json!({"role":json!({"id":"r".repeat(26),"permissions":[]}).to_string()});
+    for target in [json!({}), json!({"team_id":team})] {
+        assert!(matches!(
+            project("role_updated", role.clone(), target),
+            Some(Address::DirectoryAccessChanged)
+        ));
+    }
+    assert!(project("role_updated", role, json!({"user_id":peer})).is_none());
+    assert!(matches!(
+        project(
+            "added_to_team",
+            json!({"team_id":team,"user_id":user}),
+            json!({"user_id":user})
+        ),
+        Some(Address::DirectoryAccessChanged)
+    ));
+    assert!(
+        project(
+            "added_to_team",
+            json!({"team_id":team,"user_id":peer}),
+            json!({"user_id":user})
+        )
+        .is_none()
+    );
+}
+
+#[tokio::test]
 async fn bulk_guest_deactivation_invalidates_and_resets_remembered_activity() {
     let (sink, _, packets) = fixture().await;
     let observed_active = || {
@@ -490,10 +628,14 @@ async fn bulk_guest_deactivation_invalidates_and_resets_remembered_activity() {
         ),
         observed_active(),
     ] {
-        assert!(
-            sink.project(event, Continuity::Continuing, &test_cursor())
-                .unwrap()
-                .is_none()
+        let profile = event.name == "user_updated";
+        let address = sink
+            .project(event, Continuity::Continuing, &test_cursor())
+            .unwrap();
+        assert_eq!(matches!(address, Some(Address::ProfileChanged(_))), profile);
+        assert_eq!(
+            matches!(address, Some(Address::DirectoryAccessChanged)),
+            !profile
         );
     }
     let packets = packets.lock().unwrap();

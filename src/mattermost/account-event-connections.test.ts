@@ -1,7 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { installAbortSignalMethods } from "../device/abort-signal.ts";
 import { accountEventConnections } from "./account-event-connections.ts";
+import { accountProfilesFor } from "./account-profile-observations.ts";
 import { applyPostEventHistory } from "./channel-post-event-history.ts";
+import { channelProfile } from "./channel-profiles.ts";
 import {
   getCurrentAccountId,
   openAccountRestConnection,
@@ -955,6 +957,127 @@ test.each([false, true])(
     }
   },
 );
+
+test("a reconnect that crosses desktop view detachment retires confirmed mentions once", async () => {
+  let events!: Parameters<Account["observeChannelEvents"]>;
+  const lifetime = new AbortController().signal;
+  vi.mocked(openAccountRestConnection).mockResolvedValue({
+    lifetime,
+    close: async () => {},
+    observeChannelEvents: (...args: typeof events) => {
+      events = args;
+      return new Promise<void>(() => {});
+    },
+  } as unknown as Account);
+  const pool = accountEventConnections({
+    opened: vi.fn(),
+    closed: vi.fn(),
+    notice: vi.fn(),
+  });
+  const lease = await pool.acquire("north", "u");
+  const authors = accountProfilesFor(lease.lifetime);
+  const owner = new AbortController();
+  const watching = lease.observeChannelEvents(async () => {}, owner.signal);
+  try {
+    events[2]?.("connected");
+    events[4]?.(true);
+    events[3]?.({
+      kind: "policyChanged",
+      policyGeneration: 1,
+      freshQueue: true,
+    });
+    events[3]?.({ kind: "policyChanged", policyGeneration: 2 });
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    authors.rememberMention("vera", authors.nextMentionOrder(), vera, true);
+    const select = authors.selectMentionOwners(new Set(["vera"]));
+    expect(select().get("vera")?.verified).toBe(true);
+    const invalidate = vi.spyOn(authors, "invalidateMentions");
+    events[4]?.(false);
+    events[2]?.(null);
+    owner.abort();
+    await watching;
+    events[2]?.("resumed");
+    events[4]?.(true);
+    expect(select().get("vera")?.profile).toBeFalsy();
+    expect(invalidate).toHaveBeenCalledOnce();
+  } finally {
+    owner.abort();
+    await watching;
+    await lease.close();
+    pool.close();
+  }
+});
+
+test("directory notices bypass desktop history compaction while the initial snapshot is held", async () => {
+  vi.useFakeTimers();
+  try {
+    let receive!: Parameters<Account["observeChannelEvents"]>[0];
+    const lifetime = new AbortController().signal;
+    vi.mocked(openAccountRestConnection).mockResolvedValue({
+      lifetime,
+      close: async () => {},
+      observeChannelEvents: (apply: typeof receive) => {
+        receive = apply;
+        return new Promise<void>(() => {});
+      },
+    } as unknown as Account);
+    const pool = accountEventConnections({
+      opened: vi.fn(),
+      closed: vi.fn(),
+      notice: vi.fn(),
+    });
+    const lease = await pool.acquire("north", "u");
+    const authors = accountProfilesFor(lease.lifetime);
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    const sam = channelProfile({ id: "s".repeat(26), username: "sam" });
+    const owners = authors.selectMentionOwners(new Set(["vera", "sam"]));
+    for (const profile of [vera, sam])
+      authors.rememberMention(
+        profile.username,
+        authors.nextMentionOrder(),
+        profile,
+        true,
+      );
+    expect(owners().get("vera")?.verified).toBe(true);
+    await receive(
+      { kind: "profileChanged", userId: vera.id, username: "renamed" },
+      lifetime,
+    );
+    expect(owners().get("vera")?.profile).toBeFalsy();
+    expect(owners().get("sam")?.verified).toBe(true);
+    const mounted = new AbortController();
+    const snapshot = deferred<void>();
+    const seen: string[] = [];
+    const watching = lease.observeChannelEvents(async (notice) => {
+      if (notice.kind === "reconcile") await snapshot.promise;
+      else seen.push(notice.kind);
+    }, mounted.signal);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 65; i++)
+        await receive({ kind: "reconcile" }, lifetime);
+      await receive(
+        { kind: "profileChanged", userId: "v".repeat(26), username: "renamed" },
+        lifetime,
+      );
+      await receive({ kind: "directoryExpanded" }, lifetime);
+      await receive({ kind: "directoryAccessChanged" }, lifetime);
+      expect(seen).toEqual([
+        "profileChanged",
+        "directoryExpanded",
+        "directoryAccessChanged",
+      ]);
+    } finally {
+      snapshot.resolve();
+      mounted.abort();
+      await watching;
+      await lease.close();
+      pool.close();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test("personal events bypass a busy desktop snapshot, respect cancellation and finish before acknowledgement", async () => {
   vi.useFakeTimers();

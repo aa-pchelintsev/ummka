@@ -18,6 +18,7 @@ import type {
   ChannelPostChange,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import { directoryNotice } from "../mattermost/account-profile-observations.ts";
 import { postActivity } from "../mattermost/channel-post-event.ts";
 import { customUserStatus } from "../mattermost/custom-user-status.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
@@ -119,6 +120,7 @@ export function useAccountPostObserver(
     let policyQueued = false;
     let policyGeneration = 0;
     let transport = new AbortController();
+    let readerActive = false;
     let unfinished:
       | { controller: AbortController; signal: AbortSignal }
       | undefined;
@@ -173,6 +175,7 @@ export function useAccountPostObserver(
         });
     }
     function connectionChanged(available: boolean) {
+      authorsFor(current).mentionConnectionChanged(available);
       if (!available) {
         transport.abort();
         return;
@@ -253,20 +256,22 @@ export function useAccountPostObserver(
         );
         return;
       }
-      if (notice.kind === "profileStatus") {
-        authorsFor(current).observeStatus(
-          notice.userId,
-          notice.updateAt,
-          customUserStatus(notice.customStatus),
-        );
-        return;
-      }
-      if (notice.kind === "profilePicture") {
+      if (directoryNotice(notice)) {
         current.lifetime.throwIfAborted();
-        publishAvatarRevision(current, {
-          id: notice.userId,
-          lastPictureUpdate: notice.lastPictureUpdate,
-        });
+        const authors = authorsFor(current);
+        authors.invalidateDirectory(notice);
+        if (notice.kind !== "profileChanged") return;
+        if (notice.customStatus !== undefined && notice.updateAt !== undefined)
+          authors.observeStatus(
+            notice.userId,
+            notice.updateAt,
+            customUserStatus(notice.customStatus),
+          );
+        if (notice.lastPictureUpdate !== undefined)
+          publishAvatarRevision(current, {
+            id: notice.userId,
+            lastPictureUpdate: notice.lastPictureUpdate,
+          });
         return;
       }
       // Scheduling reads never gate the receipts for the shared subscription.
@@ -364,6 +369,7 @@ export function useAccountPostObserver(
               case "membership":
                 if (change.own === "left" && !change.replayedMembership)
                   personal?.discardPersonal(change.channelId);
+                authorsFor(current).invalidateDirectory(change);
                 audience.membership(change.channelId, change.own);
                 break;
               case "teamDeparture":
@@ -371,6 +377,7 @@ export function useAccountPostObserver(
                 // a loss of team access when ownership cannot be established.
                 if (change.own && !change.replayedMembership)
                   personal?.discardPersonal();
+                authorsFor(current).invalidateDirectory(change);
                 audience.teamDeparture(change.teamId, change.own);
                 break;
               case "activeMembersChanged":
@@ -381,6 +388,8 @@ export function useAccountPostObserver(
                 break;
               case "policyChanged":
                 if (change.policyGeneration <= policyGeneration) break;
+                if (change.freshQueue || policyGeneration > 0)
+                  authorsFor(current).invalidateMentions();
                 policyGeneration = change.policyGeneration;
                 if (change.freshQueue) {
                   personal?.discardPersonal();
@@ -401,7 +410,12 @@ export function useAccountPostObserver(
                 break;
             }
           },
-          connectionChanged,
+          (available) => {
+            if (owner.signal.aborted) return;
+            readerActive = available;
+            authorsFor(current).setMentionReader(available);
+            connectionChanged(available);
+          },
           () => active.current?.channelId ?? null,
           targetPlatform === "android" ? "workspace" : undefined,
         )
@@ -419,6 +433,7 @@ export function useAccountPostObserver(
       window.removeEventListener("online", retry);
       resume.current = null;
       owner.abort();
+      if (readerActive) authorsFor(current).setMentionReader(false);
       stopDepartures?.();
     };
   }, [account, sessionIssue, retry, scheduledPosts, workingDrafts, personal]);

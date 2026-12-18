@@ -26058,3 +26058,296 @@ test.each(["inbox", "channel"] as const)(
     );
   },
 );
+
+async function chooseMentionChannel(name: string) {
+  const trigger = screen.queryByRole("button", { name: "Open channels" });
+  if (trigger) fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("button", { name }));
+  await screen.findByRole("main", { name });
+}
+
+test("a punctuated person stays clickable when returning before the next username check", async () => {
+  const person = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const account = mount(true, true, {
+    contents: { message: "Ask @vera." },
+    additionalProfiles: [person],
+  });
+  const held = deferred<ReturnType<typeof channelProfile>[]>();
+  const lookups = () =>
+    account.refreshSavedProfiles.mock.calls.filter(([q]) =>
+      q.usernames.includes("vera"),
+    );
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    usernames.includes("vera")
+      ? lookups().length === 1
+        ? [person]
+        : held.promise
+      : [],
+  );
+  try {
+    await screen.findByRole("button", { name: "@vera" });
+    await chooseMentionChannel("Design");
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "@vera" })).toBeNull(),
+    );
+    await chooseMentionChannel("General");
+    await waitFor(() => expect(lookups()).toHaveLength(2));
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeTruthy();
+  } finally {
+    await act(async () => held.resolve([person]));
+  }
+});
+
+test("an active reader reuses verified mentions across channels and rechecks just the changed user", async () => {
+  const person = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const sam = channelProfile({ id: "s".repeat(26), username: "sam" });
+  const account = mount(true, true, {
+    accountEvents: true,
+    contents: { message: "@sam and @vera." },
+    additionalProfiles: [person, sam],
+  });
+  const reader = account.observeChannelEvents.mock.calls[0][4];
+  if (!reader) throw Error("Missing reader");
+  act(() => reader(true));
+  const names = () =>
+    account.refreshSavedProfiles.mock.calls
+      .map(([q]) => q.usernames)
+      .filter((logins) => logins.length);
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    [person, sam].filter((p) => usernames.includes(p.username)),
+  );
+  await screen.findByRole("button", { name: "@vera" });
+  await chooseMentionChannel("Design");
+  await chooseMentionChannel("General");
+  await screen.findByRole("button", { name: "@vera" });
+  await act(async () =>
+    account.deliverAccountNotice({
+      kind: "profileChanged",
+      userId: "z".repeat(26),
+      username: "unrelated",
+    }),
+  );
+  expect(names()).toEqual([["sam", "vera", "vera."]]);
+  await act(async () =>
+    account.deliverAccountNotice({
+      kind: "profileChanged",
+      userId: person.id,
+      username: "vera",
+    }),
+  );
+  await waitFor(() =>
+    expect(names()).toEqual([
+      ["sam", "vera", "vera."],
+      ["vera", "vera."],
+    ]),
+  );
+  await screen.findByRole("button", { name: "@vera" });
+  act(() => reader(false));
+  act(() => reader(true));
+  await waitFor(() => expect(names().at(-1)).toEqual(["sam", "vera", "vera."]));
+  await screen.findByRole("button", { name: "@vera" });
+});
+
+test.each([
+  { hidden: true, source: "directory" },
+  { hidden: false, source: "directory" },
+  { hidden: true, source: "membership" },
+  { hidden: false, source: "membership" },
+])(
+  "a newly visible account can claim the longer punctuated name ($source, hidden $hidden)",
+  async ({ hidden, source }) => {
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    const longer = channelProfile({ id: "p".repeat(26), username: "vera." });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "Ask @vera." },
+      additionalProfiles: [vera],
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("vera") ? [vera] : [],
+    );
+    await screen.findByRole("button", { name: "@vera" });
+    if (hidden) await chooseMentionChannel("Design");
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) => {
+      if (!usernames.includes("vera.")) return [];
+      account.readSavedProfiles.mockResolvedValue({
+        profiles: { [vera.id]: vera, [longer.id]: longer },
+        usernames: { vera: vera.id, "vera.": longer.id },
+        ownershipRevision: "3",
+      });
+      return [longer];
+    });
+    const batches = () =>
+      account.refreshSavedProfiles.mock.calls
+        .map(([q]) => q.usernames)
+        .filter((names) => names.length);
+    await act(async () => {
+      if (source === "directory")
+        await account.deliverAccountNotice({ kind: "directoryExpanded" });
+      else {
+        const audience = account.observeChannelEvents.mock.calls[0][3];
+        if (!audience) throw Error("Missing membership observer");
+        audience({ kind: "membership", channelId: "c".repeat(26) });
+      }
+    });
+    if (hidden) {
+      expect(batches()).toEqual([["vera", "vera."]]);
+      await chooseMentionChannel("General");
+    }
+    await screen.findByRole("button", { name: "@vera." });
+    expect(batches()).toEqual([["vera", "vera."], ["vera."]]);
+  },
+);
+
+test.each([
+  { hidden: false, team: false },
+  { hidden: true, team: false },
+  { hidden: true, team: true },
+])(
+  "a departing peer loses only their own mention until confirmed (hidden $hidden, team $team)",
+  async ({ hidden, team }) => {
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    const sam = channelProfile({ id: "s".repeat(26), username: "sam" });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "@sam and @vera" },
+      additionalProfiles: [vera, sam],
+    });
+    const [, , , audience, reader] = account.observeChannelEvents.mock.calls[0];
+    if (!reader || !audience) throw Error("Missing membership observer");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      [vera, sam].filter((p) => usernames.includes(p.username)),
+    );
+    await screen.findByRole("button", { name: "@vera" });
+    if (hidden) await chooseMentionChannel("Design");
+    account.refreshSavedProfiles.mockResolvedValue([]);
+    const batches = () =>
+      account.refreshSavedProfiles.mock.calls
+        .map(([q]) => q.usernames)
+        .filter((names) => names.length);
+    act(() =>
+      audience(
+        team
+          ? {
+              kind: "teamDeparture",
+              teamId: "t".repeat(26),
+              own: false,
+              departedUserId: vera.id,
+            }
+          : {
+              kind: "membership",
+              channelId: "c".repeat(26),
+              departedUserId: vera.id,
+            },
+      ),
+    );
+    if (hidden) {
+      expect(batches()).toEqual([["sam", "vera"]]);
+      await chooseMentionChannel("General");
+    }
+    await waitFor(() => expect(batches()).toEqual([["sam", "vera"], ["vera"]]));
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+    expect(screen.getByRole("button", { name: "@sam" })).toBeTruthy();
+  },
+);
+
+test.each([true, false])(
+  "losing directory access invalidates a verified guest mention (hidden %s)",
+  async (hidden) => {
+    const guest = channelProfile({
+      id: "v".repeat(26),
+      username: "vera",
+      roles: "system_guest",
+    });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "Ask @vera" },
+      additionalProfiles: [guest],
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      usernames.includes("vera") ? [guest] : [],
+    );
+    await screen.findByRole("button", { name: "@vera" });
+    if (hidden) await chooseMentionChannel("Design");
+    account.refreshSavedProfiles.mockResolvedValue([]);
+    await act(async () =>
+      account.deliverAccountNotice({ kind: "directoryAccessChanged" }),
+    );
+    if (hidden) await chooseMentionChannel("General");
+    await waitFor(() =>
+      expect(
+        account.refreshSavedProfiles.mock.calls.filter(([q]) =>
+          q.usernames.includes("vera"),
+        ),
+      ).toHaveLength(2),
+    );
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+  },
+);
+
+test.each(["rename", "departure", "access"])(
+  "a retired longer login permits the shorter mention only after signed omission despite the stale saved row (%s)",
+  async (source) => {
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    const longer = channelProfile({ id: "p".repeat(26), username: "vera." });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "Ask @vera." },
+      additionalProfiles: [vera, longer],
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      [vera, longer].filter((p) => usernames.includes(p.username)),
+    );
+    await screen.findByRole("button", { name: "@vera." });
+    const held = deferred<(typeof vera)[]>();
+    account.refreshSavedProfiles.mockReturnValueOnce(held.promise);
+    try {
+      if (source === "departure") {
+        const audience = account.observeChannelEvents.mock.calls[0][3];
+        if (!audience) throw Error("Missing membership observer");
+        act(() =>
+          audience({
+            kind: "membership",
+            channelId: "c".repeat(26),
+            departedUserId: longer.id,
+          }),
+        );
+      } else if (source === "access") {
+        await act(async () =>
+          account.deliverAccountNotice({ kind: "directoryAccessChanged" }),
+        );
+      } else
+        await act(async () =>
+          account.deliverAccountNotice({
+            kind: "profileChanged",
+            userId: longer.id,
+            username: "newname",
+          }),
+        );
+      await waitFor(() =>
+        expect(
+          account.refreshSavedProfiles.mock.calls.filter(([q]) =>
+            q.usernames.includes("vera."),
+          ),
+        ).toHaveLength(2),
+      );
+      expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "@vera." })).toBeNull();
+      await act(async () => held.resolve(source === "access" ? [vera] : []));
+      await screen.findByRole("button", { name: "@vera" });
+      expect(screen.queryByRole("button", { name: "@vera." })).toBeNull();
+    } finally {
+      await act(async () => held.resolve([]));
+    }
+  },
+);
