@@ -55,7 +55,8 @@ export type QueuedHistory = {
   deletions: Record<string, PostEventWrite>;
 };
 export type ReactionWork = Pick<Work, "channelId" | "postId" | "revision"> & {
-  action: "done" | "dirty" | "peer" | "exact" | "body";
+  action: "done" | "dirty" | "hidden" | "exact" | "body";
+  peer: boolean;
 };
 type ReactionBaseline = {
   captured: number;
@@ -154,6 +155,8 @@ export function accountHistorySync(
   let viewsDuringCatalog: Map<string, number> | undefined;
   let journalQueued = false;
   let reactionsPending = false;
+  const hiddenReactions = new Set<string>();
+  let historyRevision = 0;
   // Only a signed catalog requested after the event can confirm exclusion.
   let unknownThrough = 0n;
   let catalogThrough = 0n;
@@ -166,7 +169,7 @@ export function accountHistorySync(
       channelId: string;
       at: number;
       delay: number;
-      action: ReactionWork["action"];
+      peer: boolean;
     }
   >();
   let notifyCatalogWait: (() => void) | undefined;
@@ -729,11 +732,11 @@ export function accountHistorySync(
         const unfinished = new Set<string>();
         function defer(
           postId: string,
-          failed: { channelId: string; action: ReactionWork["action"] },
+          failed: { channelId: string; peer: boolean },
         ) {
           failedPosts.add(postId);
           // A cached peer post cannot contribute to received activity.
-          if (failed.action !== "peer")
+          if (!failed.peer)
             for (const team of activityTeams(state, failed.channelId))
               unfinished.add(team);
         }
@@ -745,6 +748,7 @@ export function accountHistorySync(
         }
         for (;;) {
           active.throwIfAborted();
+          const revision = historyRevision;
           const rows = await store.pendingReactions(
             [...skipped],
             [...failedPosts],
@@ -773,6 +777,16 @@ export function accountHistorySync(
             }
             try {
               if (state.channels.has(channelId) && action !== "done") {
+                if (action === "hidden") {
+                  // A cutoff can be lifted by an edit with partial coverage.
+                  // Leave the revision on disk and wait for a channel commit.
+                  failedPosts.add(row.postId);
+                  deferredReactions.delete(row.postId);
+                  hiddenReactions.add(channelId);
+                  if (revision !== historyRevision)
+                    reactionsPending = requested = true;
+                  continue;
+                }
                 if (action === "body" && !checked.has(channelId)) {
                   checked.add(channelId);
                   const last = await store.checkpoint(
@@ -819,7 +833,7 @@ export function accountHistorySync(
               );
               deferredReactions.set(row.postId, {
                 channelId,
-                action,
+                peer: row.peer,
                 delay,
                 at: Date.now() + delay,
               });
@@ -1156,6 +1170,7 @@ export function accountHistorySync(
     sharedReaction = undefined;
     clearTimeout(reactionRetry);
     deferredReactions.clear();
+    hiddenReactions.clear();
     reactionRetry = undefined;
     if (!rateLimited || lifetime.aborted) {
       clearTimeout(retry);
@@ -1172,6 +1187,14 @@ export function accountHistorySync(
   }
   lifetime.addEventListener("abort", disconnect, { once: true });
   return {
+    historyChanged(channelId?: string) {
+      if (!channelId || !connection) return;
+      historyRevision++;
+      if (hiddenReactions.delete(channelId)) {
+        reactionsPending = true;
+        wake();
+      }
+    },
     async reconcileVisit(address: ThreadHistoryAddress, signal: AbortSignal) {
       const { channelId, collapsedThreads, rootId } = address;
       const previous = await store.checkpoint(channelId, collapsedThreads);

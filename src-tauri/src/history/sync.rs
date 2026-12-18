@@ -186,6 +186,7 @@ pub(crate) struct ReactionWork {
     post_id: String,
     revision: String,
     action: String,
+    peer: bool,
 }
 
 // The address alone proves neither ownership nor visibility. A signed
@@ -193,11 +194,10 @@ pub(crate) struct ReactionWork {
 pub(super) const PENDING_REACTIONS: &str = "SELECT w.channel_id,w.post_id,w.revision,
     CASE WHEN p.id IS NULL THEN 'body'
          WHEN p.reaction_observation>=w.revision THEN 'done'
-         WHEN NOT EXISTS (SELECT 1 FROM history_visible_post v WHERE v.id=p.id) THEN 'done'
-         WHEN p.user_id<>(SELECT user_id FROM history_owner WHERE slot=1)
-           THEN CASE WHEN p.reaction_event_observation>=w.revision THEN 'peer' ELSE 'done' END
+         WHEN NOT EXISTS (SELECT 1 FROM history_visible_post v WHERE v.id=p.id) THEN 'hidden'
          WHEN p.reaction_event_observation>=w.revision THEN 'dirty'
-         ELSE 'exact' END
+         ELSE 'exact' END,
+    p.id IS NOT NULL AND p.user_id<>(SELECT user_id FROM history_owner WHERE slot=1)
     FROM history_reaction_work w LEFT JOIN history_post p ON p.id=w.post_id AND p.channel_id=w.channel_id
     WHERE w.channel_id NOT IN (SELECT value FROM json_each(?1))
     AND w.post_id NOT IN (SELECT value FROM json_each(?2))
@@ -369,6 +369,7 @@ impl Operation {
                                 post_id: row.get(1)?,
                                 revision: row.get::<_, i64>(2)?.to_string(),
                                 action: row.get(3)?,
+                                peer: row.get(4)?,
                             })
                         })?
                         .collect::<rusqlite::Result<_>>()?;

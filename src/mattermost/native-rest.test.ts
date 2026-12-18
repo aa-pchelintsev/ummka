@@ -9346,7 +9346,8 @@ test.each([
           {
             channelId,
             postId,
-            action: peer ? "peer" : "dirty",
+            action: "dirty",
+            peer,
             revision: "10",
           },
           account.lifetime,

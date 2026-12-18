@@ -5175,6 +5175,7 @@ export async function openAccountRestConnection(
     },
     accountLifetime.signal,
   );
+  historyChanges.subscribeActivity(historySync.historyChanged);
   return api;
 }
 

@@ -2284,11 +2284,13 @@ test("resumes durable reactions and checks missing bodies once per channel befor
     channelId,
     postId: rootId,
     revision: "1",
+    peer: false,
     action: "dirty",
   };
   const missing: ReactionWork = {
     ...known,
     postId: "m".repeat(26),
+    peer: false,
     action: "body",
   };
   const other = { ...missing, postId: "o".repeat(26) };
@@ -2354,6 +2356,7 @@ test.each([403, 404])(
       channelId,
       postId: rootId,
       revision: "1",
+      peer: false,
       action: "exact",
     };
     store.pendingReactions.mockResolvedValueOnce([row]);
@@ -2433,6 +2436,7 @@ test.each(["held", "failed"])(
       channelId,
       postId: rootId,
       revision: "1",
+      peer: false,
       action: "dirty",
     };
     store.pendingReactions.mockResolvedValueOnce([row]);
@@ -2470,12 +2474,14 @@ test("a failed reaction in one team does not suppress activity in another", asyn
     channelId,
     postId: rootId,
     revision: "1",
+    peer: false,
     action: "dirty",
   };
   const healthy: ReactionWork = {
     channelId: channel,
     postId: "p".repeat(26),
     revision: "2",
+    peer: false,
     action: "dirty",
   };
   store.pendingReactions.mockResolvedValueOnce([failed, healthy]);
@@ -2517,6 +2523,7 @@ test.each([true, false])(
       channelId,
       postId: rootId,
       revision: "12",
+      peer: false,
       action: "dirty",
     };
     try {
@@ -2562,6 +2569,7 @@ test.each([502, 429])(
       channelId,
       postId: rootId,
       revision: "1",
+      peer: false,
       action: "body",
     };
     try {
@@ -2603,7 +2611,7 @@ test("one shared conversation initializes both teams from one recovery sweep and
   };
   owner.catalog.mockResolvedValue(shared);
   store.pendingReactions.mockResolvedValueOnce([
-    { channelId, postId: rootId, action: "dirty", revision: "2" },
+    { channelId, postId: rootId, peer: false, action: "dirty", revision: "2" },
   ]);
   owner.reaction.mockRejectedValueOnce(new TypeError("network"));
   try {
@@ -2634,6 +2642,7 @@ test("a late shared reaction rate limit still gates recovery after live preempti
   const row: ReactionWork = {
     channelId,
     postId: rootId,
+    peer: false,
     action: "dirty",
     revision: "9",
   };
@@ -2694,6 +2703,7 @@ test.each([502, 403])(
     const healthy: ReactionWork = {
       channelId: channel,
       postId: rootId,
+      peer: false,
       action: "dirty",
       revision: "9",
     };
@@ -2725,6 +2735,7 @@ test("failed reaction work skips only that post across multiple batches", async 
       channelId,
       postId: String(i).padStart(26, "0"),
       revision: "1",
+      peer: false,
       action: "dirty",
     }),
   );
@@ -2753,20 +2764,21 @@ test("failed reaction work skips only that post across multiple batches", async 
   }
 });
 
-test.each(["dirty", "peer"] as const)(
-  "a new reaction bypasses a %s retry and only own work holds the baseline",
-  async (action) => {
+test.each([true, false])(
+  "a new reaction bypasses a retry and only own work holds the baseline (peer: %s)",
+  async (peer) => {
     vi.useFakeTimers();
     const { sync, owner, store, channelId, lifetime } = fixture(200);
     const failed: ReactionWork = {
       channelId,
       postId: "a".repeat(26),
-      action,
+      action: "dirty",
+      peer,
       revision: "1",
     };
     const healthy: ReactionWork = {
       ...failed,
-      action: "dirty",
+      peer: false,
       postId: "b".repeat(26),
       revision: "2",
     };
@@ -2784,9 +2796,7 @@ test.each(["dirty", "peer"] as const)(
       sync.online(true);
       await vi.advanceTimersByTimeAsync(0);
       expect(owner.reaction).toHaveBeenCalledTimes(1);
-      expect(owner.initializeActivity).toHaveBeenCalledTimes(
-        action === "peer" ? 1 : 0,
-      );
+      expect(owner.initializeActivity).toHaveBeenCalledTimes(peer ? 1 : 0);
       pending.add(healthy);
       await sync.notice({
         kind: "reactions",
@@ -2835,3 +2845,50 @@ test("shared reaction reads leave the page slot free but apply their rate limit 
     vi.useRealTimers();
   }
 });
+
+test.each([true, false])(
+  "hidden work waits for a new channel commit, including one racing the queue read (racing: %s)",
+  async (racing) => {
+    const { sync, owner, store, lifetime, channelId, rootId } = fixture(100);
+    const row: ReactionWork = {
+      action: "hidden",
+      channelId,
+      postId: rootId,
+      revision: "1",
+      peer: true,
+    };
+    let visible = false,
+      finished = false;
+    function restore() {
+      visible = true;
+      sync.historyChanged(channelId);
+    }
+    store.pendingReactions.mockImplementation(async (_, excluded) => {
+      if (finished || excluded.includes(rootId)) return [];
+      if (visible) return [{ ...row, action: "dirty" }];
+      if (racing) restore();
+      return [row];
+    });
+    store.finishReaction.mockImplementation(async () => {
+      finished = true;
+    });
+    sync.online(true);
+    if (!racing) {
+      await vi.waitFor(() =>
+        expect(owner.initializeActivity).toHaveBeenCalledOnce(),
+      );
+      expect(owner.reaction).not.toHaveBeenCalled();
+      expect(store.finishReaction).not.toHaveBeenCalled();
+      sync.historyChanged("z".repeat(26));
+      expect(store.pendingReactions).toHaveBeenCalledTimes(2);
+      restore();
+    }
+    await vi.waitFor(() => expect(store.finishReaction).toHaveBeenCalledOnce());
+    expect(store.finishReaction).toHaveBeenCalledWith({
+      ...row,
+      action: "dirty",
+    });
+    expect(owner.reaction).toHaveBeenCalledOnce();
+    lifetime.abort();
+  },
+);

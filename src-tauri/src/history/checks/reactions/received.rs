@@ -1184,7 +1184,7 @@ fn reaction_journal_recovers_dirty_own_posts_after_upgrade() -> Result<(), Histo
         .apply(&mut view)?;
         assert_eq!(
             serde_json::to_value(rows).unwrap(),
-            json!([{"channelId":CHANNEL,"postId":ROOT,"action":"dirty","revision":"10"}])
+            json!([{"channelId":CHANNEL,"postId":ROOT,"action":"dirty","peer":false,"revision":"10"}])
         );
     }
     Ok(())
@@ -1306,7 +1306,8 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
     assert_eq!(first.as_array().unwrap().len(), 1);
     let peer = &first[0];
     assert_eq!(peer["postId"], OTHER);
-    assert_eq!(peer["action"], "peer");
+    assert_eq!(peer["action"], "dirty");
+    assert_eq!(peer["peer"], true);
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address(OTHER), false)?
     else {
         panic!("missing pending event");
@@ -1333,7 +1334,8 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
     .apply(&mut view)?;
     let again = pending_reactions(&mut view)?;
     let removal = &again[0];
-    assert_eq!(removal["action"], "peer");
+    assert_eq!(removal["action"], "dirty");
+    assert_eq!(removal["peer"], true);
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address(OTHER), false)?
     else {
         panic!("missing removal");
@@ -1353,5 +1355,65 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
             .is_empty()
     );
     assert_eq!(pending_reactions(&mut view)?, json!([]));
+    Ok(())
+}
+
+#[test]
+fn an_event_before_the_first_peer_page_requires_exact_confirmation() -> Result<(), HistoryError> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
+    catalog(&mut view)?;
+    let address = crate::realtime::PostReactionAddress {
+        channel_id: CHANNEL.into(),
+        post_id: OTHER.into(),
+    };
+    let load = view.begin_channel_load(CHANNEL)?;
+    view.invalidate_post_reactions(vec![address.clone()])?;
+    assert_eq!(pending_reactions(&mut view)?[0]["action"], "body");
+    let mut peer = post(OTHER, 10, Some(json!([])));
+    peer["userId"] = json!(BOB);
+    view.apply_channel_page(load, &[serde_json::from_value(peer).unwrap()])?;
+    let work = pending_reactions(&mut view)?;
+    assert_eq!(work[0]["peer"], true);
+    assert_eq!(work[0]["action"], "exact");
+    let ReactionRead::Needed { load } = view.begin_live_reaction_load(address, true)? else {
+        panic!("missing exact read")
+    };
+    view.store_live_reactions(load, vec![])?.unwrap();
+    assert_eq!(pending_reactions(&mut view)?[0]["action"], "done");
+    Ok(())
+}
+
+#[test]
+fn partial_body_restoration_resumes_reactions_after_a_cutoff() -> Result<(), HistoryError> {
+    for author in [ALICE, BOB] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
+        catalog(&mut view)?;
+        let load = view.begin_channel_load(CHANNEL)?;
+        let mut body = post(ROOT, 10, Some(json!([])));
+        body["userId"] = json!(author);
+        view.apply_channel_page(load, &[serde_json::from_value(body.clone()).unwrap()])?;
+        view.invalidate_post_reactions(vec![crate::realtime::PostReactionAddress {
+            channel_id: CHANNEL.into(),
+            post_id: ROOT.into(),
+        }])?;
+        let expected = pending_reactions(&mut view)?;
+        let load = view.begin_channel_load(CHANNEL)?;
+        let mut cut = super::window(json!({"kind":"latest"}), &[], &[]);
+        cut.first_inaccessible_post_time = Some(1);
+        view.apply_channel_window(load, &cut)?;
+        assert_eq!(pending_reactions(&mut view)?[0]["action"], "hidden");
+        let load = view.begin_channel_load(CHANNEL)?;
+        body.as_object_mut().unwrap().remove("reactions");
+        body["updateAt"] = json!(11);
+        view.apply_channel_events(
+            load,
+            vec![serde_json::from_value(body).unwrap()],
+            vec![],
+            &[],
+        )?;
+        assert_eq!(pending_reactions(&mut view)?, expected);
+    }
     Ok(())
 }
