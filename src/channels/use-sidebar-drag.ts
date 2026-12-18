@@ -425,7 +425,11 @@ export function useSidebarDrag(
 
     function pointerUp(event: PointerEvent) {
       if (waiting?.id !== event.pointerId) return;
-      if (waiting.source.kind === "category" && event.button !== 0)
+      if (
+        waiting.source.kind === "category" &&
+        (event.button !== 0 ||
+          !(event.target instanceof Node && scroll?.contains(event.target)))
+      )
         return cancel();
       if (active?.kind === "pointer" && list && scroll) {
         const target = pointerTarget(
@@ -530,6 +534,12 @@ export function useSidebarDrag(
     }
 
     function focusChange(event: FocusEvent) {
+      if (
+        waiting?.source.kind === "category" &&
+        event.target instanceof Element &&
+        event.target.closest("dialog[open]")
+      )
+        return cancel();
       if (active?.kind === "keyboard" && event.target !== active.source.node)
         cancel();
     }

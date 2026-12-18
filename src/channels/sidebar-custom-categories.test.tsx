@@ -14,7 +14,12 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import { App } from "../App.tsx";
-import { isAndroid, isMobile, usesMacOSOverlay } from "../build-platform.ts";
+import {
+  isAndroid,
+  isMobile,
+  usesCommandKey,
+  usesMacOSOverlay,
+} from "../build-platform.ts";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
 import { accountCategoryEdits } from "../mattermost/account-category-edits.ts";
 import { createChannelMembershipChanges } from "../mattermost/channel-membership-changes.ts";
@@ -1269,6 +1274,34 @@ test.runIf(!isMobile).each([
     dragPointer(scroll, "pointerup", 32, 0, button);
     expect(move).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
+    expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
+  },
+);
+
+test.runIf(!isMobile)(
+  "opening Quick Switch cancels a category drag before a backdrop release",
+  async () => {
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const scroll = categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(scroll, "pointermove", 32);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    fireEvent.keyDown(document, {
+      code: "KeyK",
+      key: "k",
+      metaKey: usesCommandKey,
+      ctrlKey: !usesCommandKey,
+    });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Find a channel",
+    });
+    expect(document.querySelector(".sidebar-drop-line")).toBeNull();
+    dragPointer(dialog, "pointerup", 32);
+    expect(move).not.toHaveBeenCalled();
     expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
   },
 );
