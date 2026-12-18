@@ -3472,3 +3472,50 @@ test.each(["queue", "archive", "disconnect"])(
     }
   },
 );
+
+test("an earlier summary cannot close an open cursor during a replacement queue scan", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, store, created, channelId, lifetime } = fixture(100);
+  const old = pending<void>(),
+    point = pending<void>();
+  const open = { updated: 100, ids: [], incomplete: true };
+  await store.advance(channelId, true, await store.checkpoint(), open);
+  store.advance.mockClear();
+  const catalog = await owner.catalog();
+  catalog.threads.clear();
+  owner.catalog.mockResolvedValue(catalog);
+  owner.summary.mockReturnValueOnce(old.promise);
+  owner.verifyPost.mockReturnValueOnce(point.promise);
+  const id = created("7").postId;
+  store.members.mockImplementation(async (_channel, _root, after) =>
+    after ? [] : [{ id, reply: true }],
+  );
+  let replaced = false;
+  owner.page.mockImplementation(async (q) => ({
+    changes: replaced
+      ? []
+      : [{ id, rootId: "o".repeat(26), createAt: 101, version: 101 }],
+    order: [],
+    oldest: 101,
+    updated: 101,
+    limited: replaced && q.kind === "since",
+  }));
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(owner.summary).toHaveBeenCalledOnce();
+    replaced = true;
+    sync.freshQueue(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(owner.verifyPost).toHaveBeenCalledOnce();
+    old.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await store.checkpoint()).toEqual(open);
+    expect(store.advance).not.toHaveBeenCalled();
+  } finally {
+    lifetime.abort();
+    old.resolve();
+    point.resolve();
+    vi.useRealTimers();
+  }
+});

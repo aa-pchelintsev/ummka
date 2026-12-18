@@ -691,6 +691,9 @@ export function accountHistorySync(
     }
     const nextMarks = { ...boundary.threads };
     async function finishRecovery() {
+      // A replacement queue keeps the connection alive and can reuse the
+      // same open checkpoint. Its gap needs its own signed verification.
+      if (generation !== queueGeneration || state !== catalog) return;
       for (const id of ready)
         nextMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
       await checkpoint(delta, nextMarks);
@@ -703,7 +706,11 @@ export function accountHistorySync(
         if (!address) continue;
         void fill
           .then(async () => {
-            if (!signal.aborted && catalog?.threads.has(id))
+            if (
+              !signal.aborted &&
+              generation === queueGeneration &&
+              catalog?.threads.has(id)
+            )
               await saveThreadMark(
                 address,
                 Math.max(threadMarks[id], mark, delta.updated),
