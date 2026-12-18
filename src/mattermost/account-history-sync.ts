@@ -173,12 +173,9 @@ export function accountHistorySync(
   let backoff = 1000;
   let retryAt = 0;
   let rateLimited = false;
-  const cappedChecks = new Map<
-    string,
-    { controller: AbortController; resume: () => void }
-  >();
+  const cappedChecks = new Map<string, AbortController>();
   function cancelCapped(channelId: string) {
-    cappedChecks.get(channelId)?.controller.abort();
+    cappedChecks.get(channelId)?.abort();
     cappedChecks.delete(channelId);
   }
   function retainCapped(previous: Catalog | undefined, state: Catalog) {
@@ -356,28 +353,22 @@ export function accountHistorySync(
     // A replacement queue can arrive before this sweep registers a scan.
     // Only its own pages can exclude bodies from the new verification.
     if (generation !== queueGeneration) return;
-    async function scan(next: () => Promise<boolean>, active: AbortSignal) {
-      while (!(await next())) active.throwIfAborted();
+    if (!state.collapsed) {
+      const next = savedBodyChecks(channelId, null, confirmed, signal, {
+        state,
+        summaries: false,
+        yieldToJournal,
+      });
+      while (!(await next())) signal.throwIfAborted();
+      return;
     }
-    if (!state.collapsed)
-      return scan(
-        savedBodyChecks(channelId, null, confirmed, signal, {
-          state,
-          summaries: false,
-          yieldToJournal,
-        }),
-        signal,
-      );
-    const previous = cappedChecks.get(channelId);
-    if (previous) return previous.resume();
-
-    // Each cursor holds one SQLite page and at most one outstanding read.
-    // Retry only the failed cursor, at the same row, without waiting for
-    // the other pass or repeating a completed pass.
+    if (cappedChecks.has(channelId)) return;
     const controller = new AbortController();
+    cappedChecks.set(channelId, controller);
     const active = AbortSignal.any([signal, controller.signal]);
-    let remaining = 2;
-    function pass(summaries: boolean) {
+    // Each cursor holds one SQLite page and one outstanding read. A retry
+    // stays at that row even if the catalog or the other pass is unavailable.
+    async function pass(summaries: boolean) {
       const next = savedBodyChecks(channelId, null, confirmed, active, {
         state,
         summaries,
@@ -385,35 +376,48 @@ export function accountHistorySync(
           if (journalQueued && running) await running;
         },
       });
-      let ready = true;
-      return async () => {
-        if (!ready || active.aborted) return;
-        ready = false;
+      let delay = 1000;
+      let due = 0;
+      while (!active.aborted) {
+        const wait = Math.max(due, rateLimited ? retryAt : 0) - Date.now();
+        if (wait > 0) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(done, wait);
+            function done() {
+              clearTimeout(timer);
+              active.removeEventListener("abort", done);
+              resolve();
+            }
+            active.addEventListener("abort", done, { once: true });
+          });
+          continue;
+        }
         try {
-          await scan(next, active);
+          if (await next()) return;
+          delay = 1000;
         } catch (error) {
           if (active.aborted) return;
-          ready = true;
-          recover = true;
-          later(error);
-          return;
+          if (rateLimitedResponse(error)) later(error);
+          else if (error instanceof ResponseError) {
+            void releaseErrorBody(error);
+            if ([403, 404].includes(error.response.status)) {
+              recover = true;
+              later();
+            }
+          }
+          due = Date.now() + delay;
+          delay = Math.min(delay * 2, 60000);
         }
-        if (active.aborted || --remaining > 0) return;
-        cappedChecks.delete(channelId);
-        if (baseline.size && !reactionsPending && !reactionTurn) {
-          reactionsPending = true;
-          wake();
-        }
-      };
+      }
     }
-    const points = pass(false);
-    const summaries = pass(true);
-    function resume() {
-      void points();
-      void summaries();
-    }
-    cappedChecks.set(channelId, { controller, resume });
-    resume();
+    void Promise.all([pass(false), pass(true)]).then(() => {
+      if (active.aborted) return;
+      cappedChecks.delete(channelId);
+      if (baseline.size && !reactionsPending && !reactionTurn) {
+        reactionsPending = true;
+        wake();
+      }
+    });
   }
   async function readRecoveryPage(
     state: Catalog,

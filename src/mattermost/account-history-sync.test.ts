@@ -3399,3 +3399,76 @@ test("a capped reply retries at its own cursor while a summary waits behind a fu
     vi.useRealTimers();
   }
 });
+
+test.each([503, 429])(
+  "capped retries respect backoff without another catalog after %s",
+  async (status) => {
+    vi.useFakeTimers();
+    const { sync, owner, store, lifetime, first, last } = cappedPassFixture();
+    const held = pending<void>();
+    owner.summary.mockReturnValue(held.promise);
+    const catalog = await owner.catalog();
+    owner.catalog
+      .mockClear()
+      .mockResolvedValueOnce(catalog)
+      .mockRejectedValue(
+        new ResponseError(new Response(null, { status: 503 })),
+      );
+    owner.verifyPost.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status, headers: { "retry-after": "3" } }),
+      ),
+    );
+    try {
+      sync.online(true);
+      const wait = status === 429 ? 3000 : 1000;
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(owner.verifyPost).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(owner.verifyPost.mock.calls.map(([, id]) => id)).toEqual([
+        first,
+        first,
+        last,
+      ]);
+      expect(owner.catalog).toHaveBeenCalledOnce();
+      expect(store.advance).toHaveBeenCalledOnce();
+      expect(owner.initializeActivity).not.toHaveBeenCalled();
+    } finally {
+      lifetime.abort();
+      held.resolve();
+      vi.useRealTimers();
+    }
+  },
+);
+test.each(["queue", "archive", "disconnect"])(
+  "a %s change retires a delayed point retry",
+  async (change) => {
+    vi.useFakeTimers();
+    const { sync, owner, lifetime, channelId } = cappedPassFixture();
+    owner.verifyPost.mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    );
+    try {
+      sync.online(true);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(owner.verifyPost).toHaveBeenCalledOnce();
+      const empty = await owner.catalog();
+      empty.channels.clear();
+      empty.threads.clear();
+      owner.catalog.mockResolvedValue(empty);
+      if (change === "queue") sync.freshQueue(2);
+      else if (change === "archive")
+        await sync.notice({
+          kind: "channelStateChanged",
+          channelId,
+          archived: true,
+        });
+      else sync.online(false);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(owner.verifyPost).toHaveBeenCalledOnce();
+    } finally {
+      lifetime.abort();
+      vi.useRealTimers();
+    }
+  },
+);
