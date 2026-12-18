@@ -166,7 +166,8 @@ macro_rules! sidebar_channel_columns {
 const READ_CHANNELS: &str = concat!(
     "SELECT ",
     sidebar_channel_columns!(),
-    " FROM sidebar_channel LEFT JOIN channel_read_state USING (channel_id) WHERE team_id = ?1 ORDER BY position"
+    ", channel_read_state.member_order, channel_read_state.total_order
+     FROM sidebar_channel LEFT JOIN channel_read_state USING (channel_id) WHERE team_id = ?1 ORDER BY position"
 );
 const WORKING_PERSONAL_CHANNEL: &str = concat!(
     "SELECT ",
@@ -287,11 +288,7 @@ impl SidebarData {
         })
     }
 
-    fn read(tx: &Transaction<'_>, team: &str) -> rusqlite::Result<Self> {
-        let channels = tx
-            .prepare_cached(READ_CHANNELS)?
-            .query_map([team], SidebarChannel::read_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+    fn read_categories(tx: &Transaction<'_>, team: &str) -> rusqlite::Result<Vec<SidebarCategory>> {
         let mut categories = tx
             .prepare_cached(READ_CATEGORIES)?
             .query_map([team], |r| {
@@ -316,10 +313,7 @@ impl SidebarData {
                 .ok_or(rusqlite::Error::InvalidQuery)?;
             category.channel_ids.push(row.get(1)?);
         }
-        Ok(Self {
-            channels,
-            categories,
-        })
+        Ok(categories)
     }
 
     fn replace(&self, tx: &Transaction<'_>, team: &str, observation: i64) -> rusqlite::Result<()> {
@@ -436,24 +430,35 @@ impl AccountHistory {
                 [team],
                 |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, bool>(1)?, row.get::<_, String>(2)?)),
             ).optional()?;
-            saved.map(|(selected_channel, explicit_list, version)| {
-                let selection = match selected_channel.as_ref() {
-                    Some(channel_id) => SidebarSelection::Channel { channel_id: channel_id.clone(), version },
-                    None if explicit_list => SidebarSelection::List { version },
-                    None => SidebarSelection::Initial { version },
-                };
-                let mut orders = tx.prepare_cached("SELECT channel_id, CAST(member_order AS TEXT), CAST(total_order AS TEXT)
-                    FROM sidebar_channel JOIN channel_read_state USING (channel_id) WHERE team_id=?1")?;
-                let mut rows = orders.query([team])?;
-                let mut member_orders = BTreeMap::new();
-                let mut total_orders = BTreeMap::new();
-                while let Some(row) = rows.next()? {
-                    let channel: String = row.get(0)?;
-                    member_orders.insert(channel.clone(), row.get(1)?);
-                    total_orders.insert(channel, row.get(2)?);
+            let Some((selected_channel, explicit_list, version)) = saved else {
+                return Ok(None);
+            };
+            let selection = match selected_channel.as_ref() {
+                Some(channel_id) => SidebarSelection::Channel { channel_id: channel_id.clone(), version },
+                None if explicit_list => SidebarSelection::List { version },
+                None => SidebarSelection::Initial { version },
+            };
+            let mut channels = Vec::new();
+            let mut member_orders = BTreeMap::new();
+            let mut total_orders = BTreeMap::new();
+            let mut query = tx.prepare_cached(READ_CHANNELS)?;
+            let mut rows = query.query([team])?;
+            while let Some(row) = rows.next()? {
+                let channel = SidebarChannel::read_row(row)?;
+                // Both orders are non-null together. A missing read state has no entry.
+                if let Some(member) = row.get::<_, Option<i64>>(22)? {
+                    member_orders.insert(channel.id.clone(), member.to_string());
+                    total_orders.insert(channel.id.clone(), row.get::<_, i64>(23)?.to_string());
                 }
-                Ok(SidebarSnapshot { member_orders, total_orders, data: SidebarData::read(tx, team)?, selected_channel, selection })
-            }).transpose()
+                channels.push(channel);
+            }
+            Ok(Some(SidebarSnapshot {
+                data: SidebarData { channels, categories: SidebarData::read_categories(tx, team)? },
+                member_orders,
+                total_orders,
+                selected_channel,
+                selection,
+            }))
         })
     }
 

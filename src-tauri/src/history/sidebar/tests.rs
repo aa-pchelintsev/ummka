@@ -325,6 +325,43 @@ fn upgrades_populated_directories_with_unknown_roles_and_restores_the_next_assig
 }
 
 #[test]
+fn sidebar_keeps_missing_read_state_distinct_from_zero_and_large_orders() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    teams(&mut db, &[TEAM]);
+    let data = sidebar(2);
+    save(&mut db, TEAM, &data);
+    let absent = &data.channels[0].id;
+    let present = &data.channels[1].id;
+    db.write(|tx| {
+        tx.execute(
+            "DELETE FROM channel_read_state WHERE channel_id=?1",
+            [absent],
+        )?;
+        tx.execute(
+            "UPDATE channel_read_state SET member_order=0, total_order=?2 WHERE channel_id=?1",
+            params![present, i64::MAX],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    drop(db);
+    let saved = open(root.path()).read_sidebar(TEAM).unwrap().unwrap();
+    assert_eq!(saved.data.channels.len(), 2);
+    assert_eq!(saved.data.channels[0].id, *absent);
+    assert_eq!(saved.data.channels[0].msg_count, None);
+    assert_eq!(saved.data.channels[1], data.channels[1]);
+    assert_eq!(
+        saved.member_orders,
+        BTreeMap::from([(present.clone(), "0".into())])
+    );
+    assert_eq!(
+        saved.total_orders,
+        BTreeMap::from([(present.clone(), i64::MAX.to_string())])
+    );
+}
+
+#[test]
 fn scoped_order_and_id_lookups_use_indexes_at_workspace_sizes() {
     let root = tempdir().unwrap();
     let mut db = open(root.path());
