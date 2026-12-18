@@ -1635,3 +1635,40 @@ test("a rename crossing the first username batch invalidates the match and its s
   await act(async () => fresh.resolve([]));
   expect(view.result.current.mentionUsernames?.member).toBeUndefined();
 });
+
+test("checked punctuation survives a team remount until a directory change", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  const held = deferred<(typeof member)[]>();
+  connection.profileReads
+    .mockResolvedValueOnce([member])
+    .mockReturnValueOnce(held.promise);
+  const mount = () =>
+    renderHook(() =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: ["member", "member."] },
+        true,
+        sessionIssue,
+      ),
+    );
+  const first = mount();
+  await waitFor(() =>
+    expect(first.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  expect(first.result.current.unmatchedMentions?.has("member.")).toBe(true);
+  first.unmount();
+  authors.setMentionReader(false);
+  authors.setMentionReader(true);
+  const second = mount();
+  expect(second.result.current.unmatchedMentions?.has("member.")).toBe(true);
+  await act(async () => {});
+  expect(connection.profileReads).toHaveBeenCalledOnce();
+  act(() => authors.invalidateMissingMentions());
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(second.result.current.unmatchedMentions?.has("member.")).toBe(false);
+  await act(async () => held.resolve([]));
+  expect(second.result.current.unmatchedMentions?.has("member.")).toBe(true);
+});

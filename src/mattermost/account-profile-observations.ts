@@ -176,6 +176,7 @@ export function createWarmAuthorProfiles() {
     ambiguous?: boolean;
     refused?: boolean;
     invalidated?: boolean;
+    omission?: { order: number; ownership: bigint };
     retiredId?: string;
     // A matched chunk can still be waiting for its saved profile echo.
     matchedId?: string;
@@ -183,6 +184,7 @@ export function createWarmAuthorProfiles() {
   };
   const mentionOwners = new Map<string, Binding>();
   let observingMentions = false;
+  let interrupted = false;
   const visibleNames = new Map<object, ReadonlySet<string>>();
   function isMentionVisible(name: string) {
     return [...visibleNames.values()].some((names) => names.has(name));
@@ -498,6 +500,7 @@ export function createWarmAuthorProfiles() {
         profile: undefined,
         id: undefined,
         invalidated: true,
+        omission: undefined,
         matchedId: undefined,
       });
     }
@@ -659,6 +662,7 @@ export function createWarmAuthorProfiles() {
         lookup?: Binding["lookup"];
         order: number;
         verified: boolean;
+        omitted: boolean;
         retiredId?: string;
         blocksGroup: boolean;
         withholdsAlias: boolean;
@@ -685,12 +689,21 @@ export function createWarmAuthorProfiles() {
             !profile &&
             Boolean(binding.refused || binding.invalidated || blocksGroup);
           const ownershipRevision = binding.claimFloor ?? 0n;
+          const omitted = Boolean(
+            binding.omission &&
+              binding.omission.order >= binding.order &&
+              binding.omission.ownership === ownershipRevision &&
+              !blocksGroup &&
+              !binding.refused &&
+              (!binding.lookup?.id || binding.lookup.id === binding.retiredId),
+          );
           next.set(
             name,
             previous?.order === binding.order &&
               previous.profile === profile &&
               previous.lookup === binding.lookup &&
               previous.verified === verified &&
+              previous.omitted === omitted &&
               previous.retiredId === binding.retiredId &&
               previous.blocksGroup === blocksGroup &&
               previous.withholdsAlias === withholdsAlias &&
@@ -701,6 +714,7 @@ export function createWarmAuthorProfiles() {
                   lookup: binding.lookup,
                   order: binding.order,
                   verified,
+                  omitted,
                   retiredId: binding.retiredId,
                   blocksGroup,
                   withholdsAlias,
@@ -717,6 +731,13 @@ export function createWarmAuthorProfiles() {
       };
     },
     observesMentions: () => observingMentions && !closed,
+    // A view can detach between connection loss and recovery. Each reader
+    // and socket pair shares a single interruption across view lifetimes.
+    mentionConnectionChanged(available: boolean) {
+      const reconnect = interrupted && available;
+      interrupted = !available;
+      if (reconnect) this.invalidateMentions();
+    },
     setMentionReader(active: boolean) {
       observingMentions = active;
     },
@@ -787,6 +808,10 @@ export function createWarmAuthorProfiles() {
     clearWarmMentionProfiles() {
       let removed = false;
       for (const [name, binding] of mentionOwners) {
+        if (binding.omission) {
+          binding.omission = undefined;
+          removed = true;
+        }
         if (binding.profile) {
           // A disconnect ends the signed lookup cycle. SQLite's ordered
           // username binding still applies to aliases held by open windows.
@@ -922,6 +947,7 @@ export function createWarmAuthorProfiles() {
         observeMentionLookup(
           batch: ReadonlyMap<string, string | null>,
           order: number,
+          omissionRevision: (name: string) => bigint | undefined,
         ) {
           if (!reads.has(pending)) return false;
           // A first lookup only learns its IDs on return. A rename can have
@@ -948,9 +974,21 @@ export function createWarmAuthorProfiles() {
               mentionOwners.set(name, binding);
               added = true;
             }
-            if (id !== null && order >= binding.order) {
+            if (order < binding.order || order < (binding.omission?.order ?? 0))
+              continue;
+            if (id !== null) {
               binding.order = order;
               binding.matchedId = id;
+              if (binding.omission) {
+                binding.omission = undefined;
+                added = true;
+              }
+            } else {
+              const ownership = omissionRevision(name);
+              if (observingMentions && ownership !== undefined) {
+                binding.omission = { order, ownership };
+                added = true;
+              }
             }
           }
           if (added) {

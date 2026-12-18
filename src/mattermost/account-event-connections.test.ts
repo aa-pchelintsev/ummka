@@ -958,6 +958,56 @@ test.each([false, true])(
   },
 );
 
+test("a reconnect that crosses desktop view detachment retires confirmed mentions once", async () => {
+  let events!: Parameters<Account["observeChannelEvents"]>;
+  const lifetime = new AbortController().signal;
+  vi.mocked(openAccountRestConnection).mockResolvedValue({
+    lifetime,
+    close: async () => {},
+    observeChannelEvents: (...args: typeof events) => {
+      events = args;
+      return new Promise<void>(() => {});
+    },
+  } as unknown as Account);
+  const pool = accountEventConnections({
+    opened: vi.fn(),
+    closed: vi.fn(),
+    notice: vi.fn(),
+  });
+  const lease = await pool.acquire("north", "u");
+  const authors = accountProfilesFor(lease.lifetime);
+  const owner = new AbortController();
+  const watching = lease.observeChannelEvents(async () => {}, owner.signal);
+  try {
+    events[2]?.("connected");
+    events[4]?.(true);
+    events[3]?.({
+      kind: "policyChanged",
+      policyGeneration: 1,
+      freshQueue: true,
+    });
+    events[3]?.({ kind: "policyChanged", policyGeneration: 2 });
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    authors.rememberMention("vera", authors.nextMentionOrder(), vera, true);
+    const select = authors.selectMentionOwners(new Set(["vera"]));
+    expect(select().get("vera")?.verified).toBe(true);
+    const invalidate = vi.spyOn(authors, "invalidateMentions");
+    events[4]?.(false);
+    events[2]?.(null);
+    owner.abort();
+    await watching;
+    events[2]?.("resumed");
+    events[4]?.(true);
+    expect(select().get("vera")?.profile).toBeFalsy();
+    expect(invalidate).toHaveBeenCalledOnce();
+  } finally {
+    owner.abort();
+    await watching;
+    await lease.close();
+    pool.close();
+  }
+});
+
 test("directory notices bypass desktop history compaction while the initial snapshot is held", async () => {
   vi.useFakeTimers();
   try {

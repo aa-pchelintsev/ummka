@@ -382,8 +382,10 @@ function shareAccountEvents(
         },
         signal,
         (value) => {
-          if (socket !== null && value === null)
-            detachedProfiles()?.invalidateMentions();
+          if (!signal.aborted && (socket !== null || value !== null))
+            accountProfilesFor(connection.lifetime).mentionConnectionChanged(
+              value !== null,
+            );
           socket = value;
           view?.[2]?.(value);
         },
@@ -401,7 +403,10 @@ function shareAccountEvents(
           view?.[3]?.(change);
         },
         (value) => {
-          if (reader && !value) detachedProfiles()?.invalidateMentions();
+          if (!signal.aborted && reader !== value)
+            accountProfilesFor(connection.lifetime).mentionConnectionChanged(
+              value,
+            );
           reader = value;
           view?.[4]?.(value);
         },

@@ -297,11 +297,8 @@ export function useWorkspaceProfiles(
         // invalidate the first pane's owner.
         if (!authors.observesMentions()) return true;
         if (known(name)) return false;
-        const previous = seen.observed.get(name);
         return !(
-          previous?.mentionCycle === cycle &&
-          currentOmission(previous, owners.get(name)) &&
-          hasKnownMentionPrefix(name, known)
+          owners.get(name)?.omitted && hasKnownMentionPrefix(name, known)
         );
       }
       const missing = {
@@ -352,7 +349,16 @@ export function useWorkspaceProfiles(
             }
           },
           matched(batch) {
-            if (signal.aborted || !read.observeMentionLookup(batch, order))
+            if (
+              signal.aborted ||
+              !read.observeMentionLookup(batch, order, (name) => {
+                if (!mentionNames.has(name)) return;
+                const owner = ownersAtRequest.get(name);
+                const id = seen.observed.get(name)?.id;
+                if (id !== undefined && id !== owner?.retiredId) return;
+                return owner?.ownershipRevision ?? 0n;
+              })
+            )
               return;
             observedAliases = true;
             for (const [name, id] of batch) {
@@ -574,18 +580,24 @@ export function useWorkspaceProfiles(
       if (mentioned) mentionUsernames[profile.username] = profile.id;
     }
     const unmatchedMentions =
-      online && mentionNames.size && result?.cycle === cycle
+      online && mentionNames.size
         ? new Set(
             [...mentionNames].filter((name) => {
-              const observation = result.observed.get(name);
+              if (claimedMentions.has(name)) return false;
+              const owner = knownOwners.get(name);
+              const observation =
+                result?.cycle === cycle ? result.observed.get(name) : undefined;
+              const local = currentOmission(observation, owner);
+              if (local && result?.confirmed.has(name)) return true;
               return (
-                currentOmission(observation, knownOwners.get(name)) &&
-                (result.confirmed.has(name) ||
-                  (observation?.mentionCycle === cycle &&
-                    hasKnownMentionPrefix(name, (shorter) =>
-                      Object.hasOwn(mentionUsernames, shorter),
-                    ))) &&
-                !claimedMentions.has(name)
+                (owner?.omitted ||
+                  (local && observation?.mentionCycle === cycle)) &&
+                hasKnownMentionPrefix(
+                  name,
+                  (shorter) =>
+                    knownOwners.get(shorter)?.verified === true &&
+                    Object.hasOwn(mentionUsernames, shorter),
+                )
               );
             }),
           )

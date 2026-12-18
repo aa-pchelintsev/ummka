@@ -175,14 +175,12 @@ export function useAccountPostObserver(
         });
     }
     function connectionChanged(available: boolean) {
+      authorsFor(current).mentionConnectionChanged(available);
       if (!available) {
         transport.abort();
         return;
       }
-      if (transport.signal.aborted) {
-        transport = new AbortController();
-        authorsFor(current).invalidateMentions();
-      }
+      if (transport.signal.aborted) transport = new AbortController();
       if (unfinished?.signal.aborted && !owner.signal.aborted)
         startCatalogs(owner.signal);
     }
