@@ -137,6 +137,7 @@ import { readEventReceipt } from "./channel-event-receipts.ts";
 import {
   type CheckedThreadPreviews,
   createChannelHistoryChanges,
+  historyChangesForNotice,
 } from "./channel-history-changes.ts";
 import { historyPageSize } from "./channel-history-page.ts";
 import {
@@ -179,7 +180,6 @@ import {
 } from "./channel-post-event-history.ts";
 import {
   attachCommittedPostFields,
-  type ChannelPostChange as CommittedPostChange,
   channelPostChange,
   committedCards,
   type PostAcknowledgements,
@@ -1507,35 +1507,6 @@ export async function openAccountRestConnection(
         reaction,
         signedReadStartedAt,
       );
-  }
-  function historyChangesForNotice(changes: readonly CommittedPostChange[]) {
-    // Readers get the committed SQLite observations even if REST responses crossed.
-    return changes.map((change) => {
-      if (
-        change.kind === "remove" ||
-        (change.reactions === undefined &&
-          change.acknowledgements === undefined &&
-          (change.channelMentions === undefined ||
-            change.channelMentionsObservation !== undefined) &&
-          change.reminderTarget === undefined)
-      )
-        return change;
-      const {
-        reactions: _reactions,
-        acknowledgements: _acknowledgements,
-        channelMentions: _channelMentions,
-        channelMentionsObservation: _channelMentionsObservation,
-        reminderTarget: _reminderTarget,
-        ...post
-      } = change;
-      return {
-        ...post,
-        ...(change.channelMentionsObservation !== undefined && {
-          channelMentions: change.channelMentions,
-          channelMentionsObservation: change.channelMentionsObservation,
-        }),
-      };
-    });
   }
   let latestPolicyRead: symbol | undefined;
   let policyGeneration = 0;

@@ -58,6 +58,36 @@ type Audience = {
 const audiences = new Map<string, Audience>();
 const publications = new Map<AccountKey, Promise<void>>();
 
+export function historyChangesForNotice(changes: readonly ChannelPostChange[]) {
+  // Readers get the committed SQLite observations even if REST responses crossed.
+  return changes.map((change) => {
+    if (
+      change.kind === "remove" ||
+      (change.reactions === undefined &&
+        change.acknowledgements === undefined &&
+        (change.channelMentions === undefined ||
+          change.channelMentionsObservation !== undefined) &&
+        change.reminderTarget === undefined)
+    )
+      return change;
+    const {
+      reactions: _reactions,
+      acknowledgements: _acknowledgements,
+      channelMentions: _channelMentions,
+      channelMentionsObservation: _channelMentionsObservation,
+      reminderTarget: _reminderTarget,
+      ...post
+    } = change;
+    return {
+      ...post,
+      ...(change.channelMentionsObservation !== undefined && {
+        channelMentions: change.channelMentions,
+        channelMentionsObservation: change.channelMentionsObservation,
+      }),
+    };
+  });
+}
+
 /** One local commit and its publication per account. Network reads are scheduled by the caller. */
 export function createChannelHistoryChanges(account?: string) {
   const key: AccountKey = account ?? Symbol();
