@@ -1,0 +1,14 @@
+button.secondary-action,
+.window-dialog .form-action,
+.window-form footer button:not(.form-action),
+.window-dialog[data-presentation="task"][data-platform="ios"]
+  > .window-dialog__heading[data-confirmation-toolbar]
+  > button {
+  padding: 8px 13px;
+  border: 1px solid var(--strong-divider);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 0.83rem;
+  font-weight: 600;
+}

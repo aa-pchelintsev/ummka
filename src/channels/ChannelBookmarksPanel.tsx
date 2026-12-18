@@ -43,6 +43,7 @@ import { PaneActionIcon } from "./PaneActionIcon.tsx";
 import { PaneSizeToggle } from "./PaneWidthControls.tsx";
 import { ChannelFilePreview } from "./PublishedAttachments.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import "../controls/action-button.css";
 import "./channel-bookmarks.css";
 import { useInfoRead } from "./use-info-read.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -484,7 +485,7 @@ function EditableBookmarks({
         <div className="bookmark-add-strip">
           <button
             type="button"
-            className="bookmark-add"
+            className="bookmark-add secondary-action"
             disabled={!props.online || reading || saving}
             ref={add}
             onClick={() => begin({ action: "add" })}

@@ -81,15 +81,6 @@
 .window-form-close:hover {
   background: var(--canvas);
 }
-.window-form footer button:not(.form-action) {
-  border: 1px solid var(--strong-divider);
-  padding: 8px 13px;
-  border-radius: 6px;
-  background: var(--canvas);
-  color: var(--text);
-  font-weight: 600;
-  font-size: 0.83rem;
-}
 .window-form footer button:not(.form-action):hover {
   background: var(--row-hover);
 }
