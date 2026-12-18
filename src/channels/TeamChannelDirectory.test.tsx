@@ -219,6 +219,10 @@ test("a second click cannot repeat an in-flight join; an old team never navigate
   const join = screen.getByRole("button", { name: "Join" });
   fireEvent.click(join);
   fireEvent.click(join);
+  const dismiss = screen.getByRole("button", {
+    name: isMobile && !isAndroid ? "Cancel" : "Close dialog",
+  });
+  expect(dismiss.hasAttribute("disabled")).toBe(true);
   expect(account.changeOwnMembership).toHaveBeenCalledOnce();
   unmount();
   await act(async () => finish({ kind: "applied" }));
