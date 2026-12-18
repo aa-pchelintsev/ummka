@@ -1,5 +1,9 @@
 import { useId, useRef } from "react";
-import { PromptDialog, useModalDialog } from "../controls/WindowDialog.tsx";
+import {
+  DialogCloseButton,
+  PromptDialog,
+  useModalDialog,
+} from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 
@@ -92,25 +96,12 @@ export function BulkReadConfirmation({
       }}
       heading={<h2 id={id}>{title}</h2>}
       close={
-        <button
-          type="button"
+        <DialogCloseButton
+          iconSize={18}
           className="window-form-close"
-          aria-label={sidebarCategoryCopy[language].close}
+          label={sidebarCategoryCopy[language].close}
           onClick={() => finish(cancel)}
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="m6 6 12 12M18 6 6 18" />
-          </svg>
-        </button>
+        />
       }
       cancel={
         <button type="button" ref={cancelButton} onClick={() => finish(cancel)}>

@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Chevron } from "../channels/ChannelsFrame";
-import { WindowDialog } from "../controls/WindowDialog.tsx";
+import { DialogCloseButton, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { JoinedTeam } from "../mattermost/joined-teams";
 import type { TeamWorkspace } from "./AccountTeamWindow";
 import type { EntryLanguage } from "./language";
@@ -88,26 +88,13 @@ export function TeamSwitchDialog({
         <h2 id={title} ref={heading} tabIndex={-1}>
           {text.title}
         </h2>
-        <button
+        <DialogCloseButton
+          iconSize={18}
           className="team-switch-control"
-          type="button"
-          aria-label={text.close}
+          label={text.close}
           disabled={pending}
           onClick={close}
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="m6 6 12 12M18 6 6 18" />
-          </svg>
-        </button>
+        />
       </header>
       <div className="team-switch-body modal-scroll">
         <div className="team-switch-identity">

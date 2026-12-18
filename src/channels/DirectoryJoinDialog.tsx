@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { isMobile } from "../build-platform.ts";
-import { PromptDialog } from "../controls/WindowDialog.tsx";
+import { DialogCloseButton, PromptDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { LocalPending } from "../mattermost/account-membership.ts";
 import type { readChannelDirectoryPage } from "../mattermost/channel-directory-page.ts";
@@ -188,26 +188,13 @@ export function DirectoryJoinDialog({
       aria-labelledby={id}
       heading={<h2 id={id}>{text.confirm}</h2>}
       close={
-        <button
-          type="button"
+        <DialogCloseButton
+          iconSize={18}
           className="window-form-close"
-          aria-label={text.dismiss}
+          label={text.dismiss}
           disabled={phase === "sending"}
           onClick={close}
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="m6 6 12 12M18 6 6 18" />
-          </svg>
-        </button>
+        />
       }
       cancel={
         <button type="button" disabled={phase === "sending"} onClick={close}>
