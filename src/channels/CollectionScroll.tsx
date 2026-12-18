@@ -175,6 +175,33 @@ export function restoreCollectionRow(
   return true;
 }
 
+export function observeCollectionEdge(
+  root: HTMLElement | null,
+  edge: HTMLElement | null,
+  load: () => void,
+) {
+  if (!edge) return;
+  let active = true;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!active) return;
+      if (
+        entries.some(
+          (entry) => entry.isIntersecting && entry.intersectionRatio > 0,
+        )
+      )
+        load();
+    },
+    { root },
+  );
+  observer.observe(edge);
+  return () => {
+    // Events queued before disconnect can arrive after the pane stops paging.
+    active = false;
+    observer.disconnect();
+  };
+}
+
 export function useCollectionPaging(
   model: { load(beforeAppend?: (count: number) => void): unknown },
   items: readonly { id: string }[],
