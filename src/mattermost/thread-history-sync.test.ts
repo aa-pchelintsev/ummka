@@ -589,3 +589,22 @@ test.each([true, false])(
     expect(read).toHaveBeenCalledTimes(shared ? 2 : 1);
   },
 );
+
+test("a promoted opening survives a failed saved summary lookup", async () => {
+  const read = vi.fn(async () => ({ kind: "missing" as const }));
+  const fetch = vi.fn(async () => ({ kind: "inaccessible" as const }));
+  const visit = vi.fn(async () => ({ verify: false }));
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    read,
+    fetch,
+    visit,
+  );
+  const first = worker.summary(address, async () => {
+    throw "history_storage_unavailable";
+  });
+  const opening = worker.ensure(address, true, false, true);
+  await Promise.all([first, opening]);
+  expect(visit).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledOnce();
+});

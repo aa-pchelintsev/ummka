@@ -3091,3 +3091,84 @@ test("deleting a root during recovery replays the delta for surviving roots whil
     vi.useRealTimers();
   }
 });
+
+test("a capped check waiting on a full fill cannot block recovery or reject a live receipt when deleted", async () => {
+  const { accountThreadHistorySync } = await import("./thread-history-sync.ts");
+  const { readEventReceipt } = await import("./channel-event-receipts.ts");
+  const { sync, owner, store, channelId, created, address, lifetime } =
+    fixture(100);
+  const other = "p".repeat(26),
+    omitted = "o".repeat(26);
+  const catalog = await owner.catalog();
+  catalog.channels.set(other, address.teamId);
+  owner.catalog.mockResolvedValue(catalog);
+  const held = pending<void>(),
+    queued = pending<void>();
+  const worker = accountThreadHistorySync(
+    lifetime.signal,
+    async () => {
+      await held.promise;
+      return { kind: "unavailable", reason: "root" };
+    },
+    vi.fn(),
+  );
+  owner.thread.mockImplementation((a) => worker.ensure(a));
+  owner.cancel.mockImplementation(worker.cancel);
+  owner.page.mockImplementation(async (q) => ({
+    order: [],
+    changes: [],
+    updated: 102,
+    oldest: 101,
+    limited: q.kind === "since" && q.channelId === channelId,
+  }));
+  store.members.mockImplementation(async (c, _r, after) =>
+    c === channelId && !after ? [omitted] : [],
+  );
+  const read = vi.fn(async () => {});
+  owner.verifyPost.mockImplementation(async (_channel, id, signal) => {
+    queued.resolve();
+    await worker.summary({ ...address, rootId: id }, read, signal);
+  });
+  try {
+    sync.online(true);
+    await queued.promise;
+    await vi.waitFor(() =>
+      expect(
+        owner.page.mock.calls.some(([query]) => query.channelId === other),
+      ).toBe(true),
+    );
+    const first = { ...created("7"), channelId: other, rootId: null };
+    await sync.notice({ kind: "posts", changes: [first] });
+    await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+    const second = { ...created("8"), rootId: null };
+    const writing = pending<void>();
+    owner.post.mockImplementationOnce(async () => {
+      await writing.promise;
+      return { result: { kind: "applied" }, changes: [] };
+    });
+    await sync.notice({ kind: "posts", changes: [second] });
+    const receipt = readEventReceipt([second], lifetime.signal);
+    store.queue.mockResolvedValueOnce({
+      revision: "3",
+      deletions: {
+        [channelId]: {
+          kind: "applied",
+          confirmed: [],
+          changes: [{ kind: "remove", id: omitted, channelId }],
+        },
+      },
+    });
+    await sync.notice({
+      kind: "posts",
+      changes: [{ kind: "deleted", channelId, postId: omitted, rootId: null }],
+    });
+    writing.resolve();
+    await expect(receipt).resolves.toMatchObject({
+      result: { kind: "applied" },
+    });
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    held.resolve();
+    lifetime.abort();
+  }
+});

@@ -173,6 +173,7 @@ export function accountHistorySync(
   let backoff = 1000;
   let retryAt = 0;
   let rateLimited = false;
+  const cappedChecks = new Map<string, AbortController>();
   let activeChannel: { id: string; controller: AbortController } | undefined;
   let journalHead: typeof activeChannel;
   let queueGeneration: number | undefined;
@@ -287,8 +288,18 @@ export function accountHistorySync(
         signal.throwIfAborted();
         const id = remaining[0];
         const address = channel && discussion(channel.state, channelId, id);
-        if (address) await owner.verifyPost(channelId, id, signal, address);
-        else await owner.verifyPost(channelId, id, signal);
+        if (address) {
+          try {
+            await owner.verifyPost(channelId, id, signal, address);
+          } catch (error) {
+            // Deleting this root cancels only its own check.
+            if (
+              signal.aborted ||
+              !(error instanceof DOMException && error.name === "AbortError")
+            )
+              throw error;
+          }
+        } else await owner.verifyPost(channelId, id, signal);
         remaining.shift();
       }
       return false;
@@ -301,11 +312,36 @@ export function accountHistorySync(
     signal: AbortSignal,
     yieldToJournal: () => Promise<void>,
   ) {
-    const next = savedBodyChecks(channelId, null, confirmed, signal, {
-      state,
-      yieldToJournal,
-    });
-    while (!(await next())) signal.throwIfAborted();
+    async function scan(active: AbortSignal, yieldTurn: () => Promise<void>) {
+      const next = savedBodyChecks(channelId, null, confirmed, active, {
+        state,
+        yieldToJournal: yieldTurn,
+      });
+      while (!(await next())) active.throwIfAborted();
+    }
+    if (!state.collapsed) return scan(signal, yieldToJournal);
+    // Keep at most one queued root per capped channel. The account journal
+    // must not wait behind full fills, a visit or a summary in backoff.
+    const controller = new AbortController();
+    cappedChecks.set(channelId, controller);
+    const active = AbortSignal.any([signal, controller.signal]);
+    void scan(active, async () => {
+      if (journalQueued && running) await running;
+    }).then(
+      () => {
+        if (active.aborted) return;
+        cappedChecks.delete(channelId);
+        if (baseline.size && !reactionsPending && !reactionTurn) {
+          reactionsPending = true;
+          wake();
+        }
+      },
+      (error) => {
+        if (active.aborted) return;
+        recover = true;
+        later(error);
+      },
+    );
   }
   async function readRecoveryPage(
     state: Catalog,
@@ -706,6 +742,8 @@ export function accountHistorySync(
       const incompleteHeads = new Set<string>();
       const awaitingCatalog = new Set<string>();
       if (!catalog || checking) {
+        for (const check of cappedChecks.values()) check.abort();
+        cappedChecks.clear();
         const revision = catalogRevision;
         const viewTimes = new Map<string, number>();
         viewsDuringCatalog = viewTimes;
@@ -1161,7 +1199,11 @@ export function accountHistorySync(
         retryReactions();
         if (requested && recover) return;
         // An unrelated page failure must not hold back a healthy team.
-        for (const id of [...incompleteHeads, ...deferredChannels])
+        for (const id of [
+          ...incompleteHeads,
+          ...deferredChannels,
+          ...cappedChecks.keys(),
+        ])
           for (const team of activityTeams(state, id)) unfinished.add(team);
         for (const [teamId, snapshot] of baseline) {
           if (unfinished.has(teamId)) continue;
@@ -1420,6 +1462,8 @@ export function accountHistorySync(
       } else if (notice.kind === "channelStateChanged") {
         catalogRevision++;
         if (notice.archived) {
+          cappedChecks.get(notice.channelId)?.abort();
+          cappedChecks.delete(notice.channelId);
           for (const task of [activeChannel, journalHead])
             if (task?.id === notice.channelId) task.controller.abort();
           catalog?.channels.delete(notice.channelId);

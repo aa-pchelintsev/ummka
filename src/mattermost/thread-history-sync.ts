@@ -317,8 +317,8 @@ export function accountThreadHistorySync(
         const refresh = job.refresh;
         const olderTurn = job.olderTurn;
         let complete: boolean;
+        const summary = job.readSummary;
         try {
-          const summary = job.readSummary;
           complete = await step(job);
           // A new event or a full fill can join while the summary is in flight.
           if (summary && (!job.readSummary || job.refresh)) complete = false;
@@ -332,6 +332,9 @@ export function accountThreadHistorySync(
           resumeAt = Math.max(resumeAt, Date.now() + historyRetryAfter(error));
           if (error instanceof ResponseError) await releaseErrorBody(error);
           if (jobs.get(key) !== job) continue;
+          // A promoted fill must reconcile for itself, even when the previous
+          // saved-root lookup failed. The account deadline still applies.
+          if (summary && !job.readSummary) continue;
           // The signed page reader has already committed the loss of access.
           // This root is finished for this sweep and has no verified watermark.
           if (
