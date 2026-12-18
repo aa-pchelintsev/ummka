@@ -1,5 +1,64 @@
 import { expect, test, vi } from "vitest";
-import { createChannelHistoryChanges } from "./channel-history-changes.ts";
+import {
+  createChannelHistoryChanges,
+  historyChangesForNotice,
+} from "./channel-history-changes.ts";
+
+test("page notices keep committed mentions and leave independent fields to their publishers", () => {
+  const post = {
+    kind: "save" as const,
+    id: "post",
+    channelId: "channel",
+    userId: "author",
+    rootId: null,
+    createAt: 1,
+    updateAt: 1,
+    editAt: 0,
+    type: "",
+    message: "Ask in ~general",
+    messageSource: null,
+    hashtags: "",
+    isPinned: false,
+  };
+  const mentions = {
+    general: { displayName: "General", teamName: "workspace" },
+  };
+  const page = Object.freeze({
+    ...post,
+    channelMentions: mentions,
+    reactions: [],
+    acknowledgements: { kind: "notRequested" as const },
+    reminderTarget: { kind: "unavailable" as const },
+  });
+  const removed = {
+    kind: "remove" as const,
+    id: "old",
+    channelId: post.channelId,
+  };
+  const confirmed = {
+    channelMentions: mentions,
+    channelMentionsObservation: "21",
+  };
+  const cleared = {
+    ...post,
+    channelMentions: {},
+    channelMentionsObservation: "22",
+  };
+  const changes = historyChangesForNotice([
+    page,
+    removed,
+    { ...page, ...confirmed },
+    cleared,
+  ]);
+  expect(changes).toStrictEqual([
+    post,
+    removed,
+    { ...post, ...confirmed },
+    cleared,
+  ]);
+  expect(changes[1]).toBe(removed);
+  expect(changes[3]).toBe(cleared);
+});
 
 test("an outstanding commit reaches remaining account views but never a new login", async () => {
   const author = createChannelHistoryChanges("account");
