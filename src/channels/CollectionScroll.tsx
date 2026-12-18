@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
+import { atListStart, firstVisibleRowIndex } from "./list-viewport.ts";
 
 type Props = {
   pane: RefObject<HTMLElement | null>;
@@ -45,23 +46,12 @@ const postRow = (pane: HTMLElement, id: string) =>
     `[data-collection-post="${CSS.escape(id)}"]`,
   );
 
-function firstVisibleRow(rows: NodeListOf<HTMLButtonElement>, top: number) {
-  let first = 0;
-  let end = rows.length;
-  while (first < end) {
-    const middle = first + Math.floor((end - first) / 2);
-    if (rows[middle].getBoundingClientRect().bottom <= top) first = middle + 1;
-    else end = middle;
-  }
-  return first;
-}
-
 export function collectionReadingPlace(
   pane: HTMLElement,
 ): CollectionReadingPlace {
   const rows = pane.querySelectorAll<HTMLButtonElement>(rowSelector);
   const top = pane.getBoundingClientRect().top;
-  const first = firstVisibleRow(rows, top);
+  const first = firstVisibleRowIndex(rows, top);
   const active = document.activeElement;
   const anchors: Anchor[] = [];
   for (const index of [first, first - 1, first + 1, first - 2, first + 2]) {
@@ -305,11 +295,11 @@ export class CollectionScroll extends Component<Props> {
       id && rows
         ? Array.from(rows).findIndex((row) => row.dataset.collectionPost === id)
         : -1;
-    if (!pane?.clientHeight || (pane.scrollTop <= 1 && !old.keepTop))
+    if (!pane?.clientHeight || (atListStart(pane.scrollTop) && !old.keepTop))
       return { rows: [], focused, index };
     const bounds = pane.getBoundingClientRect();
     if (!rows) return { rows: [], focused, index };
-    const first = firstVisibleRow(rows, bounds.top);
+    const first = firstVisibleRowIndex(rows, bounds.top);
     if (old.preserveLeading && !this.props.ownRemoval?.()) {
       const row = rows[first];
       return {

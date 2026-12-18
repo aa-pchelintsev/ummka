@@ -17,6 +17,7 @@ import { useCollectionRefreshVisibility } from "./CollectionReadNotice.tsx";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { collectionCopy } from "./collection-copy.ts";
 import { draftCopy } from "./draft-copy.ts";
+import { atListStart, firstVisibleRowIndex } from "./list-viewport.ts";
 import { PageEdge } from "./PageEdge.tsx";
 import { PanelRetry, PanelState } from "./PanelState.tsx";
 import { PostSummary, useSummaryDates } from "./PostSummary.tsx";
@@ -38,16 +39,15 @@ type State = ReturnType<ThreadInboxModel["getSnapshot"]>;
 type ScrollPlace = ThreadInboxPlace["position"];
 
 function listPlace(list: HTMLElement): ScrollPlace {
-  return list.scrollTop <= 1 ? { top: 0, offset: 0 } : rowPlace(list);
+  return atListStart(list.scrollTop) ? { top: 0, offset: 0 } : rowPlace(list);
 }
 
 // An explicit return to an opened discussion follows the original row even at the top.
 function rowPlace(list: HTMLElement | null): ScrollPlace {
   if (!list) return { top: 0, offset: 0 };
   const top = list.getBoundingClientRect().top;
-  const row = Array.from(
-    list.querySelectorAll<HTMLElement>("[data-inbox-id]"),
-  ).find((node) => node.getBoundingClientRect().bottom > top);
+  const rows = list.querySelectorAll<HTMLElement>("[data-inbox-id]");
+  const row = rows[firstVisibleRowIndex(rows, top)];
   return {
     top: list.scrollTop,
     id: row?.dataset.inboxId,
