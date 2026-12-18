@@ -17,6 +17,7 @@ import {
   mentionableText,
   mentionHandles,
 } from "../mattermost/post-mentions.ts";
+import * as channelIcons from "./DirectoryChannelIcon.tsx";
 import {
   type ComposerCommandSource,
   type ComposerMentionSource,
@@ -1285,6 +1286,7 @@ test("moving through channel choices keeps the live name and current insertion p
       },
     },
     otherRoom,
+    channelRoom(31, "docs", "Документы"),
   ];
   const editor = (rows: typeof joined) => (
     <Editor
@@ -1295,6 +1297,7 @@ test("moving through channel choices keeps the live name and current insertion p
       online={false}
     />
   );
+  const icons = vi.spyOn(channelIcons, "DirectoryChannelIcon");
   const view = render(editor(joined));
   const field = input();
   field.focus();
@@ -1302,7 +1305,15 @@ test("moving through channel choices keeps the live name and current insertion p
   const second = screen.getAllByRole("option")[1];
   expect(displayName).toHaveBeenCalled();
   displayName.mockClear();
-  fireEvent.keyDown(field, { key: "ArrowDown" });
+  icons.mockClear();
+  try {
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(options()).toHaveLength(3);
+    // Only the old and new selections need to render.
+    expect(icons).toHaveBeenCalledTimes(2);
+  } finally {
+    icons.mockRestore();
+  }
   expect(displayName).not.toHaveBeenCalled();
   expect(field.getAttribute("aria-activedescendant")).toBe(second.id);
   const updated = joined.map((room) => ({
