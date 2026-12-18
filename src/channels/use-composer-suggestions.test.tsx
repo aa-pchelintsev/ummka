@@ -119,12 +119,14 @@ function Editor({
   mentions,
   commands,
   edited,
+  complete,
   online = true,
   sessionIssue = () => {},
 }: {
   mentions?: ComposerMentionSource;
   commands?: ComposerCommandSource;
   edited?: boolean;
+  complete?: (text: string) => void;
   online?: boolean;
   sessionIssue?: (issue: "session" | "unauthorized") => void;
 }) {
@@ -140,7 +142,7 @@ function Editor({
     online,
     enabled: true,
     message,
-    change: setMessage,
+    change: complete ?? setMessage,
     sessionIssue,
   });
   return (
@@ -1316,6 +1318,25 @@ test("moving through channel choices keeps the live name and current insertion p
   expect(field.value).toBe("См. ~qa, далее");
   expect(field.selectionStart).toBe(7);
   expect(mentions.channels.search).not.toHaveBeenCalled();
+});
+
+test("clicking an unchanged channel row uses the latest completion callback", () => {
+  const mentions = channelSource();
+  const previous = vi.fn();
+  const current = vi.fn();
+  const view = render(
+    <Editor mentions={mentions} online={false} complete={previous} />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "См. ~диз");
+  const row = screen.getByRole("option", { name: /~design-review/ });
+  view.rerender(
+    <Editor mentions={mentions} online={false} complete={current} />,
+  );
+  fireEvent.click(row);
+  expect(current).toHaveBeenCalledExactlyOnceWith("См. ~design-review ");
+  expect(previous).not.toHaveBeenCalled();
 });
 
 test("late channel results belong to the exact team and do not replace the keyboard choice", async () => {
