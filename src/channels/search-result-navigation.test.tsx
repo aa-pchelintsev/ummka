@@ -4496,6 +4496,30 @@ test("reaction paging returns focus to retry and then the first appended post", 
   expect(document.activeElement).toBe(older);
 });
 
+test("canceling a pending Reactions open leaves Threads visible", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  let finish!: () => void;
+  account.readReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ membership: "0", items: [], next: null });
+      }),
+  );
+  const threads = await screen.findByRole("button", { name: /^Threads/ });
+  fireEvent.click(threads);
+  const entry = await screen.findByRole("button", {
+    name: "Reactions to my messages",
+  });
+  expect(threads.getAttribute("aria-current")).toBe("page");
+  fireEvent.click(entry);
+  expect(threads.getAttribute("aria-current")).toBe("page");
+  fireEvent.keyDown(entry, { key: "Escape" });
+  await act(async () => finish());
+  expect(threads.getAttribute("aria-current")).toBe("page");
+  expect(screen.queryByRole("heading", { name: "Reactions" })).toBeNull();
+});
+
 test("reactions from the Threads list use the main area even with a retained channel", async () => {
   resizeWorkspace(1440);
   fixture();

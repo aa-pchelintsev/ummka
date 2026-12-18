@@ -2518,24 +2518,29 @@ export function ChannelsWorkspace({
     source: Parameters<typeof collections.open>[0],
     opener: HTMLButtonElement,
   ) {
-    dismissDrafts();
-    inbox.close();
-    setInfoChannel(null);
-    setChannelMenuOpen(null);
+    function dismissPanels() {
+      dismissDrafts();
+      inbox.close();
+      setInfoChannel(null);
+      setChannelMenuOpen(null);
+    }
     if (
       source.kind !== "pins" &&
       collections.view?.kind === source.kind &&
       !position
     ) {
+      dismissPanels();
       collections.close();
       return;
     }
-    if (drawerOpener) setPage("conversation");
-    if (search.back) search.dismiss();
-    workspace.messages.clear();
-    setDirectoryOpen(false);
-    collectionReading.current = readChannelPlace();
-    return collections.open(source, opener);
+    return collections.open(source, opener, () => {
+      dismissPanels();
+      if (drawerOpener) setPage("conversation");
+      if (search.back) search.dismiss();
+      workspace.messages.clear();
+      setDirectoryOpen(false);
+      collectionReading.current = readChannelPlace();
+    });
   }
   function rememberChannelReading() {
     if (
@@ -5494,7 +5499,6 @@ export function ChannelsWorkspace({
       className="workspace-window"
       data-width-class={widthClass}
       onFocusCapture={retainResultControl}
-      onKeyDownCapture={collections.cancelPreparation}
       onClickCapture={(event) => {
         collections.cancelPreparation();
         if (
