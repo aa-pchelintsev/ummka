@@ -84,7 +84,10 @@ export type RetainedChannelWindow = {
 
 type Discussion = Pick<
   LocalPost,
-  "channelId" | "threadSummary" | "threadSummaryObservation"
+  | "channelId"
+  | "threadSummary"
+  | "threadSummaryObservation"
+  | "hasSavedEventReply"
 >;
 function pageObservations() {
   return {
@@ -105,9 +108,20 @@ function rememberDiscussions(
       change.threadSummaryObservation === undefined
     )
       continue;
-    const { id, channelId, threadSummary, threadSummaryObservation } = change;
+    const {
+      id,
+      channelId,
+      threadSummary,
+      threadSummaryObservation,
+      hasSavedEventReply,
+    } = change;
     const previous = summaries.get(id);
-    const current = { channelId, threadSummary, threadSummaryObservation };
+    const current = {
+      channelId,
+      threadSummary,
+      threadSummaryObservation,
+      hasSavedEventReply,
+    };
     summaries.set(
       id,
       previous ? withStoredDiscussion(previous, current) : current,
@@ -122,13 +136,7 @@ function applyDiscussion(post: LocalPost, summary?: Discussion) {
     summary.channelId !== post.channelId
   )
     return post;
-  // SQLite derives this fallback from visible replies, independently of the
-  // signed summary. A late observation cannot restore access to a hidden row.
-  return withStoredDiscussion(post, {
-    threadSummary: summary.threadSummary,
-    threadSummaryObservation: summary.threadSummaryObservation,
-    hasSavedEventReply: post.hasSavedEventReply,
-  });
+  return withStoredDiscussion(post, summary);
 }
 
 // The first frame on return comes from memory. Only project committed fields
@@ -879,6 +887,10 @@ export function createTimelineReader(
     };
   }
 
+  function notify() {
+    for (const listener of listeners) listener();
+  }
+
   function publish(next: Snapshot, observations?: PageObservations) {
     // A channel-only recovery replaces the channel window, even while the
     // thread pane is still reading the linked reply.
@@ -908,11 +920,19 @@ export function createTimelineReader(
       const incoming = next.page.posts;
       const posts = incoming.map((post) => {
         const prior = previous.get(post.id);
+        // Visibility is computed from the replies in this SQLite window.
+        // Preserve only the versioned fields from the previous window.
         const body = applyDiscussion(post, prior);
-        const latest = applyDiscussion(
-          body,
-          observations?.discussions.get(post.id),
-        );
+        const current =
+          body.hasSavedEventReply === post.hasSavedEventReply
+            ? body
+            : { ...body, hasSavedEventReply: post.hasSavedEventReply };
+        const notice = observations?.discussions.get(post.id);
+        const latest =
+          notice &&
+          notice.threadSummaryObservation !== post.threadSummaryObservation
+            ? applyDiscussion(current, notice)
+            : current;
         const row = preserveReactions(latest, prior);
         const reaction = observations?.reactions.get(post.id);
         return reaction ? applyReactionPublication(row, reaction) : row;
@@ -989,27 +1009,41 @@ export function createTimelineReader(
       savedNewer: !pageChanged && next.savedNewer,
       savedNewerEdge: !pageChanged && next.savedNewerEdge,
     };
-    for (const listener of listeners) listener();
+    notify();
     if (pageChanged) {
       adjacent.cancel();
       checkSavedEnd();
     }
   }
 
-  function applyReactions(reaction: ReactionPublication) {
+  // A field commit cannot change membership, cursors or access. Keep the
+  // offline edge probe and its result until a window actually replaces them.
+  function applyFields(
+    changes?: readonly ChannelPostChange[],
+    reaction?: ReactionPublication,
+  ) {
+    const observations = pending?.observations ?? projection?.observations;
+    if (reaction && observations)
+      retainNewestReaction(observations.reactions, reaction);
     const { page, focus } = state;
+    if (!page && changes && observations)
+      rememberDiscussions(changes, observations.discussions);
+    const updatedPage =
+      page &&
+      updateRetainedPage(page, changes, reaction, observations?.discussions);
     const reply = focus?.focusedReply;
-    const updatedReply = reply && applyReactionPublication(reply, reaction);
-    const updatedPage = page && applyChannelReactionPublication(page, reaction);
-    if (updatedReply === reply && updatedPage === page) return;
-    publish({
+    const updatedReply =
+      reply && reaction ? applyReactionPublication(reply, reaction) : reply;
+    if (updatedPage === page && updatedReply === reply) return;
+    state = {
       ...state,
       page: updatedPage,
       focus:
-        focus && updatedReply
+        focus && updatedReply !== reply
           ? { ...focus, focusedReply: updatedReply }
           : focus,
-    });
+    };
+    notify();
   }
 
   function clearPage(status: Status, cutoff = 0) {
@@ -1611,26 +1645,8 @@ export function createTimelineReader(
               unavailable,
               confirmedCutoff,
             );
-          const observations =
-            pending?.observations ?? projection?.observations;
-          if (posts?.length) {
-            if (state.page) {
-              const page = updateRetainedPage(
-                state.page,
-                posts,
-                undefined,
-                observations?.discussions,
-              );
-              if (page !== state.page) publish({ ...state, page });
-            } else if (observations)
-              rememberDiscussions(posts, observations.discussions);
-          }
-          if (reaction) {
-            if (observations)
-              retainNewestReaction(observations.reactions, reaction);
-            applyReactions(reaction);
-            return;
-          }
+          if (posts?.length || reaction) applyFields(posts, reaction);
+          if (reaction) return;
           // A catch-up commit can touch an entering row even when none of
           // the mounted rows need reprojection. Invalidate before filtering.
           historyRevision++;

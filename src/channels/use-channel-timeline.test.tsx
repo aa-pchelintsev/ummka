@@ -1355,6 +1355,83 @@ test("notifies only the scoped open account and coalesces commits during local r
   expect(native.refreshChannelHistory).toHaveBeenCalledTimes(1);
 });
 
+test("a committed event invalidation keeps the action for another visible reply", async () => {
+  const native = account();
+  const event = {
+    ...root,
+    type: "system_join_channel",
+    threadSummaryObservation: "10",
+    threadSummary: { replyCount: 2, lastReplyAt: 200, participantIds: [] },
+  };
+  const held = deferred<LocalChannelWindow>();
+  native.readChannelWindow.mockReturnValue(held.promise);
+  const view = open(native, { request: retained(page(event)) });
+  view.result.current.viewport.current = viewport([root.id], false);
+  await waitFor(() => expect(native.readChannelWindow).toHaveBeenCalledOnce());
+  const committed = {
+    ...event,
+    threadSummary: undefined,
+    threadSummaryObservation: "12",
+    hasSavedEventReply: true as const,
+  };
+  act(() =>
+    native.notify(channelId, undefined, [
+      { kind: "remove", channelId, id: reply.id },
+      { ...committed, kind: "save" },
+    ]),
+  );
+  expect(view.result.current.page?.posts[0]).toMatchObject(committed);
+});
+
+test("discussion and reaction commits keep the running offline edge probe", async () => {
+  const native = account();
+  const held = deferred<LocalChannelWindow>();
+  const edge = deferred<LocalChannelWindow>();
+  native.readChannelWindow.mockImplementation(async (q) =>
+    (q.kind === "latest" && q.includeHistorical) ||
+    (q.kind === "around" && q.newer === 1)
+      ? edge.promise
+      : held.promise,
+  );
+  const view = open(native, {
+    request: retained(page(root)),
+    online: false,
+    visible: true,
+  });
+  view.result.current.viewport.current = viewport([root.id], false);
+  const probes = () =>
+    native.readChannelWindow.mock.calls.filter(
+      ([q]) => q.kind === "latest" && q.includeHistorical,
+    );
+  await waitFor(() => expect(probes()).toHaveLength(1));
+  const update = (v: string) =>
+    native.notify(channelId, undefined, [
+      {
+        ...root,
+        kind: "save",
+        threadSummaryObservation: v,
+        threadSummary: { replyCount: 3, lastReplyAt: 300, participantIds: [] },
+      },
+    ]);
+  act(() => update("12"));
+  expect(probes()).toHaveLength(1);
+  expect(probes()[0][1]?.signal?.aborted).toBe(false);
+  await act(async () => edge.resolve(page(newer, root)));
+  expect(view.result.current.savedNewerEdge).toBe(true);
+  act(() => {
+    update("13");
+    native.notifyReaction(new AbortController().signal, {
+      channelId,
+      postId: root.id,
+      observation: "14",
+      reactions: [],
+    });
+  });
+  expect(view.result.current.savedNewer).toBe(true);
+  expect(view.result.current.savedNewerEdge).toBe(true);
+  expect(probes()).toHaveLength(1);
+});
+
 test("a fresh window owns system event visibility even with the same summary version", async () => {
   const native = account();
   const event = {
