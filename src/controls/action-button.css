@@ -1,3 +1,5 @@
+/* Keep the button font above the workspace reset across CSS chunks. */
+.channels-frame .secondary-action,
 button.secondary-action,
 .window-dialog .form-action,
 .window-form footer button:not(.form-action),

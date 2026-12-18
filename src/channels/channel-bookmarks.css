@@ -168,7 +168,7 @@
 .channel-bookmark-body .bookmark-add {
   cursor: pointer;
 }
-.bookmark-add:hover {
+.channel-bookmark-body .bookmark-add:hover {
   background: var(--row-hover);
 }
 .channel-bookmark-body .bookmark-add:disabled {
