@@ -26185,3 +26185,45 @@ test.each([true, false])(
     expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
   },
 );
+
+test("a renamed longer login permits the shorter mention only after signed omission despite the stale saved row", async () => {
+  const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const longer = channelProfile({ id: "p".repeat(26), username: "vera." });
+  const account = mount(true, true, {
+    accountEvents: true,
+    contents: { message: "Ask @vera." },
+    additionalProfiles: [vera, longer],
+  });
+  const reader = account.observeChannelEvents.mock.calls[0][4];
+  if (!reader) throw Error("Missing reader");
+  act(() => reader(true));
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    [vera, longer].filter((p) => usernames.includes(p.username)),
+  );
+  await screen.findByRole("button", { name: "@vera." });
+  const held = deferred<(typeof vera)[]>();
+  account.refreshSavedProfiles.mockReturnValueOnce(held.promise);
+  try {
+    await act(async () =>
+      account.deliverAccountNotice({
+        kind: "profileChanged",
+        userId: longer.id,
+        username: "newname",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        account.refreshSavedProfiles.mock.calls.filter(([q]) =>
+          q.usernames.includes("vera."),
+        ),
+      ).toHaveLength(2),
+    );
+    expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "@vera." })).toBeNull();
+    await act(async () => held.resolve([]));
+    await screen.findByRole("button", { name: "@vera" });
+    expect(screen.queryByRole("button", { name: "@vera." })).toBeNull();
+  } finally {
+    await act(async () => held.resolve([]));
+  }
+});

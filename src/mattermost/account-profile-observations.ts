@@ -164,6 +164,7 @@ export function createWarmAuthorProfiles() {
     ambiguous?: boolean;
     refused?: boolean;
     invalidated?: boolean;
+    renamedId?: string;
     // A matched chunk can still be waiting for its saved profile echo.
     matchedId?: string;
     verified?: boolean;
@@ -334,6 +335,7 @@ export function createWarmAuthorProfiles() {
     committed = false,
   ) {
     const binding = mentionOwners.get(name);
+    if (binding?.invalidated && !committed) return false;
     const floor = binding?.claimFloor ?? 0n;
     if (!grant || grant < floor || conflictsWithSnapshot(binding, id, grant))
       return false;
@@ -624,6 +626,7 @@ export function createWarmAuthorProfiles() {
         lookup?: Binding["lookup"];
         order: number;
         verified: boolean;
+        renamedId?: string;
         blocksGroup: boolean;
         withholdsAlias: boolean;
         ownershipRevision: bigint;
@@ -655,6 +658,7 @@ export function createWarmAuthorProfiles() {
               previous.profile === profile &&
               previous.lookup === binding.lookup &&
               previous.verified === verified &&
+              previous.renamedId === binding.renamedId &&
               previous.blocksGroup === blocksGroup &&
               previous.withholdsAlias === withholdsAlias &&
               previous.ownershipRevision === ownershipRevision
@@ -664,6 +668,7 @@ export function createWarmAuthorProfiles() {
                   lookup: binding.lookup,
                   order: binding.order,
                   verified,
+                  renamedId: binding.renamedId,
                   blocksGroup,
                   withholdsAlias,
                   ownershipRevision,
@@ -708,8 +713,16 @@ export function createWarmAuthorProfiles() {
           binding.lookup?.id === userId ||
           binding.matchedId === userId ||
           name === username
-        )
+        ) {
+          if (
+            username &&
+            username !== name &&
+            userId &&
+            (binding.id === userId || binding.matchedId === userId)
+          )
+            binding.renamedId = userId;
           names.add(name);
+        }
       }
       for (const visible of visibleNames.values())
         for (const name of visible)
@@ -896,6 +909,7 @@ export function createWarmAuthorProfiles() {
           revision: bigint,
           ambiguousNames: readonly string[] = [],
           withdrawnId?: string,
+          signed: readonly ChannelProfile[] = [],
         ) {
           if (!reads.has(pending)) return;
           aliasReceipt = claims;
@@ -919,7 +933,6 @@ export function createWarmAuthorProfiles() {
               continue;
             }
             if (prior?.invalidated && prior.order > readOrder) continue;
-            if (prior?.invalidated && id !== null) prior.invalidated = false;
             const ambiguous = ambiguousNames.includes(name);
             const snapshot = applyOwnershipSnapshot(
               name,
@@ -929,6 +942,22 @@ export function createWarmAuthorProfiles() {
               true,
             );
             if (id !== null) {
+              if (prior?.invalidated) {
+                // SQLite can also report a surviving owner when a different
+                // profile was refused. Only a signed match ends revalidation.
+                if (
+                  !snapshot ||
+                  !signed.some(
+                    (profile) =>
+                      profile.id === id &&
+                      profile.username === name &&
+                      !profile.deleteAt,
+                  )
+                )
+                  continue;
+                prior.invalidated = false;
+                prior.renamedId = undefined;
+              }
               // A later read can already have confirmed this commit's owner.
               const current = mentionOwners.get(name)?.lookup;
               if (

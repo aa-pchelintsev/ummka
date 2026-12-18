@@ -915,7 +915,13 @@ test.each(["rename", "reconnect"])(
       read.observeVisibility({
         [a.id]: { deniedThrough: "0", grantedThrough: revision },
       });
-      read.observeMentionClaims({ [a.username]: a.id }, BigInt(revision));
+      read.observeMentionClaims(
+        { [a.username]: a.id },
+        BigInt(revision),
+        [],
+        undefined,
+        [a],
+      );
       read.publish(
         [a.id],
         () => ({ ...a, nameObservation: revision, updateAt: 2 }),
@@ -930,6 +936,42 @@ test.each(["rename", "reconnect"])(
     expect(target().get(a.username)?.verified).not.toBe(true);
     expect(target().get(a.username)?.profile).toBeFalsy();
     publish(store.begin([a.id]), "3");
+    expect(target().get(a.username)?.verified).toBe(true);
+  },
+);
+
+test.each(["rename", "directory"])(
+  "a surviving SQLite row cannot end a %s recheck",
+  (event) => {
+    const store = createWarmAuthorProfiles();
+    const names = new Set([a.username]);
+    store.pinMentionNames({}, names);
+    const target = store.selectMentionOwners(names);
+    const old = store.begin([a.id]);
+    const person = { ...a, nameObservation: "1", updateAt: 1 };
+    old.observeMentionClaims({ [a.username]: a.id }, 1n);
+    old.publish([a.id], () => person, "server");
+    old.stop();
+    expect(target().get(a.username)?.verified).toBe(true);
+    if (event === "rename") store.invalidateMentions(a.id, "renamed");
+    else store.invalidateMentions();
+    const denial = store.begin(null);
+    denial.observeMentionClaims({ [a.username]: a.id }, 3n, [], b.id, []);
+    denial.publish([a.id], () => person, "saved");
+    denial.stop();
+    store.observeSavedNames([a.username], { [a.username]: a.id }, [], 4n);
+    expect(target().get(a.username)?.profile).toBeFalsy();
+    expect(target().get(a.username)?.verified).toBe(false);
+    const renewal = store.begin([a.id]);
+    renewal.observeMentionClaims({ [a.username]: a.id }, 5n, [], undefined, [
+      a,
+    ]);
+    renewal.publish(
+      [a.id],
+      () => ({ ...a, nameObservation: "5", updateAt: 5 }),
+      "server",
+    );
+    renewal.stop();
     expect(target().get(a.username)?.verified).toBe(true);
   },
 );

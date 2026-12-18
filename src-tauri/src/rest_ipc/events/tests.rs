@@ -596,8 +596,16 @@ async fn team_grants_and_role_definitions_refresh_directory_permissions() {
             json!({"team_id":team,"user_id":user}),
             json!({"user_id":user})
         ),
-        Some(Address::DirectoryExpanded)
+        Some(Address::DirectoryAccessChanged)
     ));
+    assert!(
+        project(
+            "added_to_team",
+            json!({"team_id":team,"user_id":peer}),
+            json!({"user_id":user})
+        )
+        .is_none()
+    );
 }
 
 #[tokio::test]

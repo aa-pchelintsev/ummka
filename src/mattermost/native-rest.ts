@@ -2058,6 +2058,7 @@ export async function openAccountRestConnection(
             BigInt(ownershipRevision ?? observation),
             ambiguousUsernames,
             "exactId" in scope && !stored.length ? scope.exactId : undefined,
+            profiles,
           );
           if (survivingProfiles)
             publication.publish(

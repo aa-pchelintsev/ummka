@@ -37,14 +37,20 @@ type AliasObservation = {
 function currentOmission(
   observation: AliasObservation | undefined,
   owner:
-    | { blocksGroup: boolean; ownershipRevision: bigint; order: number }
+    | {
+        blocksGroup: boolean;
+        ownershipRevision: bigint;
+        order: number;
+        renamedId?: string;
+      }
     | undefined,
 ) {
   return (
     observation?.outcome === "omitted" &&
-    observation.id === undefined &&
     observation.order !== undefined &&
     owner !== undefined &&
+    // The last saved profile may still use the spelling that was renamed.
+    (observation.id === undefined || observation.id === owner.renamedId) &&
     !owner.blocksGroup &&
     observation.ownershipAtRequest === owner.ownershipRevision &&
     observation.order >= owner.order
