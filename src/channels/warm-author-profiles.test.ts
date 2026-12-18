@@ -886,7 +886,9 @@ test("an account profile confirmed before its first mention can supply the owner
   write.observeVisibility({
     [a.id]: { deniedThrough: "0", grantedThrough: "2" },
   });
-  write.observeMentionClaims({ [a.username]: a.id }, 2n);
+  write.observeMentionClaims({ [a.username]: a.id }, 2n, [], undefined, [
+    accepted,
+  ]);
   write.publish([a.id], () => accepted, "server");
   write.stop();
   const names = new Set([a.username]);
@@ -940,25 +942,30 @@ test.each(["rename", "reconnect"])(
   },
 );
 
-test.each(["rename", "directory"])(
+test.each(["rename", "directory", "uncached"])(
   "a surviving SQLite row cannot end a %s recheck",
   (event) => {
     const store = createWarmAuthorProfiles();
     const names = new Set([a.username]);
-    store.pinMentionNames({}, names);
     const target = store.selectMentionOwners(names);
-    const old = store.begin([a.id]);
     const person = { ...a, nameObservation: "1", updateAt: 1 };
-    old.observeMentionClaims({ [a.username]: a.id }, 1n);
-    old.publish([a.id], () => person, "server");
-    old.stop();
-    expect(target().get(a.username)?.verified).toBe(true);
+    if (event !== "uncached") {
+      store.pinMentionNames({}, names);
+      const old = store.begin([a.id]);
+      old.observeMentionClaims({ [a.username]: a.id }, 1n, [], undefined, [
+        person,
+      ]);
+      old.publish([a.id], () => person, "server");
+      old.stop();
+      expect(target().get(a.username)?.verified).toBe(true);
+    }
     if (event === "rename") store.invalidateMentions(a.id, "renamed");
     else store.invalidateMentions();
     const denial = store.begin(null);
     denial.observeMentionClaims({ [a.username]: a.id }, 3n, [], b.id, []);
     denial.publish([a.id], () => person, "saved");
     denial.stop();
+    store.pinMentionNames({}, names);
     store.observeSavedNames([a.username], { [a.username]: a.id }, [], 4n);
     expect(target().get(a.username)?.profile).toBeFalsy();
     expect(target().get(a.username)?.verified).toBe(false);

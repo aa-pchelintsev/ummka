@@ -26186,44 +26186,62 @@ test.each([true, false])(
   },
 );
 
-test("a renamed longer login permits the shorter mention only after signed omission despite the stale saved row", async () => {
-  const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
-  const longer = channelProfile({ id: "p".repeat(26), username: "vera." });
-  const account = mount(true, true, {
-    accountEvents: true,
-    contents: { message: "Ask @vera." },
-    additionalProfiles: [vera, longer],
-  });
-  const reader = account.observeChannelEvents.mock.calls[0][4];
-  if (!reader) throw Error("Missing reader");
-  act(() => reader(true));
-  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
-    [vera, longer].filter((p) => usernames.includes(p.username)),
-  );
-  await screen.findByRole("button", { name: "@vera." });
-  const held = deferred<(typeof vera)[]>();
-  account.refreshSavedProfiles.mockReturnValueOnce(held.promise);
-  try {
-    await act(async () =>
-      account.deliverAccountNotice({
-        kind: "profileChanged",
-        userId: longer.id,
-        username: "newname",
-      }),
+test.each(["rename", "departure", "access"])(
+  "a retired longer login permits the shorter mention only after signed omission despite the stale saved row (%s)",
+  async (source) => {
+    const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
+    const longer = channelProfile({ id: "p".repeat(26), username: "vera." });
+    const account = mount(true, true, {
+      accountEvents: true,
+      contents: { message: "Ask @vera." },
+      additionalProfiles: [vera, longer],
+    });
+    const reader = account.observeChannelEvents.mock.calls[0][4];
+    if (!reader) throw Error("Missing reader");
+    act(() => reader(true));
+    account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+      [vera, longer].filter((p) => usernames.includes(p.username)),
     );
-    await waitFor(() =>
-      expect(
-        account.refreshSavedProfiles.mock.calls.filter(([q]) =>
-          q.usernames.includes("vera."),
-        ),
-      ).toHaveLength(2),
-    );
-    expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "@vera." })).toBeNull();
-    await act(async () => held.resolve([]));
-    await screen.findByRole("button", { name: "@vera" });
-    expect(screen.queryByRole("button", { name: "@vera." })).toBeNull();
-  } finally {
-    await act(async () => held.resolve([]));
-  }
-});
+    await screen.findByRole("button", { name: "@vera." });
+    const held = deferred<(typeof vera)[]>();
+    account.refreshSavedProfiles.mockReturnValueOnce(held.promise);
+    try {
+      if (source === "departure") {
+        const audience = account.observeChannelEvents.mock.calls[0][3];
+        if (!audience) throw Error("Missing membership observer");
+        act(() =>
+          audience({
+            kind: "membership",
+            channelId: "c".repeat(26),
+            departedUserId: longer.id,
+          }),
+        );
+      } else if (source === "access") {
+        await act(async () =>
+          account.deliverAccountNotice({ kind: "directoryAccessChanged" }),
+        );
+      } else
+        await act(async () =>
+          account.deliverAccountNotice({
+            kind: "profileChanged",
+            userId: longer.id,
+            username: "newname",
+          }),
+        );
+      await waitFor(() =>
+        expect(
+          account.refreshSavedProfiles.mock.calls.filter(([q]) =>
+            q.usernames.includes("vera."),
+          ),
+        ).toHaveLength(2),
+      );
+      expect(screen.queryByRole("button", { name: "@vera" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "@vera." })).toBeNull();
+      await act(async () => held.resolve(source === "access" ? [vera] : []));
+      await screen.findByRole("button", { name: "@vera" });
+      expect(screen.queryByRole("button", { name: "@vera." })).toBeNull();
+    } finally {
+      await act(async () => held.resolve([]));
+    }
+  },
+);

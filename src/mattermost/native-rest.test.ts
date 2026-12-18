@@ -2681,6 +2681,7 @@ test.each([true, false])(
       });
       expect(fetched.map(({ id }) => id)).toEqual([renamed.id]);
       expect(select().get("ops")?.profile).toEqual(winner);
+      expect(select().get("ops")?.verified).toBe(false);
       if (!ambiguityFirst) {
         finishSaved();
         await saved;

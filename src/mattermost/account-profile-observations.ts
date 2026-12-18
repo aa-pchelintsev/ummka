@@ -1,3 +1,7 @@
+import type {
+  ChannelEventNotice,
+  MembershipAudienceChange,
+} from "./account-channel-events.ts";
 import type { ChannelProfile } from "./channel-profiles.ts";
 import type {
   CustomUserStatus,
@@ -11,6 +15,14 @@ const accounts = new WeakMap<
   AbortSignal,
   ReturnType<typeof createWarmAuthorProfiles>
 >();
+
+export function directoryNotice(notice: ChannelEventNotice) {
+  return (
+    notice.kind === "profileChanged" ||
+    notice.kind === "directoryAccessChanged" ||
+    notice.kind === "directoryExpanded"
+  );
+}
 
 export function mountedStatusIdsFor(lifetime: AbortSignal) {
   return accounts.get(lifetime)?.mountedStatusIds() ?? [];
@@ -164,7 +176,7 @@ export function createWarmAuthorProfiles() {
     ambiguous?: boolean;
     refused?: boolean;
     invalidated?: boolean;
-    renamedId?: string;
+    retiredId?: string;
     // A matched chunk can still be waiting for its saved profile echo.
     matchedId?: string;
     verified?: boolean;
@@ -332,8 +344,9 @@ export function createWarmAuthorProfiles() {
     name: string,
     id: string,
     grant: bigint,
-    committed = false,
+    source: "projection" | "saved" | "signed" = "projection",
   ) {
+    const committed = source !== "projection";
     const binding = mentionOwners.get(name);
     if (binding?.invalidated && !committed) return false;
     const floor = binding?.claimFloor ?? 0n;
@@ -343,7 +356,7 @@ export function createWarmAuthorProfiles() {
       // A projected profile can arrive before the native ownership receipt.
       if (!committed || !binding || binding.id || binding.refused) return false;
       binding.id = id;
-      binding.verified = true;
+      binding.verified = source === "signed";
       binding.ambiguous = false;
       return true;
     }
@@ -360,7 +373,7 @@ export function createWarmAuthorProfiles() {
       lookup: binding?.lookup,
       order: binding?.order ?? 0,
       id: committed && !binding?.refused ? id : undefined,
-      verified: committed && !binding?.refused,
+      verified: source === "signed" && !binding?.refused,
       ambiguous: !committed && binding?.ambiguous,
       claimFloor: grant,
       refused: binding?.refused,
@@ -368,9 +381,24 @@ export function createWarmAuthorProfiles() {
     return true;
   }
 
-  function reconcileOwner(name: string, id: string, revision: bigint) {
-    const changed = recordClaim(name, id, revision, true);
+  function reconcileOwner(
+    name: string,
+    id: string,
+    revision: bigint,
+    source: "saved" | "signed",
+  ) {
+    let changed = recordClaim(name, id, revision, source);
     const binding = mentionOwners.get(name);
+    if (
+      source === "signed" &&
+      binding?.id === id &&
+      binding.claimFloor === revision &&
+      !binding.verified &&
+      !binding.refused
+    ) {
+      binding.verified = true;
+      changed = true;
+    }
     const accepted = rows.get(id);
     // The profile body and its username receipt may arrive in either order.
     if (
@@ -462,6 +490,11 @@ export function createWarmAuthorProfiles() {
       mentionOwners.set(name, {
         ...previous,
         order,
+        retiredId:
+          previous?.id ??
+          previous?.matchedId ??
+          previous?.lookup?.id ??
+          previous?.retiredId,
         profile: undefined,
         id: undefined,
         invalidated: true,
@@ -626,7 +659,7 @@ export function createWarmAuthorProfiles() {
         lookup?: Binding["lookup"];
         order: number;
         verified: boolean;
-        renamedId?: string;
+        retiredId?: string;
         blocksGroup: boolean;
         withholdsAlias: boolean;
         ownershipRevision: bigint;
@@ -658,7 +691,7 @@ export function createWarmAuthorProfiles() {
               previous.profile === profile &&
               previous.lookup === binding.lookup &&
               previous.verified === verified &&
-              previous.renamedId === binding.renamedId &&
+              previous.retiredId === binding.retiredId &&
               previous.blocksGroup === blocksGroup &&
               previous.withholdsAlias === withholdsAlias &&
               previous.ownershipRevision === ownershipRevision
@@ -668,7 +701,7 @@ export function createWarmAuthorProfiles() {
                   lookup: binding.lookup,
                   order: binding.order,
                   verified,
-                  renamedId: binding.renamedId,
+                  retiredId: binding.retiredId,
                   blocksGroup,
                   withholdsAlias,
                   ownershipRevision,
@@ -686,6 +719,36 @@ export function createWarmAuthorProfiles() {
     observesMentions: () => observingMentions && !closed,
     setMentionReader(active: boolean) {
       observingMentions = active;
+    },
+    invalidateDirectory(
+      change: Extract<
+        ChannelEventNotice | MembershipAudienceChange,
+        {
+          kind:
+            | "membership"
+            | "teamDeparture"
+            | "profileChanged"
+            | "directoryExpanded"
+            | "directoryAccessChanged";
+        }
+      >,
+    ) {
+      if (change.kind === "profileChanged") {
+        this.invalidateMentions(change.userId, change.username);
+      } else if (
+        change.kind === "directoryExpanded" ||
+        (change.kind === "membership" &&
+          change.own !== "left" &&
+          !change.departedUserId)
+      ) {
+        this.invalidateMissingMentions();
+      } else {
+        this.invalidateMentions(
+          change.kind === "directoryAccessChanged"
+            ? undefined
+            : change.departedUserId,
+        );
+      }
     },
     invalidateMissingMentions() {
       if (closed) return;
@@ -713,16 +776,8 @@ export function createWarmAuthorProfiles() {
           binding.lookup?.id === userId ||
           binding.matchedId === userId ||
           name === username
-        ) {
-          if (
-            username &&
-            username !== name &&
-            userId &&
-            (binding.id === userId || binding.matchedId === userId)
-          )
-            binding.renamedId = userId;
+        )
           names.add(name);
-        }
       }
       for (const visible of visibleNames.values())
         for (const name of visible)
@@ -766,7 +821,7 @@ export function createWarmAuthorProfiles() {
           if (
             !binding.invalidated &&
             changedOwner &&
-            reconcileOwner(name, id, revision)
+            reconcileOwner(name, id, revision, "saved")
           )
             updated = true;
         } else if (
@@ -942,27 +997,38 @@ export function createWarmAuthorProfiles() {
               true,
             );
             if (id !== null) {
+              // SQLite can report a surviving owner outside the signed read.
+              // A refusal of a rival grants no access to the survivor.
+              const confirmed = signed.some(
+                (profile) =>
+                  profile.id === id &&
+                  profile.username === name &&
+                  !profile.deleteAt,
+              );
+              if (!confirmed && (prior?.invalidated || withdrawnId)) {
+                if (snapshot && !(prior?.id === id && prior.verified)) {
+                  snapshot.binding.invalidated = true;
+                  snapshot.binding.retiredId = id;
+                  withholdName(snapshot.binding, revision, ambiguous);
+                  replaced = true;
+                }
+                continue;
+              }
               if (prior?.invalidated) {
-                // SQLite can also report a surviving owner when a different
-                // profile was refused. Only a signed match ends revalidation.
-                if (
-                  !snapshot ||
-                  !signed.some(
-                    (profile) =>
-                      profile.id === id &&
-                      profile.username === name &&
-                      !profile.deleteAt,
-                  )
-                )
-                  continue;
+                if (!snapshot) continue;
                 prior.invalidated = false;
-                prior.renamedId = undefined;
+                prior.retiredId = undefined;
               }
               // A later read can already have confirmed this commit's owner.
               const current = mentionOwners.get(name)?.lookup;
               if (
                 current?.id === id &&
-                reconcileOwner(name, id, current.revision)
+                reconcileOwner(
+                  name,
+                  id,
+                  current.revision,
+                  confirmed ? "signed" : "saved",
+                )
               )
                 replaced = true;
             } else if (

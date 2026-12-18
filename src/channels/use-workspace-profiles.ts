@@ -41,7 +41,7 @@ function currentOmission(
         blocksGroup: boolean;
         ownershipRevision: bigint;
         order: number;
-        renamedId?: string;
+        retiredId?: string;
       }
     | undefined,
 ) {
@@ -49,8 +49,8 @@ function currentOmission(
     observation?.outcome === "omitted" &&
     observation.order !== undefined &&
     owner !== undefined &&
-    // The last saved profile may still use the spelling that was renamed.
-    (observation.id === undefined || observation.id === owner.renamedId) &&
+    // A rename or loss of access can leave the retired owner in SQLite.
+    (observation.id === undefined || observation.id === owner.retiredId) &&
     !owner.blocksGroup &&
     observation.ownershipAtRequest === owner.ownershipRevision &&
     observation.order >= owner.order

@@ -18,6 +18,7 @@ import type {
   ChannelPostChange,
   ChannelReactionNotice,
 } from "../mattermost/account-channel-events.ts";
+import { directoryNotice } from "../mattermost/account-profile-observations.ts";
 import { postActivity } from "../mattermost/channel-post-event.ts";
 import { customUserStatus } from "../mattermost/custom-user-status.ts";
 import type { ReadStateCheck } from "../mattermost/native-rest.ts";
@@ -257,19 +258,11 @@ export function useAccountPostObserver(
         );
         return;
       }
-      if (notice.kind === "directoryAccessChanged") {
-        current.lifetime.throwIfAborted();
-        authorsFor(current).invalidateMentions();
-        return;
-      }
-      if (notice.kind === "directoryExpanded") {
-        current.lifetime.throwIfAborted();
-        authorsFor(current).invalidateMissingMentions();
-        return;
-      }
-      if (notice.kind === "profileChanged") {
+      if (directoryNotice(notice)) {
         current.lifetime.throwIfAborted();
         const authors = authorsFor(current);
+        authors.invalidateDirectory(notice);
+        if (notice.kind !== "profileChanged") return;
         if (notice.customStatus !== undefined && notice.updateAt !== undefined)
           authors.observeStatus(
             notice.userId,
@@ -281,7 +274,6 @@ export function useAccountPostObserver(
             id: notice.userId,
             lastPictureUpdate: notice.lastPictureUpdate,
           });
-        authors.invalidateMentions(notice.userId, notice.username);
         return;
       }
       // Scheduling reads never gate the receipts for the shared subscription.
@@ -379,11 +371,7 @@ export function useAccountPostObserver(
               case "membership":
                 if (change.own === "left" && !change.replayedMembership)
                   personal?.discardPersonal(change.channelId);
-                // Sharing a channel can expose a previously hidden login.
-                // Leaving it can also revoke access to an existing owner.
-                if (change.own === "left" || change.departedUserId)
-                  authorsFor(current).invalidateMentions(change.departedUserId);
-                else authorsFor(current).invalidateMissingMentions();
+                authorsFor(current).invalidateDirectory(change);
                 audience.membership(change.channelId, change.own);
                 break;
               case "teamDeparture":
@@ -391,7 +379,7 @@ export function useAccountPostObserver(
                 // a loss of team access when ownership cannot be established.
                 if (change.own && !change.replayedMembership)
                   personal?.discardPersonal();
-                authorsFor(current).invalidateMentions(change.departedUserId);
+                authorsFor(current).invalidateDirectory(change);
                 audience.teamDeparture(change.teamId, change.own);
                 break;
               case "activeMembersChanged":

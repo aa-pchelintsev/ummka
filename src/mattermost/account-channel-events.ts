@@ -42,7 +42,7 @@ export type ChannelReactionNotice = {
   addresses: PostReactionAddress[];
 };
 
-type MembershipAudienceChange =
+export type MembershipAudienceChange =
   | {
       kind: "membership";
       channelId: string;
