@@ -106,6 +106,7 @@ function categoryTarget(
   root: HTMLElement,
   source: Source,
   y: number,
+  view: DOMRect,
 ): Candidate | undefined {
   const groups = [...root.querySelectorAll<HTMLElement>(areaSelector)].filter(
     (group) => group.querySelector(headingSelector),
@@ -122,12 +123,15 @@ function categoryTarget(
   const node = groups[to];
   const category = node.dataset.sidebarDropArea;
   if (!category) return;
+  const edge = to < from ? "top" : "bottom";
+  const boundary = node.getBoundingClientRect()[edge];
+  if (boundary < view.top || boundary > view.bottom) return;
   return {
     area: category,
     destination: {
       category,
       node,
-      edge: to < from ? "top" : "bottom",
+      edge,
       after: null,
       rooms: [],
     },
@@ -149,7 +153,8 @@ function pointerTarget(
     at.y >= view.bottom
   )
     return;
-  if (source.kind === "category") return categoryTarget(root, source, at.y);
+  if (source.kind === "category")
+    return categoryTarget(root, source, at.y, view);
   const area = [...root.querySelectorAll<HTMLElement>(areaSelector)].find(
     (area) => {
       const { top, bottom } = area.getBoundingClientRect();
@@ -323,6 +328,20 @@ export function useSidebarDrag(
       );
       publish({ ...active, point: at, candidate });
       wheelAt(at);
+    }
+
+    function scrollCategory() {
+      if (active?.source.kind === "category" && active.point)
+        updatePointer(active.point);
+    }
+
+    // The document tooltip handler consumes Escape when Tab reveals a clipped label.
+    // Cancel first, then let that same key dismiss the tooltip.
+    function cancelPointerDrag(event: KeyboardEvent) {
+      if (event.key === "Escape" && active?.kind === "pointer") {
+        event.preventDefault();
+        cancel();
+      }
     }
 
     function pointerDown(event: PointerEvent) {
@@ -500,6 +519,11 @@ export function useSidebarDrag(
     window.addEventListener("pointerup", pointerUp, { signal });
     window.addEventListener("pointercancel", pointerCancel, { signal });
     window.addEventListener("blur", cancel, { signal });
+    window.addEventListener("keydown", cancelPointerDrag, {
+      signal,
+      capture: true,
+    });
+    scroll.addEventListener("scroll", scrollCategory, { signal });
     list.addEventListener("touchmove", touchMove, { signal, passive: false });
     document.addEventListener("click", click, { signal, capture: true });
     document.addEventListener("keydown", keyDown, { signal, capture: true });

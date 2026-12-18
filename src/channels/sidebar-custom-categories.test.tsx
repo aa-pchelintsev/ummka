@@ -1268,6 +1268,33 @@ test.runIf(!isMobile)(
 );
 
 test.runIf(!isMobile)(
+  "a category drop requires a visible insertion boundary, including after scrolling",
+  async () => {
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const scroll = categoryDragBounds(source);
+    dragBounds(scroll, 0, 360);
+    const target = screen.getByRole("region", { name: "Channels" });
+    dragBounds(target, 190, 260);
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(target, "pointermove", 330);
+    expect(document.querySelector(".sidebar-drop-line")).toBeNull();
+    dragPointer(target, "pointerup", 330);
+    expect(move).not.toHaveBeenCalled();
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(target, "pointermove", 330);
+    dragBounds(target, 90, 260);
+    fireEvent.scroll(scroll);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    dragPointer(target, "pointerup", 330);
+    expect(move).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.runIf(!isMobile)(
   "Escape cancels a drag after hovering over a clipped category name",
   async () => {
     onTestFinished(observeTextTooltips(window));
@@ -1291,11 +1318,19 @@ test.runIf(!isMobile)(
       fireEvent.pointerOver(label, { pointerType: "mouse", buttons: 1 });
       vi.advanceTimersByTime(600);
       expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
-      fireEvent.keyDown(document, { key: "Escape" });
+      fireEvent.keyDown(source, { key: "Tab" });
+      document.documentElement.setAttribute("data-keyboard-navigation", "");
+      act(() => target.focus());
+      expect(
+        document.querySelector(".text-tooltip:not([hidden])")?.textContent,
+      ).toBe("Teams");
+      fireEvent.keyDown(target, { key: "Escape" });
+      expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
       dragPointer(target, "pointerup", 90);
       expect(move).not.toHaveBeenCalled();
       expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();
     } finally {
+      document.documentElement.removeAttribute("data-keyboard-navigation");
       vi.useRealTimers();
     }
   },
