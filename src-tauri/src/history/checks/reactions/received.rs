@@ -1233,6 +1233,7 @@ fn reaction_journal_survives_suspension_and_orders_repeated_frames() -> Result<(
     assert_eq!(work[1]["action"], "dirty");
     view.invalidate_post_reactions(vec![address(ROOT)])?;
     Operation::Finish {
+        ownership_only: false,
         channel_id: CHANNEL.into(),
         post_id: ROOT.into(),
         revision: work[1]["revision"].as_str().unwrap().into(),
@@ -1327,6 +1328,7 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
     assert_eq!(pending_reactions(&mut view)?[0]["action"], "done");
     view.invalidate_post_reactions(vec![address(OTHER)])?;
     Operation::Finish {
+        ownership_only: false,
         channel_id: CHANNEL.into(),
         post_id: OTHER.into(),
         revision: peer["revision"].as_str().unwrap().into(),
@@ -1342,6 +1344,7 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
     };
     view.store_live_reactions(load, vec![])?.unwrap();
     Operation::Finish {
+        ownership_only: false,
         channel_id: CHANNEL.into(),
         post_id: OTHER.into(),
         revision: removal["revision"].as_str().unwrap().into(),
@@ -1369,11 +1372,20 @@ fn an_event_before_the_first_peer_page_requires_exact_confirmation() -> Result<(
     };
     let load = view.begin_channel_load(CHANNEL)?;
     view.invalidate_post_reactions(vec![address.clone()])?;
-    assert_eq!(pending_reactions(&mut view)?[0]["action"], "body");
+    let selected = pending_reactions(&mut view)?;
+    assert_eq!(selected[0]["action"], "body");
     let mut peer = post(OTHER, 10, Some(json!([])));
     peer["userId"] = json!(BOB);
     view.apply_channel_page(load, &[serde_json::from_value(peer).unwrap()])?;
+    crate::history::sync::Operation::Finish {
+        channel_id: CHANNEL.into(),
+        post_id: OTHER.into(),
+        revision: selected[0]["revision"].as_str().unwrap().into(),
+        ownership_only: true,
+    }
+    .apply(&mut view)?;
     let work = pending_reactions(&mut view)?;
+    assert_eq!(work[0]["revision"], selected[0]["revision"]);
     assert_eq!(work[0]["peer"], true);
     assert_eq!(work[0]["action"], "exact");
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address, true)? else {
@@ -1416,4 +1428,43 @@ fn partial_body_restoration_resumes_reactions_after_a_cutoff() -> Result<(), His
         assert_eq!(pending_reactions(&mut view)?, expected);
     }
     Ok(())
+}
+
+#[test]
+fn an_uncached_peer_probe_retires_only_the_selected_revision() -> Result<(), HistoryError> {
+    use crate::history::sync::{FINISH_UNCACHED_REACTION, Operation};
+    let dir = tempfile::tempdir().unwrap();
+    let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
+    catalog(&mut view)?;
+    let address = crate::realtime::PostReactionAddress {
+        channel_id: CHANNEL.into(),
+        post_id: OTHER.into(),
+    };
+    let selected = |row: &serde_json::Value| Operation::Finish {
+        channel_id: CHANNEL.into(),
+        post_id: OTHER.into(),
+        revision: row["revision"].as_str().unwrap().into(),
+        ownership_only: true,
+    };
+    view.invalidate_post_reactions(vec![address.clone()])?;
+    let old = pending_reactions(&mut view)?;
+    view.invalidate_post_reactions(vec![address])?;
+    selected(&old[0]).apply(&mut view)?;
+    let current = pending_reactions(&mut view)?;
+    assert_ne!(old, current);
+    selected(&current[0]).apply(&mut view)?;
+    assert_eq!(pending_reactions(&mut view)?, json!([]));
+    view.read(|tx| {
+        let plan = tx
+            .prepare(&format!("EXPLAIN QUERY PLAN {FINISH_UNCACHED_REACTION}"))?
+            .query_map(params![CHANNEL, OTHER, 1], |row| row.get::<_, String>(3))?
+            .collect::<Result<Vec<_>, _>>()?
+            .join(" ");
+        assert!(
+            plan.contains("SEARCH history_reaction_work USING PRIMARY KEY")
+                && plan.contains("SEARCH history_post USING PRIMARY KEY"),
+            "{plan}"
+        );
+        Ok(())
+    })
 }

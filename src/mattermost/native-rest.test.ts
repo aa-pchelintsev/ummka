@@ -9365,3 +9365,49 @@ test.each([
     }
   },
 );
+
+test("an ownership-only get retires a peer revision conditionally without storing its body", async () => {
+  const userId = "u".repeat(26),
+    postId = "p".repeat(26),
+    channelId = "c".repeat(26);
+  const factory = vi.spyOn(history, "accountHistorySync");
+  ipc.mockResolvedValueOnce(41);
+  const account = await openAccountRestConnection(
+    "https://fixture.test",
+    userId,
+  );
+  const [store, owner] = factory.mock.calls[0];
+  factory.mockRestore();
+  const get = vi
+    .spyOn(PostsApi.prototype, "getPost")
+    .mockResolvedValue({ id: postId, userId: "b".repeat(26), channelId });
+  const row = {
+    channelId,
+    postId,
+    revision: "8",
+    action: "body" as const,
+    peer: false,
+  };
+  try {
+    ipc.mockResolvedValueOnce(7).mockResolvedValueOnce(undefined);
+    const result = await owner.probeReaction(row, account.lifetime);
+    expect(result).toBe("ownershipOnly");
+    expect(ipc.mock.calls.map(([cmd]) => cmd)).not.toContain(
+      "store_channel_history_changes",
+    );
+    await store.finishReaction(row, result === "ownershipOnly");
+    expect(ipc).toHaveBeenLastCalledWith("history_sync", {
+      rid: 41,
+      operation: {
+        kind: "finish",
+        channelId,
+        postId,
+        revision: "8",
+        ownershipOnly: true,
+      },
+    });
+  } finally {
+    get.mockRestore();
+    await account.close();
+  }
+});

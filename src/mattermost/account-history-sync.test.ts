@@ -107,7 +107,7 @@ function fixture(initial: number | null = null) {
     ),
   };
   const owner = {
-    probeReaction: vi.fn(async () => false),
+    probeReaction: vi.fn(async (): Promise<boolean | "ownershipOnly"> => false),
     reaction: vi.fn(async () => {}),
     captureActivity: vi.fn(async () => ({
       captured: 10,
@@ -2861,6 +2861,36 @@ test.each([true, false])(
     lifetime.abort();
   },
 );
+
+test("a peer first cached during the ownership probe gets an exact confirmation", async () => {
+  const { sync, owner, store, lifetime, channelId, rootId } = fixture(100);
+  const missing: ReactionWork = {
+    action: "body",
+    postId: rootId,
+    channelId,
+    peer: false,
+    revision: "2",
+  };
+  const cached: ReactionWork = { ...missing, action: "exact", peer: true };
+  const probe = pending<"ownershipOnly">();
+  owner.probeReaction.mockReturnValueOnce(probe.promise);
+  // The initial recovery delta is followed by the missing-body probe delta.
+  store.pendingReactions
+    .mockResolvedValueOnce([missing])
+    .mockResolvedValueOnce([missing])
+    .mockResolvedValueOnce([cached]);
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.probeReaction).toHaveBeenCalledOnce());
+  probe.resolve("ownershipOnly");
+  await vi.waitFor(() =>
+    expect(owner.reaction).toHaveBeenCalledWith(
+      cached,
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(store.finishReaction.mock.calls).toEqual([[missing, true], [cached]]);
+  lifetime.abort();
+});
 
 test("shared reaction reads leave the page slot free but apply their rate limit across connections", async () => {
   const { accountBackgroundPages } = await import("./thread-history-sync.ts");

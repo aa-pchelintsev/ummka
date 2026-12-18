@@ -1662,7 +1662,7 @@ export async function openAccountRestConnection(
         post.channelId === channelId
       ) {
         await historyWriter.cancel(load);
-        return true;
+        return "ownershipOnly" as const;
       }
       changes.push(
         channelPostChange(channelId, postId, post, {
@@ -4966,8 +4966,14 @@ export async function openAccountRestConnection(
         }),
       pendingReactions: (except, exceptPosts) =>
         syncState({ kind: "pendingReactions", except, exceptPosts }),
-      finishReaction: ({ channelId, postId, revision }) =>
-        syncState({ kind: "finish", channelId, postId, revision }),
+      finishReaction: ({ channelId, postId, revision }, ownershipOnly) =>
+        syncState({
+          kind: "finish",
+          channelId,
+          postId,
+          revision,
+          ownershipOnly,
+        }),
       pending: (except) => syncState({ kind: "pending", except }),
       finish: ({ channelId, postId, revision }) =>
         syncState({ kind: "finish", channelId, postId, revision }),

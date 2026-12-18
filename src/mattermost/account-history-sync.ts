@@ -68,7 +68,7 @@ type Store = {
     except: string[],
     exceptPosts: string[],
   ): Promise<ReactionWork[]>;
-  finishReaction(row: ReactionWork): Promise<unknown>;
+  finishReaction(row: ReactionWork, ownershipOnly?: boolean): Promise<unknown>;
   queue(changes: HistoryPostAddress[]): Promise<QueuedHistory>;
   pending(except: string[]): Promise<Work[]>;
   finish(row: Work): Promise<unknown>;
@@ -95,7 +95,10 @@ type Store = {
   ): Promise<string[]>;
 };
 type Owner = {
-  probeReaction(row: ReactionWork, signal: AbortSignal): Promise<boolean>;
+  probeReaction(
+    row: ReactionWork,
+    signal: AbortSignal,
+  ): Promise<boolean | "ownershipOnly">;
   reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
   captureActivity(teamId: string): Promise<ReactionBaseline | undefined>;
   initializeActivity(
@@ -691,8 +694,10 @@ export function accountHistorySync(
         if (address) prepare(address, true, verify);
       }
       async function recoverReaction(row: ReactionWork, active: AbortSignal) {
-        if (row.action === "body" && (await owner.probeReaction(row, active)))
-          return;
+        if (row.action === "body") {
+          const result = await owner.probeReaction(row, active);
+          if (result) return result;
+        }
         active.throwIfAborted();
         try {
           // A mounted conversation may share the same exact read. Yield our
@@ -722,8 +727,9 @@ export function accountHistorySync(
           await releaseErrorBody(error);
           // Access could have changed again between the two reads. A visible
           // post without a complete snapshot still needs its journal entry.
-          if (!(await owner.probeReaction(row, active)))
-            throw new PostObservationSuperseded();
+          const result = await owner.probeReaction(row, active);
+          if (!result) throw new PostObservationSuperseded();
+          return result;
         }
       }
       async function drainReactions(active: AbortSignal) {
@@ -776,6 +782,7 @@ export function accountHistorySync(
               continue;
             }
             try {
+              let ownershipOnly = false;
               if (state.channels.has(channelId) && action !== "done") {
                 if (action === "hidden") {
                   // A cutoff can be lifted by an edit with partial coverage.
@@ -818,10 +825,12 @@ export function accountHistorySync(
                     }
                   }
                 }
-                await recoverReaction(row, active);
+                ownershipOnly =
+                  (await recoverReaction(row, active)) === "ownershipOnly";
               }
               active.throwIfAborted();
-              await store.finishReaction(row);
+              if (ownershipOnly) await store.finishReaction(row, true);
+              else await store.finishReaction(row);
               deferredReactions.delete(row.postId);
             } catch (error) {
               if (rateLimitedResponse(error)) throw error;
