@@ -29,7 +29,6 @@ type Slot = {
 type Drag = {
   source: Source;
   kind: "pointer" | "keyboard";
-  point?: Point;
   candidate?: Candidate;
   lineTop?: number;
 };
@@ -54,6 +53,12 @@ const scrollEdge = 28;
 
 function point(event: PointerEvent): Point {
   return { x: event.clientX, y: event.clientY };
+}
+
+function moveGhost(ghost: HTMLElement | null, at: Point) {
+  if (!ghost) return;
+  ghost.style.left = `${at.x + 14}px`;
+  ghost.style.top = `${at.y + 10}px`;
 }
 
 function rowUnder(target: EventTarget | null) {
@@ -82,9 +87,10 @@ function categorySlots(
         unchanged: unchanged(null),
       },
     ];
+  const moving = new Set(compatible);
   const visible = [
     ...area.querySelectorAll<HTMLButtonElement>(rowSelector),
-  ].filter((row) => !compatible.includes(row.dataset.sidebarRoomId ?? ""));
+  ].filter((row) => !moving.has(row.dataset.sidebarRoomId ?? ""));
   const heading = area.querySelector<HTMLElement>("[data-sidebar-category-id]");
   if (!heading) return [];
   return Array.from({ length: visible.length + 1 }, (_, index) => {
@@ -214,11 +220,14 @@ export function useSidebarDrag(
 ) {
   const current = useRef(options);
   const [drag, redraw] = useState<Drag>();
+  const ghost = useRef<HTMLDivElement>(null);
+  const pointer = useRef<Point>(undefined);
   const rendered = useRef<Drag>(undefined);
   const refreshCategory = useRef<() => void>(undefined);
   useLayoutEffect(() => {
     current.current = options;
     rendered.current = drag;
+    if (pointer.current) moveGhost(ghost.current, pointer.current);
     if (drag?.source.kind === "category") refreshCategory.current?.();
   });
 
@@ -250,8 +259,23 @@ export function useSidebarDrag(
 
     function publish(next: Drag | undefined) {
       if (next) next.lineTop = lineTop(next.candidate?.destination);
+      const previous = active;
       active = next;
+      // Keep the latest drop data, but only redraw the list when its feedback changes.
+      if (
+        next?.kind === "pointer" &&
+        previous?.source === next.source &&
+        previous.candidate?.area === next.candidate?.area &&
+        previous.candidate?.rejected === next.candidate?.rejected &&
+        previous.candidate?.destination?.node ===
+          next.candidate?.destination?.node &&
+        previous.candidate?.destination?.edge ===
+          next.candidate?.destination?.edge &&
+        previous.lineTop === next.lineTop
+      )
+        return false;
       redraw(next);
+      return true;
     }
 
     function stopWaiting() {
@@ -264,11 +288,11 @@ export function useSidebarDrag(
       stopWaiting();
     }
 
-    function start(source: Source, kind: Drag["kind"], at?: Point) {
+    function start(source: Source, kind: Drag["kind"]) {
       if (!source.node.isConnected || !current.current.valid(source))
         return false;
       current.current.didLift(source);
-      publish({ source, kind, point: at });
+      publish({ source, kind });
       current.current.announce(source);
       return true;
     }
@@ -282,6 +306,7 @@ export function useSidebarDrag(
       stopWaiting();
       window.cancelAnimationFrame(scrollFrame);
       if (!done) return;
+      pointer.current = undefined;
       publish(undefined);
       suppressClick = discardClick && done.kind === "pointer";
       if (
@@ -335,23 +360,15 @@ export function useSidebarDrag(
         at,
         current.current.resolve,
       );
-      if (refreshOnly) {
-        const previous = active.candidate?.destination;
-        const next = candidate?.destination;
-        if (
-          previous?.node === next?.node &&
-          previous?.edge === next?.edge &&
-          active.lineTop === lineTop(next)
-        )
-          return;
-      }
-      publish({ ...active, point: at, candidate });
-      wheelAt(at);
+      pointer.current = at;
+      const changed = publish({ ...active, candidate });
+      if (!refreshOnly) moveGhost(ghost.current, at);
+      if (changed || !refreshOnly) wheelAt(at);
     }
 
     function refreshBoundary() {
-      if (active?.source.kind === "category" && active.point)
-        updatePointer(active.point, true);
+      if (active?.source.kind === "category" && pointer.current)
+        updatePointer(pointer.current, true);
     }
 
     // The document tooltip handler consumes Escape when Tab reveals a clipped label.
@@ -394,8 +411,7 @@ export function useSidebarDrag(
       if (motion === "touch") {
         pending.touch = window.setTimeout(() => {
           if (waiting !== pending) return;
-          if (start(source, "pointer", pending.last))
-            updatePointer(pending.last);
+          if (start(source, "pointer")) updatePointer(pending.last);
           else stopWaiting();
         }, touchHold);
       }
@@ -418,7 +434,7 @@ export function useSidebarDrag(
           return;
         }
         if (distance < 5) return;
-        if (!start(waiting.source, "pointer", at)) return cancelPress();
+        if (!start(waiting.source, "pointer")) return cancelPress();
       }
       event.preventDefault();
       updatePointer(at);
@@ -588,5 +604,5 @@ export function useSidebarDrag(
     return () => sizes.disconnect();
   }, [draggingCategory, root]);
 
-  return drag;
+  return { drag, ghost };
 }

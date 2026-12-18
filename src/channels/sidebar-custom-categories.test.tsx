@@ -39,6 +39,7 @@ import {
   user,
   winter,
 } from "./navigation-app.test-utils.tsx";
+import * as conversationRows from "./SidebarConversationRow.tsx";
 import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
 
 vi.mock("@tauri-apps/api/app", () => ({
@@ -79,6 +80,7 @@ function start({
   groupConstrained = false,
   unreadHome = false,
   separateUnreads = false,
+  studioChannels = [home],
   extra: initialCategories = [] as Category[],
 } = {}) {
   let resizeWorkspace: (() => void) | undefined;
@@ -130,7 +132,7 @@ function start({
       };
     }),
   });
-  const first = category(studio, "Studio", [home]);
+  const first = category(studio, "Studio", studioChannels);
   const remote = new Map<string, Category[]>([
     [winter, [...initialCategories, first]],
   ]);
@@ -1416,6 +1418,44 @@ test.each([
 );
 
 test.runIf(!isMobile)(
+  "a category follows the pointer inside one slot and drops at the latest line",
+  async () => {
+    const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
+    onTestFinished(() => renderRow.mockRestore());
+    const { move } = categoryOrderFixture();
+    const source = await screen.findByRole("button", {
+      name: "Collapse category · Studio",
+    });
+    source.scrollIntoView = vi.fn();
+    const scroll = categoryDragBounds(source);
+    dragPointer(source, "pointerdown", 170);
+    dragPointer(scroll, "pointermove", 32);
+    const ghost = document.querySelector<HTMLElement>(".sidebar-drag-ghost");
+    const line = () =>
+      document.querySelector<HTMLElement>(".sidebar-drop-line")?.style.top;
+    expect(ghost?.style.top).toBe("42px");
+    expect(line()).toBe("-1px");
+    expect(renderRow).toHaveBeenCalled();
+    renderRow.mockClear();
+    dragPointer(scroll, "pointermove", 37);
+    expect(renderRow).not.toHaveBeenCalled();
+    expect(ghost?.style.top).toBe("47px");
+    expect(line()).toBe("-1px");
+    dragPointer(scroll, "pointermove", 90);
+    expect(ghost?.style.top).toBe("100px");
+    expect(line()).toBe("79px");
+    dragPointer(scroll, "pointerup", 90);
+    expect(move).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      studio,
+      "favorites",
+      expect.any(AbortSignal),
+    );
+    expect(ghost?.isConnected).toBe(false);
+  },
+);
+
+test.runIf(!isMobile)(
   "a stationary drag tracks sidebar changes and cannot drop on a stale line",
   async () => {
     const { move, resize } = categoryOrderFixture();
@@ -1594,6 +1634,39 @@ test.runIf(isMobile)(
     await keyboard.keyboard("{/Enter}{Enter}");
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(move).toHaveBeenCalledTimes(1);
+  },
+);
+
+test.each([
+  ["Home", "Design", 160, 180, design],
+  ["Design", "Home", 180, 160, null],
+] as const)(
+  "dragging %s skips its current place in a manual category",
+  async (name, neighbor, same, moved, after) => {
+    const { account } = start({ studioChannels: [home, design] });
+    await draft();
+    const area = screen.getByRole("region", { name: "Studio" });
+    const source = within(area).getByRole("button", { name });
+    const otherRow = within(area).getByRole("button", { name: neighbor });
+    const scroll = area.closest(".channels-pane-body");
+    if (!scroll) throw new Error("Missing sidebar");
+    dragBounds(scroll, 0, 500);
+    dragBounds(area, 120, 110);
+    dragBounds(otherRow, 150, 40);
+    account.moveSidebarChannels.mockImplementation(() => new Promise(() => {}));
+    dragPointer(source, "pointerdown", 202);
+    dragPointer(otherRow, "pointermove", same);
+    expect(document.querySelector(".sidebar-drop-line")).toBeNull();
+    dragPointer(otherRow, "pointermove", moved);
+    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    dragPointer(otherRow, "pointerup", moved);
+    expect(account.moveSidebarChannels).toHaveBeenCalledExactlyOnceWith(
+      winter,
+      studio,
+      [name === "Home" ? home : design],
+      { after },
+      expect.any(AbortSignal),
+    );
   },
 );
 

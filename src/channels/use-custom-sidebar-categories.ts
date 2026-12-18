@@ -51,16 +51,12 @@ function positionsChannels(category: Category) {
   );
 }
 
-function hasPlacement(
-  category: Category,
-  rooms: readonly string[],
-  after: string | null,
-) {
-  const at = after === null ? 0 : category.channelIds.indexOf(after) + 1;
-  return (
-    (after === null || at > 0) &&
-    rooms.every((id, index) => category.channelIds[at + index] === id)
-  );
+// null is the first slot. A missing or non-contiguous group has no slot.
+function placementAfter({ channelIds }: Category, rooms: readonly string[]) {
+  const at = channelIds.indexOf(rooms[0]);
+  if (at < 0 || !rooms.every((id, i) => channelIds[at + i] === id))
+    return undefined;
+  return at === 0 ? null : channelIds[at - 1];
 }
 
 type CategoryEdit =
@@ -456,16 +452,16 @@ export function useCustomSidebarCategories({
     });
     if (!compatible.length) return null;
     const positioned = positionsChannels(category);
-    const alreadyHere = compatible.every((id) =>
-      category.channelIds.includes(id),
-    );
+    const previous = positioned
+      ? placementAfter(category, compatible)
+      : undefined;
+    const alreadyHere =
+      !positioned && compatible.every((id) => category.channelIds.includes(id));
     return {
       category,
       compatible,
       positioned,
-      unchanged: (after: string | null) =>
-        alreadyHere &&
-        (!positioned || hasPlacement(category, compatible, after)),
+      unchanged: (after: string | null) => alreadyHere || previous === after,
     };
   }
 
@@ -481,7 +477,7 @@ export function useCustomSidebarCategories({
       (category &&
         move.placement !== "menu" &&
         category.sorting === "manual" &&
-        hasPlacement(category, move.rooms, move.placement.after));
+        placementAfter(category, move.rooms) === move.placement.after);
     const complete = placed.length === move.rooms.length && samePosition;
     const partial = placed.length > 0 && placed.length < move.rooms.length;
     if (complete || partial) move.moved(placed);
