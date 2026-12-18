@@ -6741,6 +6741,7 @@ export function ChannelsWorkspace({
               online={online}
               visible={inbox.visible}
               model={inbox.model}
+              onNavigate={cancelCollectionOpen}
               state={inbox.state}
               selected={inbox.selectedId}
               selectionOffset={inbox.selection?.selectionOffset}

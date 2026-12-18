@@ -4560,7 +4560,7 @@ test("pressing a modifier while Reactions opens does not cancel keyboard activat
   ).toBeTruthy();
 });
 
-test.each(["Escape", "tooltip", "switcher"])(
+test.each(["Escape", "tooltip", "switcher", "unread"])(
   "canceling a pending Reactions open via %s leaves Threads visible",
   async (via) => {
     resizeWorkspace(1440);
@@ -4578,6 +4578,11 @@ test.each(["Escape", "tooltip", "switcher"])(
       name: "Reactions to my messages",
     });
     expect(threads.getAttribute("aria-current")).toBe("page");
+    const followed =
+      via === "unread"
+        ? await screen.findByRole("tab", { name: "Followed threads" })
+        : null;
+    followed?.focus();
     if (via === "tooltip") {
       const stop = observeTextTooltips(window);
       onTestFinished(() => {
@@ -4596,7 +4601,10 @@ test.each(["Escape", "tooltip", "switcher"])(
       );
     } else fireEvent.click(entry);
     expect(threads.getAttribute("aria-current")).toBe("page");
-    if (via === "switcher") {
+    if (followed) {
+      fireEvent.keyDown(followed, { key: "ArrowRight" });
+      await screen.findByRole("tab", { name: /^Unread/, selected: true });
+    } else if (via === "switcher") {
       fireEvent.keyDown(document, findChannelShortcut);
       await screen.findByRole("dialog", { name: "Find a channel" });
     } else fireEvent.keyDown(entry, { key: "Escape" });
