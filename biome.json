@@ -23,6 +23,9 @@
       "react": "recommended"
     },
     "rules": {
+      "suspicious": {
+        "noImportCycles": "error"
+      },
       "security": {
         "noDangerouslySetInnerHtml": "error"
       }

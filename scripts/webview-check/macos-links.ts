@@ -20,7 +20,7 @@ import {
   type SystemPostWindowMode,
   warmLink,
 } from "./link-examples.ts";
-import { isGitHubHostedMac, type KeyDriver } from "./macos.ts";
+import { isGitHubHostedMac, type KeyDriver } from "./macos-environment.ts";
 import { checkWebviewFailure } from "./webview-receipt.ts";
 
 const exec = promisify(execFile);

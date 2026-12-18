@@ -10,7 +10,8 @@ import { startExternalLinkReceiver } from "../native-http/external-link.ts";
 import { startFixture } from "../native-http/fixture.ts";
 import { fixtureDeadline, fixtureStep } from "./fixture-step.ts";
 import { systemRequestChannel } from "./link-examples.ts";
-import { isGitHubHostedMac, watchWebviewSteps } from "./macos.ts";
+import { watchWebviewSteps } from "./macos.ts";
+import { isGitHubHostedMac } from "./macos-environment.ts";
 
 import { fullscreenReceipt, waitForCompactFrame } from "./macos-fullscreen.ts";
 import { matchMacLinkTrace } from "./macos-links.ts";
