@@ -6778,6 +6778,41 @@ test.each(["channel", "files", "cancelled"] as const)(
 );
 
 test.skipIf(!isAndroid)(
+  "system Back cancels the pending compact Reactions entry before opening the drawer",
+  async () => {
+    resizeWorkspace(390);
+    const { account } = fixture();
+    account.readReactionActivity.mockResolvedValue({
+      membership: "0",
+      hasNew: false,
+      compactTab: "reactions",
+      seenThrough: 50,
+    });
+    let finish!: () => void;
+    account.readReceivedReactions.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ membership: "0", items: [], next: null });
+        }),
+    );
+    const entry = await screen.findByRole("button", {
+      name: "Mentions and reactions",
+    });
+    await waitFor(() =>
+      expect(entry.hasAttribute("aria-disabled")).toBe(false),
+    );
+    fireEvent.click(entry);
+    expect(account.readReceivedReactions).toHaveBeenCalledOnce();
+    await act(async () => nativeBack?.());
+    await screen.findByRole("button", { name: "Close channels" });
+    await act(async () => finish());
+    await act(async () => nativeBack?.());
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
+  },
+);
+
+test.skipIf(!isAndroid)(
   "system Back opens the channel drawer and restores the bear, draft and reading place",
   async () => {
     resizeWorkspace(390);

@@ -4947,7 +4947,11 @@ export function ChannelsWorkspace({
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
     back.escape,
-    back.native,
+    back.native &&
+      (() => {
+        collections.cancelPreparation();
+        back.native?.();
+      }),
   );
   useEffect(() => {
     const request = position?.system;
