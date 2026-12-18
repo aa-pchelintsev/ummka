@@ -608,3 +608,38 @@ test("a promoted opening survives a failed saved summary lookup", async () => {
   expect(visit).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledOnce();
 });
+
+test.each([503, 429])(
+  "a visit skips only the local retry delay of a failed summary (%s)",
+  async (status) => {
+    vi.useFakeTimers();
+    const lifetime = new AbortController();
+    try {
+      const visit = vi.fn(async () => ({ verify: false }));
+      const worker = accountThreadHistorySync(
+        lifetime.signal,
+        async () => ({ kind: "missing" }),
+        async () => ({ kind: "inaccessible" }),
+        visit,
+      );
+      const first = worker.summary(address, async () => {
+        throw new ResponseError(
+          new Response(null, { status, headers: { "retry-after": "3" } }),
+        );
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      const opening = worker.ensure(address, true, false, true);
+      await vi.advanceTimersByTimeAsync(0);
+      if (status === 429) {
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(visit).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      expect(visit).toHaveBeenCalledOnce();
+      await Promise.all([first, opening]);
+    } finally {
+      lifetime.abort();
+      vi.useRealTimers();
+    }
+  },
+);

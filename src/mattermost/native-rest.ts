@@ -4956,13 +4956,11 @@ export async function openAccountRestConnection(
   async function readSummary(
     address: ThreadHistoryAddress,
     signal: AbortSignal,
-    verifyBody = false,
   ) {
     const { channelId, rootId } = address;
     const root = await readMemberPost(channelId, rootId);
     signal.throwIfAborted();
     if (root && !root.rootId) await checkThreadHead(address, signal);
-    else if (verifyBody && root) await verifyPost(channelId, rootId, signal);
   }
   async function verifyPost(
     channelId: string,
@@ -5105,7 +5103,8 @@ export async function openAccountRestConnection(
       confirmAbsent: (teamId, channelId, signal) =>
         api.reconcileChannelMembership(teamId, channelId, "absent", signal),
       following: checkThreadHead,
-      summary: (address) => threadHistorySync.summary(address, readSummary),
+      summary: (address, owner) =>
+        threadHistorySync.summary(address, readSummary, owner),
       async page(query, signal) {
         let receipt:
           | import("./channel-history-refresh.ts").HistoryPageReceipt
@@ -5181,15 +5180,7 @@ export async function openAccountRestConnection(
           action !== "dirty",
         );
       },
-      verifyPost(channelId, postId, signal, discussion) {
-        return discussion
-          ? threadHistorySync.summary(
-              discussion,
-              (address, active) => readSummary(address, active, true),
-              signal,
-            )
-          : verifyPost(channelId, postId, signal);
-      },
+      verifyPost,
       resumeVisit: api.completeThreadHistory,
       thread: threadHistorySync.ensure,
       cancel: threadHistorySync.cancel,

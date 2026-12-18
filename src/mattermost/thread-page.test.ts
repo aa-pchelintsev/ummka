@@ -774,7 +774,7 @@ test.each(["summary", "capped"] as const)(
     const check = () =>
       mode === "summary"
         ? owner.summary(address)
-        : owner.verifyPost(channelId, rootId, account.lifetime, address);
+        : owner.summary(address, account.lifetime);
     const signed = vi
       .spyOn(PostsApi.prototype, "getPostThread")
       .mockResolvedValue({

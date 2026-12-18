@@ -103,7 +103,7 @@ function fixture(initial: number | null = null) {
         _channel: string,
         _root: string | null,
         _after: string,
-      ): Promise<string[]> => [],
+      ): Promise<{ id: string; reply: boolean }[]> => [],
     ),
   };
   const owner = {
@@ -150,7 +150,9 @@ function fixture(initial: number | null = null) {
       async (_channelId: string, _postId: string, _signal: AbortSignal) => {},
     ),
     thread: vi.fn(async (_address: typeof address) => {}),
-    summary: vi.fn(async (_address: typeof address) => {}),
+    summary: vi.fn(
+      async (_address: typeof address, _owner?: AbortSignal) => {},
+    ),
     resumeVisit: vi.fn(async (_address: typeof address) => {}),
     cancel: vi.fn(
       (
@@ -1396,7 +1398,7 @@ test("a cold restricted channel prepares followed threads and rechecks omitted b
   const { sync, owner, store, address, lifetime } = fixture();
   const omitted = "o".repeat(26);
   store.members.mockImplementation(async (_channel, _root, after) =>
-    after ? [] : [omitted],
+    after ? [] : [{ id: omitted, reply: true }],
   );
   owner.page.mockResolvedValue({
     order: [address.rootId],
@@ -1505,10 +1507,10 @@ test("a replaced queue resumes a visited unfollowed thread only after confirming
 });
 
 test("capped recovery rechecks the signed bodies outside the channel head", async () => {
-  const { sync, owner, store, channelId, address, lifetime } = fixture(100);
+  const { sync, owner, store, address, lifetime } = fixture(100);
   const id = "o".repeat(26);
   store.members.mockImplementation(async (_c, _m, after) =>
-    after ? [] : [id],
+    after ? [] : [{ id, reply: false }],
   );
   owner.page.mockImplementation(async (q) => ({
     changes: [],
@@ -1519,11 +1521,9 @@ test("capped recovery rechecks the signed bodies outside the channel head", asyn
   }));
   sync.online(true);
   await vi.waitFor(() =>
-    expect(owner.verifyPost).toHaveBeenCalledWith(
-      channelId,
-      id,
-      expect.any(AbortSignal),
+    expect(owner.summary).toHaveBeenCalledWith(
       { ...address, rootId: id },
+      expect.any(AbortSignal),
     ),
   );
   expect(store.advance.mock.calls.at(-1)?.[3]).toMatchObject({
@@ -1745,7 +1745,9 @@ test("a new visit gets a turn between individual checks of a capped delta", asyn
   const trace: string[] = [];
   const ids = Array.from({ length: 60 }, (_, i) => String(i).padStart(26, "0"));
   store.members.mockImplementation(async (_, root, after) =>
-    root === address.rootId && !after ? ids : [],
+    root === address.rootId && !after
+      ? ids.map((id) => ({ id, reply: true }))
+      : [],
   );
   owner.page.mockImplementation(async (q) => {
     trace.push(q.channelId);
@@ -1785,7 +1787,9 @@ test("a new visit gets a turn between individual checks of a capped delta", asyn
 
 test("a failed body check retries the same ID and stops on cancellation", async () => {
   const { sync, store, owner, address, lifetime } = fixture(100);
-  store.members.mockResolvedValueOnce(["a".repeat(26), "b".repeat(26)]);
+  store.members.mockResolvedValueOnce(
+    ["a".repeat(26), "b".repeat(26)].map((id) => ({ id, reply: true })),
+  );
   owner.page.mockResolvedValue({
     changes: [],
     order: [],
@@ -1811,7 +1815,7 @@ test("a capped visit checks thread-only bodies omitted by the signed delta", asy
   const { sync, owner, store, address, lifetime } = fixture(200);
   const saved = "d".repeat(26);
   store.members.mockImplementation(async (_channel, root, after) =>
-    root === address.rootId && !after ? [saved] : [],
+    root === address.rootId && !after ? [{ id: saved, reply: true }] : [],
   );
   owner.page.mockResolvedValue({
     changes: [],
@@ -2251,7 +2255,7 @@ test("a live post is projected between two exact reads of an unrelated capped ch
   }));
   const ids = ["1".repeat(26), "2".repeat(26)];
   store.members.mockImplementation(async (c, _root, after) =>
-    c === channelId && !after ? ids : [],
+    c === channelId && !after ? ids.map((id) => ({ id, reply: true })) : [],
   );
   const started = pending<void>(),
     held = pending<void>();
@@ -2988,13 +2992,13 @@ test("failed summary storage retries the recovery delta without a reconnect", as
 });
 
 test("a capped delta verifies older roots even if their flat bodies were in the delta", async () => {
-  const { sync, owner, store, lifetime, address, channelId } = fixture(100);
+  const { sync, owner, store, lifetime, address } = fixture(100);
   const older = "a".repeat(26),
     signed = "b".repeat(26),
     missing = "c".repeat(26);
   const row = (id: string) => ({ id, rootId: id, createAt: 80, version: 103 });
   store.members.mockImplementation(async (_channel, _root, after) =>
-    after ? [] : [older, signed, missing],
+    after ? [] : [older, signed, missing].map((id) => ({ id, reply: false })),
   );
   owner.page.mockImplementation(async (q) => ({
     order: [signed],
@@ -3004,15 +3008,13 @@ test("a capped delta verifies older roots even if their flat bodies were in the 
     updated: 103,
   }));
   sync.online(true);
-  await vi.waitFor(() => expect(owner.verifyPost).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(owner.summary).toHaveBeenCalledTimes(2));
   for (const rootId of [older, missing])
-    expect(owner.verifyPost).toHaveBeenCalledWith(
-      channelId,
-      rootId,
-      expect.any(AbortSignal),
+    expect(owner.summary).toHaveBeenCalledWith(
       { ...address, rootId },
+      expect.any(AbortSignal),
     );
-  expect(owner.summary).not.toHaveBeenCalled();
+  expect(owner.verifyPost).not.toHaveBeenCalled();
   lifetime.abort();
 });
 
@@ -3121,17 +3123,28 @@ test("a capped check waiting on a full fill cannot block recovery or reject a li
     oldest: 101,
     limited: q.kind === "since" && q.channelId === channelId,
   }));
+  const replyId = "b".repeat(26);
   store.members.mockImplementation(async (c, _r, after) =>
-    c === channelId && !after ? [omitted] : [],
+    c === channelId && !after
+      ? [
+          { id: replyId, reply: true },
+          { id: omitted, reply: false },
+        ]
+      : [],
   );
   const read = vi.fn(async () => {});
-  owner.verifyPost.mockImplementation(async (_channel, id, signal) => {
+  owner.summary.mockImplementation(async (a, signal) => {
     queued.resolve();
-    await worker.summary({ ...address, rootId: id }, read, signal);
+    await worker.summary(a, read, signal);
   });
   try {
     sync.online(true);
     await queued.promise;
+    expect(owner.verifyPost).toHaveBeenCalledExactlyOnceWith(
+      channelId,
+      replyId,
+      expect.any(AbortSignal),
+    );
     await vi.waitFor(() =>
       expect(
         owner.page.mock.calls.some(([query]) => query.channelId === other),

@@ -412,13 +412,21 @@ export function accountThreadHistorySync(
     if (existing) {
       // Further callers give a capped check an independent lifetime.
       existing.summaryOwner = undefined;
-      if (!readSummary) existing.readSummary = undefined;
+      const promoted = !readSummary && existing.readSummary;
+      if (promoted) {
+        existing.readSummary = undefined;
+        // A foreground read does its own reconciliation. Only the account
+        // Retry-After deadline carries over from the failed summary.
+        existing.retryAt = 0;
+        existing.backoff = 1000;
+      }
       if (visit && !existing.fromVisit) {
         existing.fromVisit = true;
         existing.checkVisit = true;
       }
       if (verify) existing.verify = true;
       if (refresh) existing.refresh = true;
+      if (promoted) void drain();
       return existing.promise;
     }
     const promise: Promise<void> = new Promise<void>((resolve, reject) => {

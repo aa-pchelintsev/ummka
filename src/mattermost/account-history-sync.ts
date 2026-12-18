@@ -91,8 +91,9 @@ type Store = {
     channelId: string,
     rootId: string | null,
     after: string,
-  ): Promise<string[]>;
+  ): Promise<SavedBody[]>;
 };
+type SavedBody = { id: string; reply: boolean };
 type Owner = {
   probeReaction(row: ReactionWork, signal: AbortSignal): Promise<boolean>;
   reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
@@ -130,14 +131,13 @@ type Owner = {
     channelId: string,
     postId: string,
     signal: AbortSignal,
-    discussion?: ThreadHistoryAddress,
   ): Promise<void>;
   thread(
     address: ThreadHistoryAddress,
     refresh: boolean,
     verify?: boolean,
   ): Promise<void>;
-  summary(address: ThreadHistoryAddress): Promise<void>;
+  summary(address: ThreadHistoryAddress, owner?: AbortSignal): Promise<void>;
   resumeVisit(address: ThreadHistoryAddress): Promise<void>;
   cancel(
     test: (address: ThreadHistoryAddress, fromVisit: boolean) => boolean,
@@ -273,24 +273,25 @@ export function accountHistorySync(
     channel?: { state: Catalog; yieldToJournal: () => Promise<void> },
   ) {
     let after = "";
-    let remaining: string[] = [];
+    let remaining: SavedBody[] = [];
     return async function checkNext() {
       signal.throwIfAborted();
       if (!remaining.length) {
-        const ids = await store.members(channelId, rootId, after);
+        const rows = await store.members(channelId, rootId, after);
         signal.throwIfAborted();
-        if (!ids.length) return true;
-        after = ids[ids.length - 1];
-        remaining = ids.filter((id) => !confirmed.has(id));
+        if (!rows.length) return true;
+        after = rows[rows.length - 1].id;
+        remaining = rows.filter(({ id }) => !confirmed.has(id));
       }
       if (remaining.length) {
         await channel?.yieldToJournal();
         signal.throwIfAborted();
-        const id = remaining[0];
-        const address = channel && discussion(channel.state, channelId, id);
+        const { id, reply } = remaining[0];
+        const address =
+          !reply && channel && discussion(channel.state, channelId, id);
         if (address) {
           try {
-            await owner.verifyPost(channelId, id, signal, address);
+            await owner.summary(address, signal);
           } catch (error) {
             // Deleting this root cancels only its own check.
             if (
