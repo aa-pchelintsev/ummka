@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { waitFor } from "@testing-library/dom";
 import type { AttachmentImageRequest } from "../../src/mattermost/attachment-image.ts";
 import {
   openAccountRestConnection,
@@ -183,8 +184,22 @@ export async function checkAttachmentImages(online: boolean) {
             `internal ${request.variant} URL`,
           );
         }
+        // The account drops its local entry before native revocation completes.
+        const path = new URL(address.url).pathname.slice(1);
+        const nativeResult = () =>
+          invoke<{ status: number } | null>("image_source_result", { path });
+        check(
+          (await nativeResult())?.status === status,
+          "missing native grant",
+        );
         reader.abort();
         check(!sources.peek(target), "unused URL still registered");
+        await waitFor(
+          async () => {
+            check((await nativeResult()) === null, "native grant still active");
+          },
+          { timeout: 3000 },
+        );
         return address.url;
       } finally {
         leaving.abort();
