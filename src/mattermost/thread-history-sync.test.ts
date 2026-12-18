@@ -558,8 +558,34 @@ test("a queued full fill gets the next turn before unrelated summaries", async (
   }
   await Promise.all([
     worker.summary(address, summary),
-    worker.summary({ ...address, rootId: "other" }, summary),
+    worker.summary(
+      { ...address, rootId: "other" },
+      summary,
+      new AbortController().signal,
+    ),
     worker.ensure({ ...address, rootId: "full" }),
   ]);
   expect(order).toEqual(["root", "full", "other"]);
 });
+
+test.each([true, false])(
+  "cancelling capped recovery retires only its exclusive check (shared: %s)",
+  async (shared) => {
+    const scope = new AbortController();
+    const sync = accountThreadHistorySync(
+      new AbortController().signal,
+      vi.fn(),
+      vi.fn(),
+    );
+    const read = vi.fn(
+      async (_address: typeof address, _signal: AbortSignal) => {},
+    );
+    const capped = sync.summary(address, read, scope.signal);
+    const ongoing = shared ? sync.summary(address, read) : undefined;
+    scope.abort();
+    expect(read.mock.calls[0][1].aborted).toBe(!shared);
+    await expect(capped).rejects.toMatchObject({ name: "AbortError" });
+    if (ongoing) await ongoing;
+    expect(read).toHaveBeenCalledTimes(shared ? 2 : 1);
+  },
+);

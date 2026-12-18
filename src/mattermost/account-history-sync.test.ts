@@ -3015,3 +3015,79 @@ test("a capped delta verifies older roots even if their flat bodies were in the 
   expect(owner.summary).not.toHaveBeenCalled();
   lifetime.abort();
 });
+
+test("deleting a root during recovery replays the delta for surviving roots while online", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, store, channelId, created, lifetime } = fixture(100);
+  const removed = "m".repeat(26),
+    survivor = "s".repeat(26);
+  const changes = [removed, survivor].map((rootId, i) => ({
+    rootId,
+    id: created(String(i + 1)).postId,
+    createAt: 101 + i,
+    version: 101 + i,
+  }));
+  let deleted = false;
+  owner.page.mockImplementation(async () => ({
+    changes: deleted ? changes.slice(1) : changes,
+    order: [],
+    oldest: 101,
+    updated: 102,
+    limited: false,
+  }));
+  const active = new AbortController();
+  owner.summary.mockImplementation(async (a) => {
+    if (a.rootId === removed)
+      await new Promise<void>((_, reject) =>
+        active.signal.addEventListener("abort", () =>
+          reject(active.signal.reason),
+        ),
+      );
+  });
+  owner.cancel.mockImplementation((matches) => {
+    if (
+      matches(
+        {
+          teamId: "t".repeat(26),
+          channelId,
+          rootId: removed,
+          collapsedThreads: true,
+        },
+        false,
+      )
+    )
+      active.abort();
+    return [];
+  });
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(owner.summary).toHaveBeenCalledTimes(2);
+    expect(store.advance).not.toHaveBeenCalled();
+    deleted = true;
+    store.queue.mockResolvedValueOnce({
+      revision: "3",
+      deletions: {
+        [channelId]: {
+          kind: "applied",
+          confirmed: [],
+          changes: [{ kind: "remove", id: removed, channelId }],
+        },
+      },
+    });
+    await sync.notice({
+      kind: "posts",
+      changes: [{ kind: "deleted", channelId, postId: removed, rootId: null }],
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.advance.mock.calls.at(-1)?.[3].updated).toBe(102);
+    expect(owner.summary.mock.calls.map(([a]) => a.rootId)).toEqual([
+      removed,
+      survivor,
+      survivor,
+    ]);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});

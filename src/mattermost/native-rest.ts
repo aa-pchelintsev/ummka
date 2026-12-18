@@ -5183,7 +5183,11 @@ export async function openAccountRestConnection(
       },
       verifyPost(channelId, postId, signal, discussion) {
         return discussion
-          ? readSummary(discussion, signal, true)
+          ? threadHistorySync.summary(
+              discussion,
+              (address, active) => readSummary(address, active, true),
+              signal,
+            )
           : verifyPost(channelId, postId, signal);
       },
       resumeVisit: api.completeThreadHistory,

@@ -203,13 +203,13 @@ export function accountHistorySync(
         !active ||
         active !== connection ||
         active.signal.aborted ||
-        error?.name === "AbortError" ||
+        (source === "live" && error?.name === "AbortError") ||
         !catalog ||
         !discussion(catalog, channelId, rootId)
       )
         return;
-      // The worker already retries transport failures. A failed storage read
-      // also needs another turn, even if the socket stays connected.
+      // Reconcile a cancelled batch after a root deletion while the channel
+      // stays active. A disconnect instead leaves replay to the next catalog.
       if (source === "recovery") recover = true;
       else refreshRoots.set(rootId, channelId);
       later(error);

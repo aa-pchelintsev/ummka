@@ -24,6 +24,7 @@ type SummaryRead = (
 ) => Promise<void>;
 type Job = {
   readSummary?: SummaryRead;
+  summaryOwner?: AbortSignal;
   address: ThreadHistoryAddress;
   signal: AbortController;
   refresh: boolean;
@@ -406,6 +407,8 @@ export function accountThreadHistorySync(
     if (visit) opening = key;
     const existing = jobs.get(key);
     if (existing) {
+      // Further callers give a capped check an independent lifetime.
+      existing.summaryOwner = undefined;
       if (!readSummary) existing.readSummary = undefined;
       if (visit && !existing.fromVisit) {
         existing.fromVisit = true;
@@ -445,8 +448,29 @@ export function accountThreadHistorySync(
     ) {
       return schedule(address, { refresh, verify, visit });
     },
-    summary(address: ThreadHistoryAddress, readSummary: SummaryRead) {
-      return schedule(address, { readSummary });
+    summary(
+      address: ThreadHistoryAddress,
+      readSummary: SummaryRead,
+      owner?: AbortSignal,
+    ) {
+      owner?.throwIfAborted();
+      const key = keyOf(address);
+      const shared = jobs.has(key);
+      const work = schedule(address, { readSummary });
+      if (!owner) return work;
+      if (shared) return waitForActiveRead(owner, work);
+      const job = jobs.get(key);
+      if (!job) return work;
+      job.summaryOwner = owner;
+      const stop = () => {
+        if (jobs.get(key) === job && job.summaryOwner === owner)
+          cancel((a) => a === job.address);
+      };
+      owner.addEventListener("abort", stop, { once: true });
+      if (owner.aborted) stop();
+      return waitForActiveRead(owner, work).finally(() =>
+        owner.removeEventListener("abort", stop),
+      );
     },
     cancel,
   };
