@@ -4518,6 +4518,22 @@ test.each(["tab", "search", "interim"])(
   },
 );
 
+test("the desktop toolbar puts reactions before mentions and saved messages", async () => {
+  const resize = resizeWorkspace(741);
+  fixture();
+  const reactions = await screen.findByRole("button", {
+    name: "Reactions to my messages",
+  });
+  const mentions = reactions.nextElementSibling;
+  expect(mentions?.getAttribute("aria-label")).toBe("Mentions");
+  expect(mentions?.nextElementSibling?.getAttribute("aria-label")).toBe(
+    "Saved messages",
+  );
+  resize(740);
+  expect(reactions.isConnected).toBe(false);
+  await screen.findByRole("button", { name: "Mentions and reactions" });
+});
+
 test("closing reactions returns focus to the compact entry while the initial tab is pending", async () => {
   const resize = resizeWorkspace(741);
   const { account } = fixture();

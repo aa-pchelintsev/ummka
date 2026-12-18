@@ -5523,24 +5523,6 @@ export function ChannelsWorkspace({
         }
         toolbar={
           <>
-            <button
-              type="button"
-              ref={mentionOpener}
-              className="channels-icon-action mentions-trigger"
-              aria-label={
-                mentionTitle +
-                (compact && activity.hasNew ? ", " + reactionLabels.fresh : "")
-              }
-              data-tooltip={mentionTitle}
-              disabled={!compact && entryPending}
-              aria-disabled={(compact && entryPending) || undefined}
-              onClick={(event) => {
-                if (!entryPending) showActivity(entryTab, event.currentTarget);
-              }}
-            >
-              <MentionMark />
-              {compact && activity.hasNew && <span className="reaction-new" />}
-            </button>
             {!compact && (
               <button
                 type="button"
@@ -5559,6 +5541,24 @@ export function ChannelsWorkspace({
                 {activity.hasNew && <span className="reaction-new" />}
               </button>
             )}
+            <button
+              type="button"
+              ref={mentionOpener}
+              className="channels-icon-action mentions-trigger"
+              aria-label={
+                mentionTitle +
+                (compact && activity.hasNew ? ", " + reactionLabels.fresh : "")
+              }
+              data-tooltip={mentionTitle}
+              disabled={!compact && entryPending}
+              aria-disabled={(compact && entryPending) || undefined}
+              onClick={(event) => {
+                if (!entryPending) showActivity(entryTab, event.currentTarget);
+              }}
+            >
+              <MentionMark />
+              {compact && activity.hasNew && <span className="reaction-new" />}
+            </button>
             <button
               type="button"
               className="channels-icon-action collection-saved-trigger"
