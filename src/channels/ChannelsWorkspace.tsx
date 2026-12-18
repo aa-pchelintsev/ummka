@@ -4957,10 +4957,10 @@ export function ChannelsWorkspace({
   });
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
-    back.escape,
+    collections.preparingReactions ? cancelCollectionOpen : back.escape,
     collections.preparingReactions
       ? () => {
-          collections.cancelPreparation();
+          cancelCollectionOpen();
           back.native?.();
         }
       : back.native,
@@ -5506,16 +5506,21 @@ export function ChannelsWorkspace({
       className="workspace-window"
       data-width-class={widthClass}
       onFocusCapture={retainResultControl}
+      onInputCapture={cancelCollectionOpen}
+      onKeyDownCapture={(event) => {
+        if (event.key === "Tab" || event.key === "Home" || event.key === "End")
+          cancelCollectionOpen();
+      }}
       onClickCapture={(event) => {
-        collections.cancelPreparation();
         if (
-          !inbox.visible &&
           event.target instanceof Element &&
           event.target.closest(
             "button, a[href], input, textarea, select, label, summary, [contenteditable=true], [role=button], [role=option]",
           )
-        )
-          inbox.cancelPreparation();
+        ) {
+          cancelCollectionOpen();
+          if (!inbox.visible) inbox.cancelPreparation();
+        }
       }}
     >
       <ChannelsFrame

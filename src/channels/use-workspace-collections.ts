@@ -91,16 +91,6 @@ export function useWorkspaceCollections(
     preparing.current = null;
     setPreparingReactions(false);
   }, []);
-  useEffect(() => {
-    // A mouse click can leave keyboard focus on the document body.
-    function cancelOnKey(event: KeyboardEvent) {
-      if (!preparing.current) return;
-      cancelPreparation();
-      if (event.key === "Escape") event.preventDefault();
-    }
-    window.addEventListener("keydown", cancelOnKey, true);
-    return () => window.removeEventListener("keydown", cancelOnKey, true);
-  }, [cancelPreparation]);
   const mentionOpener = useRef<HTMLButtonElement>(null);
   const reactionOpener = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<

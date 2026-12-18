@@ -4532,6 +4532,33 @@ test("reaction paging returns focus to retry and then the first appended post", 
   expect(document.activeElement).toBe(older);
 });
 
+test("pressing a modifier while Reactions opens does not cancel keyboard activation", async () => {
+  resizeWorkspace(1440);
+  const keyboard = userEvent.setup();
+  const { account } = fixture();
+  const page = {
+    membership: "0",
+    items: [{ post: { ...root, message: "Accessible reaction" }, at: 70 }],
+    next: null,
+  };
+  let finish!: () => void;
+  account.readReceivedReactions.mockResolvedValue(page).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve(page);
+      }),
+  );
+  const entry = await screen.findByRole("button", {
+    name: "Reactions to my messages",
+  });
+  entry.focus();
+  await keyboard.keyboard("{Enter}{Shift}");
+  await act(async () => finish());
+  expect(
+    screen.getByRole("button", { name: /Accessible reaction/ }),
+  ).toBeTruthy();
+});
+
 test("canceling a pending Reactions open leaves Threads visible", async () => {
   resizeWorkspace(1440);
   const { account } = fixture();
