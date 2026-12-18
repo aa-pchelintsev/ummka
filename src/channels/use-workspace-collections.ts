@@ -122,12 +122,21 @@ export function useWorkspaceCollections(
   const reading = useMemo<CollectionReading | undefined>(() => {
     if (!remembered || !view) return;
     let viewport: HTMLElement | null = null;
+    const readingPlace = (pane: HTMLElement): CollectionReadingPlace => {
+      // The first visible match can be several raw pages past the head.
+      // Only a window with newer pages above it needs an anchor at zero.
+      if (pane.scrollTop <= 1 && view.kind !== "pins") {
+        const snapshot = view.model.getSnapshot();
+        if (!("newer" in snapshot && snapshot.newer)) return { scroll: 0 };
+      }
+      return collectionReadingPlace(pane);
+    };
     return {
       place: remembered.place,
       currentId: remembered.currentId,
       anchor() {
         return viewport
-          ? collectionReadingPlace(viewport).anchor?.id
+          ? readingPlace(viewport).anchor?.id
           : remembered.place?.anchor?.id;
       },
       attach(pane) {
@@ -149,21 +158,13 @@ export function useWorkspaceCollections(
           const snapshot = remembered.model.getSnapshot();
           if (!("value" in snapshot ? snapshot.value : snapshot.hasResponse))
             return;
-          const place = collectionReadingPlace(pane);
-          // Follow new arrivals at the head. A window with newer
-          // pages above it still needs its anchor even at scrollTop zero.
-          remembered.place =
-            view.kind !== "pins" &&
-            place.scroll <= 1 &&
-            !("newer" in snapshot && snapshot.newer)
-              ? { scroll: 0 }
-              : place;
+          remembered.place = readingPlace(pane);
           if (
             "retainReading" in remembered.model &&
             view.kind !== "pins" &&
             owned.current !== view
           )
-            remembered.model.retainReading(place.anchor?.id);
+            remembered.model.retainReading(remembered.place.anchor?.id);
         };
       },
     };

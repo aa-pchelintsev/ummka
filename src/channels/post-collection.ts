@@ -566,13 +566,14 @@ export function openPostCollection(account: Account, source: Source) {
     },
     retainReading(anchor?: string) {
       const window = savedWindow(anchor);
-      if (!window || !cursor || !state.value || !anchor) return;
+      if (!window || !cursor || !state.value) return;
       const { start, through } = window;
       const { value } = state;
       const items = value.items.filter(({ id }) => {
         const offset = rowOffsets.get(id);
         return offset !== undefined && offset >= start && offset < through;
       });
+      if (!anchor && !items.length) return;
       cursor.start = start;
       cursor.offset = Math.min(cursor.offset, through);
       rowOffsets = new Map(

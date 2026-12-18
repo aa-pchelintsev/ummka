@@ -207,7 +207,7 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
     revalidate: (anchor?: string) => read("first", { anchor }),
     retry: (anchor?: string) => read("first", { anchor, retry: true }),
     retainReading(anchor?: string) {
-      if (!state.hasResponse || !anchor) return;
+      if (!state.hasResponse) return;
       const { window, through } = readingWindow(anchor);
       const items = state.items.filter(({ id }) => {
         const page = rowPages.get(id);
@@ -215,6 +215,8 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
           page !== undefined && page >= window.start && page < window.through
         );
       });
+      // Keep a usable preview if the first three raw pages were filtered out.
+      if (!anchor && !items.length) return;
       start = window.start;
       rawThrough = window.through;
       rowPages = new Map(

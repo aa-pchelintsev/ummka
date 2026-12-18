@@ -4879,6 +4879,42 @@ test("received reactions remember the compact tab across visits and a fresh work
   expect(fresh.openRecentMentions).not.toHaveBeenCalled();
 });
 
+test("reopening Mentions at the head checks page zero after filtered pages", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const readPage = vi
+    .fn()
+    .mockResolvedValueOnce({
+      items: [{ ...reply, message: "Match on page four" }],
+      page: 4,
+      nextPage: 5,
+      firstInaccessiblePostTime: 0,
+    })
+    .mockResolvedValue({
+      items: [{ ...root, message: "New mention" }],
+      page: 0,
+      nextPage: null,
+      firstInaccessiblePostTime: 0,
+    });
+  account.openRecentMentions.mockResolvedValue({
+    readPage,
+    filterKey: "mentions",
+  });
+  const entry = await screen.findByRole("button", { name: "Mentions" });
+  fireEvent.click(entry);
+  const row = await screen.findByRole("button", { name: /Match on page four/ });
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 300, 70),
+  );
+  fireEvent.click(entry);
+  fireEvent.click(entry);
+  await screen.findByRole("button", { name: /New mention/ });
+  expect(readPage.mock.calls.map(([page]) => page)).toEqual([0, 0]);
+  expect(
+    screen.queryByRole("button", { name: "Load newer mentions" }),
+  ).toBeNull();
+});
+
 test("opens a mentioned reply and returns to its row, scroll position and toolbar opener", async () => {
   const { account } = fixture();
   const readPage = vi.fn().mockResolvedValue({
