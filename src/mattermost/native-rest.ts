@@ -4956,11 +4956,22 @@ export async function openAccountRestConnection(
   async function readSummary(
     address: ThreadHistoryAddress,
     signal: AbortSignal,
+    verifyBody = false,
   ) {
     const { channelId, rootId } = address;
     const root = await readMemberPost(channelId, rootId);
     signal.throwIfAborted();
     if (root && !root.rootId) await checkThreadHead(address, signal);
+    else if (verifyBody && root) await verifyPost(channelId, rootId, signal);
+  }
+  async function verifyPost(
+    channelId: string,
+    postId: string,
+    signal: AbortSignal,
+  ) {
+    await backgroundPage(signal, () =>
+      refreshStoredPost(channelId, postId, signal),
+    );
   }
   const historySync = accountHistorySync(
     {
@@ -5170,10 +5181,10 @@ export async function openAccountRestConnection(
           action !== "dirty",
         );
       },
-      async verifyPost(channelId, postId, signal) {
-        await backgroundPage(signal, () =>
-          refreshStoredPost(channelId, postId, signal),
-        );
+      verifyPost(channelId, postId, signal, discussion) {
+        return discussion
+          ? readSummary(discussion, signal, true)
+          : verifyPost(channelId, postId, signal);
       },
       resumeVisit: api.completeThreadHistory,
       thread: threadHistorySync.ensure,

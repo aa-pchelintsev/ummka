@@ -542,3 +542,24 @@ test("cancelling a summary aborts its read without resuming it as a visit", asyn
   expect(summary.mock.calls[0][1].aborted).toBe(true);
   await expect(first).rejects.toMatchObject({ name: "AbortError" });
 });
+
+test("a queued full fill gets the next turn before unrelated summaries", async () => {
+  const order: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async (q) => {
+      order.push(q.rootId);
+      return { kind: "unavailable", reason: "root" };
+    },
+    vi.fn(),
+  );
+  async function summary(a: typeof address) {
+    order.push(a.rootId);
+  }
+  await Promise.all([
+    worker.summary(address, summary),
+    worker.summary({ ...address, rootId: "other" }, summary),
+    worker.ensure({ ...address, rootId: "full" }),
+  ]);
+  expect(order).toEqual(["root", "full", "other"]);
+});

@@ -130,6 +130,7 @@ type Owner = {
     channelId: string,
     postId: string,
     signal: AbortSignal,
+    discussion?: ThreadHistoryAddress,
   ): Promise<void>;
   thread(
     address: ThreadHistoryAddress,
@@ -182,10 +183,38 @@ export function accountHistorySync(
   const interruptedVisits = new Map<string, ThreadHistoryAddress>();
   const refreshRoots = new Map<string, string>(); // root ID → channel ID
   const verifyRoots = new Set<string>();
-  function summary(state: Catalog, channelId: string, rootId: string) {
+  function discussion(state: Catalog, channelId: string, rootId: string) {
     const teamId = state.channels.get(channelId);
     if (!teamId || !state.collapsed || state.threads.has(rootId)) return;
-    return owner.summary({ teamId, channelId, rootId, collapsedThreads: true });
+    return { teamId, channelId, rootId, collapsedThreads: true };
+  }
+  function summary(
+    state: Catalog,
+    channelId: string,
+    rootId: string,
+    source: "live" | "recovery" = "live",
+  ) {
+    const address = discussion(state, channelId, rootId);
+    if (!address) return;
+    const active = connection;
+    const pending = owner.summary(address);
+    void pending.catch((error) => {
+      if (
+        !active ||
+        active !== connection ||
+        active.signal.aborted ||
+        error?.name === "AbortError" ||
+        !catalog ||
+        !discussion(catalog, channelId, rootId)
+      )
+        return;
+      // The worker already retries transport failures. A failed storage read
+      // also needs another turn, even if the socket stays connected.
+      if (source === "recovery") recover = true;
+      else refreshRoots.set(rootId, channelId);
+      later(error);
+    });
+    return pending;
   }
   const activeFills = new Map<string, Promise<void>>();
   function prepare(
@@ -238,11 +267,10 @@ export function accountHistorySync(
   function savedBodyChecks(
     channelId: string,
     rootId: string | null,
-    delta: HistoryPageReceipt,
+    confirmed: ReadonlySet<string>,
     signal: AbortSignal,
-    yieldToJournal?: () => Promise<void>,
+    channel?: { state: Catalog; yieldToJournal: () => Promise<void> },
   ) {
-    const confirmed = new Set(delta.changes.map((row) => row.id));
     let after = "";
     let remaining: string[] = [];
     return async function checkNext() {
@@ -255,9 +283,12 @@ export function accountHistorySync(
         remaining = ids.filter((id) => !confirmed.has(id));
       }
       if (remaining.length) {
-        if (yieldToJournal) await yieldToJournal();
+        await channel?.yieldToJournal();
         signal.throwIfAborted();
-        await owner.verifyPost(channelId, remaining[0], signal);
+        const id = remaining[0];
+        const address = channel && discussion(channel.state, channelId, id);
+        if (address) await owner.verifyPost(channelId, id, signal, address);
+        else await owner.verifyPost(channelId, id, signal);
         remaining.shift();
       }
       return false;
@@ -265,17 +296,15 @@ export function accountHistorySync(
   }
   async function verifyChannelBodies(
     channelId: string,
-    delta: HistoryPageReceipt,
+    state: Catalog,
+    confirmed: ReadonlySet<string>,
     signal: AbortSignal,
     yieldToJournal: () => Promise<void>,
   ) {
-    const next = savedBodyChecks(
-      channelId,
-      null,
-      delta,
-      signal,
+    const next = savedBodyChecks(channelId, null, confirmed, signal, {
+      state,
       yieldToJournal,
-    );
+    });
     while (!(await next())) signal.throwIfAborted();
   }
   async function readRecoveryPage(
@@ -421,7 +450,13 @@ export function accountHistorySync(
     // reconciliation evidence. A subsequent reconnect must check them again.
     if (!mark) {
       if (cutHead)
-        await verifyChannelBodies(channelId, cutHead, signal, yieldToJournal);
+        await verifyChannelBodies(
+          channelId,
+          state,
+          new Set(cutHead.changes.map((row) => row.id)),
+          signal,
+          yieldToJournal,
+        );
       return;
     }
     const tail = await owner.tail(channelId, collapsedThreads);
@@ -464,12 +499,27 @@ export function accountHistorySync(
         throw new PostObservationSuperseded();
       boundary = open;
     };
-    if (delta.limited) await keepOpen();
+    // A flat capped delta confirms bodies but cannot prove that the last
+    // reply of an older root was not deleted outside the returned rows.
+    const confirmed = new Set<string>();
+    if (delta.limited) {
+      await keepOpen();
+      for (const row of delta.changes)
+        if (
+          row.id !== row.rootId ||
+          row.deleted ||
+          !discussion(state, channelId, row.id)
+        )
+          confirmed.add(row.id);
+    }
     if (delta.limited || expected.size) {
       let page = await readPage({ ...scope, kind: "latest" });
       let previousTime = Infinity;
       for (;;) {
-        for (const row of page.changes) expected.delete(row.id);
+        for (const row of page.changes) {
+          expected.delete(row.id);
+          if (delta.limited) confirmed.add(row.id);
+        }
         if (
           page.limited ||
           page.order.length < historyPageSize ||
@@ -487,6 +537,18 @@ export function accountHistorySync(
         page = await readPage({ ...scope, kind: "before", postId: pivot.id });
       }
     }
+    if (delta.limited) {
+      await verifyChannelBodies(
+        channelId,
+        state,
+        confirmed,
+        signal,
+        yieldToJournal,
+      );
+      for (const address of state.threads.values())
+        if (address.channelId === channelId) prepare(address, false, true);
+      return;
+    }
     const summaries: Promise<void>[] = [];
     if (collapsedThreads) {
       const changed = new Set(
@@ -498,16 +560,9 @@ export function accountHistorySync(
           .map((row) => row.rootId),
       );
       for (const id of changed) {
-        const pending = summary(state, channelId, id);
+        const pending = summary(state, channelId, id, "recovery");
         if (pending) summaries.push(pending);
       }
-    }
-    const summarized = Promise.allSettled(summaries);
-    if (delta.limited) {
-      await verifyChannelBodies(channelId, delta, signal, yieldToJournal);
-      for (const address of state.threads.values())
-        if (address.channelId === channelId) prepare(address, false, true);
-      return;
     }
     for (const id of new Set(fresh.map((row) => row.rootId))) {
       const address = state.threads.get(id);
@@ -544,14 +599,15 @@ export function accountHistorySync(
     // A slow summary must not block other channels or a live receipt. If the
     // account disconnects, replay this delta before advancing its watermark.
     if (!summaries.length) return finishRecovery();
-    void summarized
-      .then(async (results) => {
-        if (
-          !signal.aborted &&
-          results.every((result) => result.status === "fulfilled")
-        )
-          await finishRecovery();
-      })
+    void Promise.all(summaries)
+      .then(
+        async () => {
+          if (!signal.aborted) await finishRecovery();
+        },
+        () => {
+          // A failed summary keeps the previous cursor for replay.
+        },
+      )
       .catch((error) => {
         if (!signal.aborted) {
           recover = true;
@@ -722,7 +778,7 @@ export function accountHistorySync(
         const address = state.threads.get(id);
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
-        else summary(state, channelId, id)?.catch(() => {});
+        else summary(state, channelId, id);
       }
       async function recoverReaction(row: ReactionWork, active: AbortSignal) {
         if (row.action === "body" && (await owner.probeReaction(row, active)))
@@ -967,7 +1023,7 @@ export function accountHistorySync(
                     continue;
                   if (probe) refreshRoots.set(id, channelId);
                   else if (a) prepare(a);
-                  else summary(state, channelId, id)?.catch(() => {});
+                  else summary(state, channelId, id);
                 }
               } else {
                 await registration;
@@ -1226,7 +1282,12 @@ export function accountHistorySync(
       if (delta.limited) {
         return {
           verify: true,
-          checkNext: savedBodyChecks(channelId, rootId, delta, signal),
+          checkNext: savedBodyChecks(
+            channelId,
+            rootId,
+            new Set(delta.changes.map((row) => row.id)),
+            signal,
+          ),
         };
       }
       const updated = Math.max(since, delta.updated);

@@ -1505,7 +1505,7 @@ test("a replaced queue resumes a visited unfollowed thread only after confirming
 });
 
 test("capped recovery rechecks the signed bodies outside the channel head", async () => {
-  const { sync, owner, store, channelId, lifetime } = fixture(100);
+  const { sync, owner, store, channelId, address, lifetime } = fixture(100);
   const id = "o".repeat(26);
   store.members.mockImplementation(async (_c, _m, after) =>
     after ? [] : [id],
@@ -1523,6 +1523,7 @@ test("capped recovery rechecks the signed bodies outside the channel head", asyn
       channelId,
       id,
       expect.any(AbortSignal),
+      { ...address, rootId: id },
     ),
   );
   expect(store.advance.mock.calls.at(-1)?.[3]).toMatchObject({
@@ -2951,5 +2952,66 @@ test("a disconnect during summary recovery leaves the changed root eligible for 
   sync.online(true);
   await vi.waitFor(() => expect(store.advance).toHaveBeenCalledOnce());
   expect(owner.summary).toHaveBeenCalledTimes(2);
+  lifetime.abort();
+});
+
+test("failed summary storage retries the recovery delta without a reconnect", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, store, lifetime, created } = fixture(100);
+  owner.summary.mockRejectedValueOnce("history_storage_unavailable");
+  owner.page.mockResolvedValue({
+    changes: [
+      {
+        id: created("7").postId,
+        rootId: "o".repeat(26),
+        createAt: 101,
+        version: 101,
+      },
+    ],
+    order: [],
+    oldest: 101,
+    updated: 101,
+    limited: false,
+  });
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(owner.summary).toHaveBeenCalledOnce();
+    expect(store.advance).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(owner.summary).toHaveBeenCalledTimes(2);
+    expect(store.advance.mock.calls.at(-1)?.[3].updated).toBe(101);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("a capped delta verifies older roots even if their flat bodies were in the delta", async () => {
+  const { sync, owner, store, lifetime, address, channelId } = fixture(100);
+  const older = "a".repeat(26),
+    signed = "b".repeat(26),
+    missing = "c".repeat(26);
+  const row = (id: string) => ({ id, rootId: id, createAt: 80, version: 103 });
+  store.members.mockImplementation(async (_channel, _root, after) =>
+    after ? [] : [older, signed, missing],
+  );
+  owner.page.mockImplementation(async (q) => ({
+    order: [signed],
+    changes: q.kind === "since" ? [row(older)] : [row(signed)],
+    limited: q.kind === "since",
+    oldest: 80,
+    updated: 103,
+  }));
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.verifyPost).toHaveBeenCalledTimes(2));
+  for (const rootId of [older, missing])
+    expect(owner.verifyPost).toHaveBeenCalledWith(
+      channelId,
+      rootId,
+      expect.any(AbortSignal),
+      { ...address, rootId },
+    );
+  expect(owner.summary).not.toHaveBeenCalled();
   lifetime.abort();
 });

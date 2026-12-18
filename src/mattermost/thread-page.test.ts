@@ -5,6 +5,7 @@ import {
   PostsApi,
   ResponseError,
 } from "../../vendor/mattermost/index.js";
+import * as history from "./account-history-sync.ts";
 import { PostObservationSuperseded } from "./message-anchors.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import { readThreadPage, type ThreadPageRequest } from "./thread-page.ts";
@@ -752,3 +753,81 @@ test("replacing a signed thread refusal with a failed SQLite write releases the 
     await reader.close();
   }
 });
+
+test.each(["summary", "capped"] as const)(
+  "a %s read checks saved visibility and requests just the signed thread head",
+  async (mode) => {
+    const factory = vi.spyOn(history, "accountHistorySync");
+    const userId = "u".repeat(26);
+    vi.mocked(invoke).mockResolvedValueOnce(21);
+    const account = await openAccountRestConnection(
+      "https://fixture.test",
+      userId,
+    );
+    const owner = factory.mock.calls[0][1];
+    const address = {
+      rootId,
+      channelId,
+      teamId: "t".repeat(26),
+      collapsedThreads: true,
+    };
+    const check = () =>
+      mode === "summary"
+        ? owner.summary(address)
+        : owner.verifyPost(channelId, rootId, account.lifetime, address);
+    const signed = vi
+      .spyOn(PostsApi.prototype, "getPostThread")
+      .mockResolvedValue({
+        order: [rootId],
+        hasNext: false,
+        posts: {
+          [rootId]: {
+            ...root,
+            userId,
+            updateAt: 1001,
+            editAt: 0,
+            type: "",
+            hashtags: "",
+            isPinned: false,
+            replyCount: 0,
+            lastReplyAt: 0,
+          },
+        },
+      });
+    try {
+      vi.mocked(invoke).mockResolvedValueOnce(null);
+      await check();
+      expect(invoke).toHaveBeenLastCalledWith(
+        "read_saved_post",
+        expect.objectContaining({
+          postId: rootId,
+          channelId,
+          requireMembership: true,
+        }),
+      );
+      expect(signed).not.toHaveBeenCalled();
+      vi.mocked(invoke)
+        .mockResolvedValueOnce({ ...root, rootId: null })
+        .mockResolvedValueOnce(22)
+        .mockResolvedValueOnce({
+          kind: "thread",
+          confirmed: [rootId],
+          reactions: [null],
+          cards: [null],
+          acknowledgements: [null],
+        });
+      await check();
+      expect(signed).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          postId: rootId,
+          direction: "up",
+          perPage: 1,
+          collapsedThreads: true,
+        }),
+        expect.anything(),
+      );
+    } finally {
+      await account.close();
+    }
+  },
+);

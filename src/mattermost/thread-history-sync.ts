@@ -295,7 +295,10 @@ export function accountThreadHistorySync(
         const eligible = [...jobs.entries()].filter(
           ([, job]) => job.retryAt <= now,
         );
-        const first = eligible.find(([key]) => key === opening) ?? eligible[0];
+        const first =
+          eligible.find(([key]) => key === opening) ??
+          eligible.find(([, job]) => !job.readSummary) ??
+          eligible[0];
         if (!first || resumeAt > now) {
           const earliest = [...jobs.values()].reduce(
             (min, job) => Math.min(min, job.retryAt),
