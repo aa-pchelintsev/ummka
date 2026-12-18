@@ -182,6 +182,7 @@ export function ThreadInboxPane({
   readCommands,
   compact = false,
   choose,
+  onNavigate,
   place,
   finishListReturn,
   returnViewport,
@@ -205,6 +206,7 @@ export function ThreadInboxPane({
     selectionOffset: number | undefined,
     onOpen: () => void,
   ) => void;
+  onNavigate?: () => void;
   place?: ThreadInboxPlace;
   finishListReturn: (place: ThreadInboxPlace) => void;
   returnViewport: "waiting" | "ready" | "applied";
@@ -328,6 +330,7 @@ export function ThreadInboxPane({
         ? previous.getBoundingClientRect().top -
           target.getBoundingClientRect().top
         : 0;
+    onNavigate?.();
     choose(row, selected === row.id ? undefined : offset, () => {
       if (!origin.current || place) {
         const rawIndex = page.rows?.findIndex((item) => item.id === row.id);
@@ -412,6 +415,7 @@ export function ThreadInboxPane({
   }, [countsPending, countsError]);
   function switchTo(next: State["tab"]) {
     if (next === tab) return;
+    onNavigate?.();
     restore.current = null;
     setNotice("");
     void model.show(next);

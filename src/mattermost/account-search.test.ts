@@ -82,6 +82,21 @@ test("the account requests the selected scope, preserves filters and follows ser
     per_page: 20,
   });
 });
+test("mention pages request 60 server hits before local filtering", async () => {
+  const { account, fetchApi } = fixture();
+  fetchApi.mockResolvedValueOnce(Response.json(posts));
+  await account.readPostSearchPage({
+    ...params,
+    teamId: null,
+    page: 2,
+    perPage: 60,
+  });
+  expect(JSON.parse(String(fetchApi.mock.calls[0][1]?.body))).toMatchObject({
+    page: 2,
+    per_page: 60,
+  });
+});
+
 test("bookmark files retain their own identity, and attached files retain the post to open", async () => {
   const { account, fetchApi } = fixture();
   fetchApi.mockResolvedValueOnce(Response.json(files)).mockResolvedValueOnce(

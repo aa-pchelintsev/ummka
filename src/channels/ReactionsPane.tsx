@@ -83,15 +83,17 @@ export const reactionCopy = {
 export function ActivityTabs({
   prefix,
   selected,
+  pending,
   language,
   fresh,
   onSelect,
 }: {
   prefix: string;
   selected: ActivityTab;
+  pending?: ActivityTab;
   language: EntryLanguage;
   fresh: boolean;
-  onSelect: (tab: ActivityTab) => void;
+  onSelect: (tab: ActivityTab) => Promise<boolean | undefined>;
 }) {
   const text = reactionCopy[language];
   const tabs = useRef<HTMLDivElement>(null);
@@ -105,9 +107,8 @@ export function ActivityTabs({
           ?.focus({ preventScroll: true });
     };
   }, []);
-  function change(tab: ActivityTab) {
-    if (tab === selected) return;
-    onSelect(tab);
+  async function change(tab: ActivityTab) {
+    if (!(await onSelect(tab))) return;
     requestAnimationFrame(() =>
       document
         .querySelector<HTMLButtonElement>(".activity-tabs [aria-selected=true]")
@@ -141,7 +142,7 @@ export function ActivityTabs({
                 ? "mentions"
                 : event.key === "End"
                   ? "reactions"
-                  : tab === "mentions"
+                  : (pending ?? tab) === "mentions"
                     ? "reactions"
                     : "mentions",
             );
@@ -282,10 +283,6 @@ export function ReactionsPane({
   );
   const initial = useRef(restore);
   const showRefresh = usePostCollectionRefresh(state.status);
-  // Only a completed local read can distinguish first load from refresh.
-  const readingCache =
-    !state.hasResponse &&
-    (state.status === "idle" || state.status === "loading");
   useCollectionReading(
     list,
     heading,
@@ -330,19 +327,17 @@ export function ReactionsPane({
         {!online && state.items.length > 0 && (
           <PanelState variant="stale" role="status" message={text.offline} />
         )}
-        {!readingCache && (
-          <CollectionReadNotice
-            kind="reactions"
-            showRefresh={showRefresh}
-            status={state.status}
-            hasResponse={state.items.length > 0}
-            online={online}
-            language={language}
-            list={list}
-            heading={heading}
-            refresh={() => void model.revalidate(online)}
-          />
-        )}
+        <CollectionReadNotice
+          kind="reactions"
+          showRefresh={showRefresh}
+          status={state.status}
+          hasResponse={state.items.length > 0}
+          online={online}
+          language={language}
+          list={list}
+          heading={heading}
+          refresh={() => void model.revalidate(online)}
+        />
         {state.items.map((post) => {
           const at = post.receivedAt;
           const fresh = seenThrough !== null && at > seenThrough;

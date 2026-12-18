@@ -1,5 +1,5 @@
-// A warm open may check three previously read server pages. Older and newer
-// pages remain reachable through the list boundaries.
+// Normally refresh three previously read pages. If the entire head is hidden,
+// continue only until a match or the previously visible first page.
 export const collectionWindowPages = 3;
 
 export function collectionWindow(

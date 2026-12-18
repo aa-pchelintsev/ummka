@@ -105,12 +105,17 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       const bound =
         newer || (!first && state.manualPage) ? from + 1 : window?.through;
       let rows = new Map<string, Page["items"][number]>();
+      const visibleRows = () =>
+        forgetPostChannel([...rows.values()], deniedChannels);
       let positions = first ? new Map<string, number>() : rowPages;
       let cutoff = first || changed ? 0 : state.firstInaccessiblePostTime;
       let next: number | null = from;
       let last = from;
-      async function readPages(through: number | undefined) {
-        while (next !== null) {
+      async function readPages(
+        through: number | undefined,
+        untilVisible = false,
+      ) {
+        while (next !== null && (!untilVisible || !visibleRows().length)) {
           const current = next;
           const result = await session.readPage(current, signal, through);
           signal.throwIfAborted();
@@ -127,9 +132,23 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       }
       await readPages(bound);
       signal.throwIfAborted();
+      if (
+        window?.start === 0 &&
+        !visibleRows().length &&
+        next !== null &&
+        state.items.length
+      ) {
+        const firstVisible = rowPages.get(state.items[0].id);
+        if (firstVisible !== undefined && next <= firstVisible) {
+          await readPages(firstVisible + 1, true);
+          signal.throwIfAborted();
+        }
+      }
       // Only a read at the start can establish that a search is empty.
       const restart =
-        next === null && !rows.size && ((first && from > 0) || newer);
+        next === null &&
+        !visibleRows().length &&
+        ((first && from > 0) || newer);
       if (restart) {
         // Only the start can confirm emptiness. A raw end above the retained
         // window rules out its older rows even if the head request fails.
@@ -153,7 +172,7 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
       if (first || newer) start = from;
       if (!newer || restart || changed) rawThrough = last + 1;
       rowPages = positions;
-      const items = forgetPostChannel([...rows.values()], deniedChannels);
+      const items = visibleRows();
       publish({
         status: "ready",
         edge: "idle",
@@ -207,7 +226,7 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
     revalidate: (anchor?: string) => read("first", { anchor }),
     retry: (anchor?: string) => read("first", { anchor, retry: true }),
     retainReading(anchor?: string) {
-      if (!state.hasResponse || !anchor) return;
+      if (!state.hasResponse) return;
       const { window, through } = readingWindow(anchor);
       const items = state.items.filter(({ id }) => {
         const page = rowPages.get(id);
@@ -215,6 +234,8 @@ export function openMentionList(account: Account, archivedChannels: boolean) {
           page !== undefined && page >= window.start && page < window.through
         );
       });
+      // Keep a usable preview if the first three raw pages were filtered out.
+      if (!anchor && !items.length) return;
       start = window.start;
       rawThrough = window.through;
       rowPages = new Map(

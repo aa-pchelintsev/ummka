@@ -313,7 +313,7 @@ export function collectionWindowFixture() {
       assert.deepEqual(query, {
         terms: '"@reader"',
         is_or_search: true,
-        per_page: 20,
+        per_page: 60,
         page: query.page,
         include_deleted_channels: true,
         time_zone_offset: 0,

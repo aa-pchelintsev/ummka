@@ -670,12 +670,12 @@ export function ChannelsWorkspace({
       currentActivity?.standalone ??
       (inbox.visible ? !inbox.selection : !chosen);
     if (tab === "reactions")
-      showCollection(
+      return showCollection(
         { kind: "reactions", teamId: team.id, standalone },
         opener,
       );
-    else if (archivePolicy !== undefined)
-      showCollection(
+    if (archivePolicy !== undefined)
+      return showCollection(
         {
           kind: "mentions",
           archivedChannels: archivePolicy,
@@ -715,6 +715,7 @@ export function ChannelsWorkspace({
     renderPage(page);
   }, []);
   function claimVisibleSource() {
+    collections.cancelPreparation();
     inbox.cancelPreparation();
     const current = latestPage.current;
     if (typeof current !== "string" && "from" in current && current.choice)
@@ -804,14 +805,19 @@ export function ChannelsWorkspace({
             prefix={prefix}
             language={language}
             selected={currentActivity.kind}
+            pending={collections.preparingReactions ? "reactions" : undefined}
             fresh={activity.hasNew}
-            onSelect={(tab) => {
-              if (tab === "mentions" && archivePolicy === undefined) return;
-              activity.select(tab);
-              showActivity(
+            onSelect={async (tab) => {
+              if (tab === currentActivity.kind) {
+                collections.cancelPreparation();
+                return false;
+              }
+              const opened = await showActivity(
                 tab,
                 mentionOpener.current ?? currentActivity.opener,
               );
+              if (opened) activity.select(tab);
+              return opened;
             }}
           />
         )
@@ -2482,24 +2488,29 @@ export function ChannelsWorkspace({
     source: Parameters<typeof collections.open>[0],
     opener: HTMLButtonElement,
   ) {
-    dismissDrafts();
-    inbox.close();
-    setInfoChannel(null);
-    setChannelMenuOpen(null);
+    function dismissPanels() {
+      dismissDrafts();
+      inbox.close();
+      setInfoChannel(null);
+      setChannelMenuOpen(null);
+    }
     if (
       source.kind !== "pins" &&
       collections.view?.kind === source.kind &&
       !position
     ) {
+      dismissPanels();
       collections.close();
       return;
     }
-    if (drawerOpener) setPage("conversation");
-    if (search.back) search.dismiss();
-    workspace.messages.clear();
-    setDirectoryOpen(false);
-    collectionReading.current = readChannelPlace();
-    collections.open(source, opener);
+    return collections.open(source, opener, () => {
+      dismissPanels();
+      if (drawerOpener) setPage("conversation");
+      if (search.back) search.dismiss();
+      workspace.messages.clear();
+      setDirectoryOpen(false);
+      collectionReading.current = readChannelPlace();
+    });
   }
   function rememberChannelReading() {
     if (
@@ -2654,6 +2665,7 @@ export function ChannelsWorkspace({
       workspace.messages.dialogOpen
     )
       return;
+    cancelCollectionOpen();
     openCollectionPost(postId, control);
   }
   function openCollectionPost(id: string, control: HTMLElement) {
@@ -4809,15 +4821,18 @@ export function ChannelsWorkspace({
     composerEmoji !== null ||
     mentionDialog !== null ||
     Boolean(ownPublished.form && ownPublished.form.kind !== "edit");
+  const dialogOpen =
+    overlayOpen || Boolean(search.dialog || settingsOpen || channelMenuOpen);
+  const cancelCollectionOpen = collections.cancelPreparation;
+  useLayoutEffect(() => {
+    if (workspace.systemPost || dialogOpen) cancelCollectionOpen();
+  }, [workspace.systemPost, dialogOpen, cancelCollectionOpen]);
   // A new message request or dialog keeps its source while a prior channel write finishes.
   if (
     switchingChannel &&
     ((mobilePage.choice &&
       mobilePage.choice.requestId !== workspace.messages.requestId) ||
-      overlayOpen ||
-      search.dialog ||
-      settingsOpen ||
-      channelMenuOpen ||
+      dialogOpen ||
       (ownPublished.form?.kind === "edit" &&
         ownPublished.form.key !== mobilePage.choice?.editKey))
   )
@@ -4895,7 +4910,12 @@ export function ChannelsWorkspace({
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
     back.escape,
-    back.native,
+    collections.preparingReactions
+      ? () => {
+          cancelCollectionOpen();
+          back.native?.();
+        }
+      : back.native,
   );
   useEffect(() => {
     const request = position?.system;
@@ -5438,15 +5458,21 @@ export function ChannelsWorkspace({
       className="workspace-window"
       data-width-class={widthClass}
       onFocusCapture={retainResultControl}
+      onInputCapture={cancelCollectionOpen}
+      onKeyDownCapture={(event) => {
+        if (event.key === "Tab" || event.key === "Home" || event.key === "End")
+          cancelCollectionOpen();
+      }}
       onClickCapture={(event) => {
         if (
-          !inbox.visible &&
           event.target instanceof Element &&
           event.target.closest(
             "button, a[href], input, textarea, select, label, summary, [contenteditable=true], [role=button], [role=option]",
           )
-        )
-          inbox.cancelPreparation();
+        ) {
+          cancelCollectionOpen();
+          if (!inbox.visible) inbox.cancelPreparation();
+        }
       }}
     >
       <ChannelsFrame
@@ -5471,24 +5497,6 @@ export function ChannelsWorkspace({
         }
         toolbar={
           <>
-            <button
-              type="button"
-              ref={mentionOpener}
-              className="channels-icon-action mentions-trigger"
-              aria-label={
-                mentionTitle +
-                (compact && activity.hasNew ? ", " + reactionLabels.fresh : "")
-              }
-              data-tooltip={mentionTitle}
-              disabled={!compact && entryPending}
-              aria-disabled={(compact && entryPending) || undefined}
-              onClick={(event) => {
-                if (!entryPending) showActivity(entryTab, event.currentTarget);
-              }}
-            >
-              <MentionMark />
-              {compact && activity.hasNew && <span className="reaction-new" />}
-            </button>
             {!compact && (
               <button
                 type="button"
@@ -5507,6 +5515,24 @@ export function ChannelsWorkspace({
                 {activity.hasNew && <span className="reaction-new" />}
               </button>
             )}
+            <button
+              type="button"
+              ref={mentionOpener}
+              className="channels-icon-action mentions-trigger"
+              aria-label={
+                mentionTitle +
+                (compact && activity.hasNew ? ", " + reactionLabels.fresh : "")
+              }
+              data-tooltip={mentionTitle}
+              disabled={!compact && entryPending}
+              aria-disabled={(compact && entryPending) || undefined}
+              onClick={(event) => {
+                if (!entryPending) showActivity(entryTab, event.currentTarget);
+              }}
+            >
+              <MentionMark />
+              {compact && activity.hasNew && <span className="reaction-new" />}
+            </button>
             <button
               type="button"
               className="channels-icon-action collection-saved-trigger"
@@ -6132,6 +6158,7 @@ export function ChannelsWorkspace({
                     team={teamName}
                     attempt={browser.attempt}
                     open={(delta, control, fromButton) => {
+                      cancelCollectionOpen();
                       void browser.step(delta, (target, signal, refuse) =>
                         openTraversalResult(
                           traversalSource,
@@ -6656,6 +6683,7 @@ export function ChannelsWorkspace({
               online={online}
               visible={inbox.visible}
               model={inbox.model}
+              onNavigate={cancelCollectionOpen}
               state={inbox.state}
               selected={inbox.selectedId}
               selectionOffset={inbox.selection?.selectionOffset}

@@ -1,7 +1,10 @@
 import { cleanup, render } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import { CollectionScroll } from "./CollectionScroll.tsx";
+import {
+  CollectionScroll,
+  observeCollectionEdge,
+} from "./CollectionScroll.tsx";
 
 afterEach(() => {
   cleanup();
@@ -84,3 +87,34 @@ test.each([0, 17])(
     expect(element.scrollTop).toBe(80 + scroll);
   },
 );
+
+test.each([
+  [1600, 500],
+  [800, 150],
+  [450, 0],
+])("observes an edge at %i with %i px of lookahead", (top, ahead) => {
+  const pane = document.createElement("section");
+  const edge = document.createElement("button");
+  Object.defineProperty(pane, "clientHeight", { value: 500 });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 300, 500);
+  edge.getBoundingClientRect = () => new DOMRect(0, top, 300, 28);
+  const observe = vi.fn();
+  const observer = vi.fn(
+    class {
+      observe = observe;
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("IntersectionObserver", observer);
+  try {
+    const stop = observeCollectionEdge(pane, edge, vi.fn());
+    expect(observer).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.objectContaining({ root: pane, rootMargin: `0px 0px ${ahead}px` }),
+    );
+    expect(observe).toHaveBeenCalledWith(edge);
+    stop?.();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

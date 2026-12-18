@@ -181,6 +181,12 @@ export function observeCollectionEdge(
   load: () => void,
 ) {
   if (!edge) return;
+  // Start a viewport early. For a short page, wait until the reader
+  // covers half the remaining distance before requesting another one.
+  const remaining = root
+    ? edge.getBoundingClientRect().top - root.getBoundingClientRect().bottom
+    : 0;
+  const ahead = Math.min(root?.clientHeight ?? 0, Math.max(0, remaining) / 2);
   let active = true;
   const observer = new IntersectionObserver(
     (entries) => {
@@ -192,7 +198,7 @@ export function observeCollectionEdge(
       )
         load();
     },
-    { root },
+    { root, rootMargin: `0px 0px ${ahead}px`, threshold: 0.01 },
   );
   observer.observe(edge);
   return () => {

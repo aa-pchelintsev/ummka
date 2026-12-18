@@ -16,7 +16,7 @@ type SearchPageRequest = {
   timeZoneOffsetSeconds: number;
 };
 
-function parameters(request: SearchPageRequest) {
+function parameters(request: SearchPageRequest, perPage = 20) {
   if (request.teamId !== null && !isMattermostId(request.teamId))
     throw new TypeError("Invalid Mattermost search team.");
   if (typeof request.terms !== "string" || request.terms.length === 0)
@@ -33,7 +33,7 @@ function parameters(request: SearchPageRequest) {
     includeDeletedChannels: request.includeDeletedChannels,
     timeZoneOffset: request.timeZoneOffsetSeconds,
     page: request.page,
-    perPage: 20,
+    perPage,
   };
 }
 
@@ -50,10 +50,13 @@ export function accountSearch(
   const posts = new PostsApi(config),
     files = new FilesApi(config);
   return {
-    readPostSearchPage(request: SearchPageRequest, signal?: AbortSignal) {
+    readPostSearchPage(
+      request: SearchPageRequest & { perPage?: 20 | 60 },
+      signal?: AbortSignal,
+    ) {
       return whileOpen(async () => {
         signal?.throwIfAborted();
-        const params = parameters(request);
+        const params = parameters(request, request.perPage);
         const result =
           request.teamId === null
             ? await posts.searchPostsInAllTeams(

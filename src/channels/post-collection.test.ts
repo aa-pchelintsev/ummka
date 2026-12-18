@@ -614,6 +614,69 @@ test("suspending saved messages retains the answer, cancels a read and opens fro
   );
 });
 
+test("reopening at the head reaches the first visible saved post only if the prefix is still hidden", async () => {
+  const account = mockAccount();
+  account.readPreferences.mockResolvedValue({
+    ids: new Set([first.id]),
+    upperBound: 360,
+  });
+  account.readSavedPosts.mockResolvedValue(empty);
+  account.readSavedPostsAtOffset.mockImplementation(async (_scope, offset) =>
+    offset === 240 ? { ...empty, items: [first] } : empty,
+  );
+  const view = openPostCollection(account, { kind: "all" });
+  await view.revalidate();
+  for (let i = 1; i <= 4; i++) await view.loadMore();
+  expect(view.getSnapshot().value?.items).toEqual([first]);
+  for (const moved of [false, true]) {
+    view.suspend();
+    view.retainReading();
+    account.readSavedPostsAtOffset.mockClear();
+    if (moved)
+      account.readSavedPosts.mockResolvedValue({ ...empty, items: [first] });
+    await view.revalidate();
+    expect(view.getSnapshot().value?.items).toEqual([first]);
+    expect(
+      account.readSavedPostsAtOffset.mock.calls.map(([, offset]) => offset),
+    ).toEqual(moved ? [60, 120] : [60, 120, 180, 240]);
+  }
+});
+
+test.each(["before", "during"])(
+  "an unsave %s a Saved reopen does not hide the first match beyond filtered pages",
+  async (when) => {
+    const account = mockAccount();
+    account.readPreferences.mockResolvedValue({
+      ids: new Set([first.id, last.id]),
+      upperBound: 360,
+    });
+    account.readSavedPosts.mockResolvedValue(empty);
+    account.readSavedPostsAtOffset.mockImplementation(async (_scope, offset) =>
+      offset <= 250 && offset + 60 > 250 ? { ...empty, items: [first] } : empty,
+    );
+    const view = openPostCollection(account, { kind: "all" });
+    await view.revalidate();
+    for (let i = 1; i <= 3; i++) await view.loadMore();
+    if (when === "before") await account.setPostSaved(last.id, false);
+    await view.loadMore();
+    expect(view.getSnapshot().value?.items).toEqual([first]);
+    view.suspend();
+    view.retainReading();
+    const head = deferredPage();
+    account.readSavedPosts.mockReturnValueOnce(head.promise);
+    account.readSavedPostsAtOffset.mockClear();
+    const refresh = view.revalidate();
+    await Promise.resolve();
+    if (when === "during") await account.setPostSaved(last.id, false);
+    head.resolve({ ...empty, items: when === "during" ? [last] : [] });
+    await refresh;
+    expect(view.getSnapshot().value?.items).toEqual([first]);
+    expect(
+      account.readSavedPostsAtOffset.mock.calls.map(([, offset]) => offset),
+    ).toEqual(when === "before" ? [60, 120, 180, 240] : [59, 119, 179, 239]);
+  },
+);
+
 test("ordinary Saved refresh reads a bounded raw window and can continue across a hidden page in either direction", async () => {
   const account = mockAccount();
   const rows = Array.from({ length: 9 }, (_, n) => ({

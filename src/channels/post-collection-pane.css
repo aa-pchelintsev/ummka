@@ -173,6 +173,7 @@
   color: var(--muted);
 }
 .collection-rows {
+  overflow-anchor: none;
   padding: 13px 14px;
 }
 .collection-return-status {

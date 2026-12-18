@@ -54,6 +54,10 @@ export type RowOrigin = RestoredRow & {
   partial: boolean;
   reading: ReturnType<typeof measureTimeline> | null;
 };
+function reactionReadingIds(place?: CollectionReadingPlace) {
+  return [place?.anchor?.id, place?.focusedId].filter((id) => id !== undefined);
+}
+
 const subscribeToNothing = () => () => {};
 const empty = () => null;
 
@@ -79,6 +83,26 @@ export function useWorkspaceCollections(
       })
     | null
   >(null);
+  const [preparingReactions, setPreparingReactions] = useState(false);
+  const preparing = useRef<ReturnType<typeof openReactionList> | null>(null);
+  const cancelPreparation = useCallback(() => {
+    if (!preparing.current) return;
+    preparing.current.close();
+    preparing.current = null;
+    setPreparingReactions(false);
+  }, []);
+  useLayoutEffect(() => {
+    if (!preparingReactions) return;
+    // The tooltip consumes Escape during document capture. Let it hide too.
+    function cancelOnEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.isComposing || !preparing.current)
+        return;
+      event.preventDefault();
+      cancelPreparation();
+    }
+    window.addEventListener("keydown", cancelOnEscape, true);
+    return () => window.removeEventListener("keydown", cancelOnEscape, true);
+  }, [preparingReactions, cancelPreparation]);
   const mentionOpener = useRef<HTMLButtonElement>(null);
   const reactionOpener = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef<
@@ -113,12 +137,21 @@ export function useWorkspaceCollections(
   const reading = useMemo<CollectionReading | undefined>(() => {
     if (!remembered || !view) return;
     let viewport: HTMLElement | null = null;
+    const readingPlace = (pane: HTMLElement): CollectionReadingPlace => {
+      // The first visible match can be several raw pages past the head.
+      // Only a window with newer pages above it needs an anchor at zero.
+      if (pane.scrollTop <= 1 && view.kind !== "pins") {
+        const snapshot = view.model.getSnapshot();
+        if (!("newer" in snapshot && snapshot.newer)) return { scroll: 0 };
+      }
+      return collectionReadingPlace(pane);
+    };
     return {
       place: remembered.place,
       currentId: remembered.currentId,
       anchor() {
         return viewport
-          ? collectionReadingPlace(viewport).anchor?.id
+          ? readingPlace(viewport).anchor?.id
           : remembered.place?.anchor?.id;
       },
       attach(pane) {
@@ -128,9 +161,7 @@ export function useWorkspaceCollections(
             const place = waitingForReactionRows(view.model.getSnapshot())
               ? remembered.place
               : collectionReadingPlace(pane);
-            return [place?.anchor?.id, place?.focusedId].filter(
-              (id) => id !== undefined,
-            );
+            return reactionReadingIds(place);
           });
         return () => {
           viewport = null;
@@ -140,14 +171,15 @@ export function useWorkspaceCollections(
             if (!items.length && status !== "ready") return;
           }
           const snapshot = remembered.model.getSnapshot();
-          if ("value" in snapshot ? snapshot.value : snapshot.hasResponse)
-            remembered.place = collectionReadingPlace(pane);
+          if (!("value" in snapshot ? snapshot.value : snapshot.hasResponse))
+            return;
+          remembered.place = readingPlace(pane);
           if (
             "retainReading" in remembered.model &&
             view.kind !== "pins" &&
             owned.current !== view
           )
-            remembered.model.retainReading(remembered.place?.anchor?.id);
+            remembered.model.retainReading(remembered.place.anchor?.id);
         };
       },
     };
@@ -200,7 +232,7 @@ export function useWorkspaceCollections(
   }, [online]);
   useEffect(() => {
     if (view?.kind === "reactions") {
-      void view.model.revalidate(online);
+      view.model.setOnline(online);
       return;
     }
     if (!view || !online) return;
@@ -232,6 +264,8 @@ export function useWorkspaceCollections(
   }, [view, online, reading]);
   useLayoutEffect(
     () => () => {
+      preparing.current?.close();
+      preparing.current = null;
       activation.current?.controller.abort();
       owned.current = null;
       for (const { model } of pins.current.values()) model.close();
@@ -254,6 +288,7 @@ export function useWorkspaceCollections(
   }, []);
   const close = useCallback(
     (focus = true) => {
+      cancelPreparation();
       if (!owned.current) return;
       abort();
       const previous = owned.current;
@@ -269,7 +304,7 @@ export function useWorkspaceCollections(
           : previous.opener;
       setView(null);
     },
-    [abort, closeSavedSurface],
+    [abort, closeSavedSurface, cancelPreparation],
   );
   const retainPins = useCallback(
     (
@@ -296,24 +331,49 @@ export function useWorkspaceCollections(
     remembered.model.close();
     previousMentions.current = null;
   });
-  function show(
+  async function show(
     source: Source | Mentions | Reactions,
     opener: HTMLButtonElement,
+    beforeOpen?: () => void,
   ) {
-    close(false);
-    returnFocus.current = null;
+    cancelPreparation();
     const owner = { key: ++generation.current, opener };
     let next: View;
     if (source.kind === "reactions") {
-      if (previousReactions.current?.teamId !== source.teamId) {
-        previousReactions.current?.model.close();
-        previousReactions.current = {
-          model: openReactionList(account, source.teamId),
-          teamId: source.teamId,
-        };
-      }
-      previousReactions.current.model.beginVisit();
-      next = { ...owner, ...source, model: previousReactions.current.model };
+      // The current model may still own a result's Back route. Prepare a
+      // separate visit so cancellation leaves its rows and origin intact.
+      const previous =
+        previousReactions.current?.teamId === source.teamId
+          ? previousReactions.current
+          : undefined;
+      const model = openReactionList(
+        account,
+        source.teamId,
+        previous?.model.pageCount,
+      );
+      preparing.current = model;
+      for (const id of deniedChannels.current) model.setChannelDenied(id, true);
+      const local = model.beginVisit(
+        online,
+        reactionReadingIds(previous?.place),
+      );
+      // Keep the current surface during a quick SQLite read. A stalled read
+      // must still let the user reach the panel and its close button.
+      setPreparingReactions(true);
+      let timer: number | undefined;
+      await Promise.race([
+        local,
+        new Promise<void>((resolve) => {
+          timer = window.setTimeout(resolve, 300);
+        }),
+      ]);
+      window.clearTimeout(timer);
+      if (preparing.current !== model) return false;
+      preparing.current = null;
+      setPreparingReactions(false);
+      previousReactions.current?.model.close();
+      previousReactions.current = { ...previous, teamId: source.teamId, model };
+      next = { ...owner, ...source, model };
     } else if (source.kind === "mentions") {
       previousMentions.current ??= {
         archivedChannels: source.archivedChannels,
@@ -331,19 +391,24 @@ export function useWorkspaceCollections(
       }
       next = { ...owner, ...source, model: remembered.model };
     }
-    if (next.kind !== "pins") {
+    beforeOpen?.();
+    close(false);
+    returnFocus.current = null;
+    if (next.kind !== "pins" && next.kind !== "reactions") {
       for (const id of deniedChannels.current)
         next.model.setChannelDenied(id, true);
     }
     owned.current = next;
     if (source.kind === "all" && source.returnRow) setRestore(source.returnRow);
     setView(next);
+    return true;
   }
   const setChannelDenied = useCallback((id: string, denied: boolean) => {
     if (denied) deniedChannels.current.add(id);
     else if (!deniedChannels.current.delete(id)) return;
     saved.current?.model.setChannelDenied(id, denied);
     previousReactions.current?.model.setChannelDenied(id, denied);
+    preparing.current?.setChannelDenied(id, denied);
     previousMentions.current?.model.setChannelDenied(id, denied);
   }, []);
   async function activate(
@@ -386,6 +451,8 @@ export function useWorkspaceCollections(
     retainPins,
     setChannelDenied,
     open: show,
+    preparingReactions,
+    cancelPreparation,
     close,
     abort,
     activate,

@@ -101,6 +101,7 @@ export async function openRecentMentions(
             includeDeletedChannels,
             timeZoneOffsetSeconds,
             page: index,
+            perPage: 60,
           },
           signal,
         );
