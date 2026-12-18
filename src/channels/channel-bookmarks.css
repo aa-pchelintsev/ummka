@@ -166,16 +166,9 @@
   content: "\00a0";
 }
 .channel-bookmark-body .bookmark-add {
-  border: 1px solid var(--strong-divider);
-  padding: 8px 13px;
-  border-radius: 6px;
-  background: var(--canvas);
-  color: var(--text);
-  font-size: 0.83rem;
-  font-weight: 600;
   cursor: pointer;
 }
-.bookmark-add:hover {
+.channel-bookmark-body .bookmark-add:hover {
   background: var(--row-hover);
 }
 .channel-bookmark-body .bookmark-add:disabled {

@@ -18,6 +18,7 @@ import { directoryCopy } from "./DirectorySurface.tsx";
 import { JoinedChannelDirectory } from "./JoinedChannelDirectory.tsx";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import type { WorkspaceRead } from "./workspace-data.ts";
+import "../controls/action-button.css";
 
 export type DirectoryProps = {
   account: Pick<
@@ -178,6 +179,7 @@ export function TeamChannelDirectory({
     <div className="directory-create-action">
       <button
         ref={createButton}
+        className="secondary-action"
         type="button"
         aria-haspopup="dialog"
         onClick={(event) => {

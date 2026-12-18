@@ -191,7 +191,12 @@ export function DestinationDialog({
       cancel={
         modal.kind !== "error" &&
         (!waiting || consent) && (
-          <button type="button" disabled={waiting} onClick={dismiss}>
+          <button
+            className="secondary-action"
+            type="button"
+            disabled={waiting}
+            onClick={dismiss}
+          >
             {text.cancel}
           </button>
         )

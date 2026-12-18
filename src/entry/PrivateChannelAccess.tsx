@@ -431,6 +431,7 @@ export function PrivateChannelAccess({
         <div className="private-access-actions">
           {!withdrawing && (
             <button
+              className="secondary-action"
               type="button"
               disabled={!dismissible}
               aria-disabled={waiting && !online}
@@ -480,7 +481,12 @@ export function PrivateChannelAccess({
           </div>
           <footer>
             <div className="private-access-actions">
-              <button type="button" ref={keep} onClick={dismiss}>
+              <button
+                className="secondary-action"
+                type="button"
+                ref={keep}
+                onClick={dismiss}
+              >
                 {text.stay}
               </button>
               <button

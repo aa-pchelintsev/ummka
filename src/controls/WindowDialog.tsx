@@ -8,6 +8,7 @@ import {
 } from "react";
 import { syncAndroidSystemBars } from "../appearance/android-system-bars.ts";
 import { isAndroid, isMobile } from "../build-platform.ts";
+import "./action-button.css";
 import "./window-dialog.css";
 import "./window-form.css";
 import "./window-form-fields.css";
