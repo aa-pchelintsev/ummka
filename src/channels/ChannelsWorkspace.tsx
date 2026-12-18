@@ -1494,7 +1494,7 @@ export function ChannelsWorkspace({
     language,
     {
       format: settings?.nameFormat,
-      roomName: knownRoomName,
+      roomName: (room) => knownRoomName(room),
       channel: (id, allTeams) => {
         const room = resultRooms.get(id);
         if (!room?.title) return undefined;
@@ -1774,6 +1774,17 @@ export function ChannelsWorkspace({
         host.current?.querySelector<HTMLElement>(".channels-team")
       )?.focus({ preventScroll: true });
   });
+  const knownRoomName = useCallback(
+    (room: Conversation) =>
+      conversationName(
+        room,
+        userId,
+        profiles,
+        settings?.nameFormat ?? "username",
+        language,
+      ),
+    [userId, profiles, settings?.nameFormat, language],
+  );
   const resultRooms = useMemo(() => {
     const result = new Map<
       string,
@@ -1782,13 +1793,7 @@ export function ChannelsWorkspace({
     if (!resultChannelIds.size) return result;
     for (const room of [...extraRooms.values(), ...(channels ?? [])]) {
       if (!resultChannelIds.has(room.id)) continue;
-      const title = conversationName(
-        room,
-        userId,
-        profiles,
-        settings?.nameFormat ?? "username",
-        language,
-      );
+      const title = knownRoomName(room);
       const other =
         "teamId" in room && room.teamId && room.teamId !== team.id
           ? workspace.teamChoice.teams.find(({ id }) => id === room.teamId)
@@ -1805,10 +1810,7 @@ export function ChannelsWorkspace({
     channels,
     extraRooms,
     resultChannelIds,
-    userId,
-    profiles,
-    settings?.nameFormat,
-    language,
+    knownRoomName,
     team.id,
     workspace.teamChoice.teams,
   ]);
@@ -4325,15 +4327,6 @@ export function ChannelsWorkspace({
     if (!room) return row.rootId ? draftsText.thread : draftsText.title;
     const title = roomHeading(knownRoomName(room), room.kind);
     return row.rootId ? `${draftsText.thread} · ${title}` : title;
-  }
-  function knownRoomName(room: Conversation) {
-    return conversationName(
-      room,
-      userId,
-      profiles,
-      settings?.nameFormat ?? "username",
-      language,
-    );
   }
   const currentRoomName = channel
     ? (selectedRow?.displayName ?? knownRoomName(channel))
