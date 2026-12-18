@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { isAndroid, isMobile, usesCommandKey } from "../build-platform.ts";
+import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { visibleSidebar } from "../mattermost/sidebar-rows.ts";
 import {
@@ -581,7 +582,8 @@ export function WorkspaceSidebar({
                 id={headingId}
                 aria-label={section.title}
                 tabIndex={-1}
-                data-tooltip={categoryActions ? undefined : section.title}
+                data-tooltip={section.title}
+                data-tooltip-overflow={categoryActions ? "span" : undefined}
                 ref={(node) => {
                   if (node) headingTargets.current.set(section.id, node);
                   else headingTargets.current.delete(section.id);
@@ -598,13 +600,12 @@ export function WorkspaceSidebar({
                       !!context.actions.blocked([section.id + ":collapsed"])
                     }
                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                    data-tooltip={section.title}
-                    data-tooltip-overflow="span"
                     data-sidebar-move-category={
                       !isMobile ? section.id : undefined
                     }
                     onClick={() => toggleCategory(section)}
                     onKeyDown={(event) => {
+                      guardButtonActivation(event);
                       if (
                         event.altKey &&
                         ["ArrowUp", "ArrowDown"].includes(event.key)
@@ -628,6 +629,7 @@ export function WorkspaceSidebar({
                 <button
                   type="button"
                   className="workspace-category__menu channels-icon-action"
+                  onKeyDown={guardButtonActivation}
                   aria-label={
                     section.kind === "direct_messages"
                       ? startConversationCopy[language].menu

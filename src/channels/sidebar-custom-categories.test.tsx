@@ -1108,6 +1108,44 @@ function moveInsideCatalog(
   );
 }
 
+test.each([false, true])(
+  "a newly created heading reveals its full name on keyboard focus only when clipped (%s)",
+  async (clipped) => {
+    start();
+    const name = "W".repeat(22);
+    await create(name);
+    onTestFinished(observeTextTooltips(window));
+    function measureHeading(event: FocusEvent) {
+      const heading = event.target;
+      if (!(heading instanceof HTMLHeadingElement)) return;
+      const label = within(heading).getByText(name);
+      vi.spyOn(label, "clientWidth", "get").mockReturnValue(89);
+      vi.spyOn(label, "scrollWidth", "get").mockReturnValue(clipped ? 256 : 89);
+      const bounds = new DOMRect(100, 100, 89, 24);
+      vi.spyOn(heading, "getClientRects").mockReturnValue(
+        Object.assign([bounds], {
+          item: (i: number) => (i === 0 ? bounds : null),
+        }),
+      );
+    }
+    document.addEventListener("focus", measureHeading, true);
+    onTestFinished(() =>
+      document.removeEventListener("focus", measureHeading, true),
+    );
+    document.documentElement.setAttribute("data-keyboard-navigation", "");
+    onTestFinished(() =>
+      document.documentElement.removeAttribute("data-keyboard-navigation"),
+    );
+    save().focus();
+    await userEvent.keyboard("{Enter}");
+    const heading = await screen.findByRole("heading", { name });
+    expect(document.activeElement).toBe(heading);
+    expect(
+      document.querySelector(".text-tooltip:not([hidden])")?.textContent,
+    ).toBe(clipped ? name : undefined);
+  },
+);
+
 test("the category toggle shows only the full name when clipped", async () => {
   start();
   const toggle = await screen.findByRole("button", {
@@ -1354,7 +1392,9 @@ test.runIf(isMobile)(
     }
     const first = await menu("Favorites");
     expect(first.queryByRole("button", { name: "Move up" })).toBeNull();
-    fireEvent.click(first.getByRole("button", { name: "Move down" }));
+    first.getByRole("button", { name: "Move down" }).focus();
+    const keyboard = userEvent.setup();
+    await keyboard.keyboard("{Enter>}");
     expect(move).toHaveBeenCalledExactlyOnceWith(
       winter,
       "favorites",
@@ -1367,6 +1407,12 @@ test.runIf(isMobile)(
     );
     expect(opener.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
     expect(document.querySelector("[data-sidebar-move-category]")).toBeNull();
+    expect(fireEvent.keyDown(opener, { key: "Enter", repeat: true })).toBe(
+      false,
+    );
+    await keyboard.keyboard("{/Enter}{Enter}");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(move).toHaveBeenCalledTimes(1);
   },
 );
 
