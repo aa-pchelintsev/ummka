@@ -136,6 +136,7 @@ type Owner = {
     refresh: boolean,
     verify?: boolean,
   ): Promise<void>;
+  summary(address: ThreadHistoryAddress): Promise<void>;
   resumeVisit(address: ThreadHistoryAddress): Promise<void>;
   cancel(
     test: (address: ThreadHistoryAddress, fromVisit: boolean) => boolean,
@@ -179,8 +180,13 @@ export function accountHistorySync(
   // Keep the first snapshot across interruptions of this account sweep.
   const baseline = new Map<string, ReactionBaseline>();
   const interruptedVisits = new Map<string, ThreadHistoryAddress>();
-  const refreshRoots = new Set<string>();
+  const refreshRoots = new Map<string, string>(); // root ID → channel ID
   const verifyRoots = new Set<string>();
+  function summary(state: Catalog, channelId: string, rootId: string) {
+    const teamId = state.channels.get(channelId);
+    if (!teamId || !state.collapsed || state.threads.has(rootId)) return;
+    return owner.summary({ teamId, channelId, rootId, collapsedThreads: true });
+  }
   const activeFills = new Map<string, Promise<void>>();
   function prepare(
     address: ThreadHistoryAddress,
@@ -201,7 +207,7 @@ export function accountHistorySync(
           !active.signal.aborted &&
           catalog?.threads.has(address.rootId)
         ) {
-          refreshRoots.add(address.rootId);
+          refreshRoots.set(address.rootId, address.channelId);
           if (verify) verifyRoots.add(address.rootId);
           later(error);
         }
@@ -481,6 +487,22 @@ export function accountHistorySync(
         page = await readPage({ ...scope, kind: "before", postId: pivot.id });
       }
     }
+    const summaries: Promise<void>[] = [];
+    if (collapsedThreads) {
+      const changed = new Set(
+        fresh
+          .filter(
+            (row) =>
+              row.id !== row.rootId && (row.deleted || row.createAt >= mark),
+          )
+          .map((row) => row.rootId),
+      );
+      for (const id of changed) {
+        const pending = summary(state, channelId, id);
+        if (pending) summaries.push(pending);
+      }
+    }
+    const summarized = Promise.allSettled(summaries);
     if (delta.limited) {
       await verifyChannelBodies(channelId, delta, signal, yieldToJournal);
       for (const address of state.threads.values())
@@ -496,27 +518,46 @@ export function accountHistorySync(
       return;
     }
     const nextMarks = { ...boundary.threads };
-    for (const id of ready)
-      nextMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
-    await checkpoint(delta, nextMarks);
-    // A held or failed fill must neither block the channel journal nor certify
-    // that root. A later successful completion can advance just its own mark.
-    for (const [id, fill] of fills) {
-      if (nextMarks[id] === Math.max(threadMarks[id], mark, delta.updated))
-        continue;
-      const address = state.threads.get(id);
-      if (!address) continue;
-      void fill
-        .then(async () => {
-          if (!signal.aborted && catalog?.threads.has(id))
-            await saveThreadMark(
-              address,
-              Math.max(threadMarks[id], mark, delta.updated),
-              signal,
-            );
-        })
-        .catch(() => {});
+    async function finishRecovery() {
+      for (const id of ready)
+        nextMarks[id] = Math.max(threadMarks[id], mark, delta.updated);
+      await checkpoint(delta, nextMarks);
+      // A held or failed fill must neither block the channel journal nor certify
+      // that root. A later successful completion can advance just its own mark.
+      for (const [id, fill] of fills) {
+        if (nextMarks[id] === Math.max(threadMarks[id], mark, delta.updated))
+          continue;
+        const address = state.threads.get(id);
+        if (!address) continue;
+        void fill
+          .then(async () => {
+            if (!signal.aborted && catalog?.threads.has(id))
+              await saveThreadMark(
+                address,
+                Math.max(threadMarks[id], mark, delta.updated),
+                signal,
+              );
+          })
+          .catch(() => {});
+      }
     }
+    // A slow summary must not block other channels or a live receipt. If the
+    // account disconnects, replay this delta before advancing its watermark.
+    if (!summaries.length) return finishRecovery();
+    void summarized
+      .then(async (results) => {
+        if (
+          !signal.aborted &&
+          results.every((result) => result.status === "fulfilled")
+        )
+          await finishRecovery();
+      })
+      .catch((error) => {
+        if (!signal.aborted) {
+          recover = true;
+          later(error);
+        }
+      });
   }
   // The directory can be waiting for a visible sidebar on a different team.
   // Keep one journal reader and recheck each prior membership before serving it.
@@ -676,11 +717,12 @@ export function accountHistorySync(
           if (snapshot) baseline.set(teamId, snapshot);
         }
       }
-      for (const id of [...refreshRoots]) {
+      for (const [id, channelId] of refreshRoots) {
         refreshRoots.delete(id);
         const address = state.threads.get(id);
         const verify = verifyRoots.delete(id);
         if (address) prepare(address, true, verify);
+        else summary(state, channelId, id)?.catch(() => {});
       }
       async function recoverReaction(row: ReactionWork, active: AbortSignal) {
         if (row.action === "body" && (await owner.probeReaction(row, active)))
@@ -916,13 +958,16 @@ export function accountHistorySync(
                   rows.map((r) => r.rootId ?? r.postId),
                 )) {
                   const a = state.threads.get(id);
+                  if (rows.some((r) => r.postId === id && r.kind === "deleted"))
+                    continue;
                   if (
-                    a &&
-                    !rows.some((r) => r.postId === id && r.kind === "deleted")
-                  ) {
-                    if (probe) refreshRoots.add(id);
-                    else prepare(a);
-                  }
+                    !a &&
+                    !rows.some((r) => r.rootId === id && r.kind === "created")
+                  )
+                    continue;
+                  if (probe) refreshRoots.set(id, channelId);
+                  else if (a) prepare(a);
+                  else summary(state, channelId, id)?.catch(() => {});
                 }
               } else {
                 await registration;
@@ -1247,8 +1292,11 @@ export function accountHistorySync(
                     },
               );
               for (const r of rows)
-                if (r.rootId && catalog?.threads.has(r.rootId))
-                  refreshRoots.add(r.rootId);
+                if (
+                  r.rootId &&
+                  (commit.kind === "applied" || catalog?.threads.has(r.rootId))
+                )
+                  refreshRoots.set(r.rootId, channelId);
             }
           },
           (error) => {
@@ -1262,6 +1310,7 @@ export function accountHistorySync(
         notifyCatalogWait?.();
         for (const r of changes)
           if (r.kind === "deleted" && !r.rootId) {
+            refreshRoots.delete(r.postId);
             interruptedVisits.delete(r.postId);
             owner.cancel((a) => a.rootId === r.postId);
           }
@@ -1329,7 +1378,7 @@ export function accountHistorySync(
           catalog?.threads.get(notice.address.threadId)?.channelId ===
             notice.address.channelId
         )
-          refreshRoots.add(notice.address.threadId);
+          refreshRoots.set(notice.address.threadId, notice.address.channelId);
         else {
           if (notice.change === "following") catalogRevision++;
           if (notice.change === "following" && !notice.following) {

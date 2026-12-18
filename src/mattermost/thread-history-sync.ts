@@ -18,7 +18,12 @@ export type VisitReconciliation = {
   refresh?: boolean;
   afterFill?: () => Promise<void>;
 };
+type SummaryRead = (
+  address: ThreadHistoryAddress,
+  signal: AbortSignal,
+) => Promise<void>;
 type Job = {
+  readSummary?: SummaryRead;
   address: ThreadHistoryAddress;
   signal: AbortController;
   refresh: boolean;
@@ -124,6 +129,12 @@ export function accountThreadHistorySync(
   async function step(job: Job) {
     const { address, signal: controller } = job;
     const signal = controller.signal;
+    if (job.readSummary) {
+      job.refresh = false;
+      await job.readSummary(address, signal);
+      signal.throwIfAborted();
+      return true;
+    }
     if (job.checkVisit && reconcileVisit) {
       const { verify, refresh, afterFill, checkNext } = await reconcileVisit(
         address,
@@ -303,7 +314,10 @@ export function accountThreadHistorySync(
         const olderTurn = job.olderTurn;
         let complete: boolean;
         try {
+          const summary = job.readSummary;
           complete = await step(job);
+          // A new event or a full fill can join while the summary is in flight.
+          if (summary && (!job.readSummary || job.refresh)) complete = false;
           if (complete && job.afterFill && jobs.get(key) === job) {
             await job.afterFill();
             job.afterFill = undefined;
@@ -370,17 +384,26 @@ export function accountThreadHistorySync(
     },
     { once: true },
   );
-  function ensure(
+  function schedule(
     address: ThreadHistoryAddress,
-    refresh = true,
-    verify = false,
-    visit = false,
+    {
+      refresh = true,
+      verify = false,
+      visit = false,
+      readSummary,
+    }: {
+      refresh?: boolean;
+      verify?: boolean;
+      visit?: boolean;
+      readSummary?: SummaryRead;
+    },
   ) {
     lifetime.throwIfAborted();
     const key = keyOf(address);
     if (visit) opening = key;
     const existing = jobs.get(key);
     if (existing) {
+      if (!readSummary) existing.readSummary = undefined;
       if (visit && !existing.fromVisit) {
         existing.fromVisit = true;
         existing.checkVisit = true;
@@ -392,6 +415,7 @@ export function accountThreadHistorySync(
     const promise: Promise<void> = new Promise<void>((resolve, reject) => {
       jobs.set(key, {
         address,
+        readSummary,
         refresh,
         backoff: 1000,
         retryAt: 0,
@@ -410,7 +434,17 @@ export function accountThreadHistorySync(
     return promise;
   }
   return {
-    ensure,
+    ensure(
+      address: ThreadHistoryAddress,
+      refresh = true,
+      verify = false,
+      visit = false,
+    ) {
+      return schedule(address, { refresh, verify, visit });
+    },
+    summary(address: ThreadHistoryAddress, readSummary: SummaryRead) {
+      return schedule(address, { readSummary });
+    },
     cancel,
   };
 }

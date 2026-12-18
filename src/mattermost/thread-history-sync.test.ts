@@ -489,3 +489,56 @@ test.each([true, false])(
     );
   },
 );
+
+test("a summary coalesces later changes and never walks the full history", async () => {
+  const read = vi.fn(),
+    fetch = vi.fn();
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    read,
+    fetch,
+  );
+  const summary = vi.fn(async () => {});
+  const first = sync.summary(address, summary);
+  expect(sync.summary(address, summary)).toBe(first);
+  expect(sync.summary(address, summary)).toBe(first);
+  await first;
+  expect(summary).toHaveBeenCalledTimes(2);
+  expect(read).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+test("opening a thread promotes a pending summary, further events cannot demote it", async () => {
+  const read = vi.fn(async () => ({ kind: "missing" as const })),
+    fetch = vi.fn(async () => ({ kind: "inaccessible" as const }));
+  const visit = vi.fn(async () => ({ verify: false }));
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    read,
+    fetch,
+    visit,
+  );
+  const summary = vi.fn(async () => {});
+  const first = sync.summary(address, summary);
+  expect(sync.ensure(address, false, false, true)).toBe(first);
+  expect(sync.summary(address, summary)).toBe(first);
+  await first;
+  expect(summary).toHaveBeenCalledOnce();
+  expect(visit).toHaveBeenCalledOnce();
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+test("cancelling a summary aborts its read without resuming it as a visit", async () => {
+  const sync = accountThreadHistorySync(
+    new AbortController().signal,
+    vi.fn(),
+    vi.fn(),
+  );
+  const summary = vi.fn(
+    async (_address: typeof address, _signal: AbortSignal) => {},
+  );
+  const first = sync.summary(address, summary);
+  expect(sync.cancel((a) => a.rootId === address.rootId)).toEqual([]);
+  expect(summary.mock.calls[0][1].aborted).toBe(true);
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+});

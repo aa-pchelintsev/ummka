@@ -149,7 +149,8 @@ function fixture(initial: number | null = null) {
     verifyPost: vi.fn(
       async (_channelId: string, _postId: string, _signal: AbortSignal) => {},
     ),
-    thread: vi.fn(async () => {}),
+    thread: vi.fn(async (_address: typeof address) => {}),
+    summary: vi.fn(async (_address: typeof address) => {}),
     resumeVisit: vi.fn(async (_address: typeof address) => {}),
     cancel: vi.fn(
       (
@@ -2822,4 +2823,133 @@ test("shared reaction reads leave the page slot free but apply their rate limit 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("live replies outside subscriptions refresh a saved summary without filling that discussion", async () => {
+  const { sync, owner, created, store, lifetime, address, channelId } =
+    fixture(100);
+  const rootId = "o".repeat(26);
+  const row = { ...created("7"), rootId };
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalled());
+  await sync.notice({
+    kind: "posts",
+    changes: [row, { ...created("8"), rootId }, created("9")],
+  });
+  await vi.waitFor(() => expect(store.finish).toHaveBeenCalledTimes(3));
+  expect(owner.summary.mock.calls).toEqual([[{ ...address, rootId }]]);
+  expect(
+    owner.thread.mock.calls.every(([a]) => a.rootId === address.rootId),
+  ).toBe(true);
+  await sync.notice({
+    kind: "posts",
+    changes: [{ kind: "edited", channelId, rootId, postId: row.postId }],
+  });
+  await vi.waitFor(() => expect(store.finish).toHaveBeenCalledTimes(4));
+  expect(owner.summary).toHaveBeenCalledOnce();
+  store.queue.mockResolvedValueOnce({
+    revision: "3",
+    deletions: {
+      [channelId]: {
+        kind: "applied",
+        confirmed: [],
+        changes: [{ kind: "remove", id: row.postId, channelId }],
+      },
+    },
+  });
+  await sync.notice({
+    kind: "posts",
+    changes: [{ kind: "deleted", channelId, rootId, postId: row.postId }],
+  });
+  await vi.waitFor(() => expect(owner.summary).toHaveBeenCalledTimes(2));
+  expect(owner.summary).toHaveBeenLastCalledWith({ ...address, rootId });
+  lifetime.abort();
+});
+
+test.each([true, false])(
+  "recover missed replies once per root, collapsed=%s",
+  async (collapsed) => {
+    const { sync, owner, store, address, lifetime, created } = fixture(100);
+    const rootId = "o".repeat(26);
+    const catalog = await owner.catalog();
+    owner.catalog.mockResolvedValue({
+      ...catalog,
+      collapsed,
+      threads: new Map(),
+    });
+    const changes = [101, 102].map((createAt) => ({
+      id: created(String(createAt)).postId,
+      rootId,
+      createAt,
+      version: createAt,
+    }));
+    const deleted = {
+      ...changes[0],
+      rootId: "d".repeat(26),
+      id: created("103").postId,
+      createAt: 70,
+      version: 103,
+      deleted: true,
+    };
+    const edited = {
+      ...deleted,
+      rootId: "e".repeat(26),
+      id: created("104").postId,
+      version: 104,
+      deleted: false,
+    };
+    const release = pending<void>();
+    owner.summary.mockReturnValueOnce(release.promise);
+    owner.page.mockResolvedValue({
+      changes: [...changes, deleted, edited],
+      order: changes.map((r) => r.id),
+      oldest: 70,
+      updated: 104,
+      limited: false,
+    });
+    sync.online(true);
+    await vi.waitFor(() => expect(owner.initializeActivity).toHaveBeenCalled());
+    expect(owner.summary.mock.calls).toEqual(
+      collapsed
+        ? [[{ ...address, rootId }], [{ ...address, rootId: deleted.rootId }]]
+        : [],
+    );
+    expect(owner.thread).not.toHaveBeenCalled();
+    if (collapsed) expect(store.advance).not.toHaveBeenCalled();
+    release.resolve();
+    await vi.waitFor(() =>
+      expect(store.advance.mock.calls.at(-1)?.[3].updated).toBe(104),
+    );
+    lifetime.abort();
+  },
+);
+
+test("a disconnect during summary recovery leaves the changed root eligible for replay", async () => {
+  const { sync, owner, store, lifetime, created } = fixture(100);
+  const release = pending<void>();
+  owner.summary.mockReturnValueOnce(release.promise);
+  owner.page.mockResolvedValue({
+    changes: [
+      {
+        id: created("7").postId,
+        rootId: "o".repeat(26),
+        createAt: 101,
+        version: 101,
+      },
+    ],
+    order: [],
+    oldest: 101,
+    updated: 101,
+    limited: false,
+  });
+  sync.online(true);
+  await vi.waitFor(() => expect(owner.summary).toHaveBeenCalledOnce());
+  sync.online(false);
+  release.resolve();
+  await release.promise;
+  expect(store.advance).not.toHaveBeenCalled();
+  sync.online(true);
+  await vi.waitFor(() => expect(store.advance).toHaveBeenCalledOnce());
+  expect(owner.summary).toHaveBeenCalledTimes(2);
+  lifetime.abort();
 });
