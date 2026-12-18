@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { ChannelPostChange } from "../mattermost/account-channel-events.ts";
-import { createLiveUnread } from "./live-unread.ts";
+import { createLiveUnread, createUnreadDelivery } from "./live-unread.ts";
 
 const post = (id: string, createAt = 20, userId = "peer") => ({
   id,
@@ -22,6 +22,38 @@ const event = (
   postId,
   channelId: "room",
   rootId: null,
+});
+
+test("overlapping signed pages order ties without moving unrelated posts", () => {
+  const delivery = createUnreadDelivery();
+  const save = (id: string, time = 20) => ({
+    ...post(id, time),
+    kind: "save" as const,
+  });
+  delivery.add(
+    [save("b"), save("middle"), save("a"), save("outside")],
+    ["b", "middle", "a", "missing"],
+  );
+  delivery.add([save("a"), save("b"), save("early", 10)], ["a", "b", "early"]);
+  expect(delivery.posts(false).map((row) => row.id)).toEqual([
+    "early",
+    "b",
+    "middle",
+    "a",
+  ]);
+});
+
+test("hidden replies still confirm a delivery until removed, even without an order", () => {
+  const delivery = createUnreadDelivery();
+  const reply = { ...post("reply"), rootId: "root", kind: "save" as const };
+  delivery.add([reply]);
+  expect(delivery.hasPosts()).toBe(false);
+  delivery.add([reply], ["reply"]);
+  expect(delivery.posts(true)).toEqual([]);
+  expect(delivery.hasPosts()).toBe(true);
+  expect(delivery.posts(false)).toEqual([reply]);
+  delivery.add([{ kind: "remove", id: "reply" }]);
+  expect(delivery.hasPosts()).toBe(false);
 });
 
 test("only new, committed foreign posts join the boundary of the visible visit", () => {

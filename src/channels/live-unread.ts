@@ -39,7 +39,7 @@ export function unreadViewportPosition(
 }
 
 /** Update tie order only for IDs whose relative order this page confirms. */
-export function adoptPostOrder<T extends { createAt: number }>(
+function adoptPostOrder<T extends { createAt: number }>(
   posts: Map<string, T>,
   page: readonly TimedId[],
 ) {
@@ -68,6 +68,47 @@ export function adoptPostOrder<T extends { createAt: number }>(
   });
   posts.clear();
   for (const [id, post] of ordered) posts.set(id, post);
+}
+
+type UnreadPost = Pick<LocalPost, "id" | "userId" | "createAt" | "rootId">;
+type PageChange =
+  | ({ kind: "save" } & UnreadPost)
+  | { kind: "remove"; id: string };
+
+export function signedChannelPage(
+  rows: readonly PageChange[],
+  order?: readonly string[],
+) {
+  const removed: string[] = [];
+  const saved = new Map<string, UnreadPost>();
+  for (const row of rows) {
+    if (row.kind === "remove") removed.push(row.id);
+    else if (order) saved.set(row.id, row);
+  }
+  const forward = (order?.slice().reverse() ?? []).flatMap((id) => {
+    const row = saved.get(id);
+    return row ? [row] : [];
+  });
+  return { removed, forward };
+}
+
+/** Collect only confirmed pages from one delivery, including replies hidden in the timeline. */
+export function createUnreadDelivery() {
+  const committed = new Map<string, UnreadPost>();
+  return {
+    add(rows: readonly PageChange[], order?: readonly string[]) {
+      const { removed, forward } = signedChannelPage(rows, order);
+      for (const id of removed) committed.delete(id);
+      for (const row of forward) committed.set(row.id, row);
+      adoptPostOrder(committed, forward);
+    },
+    hasPosts: () => committed.size > 0,
+    posts(collapsedThreads: boolean) {
+      return [...committed.values()]
+        .filter((row) => !collapsedThreads || !row.rootId)
+        .sort((first, second) => first.createAt - second.createAt);
+    },
+  };
 }
 
 export function createLiveUnread(threadRoot?: string | null) {
@@ -288,10 +329,7 @@ export function createLiveUnread(threadRoot?: string | null) {
     },
     record(
       source: readonly ChannelPostChange[] | SignedPage,
-      received: readonly Pick<
-        LocalPost,
-        "id" | "userId" | "createAt" | "rootId"
-      >[],
+      received: readonly UnreadPost[],
       before: readonly TimedId[],
       userId: string,
       position: ReadingPosition,
