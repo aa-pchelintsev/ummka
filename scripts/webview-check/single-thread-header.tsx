@@ -95,18 +95,25 @@ export async function checkSingleThreadHeader() {
       );
     show();
     back.focus();
+    if (document.activeElement !== back)
+      throw Error("Could not focus Back to threads before resizing");
     for (const [width, name] of [
       [976, "Close thread"],
       [975, "Back to threads"],
     ] as const) {
       host.style.width = `${width}px`;
-      await waitFor(() => {
-        if (
-          back.getAttribute("aria-label") !== name ||
-          document.activeElement !== back
-        )
-          throw Error(`Lost focus on ${name} at ${width}px`);
-      });
+      // ResizeObserver and React can take a render cycle to update the header.
+      await waitFor(
+        () => {
+          if (back.getAttribute("aria-label") !== name)
+            throw Error(
+              `Thread header did not switch to ${name} at ${width}px`,
+            );
+        },
+        { container: host, timeout: 5000 },
+      );
+      if (document.activeElement !== back)
+        throw Error(`Lost focus on ${name} at ${width}px`);
     }
   } finally {
     root.unmount();

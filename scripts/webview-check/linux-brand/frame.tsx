@@ -9,6 +9,12 @@ import { checkScrollbarColors } from "../scrollbar-colors.ts";
 import { checkSingleThreadHeader } from "../single-thread-header.tsx";
 
 async function check() {
+  // WebKitGTK can run the module before the bundled stylesheet loads.
+  if (document.readyState !== "complete") {
+    await new Promise<void>((ready) =>
+      window.addEventListener("load", () => ready(), { once: true }),
+    );
+  }
   const host = document.getElementById("root");
   if (!host) throw Error("Missing Channels mount");
   const root = createRoot(host);
