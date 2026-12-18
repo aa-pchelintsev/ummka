@@ -4037,6 +4037,50 @@ test("received reactions show all badges, open a reply and restore the row and t
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
+test.each([0, 1, 39])(
+  "reopening reactions follows the head only at the start (scroll %i)",
+  async (scroll) => {
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    const first = { post: { ...root, message: "Earlier reaction" }, at: 90 };
+    const next = { post: { ...reply, message: "Newest reaction" }, at: 100 };
+    const page = { membership: "0", next: null };
+    account.readReceivedReactions.mockResolvedValue({
+      ...page,
+      items: [first],
+    });
+    const opener = await screen.findByRole("button", {
+      name: "Reactions to my messages",
+    });
+    const geometry = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    onTestFinished(() => geometry.mockRestore());
+    geometry.mockImplementation(function (this: HTMLElement) {
+      const pane = this.closest<HTMLElement>(".collection-rows");
+      if (!pane || !this.hasAttribute("data-collection-post"))
+        return new DOMRect(0, 0, 300, 180);
+      const rows = [...pane.querySelectorAll("[data-collection-post]")];
+      return new DOMRect(0, rows.indexOf(this) * 90 - pane.scrollTop, 300, 90);
+    });
+    fireEvent.click(opener);
+    const row = await screen.findByRole("button", { name: /Earlier reaction/ });
+    const pane = row.closest<HTMLElement>(".collection-rows");
+    if (!pane) throw new Error("Missing reaction list");
+    pane.scrollTop = scroll;
+    fireEvent.click(opener);
+    account.readReceivedReactions.mockResolvedValue({
+      ...page,
+      items: [next, first],
+    });
+    fireEvent.click(opener);
+    const newest = await screen.findByRole("button", {
+      name: /Newest reaction/,
+    });
+    expect(newest.closest(".collection-rows")?.scrollTop).toBe(
+      scroll <= 1 ? 0 : 90 + scroll,
+    );
+  },
+);
+
 test("back to reactions keeps the opened row at its viewport offset after insertion", async () => {
   resizeWorkspace(1440);
   const { account } = fixture();

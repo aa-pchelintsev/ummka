@@ -140,14 +140,23 @@ export function useWorkspaceCollections(
             if (!items.length && status !== "ready") return;
           }
           const snapshot = remembered.model.getSnapshot();
-          if ("value" in snapshot ? snapshot.value : snapshot.hasResponse)
-            remembered.place = collectionReadingPlace(pane);
+          if (!("value" in snapshot ? snapshot.value : snapshot.hasResponse))
+            return;
+          const place = collectionReadingPlace(pane);
+          // Follow new arrivals at the head. A window with newer
+          // pages above it still needs its anchor even at scrollTop zero.
+          remembered.place =
+            view.kind !== "pins" &&
+            place.scroll <= 1 &&
+            !("newer" in snapshot && snapshot.newer)
+              ? { scroll: 0 }
+              : place;
           if (
             "retainReading" in remembered.model &&
             view.kind !== "pins" &&
             owned.current !== view
           )
-            remembered.model.retainReading(remembered.place?.anchor?.id);
+            remembered.model.retainReading(place.anchor?.id);
         };
       },
     };
