@@ -270,7 +270,11 @@ export function accountHistorySync(
     rootId: string | null,
     confirmed: ReadonlySet<string>,
     signal: AbortSignal,
-    channel?: { state: Catalog; yieldToJournal: () => Promise<void> },
+    channel?: {
+      state: Catalog;
+      summaries: boolean;
+      yieldToJournal: () => Promise<void>;
+    },
   ) {
     let after = "";
     let remaining: SavedBody[] = [];
@@ -281,15 +285,25 @@ export function accountHistorySync(
         signal.throwIfAborted();
         if (!rows.length) return true;
         after = rows[rows.length - 1].id;
-        remaining = rows.filter(({ id }) => !confirmed.has(id));
+        remaining = rows.filter(({ id, reply }) => {
+          if (confirmed.has(id)) return false;
+          if (!channel) return true;
+          return (
+            channel.summaries ===
+            Boolean(!reply && discussion(channel.state, channelId, id))
+          );
+        });
       }
       if (remaining.length) {
         await channel?.yieldToJournal();
         signal.throwIfAborted();
-        const { id, reply } = remaining[0];
-        const address =
-          !reply && channel && discussion(channel.state, channelId, id);
-        if (address) {
+        const { id } = remaining[0];
+        if (channel?.summaries) {
+          const address = discussion(channel.state, channelId, id);
+          if (!address) {
+            remaining.shift();
+            return false;
+          }
           try {
             await owner.summary(address, signal);
           } catch (error) {
@@ -313,9 +327,14 @@ export function accountHistorySync(
     signal: AbortSignal,
     yieldToJournal: () => Promise<void>,
   ) {
-    async function scan(active: AbortSignal, yieldTurn: () => Promise<void>) {
+    async function scan(
+      active: AbortSignal,
+      yieldTurn: () => Promise<void>,
+      summaries = false,
+    ) {
       const next = savedBodyChecks(channelId, null, confirmed, active, {
         state,
+        summaries,
         yieldToJournal: yieldTurn,
       });
       while (!(await next())) active.throwIfAborted();
@@ -326,9 +345,15 @@ export function accountHistorySync(
     const controller = new AbortController();
     cappedChecks.set(channelId, controller);
     const active = AbortSignal.any([signal, controller.signal]);
-    void scan(active, async () => {
+    // Independent cursors bound memory to one SQLite page per pass. A full
+    // fill can delay summary work without hiding a later reply deletion.
+    const yieldTurn = async () => {
       if (journalQueued && running) await running;
-    }).then(
+    };
+    void Promise.all([
+      scan(active, yieldTurn),
+      scan(active, yieldTurn, true),
+    ]).then(
       () => {
         if (active.aborted) return;
         cappedChecks.delete(channelId);
@@ -339,6 +364,7 @@ export function accountHistorySync(
       },
       (error) => {
         if (active.aborted) return;
+        controller.abort();
         recover = true;
         later(error);
       },

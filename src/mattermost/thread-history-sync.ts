@@ -334,7 +334,10 @@ export function accountThreadHistorySync(
           if (jobs.get(key) !== job) continue;
           // A promoted fill must reconcile for itself, even when the previous
           // saved-root lookup failed. The account deadline still applies.
-          if (summary && !job.readSummary) continue;
+          if (summary && !job.readSummary) {
+            job.refresh = true;
+            continue;
+          }
           // The signed page reader has already committed the loss of access.
           // This root is finished for this sweep and has no verified watermark.
           if (

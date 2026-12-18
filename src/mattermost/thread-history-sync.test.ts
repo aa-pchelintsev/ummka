@@ -590,8 +590,16 @@ test.each([true, false])(
   },
 );
 
-test("a promoted opening survives a failed saved summary lookup", async () => {
-  const read = vi.fn(async () => ({ kind: "missing" as const }));
+test("a warm opening still refreshes the signed tail after a promoted summary fails", async () => {
+  const read = vi.fn(
+    async (): Promise<LocalThreadWindow> => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(1)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+  );
   const fetch = vi.fn(async () => ({ kind: "inaccessible" as const }));
   const visit = vi.fn(async () => ({ verify: false }));
   const worker = accountThreadHistorySync(
@@ -603,7 +611,7 @@ test("a promoted opening survives a failed saved summary lookup", async () => {
   const first = worker.summary(address, async () => {
     throw "history_storage_unavailable";
   });
-  const opening = worker.ensure(address, true, false, true);
+  const opening = worker.ensure(address, false, false, true);
   await Promise.all([first, opening]);
   expect(visit).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledOnce();

@@ -3123,15 +3123,17 @@ test("a capped check waiting on a full fill cannot block recovery or reject a li
     oldest: 101,
     limited: q.kind === "since" && q.channelId === channelId,
   }));
-  const replyId = "b".repeat(26);
-  store.members.mockImplementation(async (c, _r, after) =>
-    c === channelId && !after
-      ? [
-          { id: replyId, reply: true },
-          { id: omitted, reply: false },
-        ]
-      : [],
-  );
+  const before = "b".repeat(26),
+    afterRoot = "z".repeat(26);
+  store.members.mockImplementation(async (c, _r, after) => {
+    if (c !== channelId) return [];
+    if (!after)
+      return [
+        { id: before, reply: true },
+        { id: omitted, reply: false },
+      ];
+    return after === omitted ? [{ id: afterRoot, reply: true }] : [];
+  });
   const read = vi.fn(async () => {});
   owner.summary.mockImplementation(async (a, signal) => {
     queued.resolve();
@@ -3140,10 +3142,11 @@ test("a capped check waiting on a full fill cannot block recovery or reject a li
   try {
     sync.online(true);
     await queued.promise;
-    expect(owner.verifyPost).toHaveBeenCalledExactlyOnceWith(
-      channelId,
-      replyId,
-      expect.any(AbortSignal),
+    await vi.waitFor(() =>
+      expect(owner.verifyPost.mock.calls.map(([, id]) => id)).toEqual([
+        before,
+        afterRoot,
+      ]),
     );
     await vi.waitFor(() =>
       expect(
