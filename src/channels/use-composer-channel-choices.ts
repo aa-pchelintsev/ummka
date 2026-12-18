@@ -48,13 +48,11 @@ export type ChannelChoice = {
   displayName: string;
 };
 
-function matches(row: Channel, term: string) {
+function matches(row: Channel, parts: readonly string[]) {
   const words = [row.name, ...row.displayName.split(/\s+/u)].map((word) =>
     word.toLowerCase(),
   );
-  return term
-    .split(/\s+/u)
-    .every((part) => words.some((word) => word.startsWith(part)));
+  return parts.every((part) => words.some((word) => word.startsWith(part)));
 }
 
 export function useComposerChannelChoices(
@@ -123,42 +121,50 @@ export function useComposerChannelChoices(
     };
   }, [request]);
 
-  const choices: ChannelChoice[] = [];
-  if (term === null || !settings)
-    return { choices, pending: false, failed: false, retry };
   const settled = result?.request === request ? result : null;
-  const members = new Map(settings.joined.map((row) => [row.id, row]));
-  const rows = new Map<string, Channel>();
-  for (const row of settings.joined)
-    if (matches(row, term)) rows.set(row.id, row);
-  for (const row of settled?.rows ?? []) {
-    // The directory confirms the search match. The live sidebar owns the
-    // current identity and archive state of channels we have joined.
-    rows.set(row.id, members.get(row.id) ?? row);
-  }
-  for (const row of rows.values()) {
-    const mine = members.has(row.id);
-    if (
-      (row.kind !== "P" && row.kind !== "O") ||
-      (row.deleteAt && (!settings.archives || !mine))
-    )
-      continue;
-    choices.push({
-      id: row.id,
-      name: row.name,
-      displayName: row.displayName,
-      section: mine ? "mine" : "other",
-      kind: row.deleteAt ? "archived" : row.kind === "P" ? "private" : "public",
-    });
-  }
-  choices.sort(
-    (a, b) =>
-      Number(a.section === "other") - Number(b.section === "other") ||
-      Number(a.kind === "archived") - Number(b.kind === "archived") ||
-      Number(b.name === term) - Number(a.name === term) ||
-      a.displayName.localeCompare(b.displayName, language) ||
-      a.name.localeCompare(b.name, language),
-  );
+  const results = settled?.rows;
+  const archives = settings?.archives;
+  const choices = useMemo(() => {
+    const choices: ChannelChoice[] = [];
+    if (term === null || !joined) return choices;
+    const parts = term.split(/\s+/u);
+    const members = new Map(joined.map((row) => [row.id, row]));
+    const rows = new Map<string, Channel>();
+    for (const row of joined) if (matches(row, parts)) rows.set(row.id, row);
+    for (const row of results ?? []) {
+      // The directory confirms the search match. The live sidebar owns the
+      // current identity and archive state of channels we have joined.
+      rows.set(row.id, members.get(row.id) ?? row);
+    }
+    for (const row of rows.values()) {
+      const mine = members.has(row.id);
+      if (
+        (row.kind !== "P" && row.kind !== "O") ||
+        (row.deleteAt && (!archives || !mine))
+      )
+        continue;
+      choices.push({
+        id: row.id,
+        name: row.name,
+        displayName: row.displayName,
+        section: mine ? "mine" : "other",
+        kind: row.deleteAt
+          ? "archived"
+          : row.kind === "P"
+            ? "private"
+            : "public",
+      });
+    }
+    choices.sort(
+      (a, b) =>
+        Number(a.section === "other") - Number(b.section === "other") ||
+        Number(a.kind === "archived") - Number(b.kind === "archived") ||
+        Number(b.name === term) - Number(a.name === term) ||
+        a.displayName.localeCompare(b.displayName, language) ||
+        a.name.localeCompare(b.name, language),
+    );
+    return choices;
+  }, [term, joined, results, archives, language]);
   return {
     choices,
     pending: Boolean(request && !settled),

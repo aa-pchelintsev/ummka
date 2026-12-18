@@ -17,6 +17,7 @@ import {
   mentionableText,
   mentionHandles,
 } from "../mattermost/post-mentions.ts";
+import * as channelIcons from "./DirectoryChannelIcon.tsx";
 import {
   type ComposerCommandSource,
   type ComposerMentionSource,
@@ -119,12 +120,14 @@ function Editor({
   mentions,
   commands,
   edited,
+  complete,
   online = true,
   sessionIssue = () => {},
 }: {
   mentions?: ComposerMentionSource;
   commands?: ComposerCommandSource;
   edited?: boolean;
+  complete?: (text: string) => void;
   online?: boolean;
   sessionIssue?: (issue: "session" | "unauthorized") => void;
 }) {
@@ -140,7 +143,7 @@ function Editor({
     online,
     enabled: true,
     message,
-    change: setMessage,
+    change: complete ?? setMessage,
     sessionIssue,
   });
   return (
@@ -1356,6 +1359,81 @@ test("a failed channel search can be retried without modifying the draft", async
   fireEvent.click(await screen.findByRole("button", { name: "Повторить" }));
   await screen.findByRole("option", { name: /~qa/ });
   expect(field.value).toBe("~qa");
+});
+
+test("moving through channel choices keeps the live name and current insertion point", () => {
+  const mentions = channelSource();
+  const displayName = vi.fn(() => ownRoom.displayName);
+  const joined = [
+    {
+      ...ownRoom,
+      get displayName() {
+        return displayName();
+      },
+    },
+    otherRoom,
+    channelRoom(31, "docs", "Документы"),
+  ];
+  const editor = (rows: typeof joined) => (
+    <Editor
+      mentions={{
+        ...mentions,
+        channels: { ...mentions.channels, joined: rows },
+      }}
+      online={false}
+    />
+  );
+  const icons = vi.spyOn(channelIcons, "DirectoryChannelIcon");
+  const view = render(editor(joined));
+  const field = input();
+  field.focus();
+  typeAt(field, "~");
+  const second = screen.getAllByRole("option")[1];
+  expect(displayName).toHaveBeenCalled();
+  displayName.mockClear();
+  icons.mockClear();
+  try {
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(options()).toHaveLength(3);
+    // Only the old and new selections need to render.
+    expect(icons).toHaveBeenCalledTimes(2);
+  } finally {
+    icons.mockRestore();
+  }
+  expect(displayName).not.toHaveBeenCalled();
+  expect(field.getAttribute("aria-activedescendant")).toBe(second.id);
+  const updated = joined.map((room) => ({
+    ...room,
+    displayName: `Новый ${room.displayName}`,
+  }));
+  view.rerender(editor(updated));
+  expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+    "Новый",
+  );
+  typeAt(field, "См. ~, далее", 5);
+  fireEvent.click(screen.getByRole("option", { name: /~qa/ }));
+  expect(field.value).toBe("См. ~qa, далее");
+  expect(field.selectionStart).toBe(7);
+  expect(mentions.channels.search).not.toHaveBeenCalled();
+});
+
+test("clicking an unchanged channel row uses the latest completion callback", () => {
+  const mentions = channelSource();
+  const previous = vi.fn();
+  const current = vi.fn();
+  const view = render(
+    <Editor mentions={mentions} online={false} complete={previous} />,
+  );
+  const field = input();
+  field.focus();
+  typeAt(field, "См. ~диз");
+  const row = screen.getByRole("option", { name: /~design-review/ });
+  view.rerender(
+    <Editor mentions={mentions} online={false} complete={current} />,
+  );
+  fireEvent.click(row);
+  expect(current).toHaveBeenCalledExactlyOnceWith("См. ~design-review ");
+  expect(previous).not.toHaveBeenCalled();
 });
 
 test("late channel results belong to the exact team and do not replace the keyboard choice", async () => {

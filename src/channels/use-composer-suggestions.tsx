@@ -1,5 +1,6 @@
 import {
   type KeyboardEvent,
+  memo,
   type RefObject,
   useEffect,
   useEffectEvent,
@@ -344,6 +345,19 @@ export function useComposerSuggestions({
     };
   }, [eligible, read, query, teamId, channelId, rootId]);
 
+  const channelOptions = useMemo(
+    () =>
+      channelTerm
+        ? channels.choices.map((channel) => ({
+            title: channel.displayName,
+            description: "~" + channel.name,
+            completion: "~" + channel.name,
+            from: channelTerm.from,
+            channel,
+          }))
+        : noOptions,
+    [channelTerm, channels.choices],
+  );
   let options = noOptions;
   let hint: Hint | undefined;
   let missing = "";
@@ -389,13 +403,7 @@ export function useComposerSuggestions({
         );
     }
   } else if (channelTerm) {
-    options = channels.choices.map((channel) => ({
-      title: channel.displayName,
-      description: "~" + channel.name,
-      completion: "~" + channel.name,
-      from: channelTerm.from,
-      channel,
-    }));
+    options = channelOptions;
   } else if (mentionTerm) {
     options = mentioned.choices.map((choice) => ({
       title: `@${choice.handle}`,
@@ -758,7 +766,11 @@ export function useComposerSuggestions({
     return true;
   }
 
-  const presenceCopy = workspaceCopy[language].presence;
+  // A reused row must complete against the latest committed text and caret.
+  const chooseRef = useRef(choose);
+  useLayoutEffect(() => {
+    chooseRef.current = choose;
+  });
   function renderOption(option: Option, index: number) {
     const mention = option.mention;
     const presence =
@@ -767,74 +779,15 @@ export function useComposerSuggestions({
         : undefined;
     const shown = presence === "invisible" ? "offline" : presence;
     return (
-      <button
-        type="button"
-        className={
-          option.channel
-            ? "draft-command-option composer-mention__option composer-channel__option"
-            : mention
-              ? "draft-command-option composer-mention__option"
-              : "draft-command-option"
-        }
-        id={optionId(index)}
-        aria-describedby={
-          mention?.kind === "person" ? `${optionId(index)}-status` : undefined
-        }
+      <SuggestionOption
         key={optionCursor(option, index)}
-        role="option"
-        tabIndex={-1}
-        aria-selected={selected === index}
-        aria-label={[
-          [option.title, option.hint].filter(Boolean).join(" "),
-          option.description,
-          option.channel && channelChoiceCopy[language][option.channel.kind],
-          shown && presenceCopy[shown],
-        ]
-          .filter(Boolean)
-          .join(". ")}
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={() => choose(option)}
-      >
-        {option.channel && <DirectoryChannelIcon kind={option.channel.kind} />}
-        {mention && (
-          <AvatarPortrait
-            className="composer-mention__avatar"
-            data-kind={mention.kind}
-            presence={shown}
-            aria-hidden="true"
-          >
-            {mention.kind === "person" ? (
-              <ProfileAvatar
-                profile={{
-                  id: mention.person.id,
-                  lastPictureUpdate: mention.person.lastPictureUpdate ?? null,
-                }}
-              >
-                {initials(mentionAvatarName(mention.person))}
-              </ProfileAvatar>
-            ) : (
-              <MentionGlyph kind={mention.kind} />
-            )}
-          </AvatarPortrait>
-        )}
-        <span className="draft-command-title">
-          <CustomStatusName
-            person={mention?.kind === "person" ? mention.person : undefined}
-            language={language}
-            descriptionId={`${optionId(index)}-status`}
-          >
-            {option.title}
-          </CustomStatusName>
-          {option.hint && (
-            <span className="draft-command-args"> {option.hint}</span>
-          )}
-        </span>
-        {option.description && (
-          <span className="draft-command-description">
-            {option.description}
-          </span>
-        )}
-      </button>
+        option={option}
+        id={optionId(index)}
+        selected={selected === index}
+        language={language}
+        shown={shown}
+        choose={chooseRef}
+      />
     );
   }
   function renderSection(section: MentionSection | ChannelChoice["section"]) {
@@ -975,6 +928,93 @@ export function useComposerSuggestions({
     ),
   };
 }
+
+const SuggestionOption = memo(function SuggestionOption({
+  option,
+  id,
+  selected,
+  language,
+  shown,
+  choose,
+}: {
+  option: Option;
+  id: string;
+  selected: boolean;
+  language: EntryLanguage;
+  shown: ReturnType<typeof currentBadge>;
+  choose: RefObject<(option: Option) => void>;
+}) {
+  const mention = option.mention;
+  return (
+    <button
+      type="button"
+      className={
+        option.channel
+          ? "draft-command-option composer-mention__option composer-channel__option"
+          : mention
+            ? "draft-command-option composer-mention__option"
+            : "draft-command-option"
+      }
+      id={id}
+      aria-describedby={mention?.kind === "person" ? `${id}-status` : undefined}
+      role="option"
+      tabIndex={-1}
+      aria-selected={selected}
+      aria-label={[
+        [option.title, option.hint].filter(Boolean).join(" "),
+        option.description,
+        option.channel && channelChoiceCopy[language][option.channel.kind],
+        shown && workspaceCopy[language].presence[shown],
+      ]
+        .filter(Boolean)
+        .join(". ")}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => choose.current(option)}
+    >
+      {option.channel && <DirectoryChannelIcon kind={option.channel.kind} />}
+      {mention && (
+        <AvatarPortrait
+          className="composer-mention__avatar"
+          data-kind={mention.kind}
+          presence={shown}
+          aria-hidden="true"
+        >
+          {mention.kind === "person" ? (
+            <ProfileAvatar
+              profile={{
+                id: mention.person.id,
+                lastPictureUpdate: mention.person.lastPictureUpdate ?? null,
+              }}
+            >
+              {initials(mentionAvatarName(mention.person))}
+            </ProfileAvatar>
+          ) : (
+            <MentionGlyph kind={mention.kind} />
+          )}
+        </AvatarPortrait>
+      )}
+      <span className="draft-command-title">
+        {mention?.kind === "person" ? (
+          <CustomStatusName
+            person={mention.person}
+            language={language}
+            descriptionId={`${id}-status`}
+          >
+            {option.title}
+          </CustomStatusName>
+        ) : (
+          option.title
+        )}
+        {option.hint && (
+          <span className="draft-command-args"> {option.hint}</span>
+        )}
+      </span>
+      {option.description && (
+        <span className="draft-command-description">{option.description}</span>
+      )}
+    </button>
+  );
+});
 
 function MentionGlyph({ kind }: { kind: "group" | "special" }) {
   return (
