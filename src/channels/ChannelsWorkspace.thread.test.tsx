@@ -26046,9 +26046,14 @@ test("an active reader reuses verified mentions across channels and rechecks jus
   await screen.findByRole("button", { name: "@vera" });
 });
 
-test.each([true, false])(
-  "a new account can claim the longer punctuated name (hidden %s)",
-  async (hidden) => {
+test.each([
+  { hidden: true, source: "creation" },
+  { hidden: false, source: "creation" },
+  { hidden: true, source: "membership" },
+  { hidden: false, source: "membership" },
+])(
+  "a newly visible account can claim the longer punctuated name ($source, hidden $hidden)",
+  async ({ hidden, source }) => {
     const vera = channelProfile({ id: "v".repeat(26), username: "vera" });
     const longer = channelProfile({ id: "p".repeat(26), username: "vera." });
     const account = mount(true, true, {
@@ -26083,9 +26088,15 @@ test.each([true, false])(
       account.refreshSavedProfiles.mock.calls
         .map(([q]) => q.usernames)
         .filter((names) => names.length);
-    await act(async () =>
-      account.deliverAccountNotice({ kind: "userCreated" }),
-    );
+    await act(async () => {
+      if (source === "creation")
+        await account.deliverAccountNotice({ kind: "userCreated" });
+      else {
+        const audience = account.observeChannelEvents.mock.calls[0][3];
+        if (!audience) throw Error("Missing membership observer");
+        audience({ kind: "membership", channelId: "c".repeat(26) });
+      }
+    });
     if (hidden) {
       expect(batches()).toEqual([["vera", "vera."]]);
       await choose("General");

@@ -374,6 +374,11 @@ export function useAccountPostObserver(
               case "membership":
                 if (change.own === "left" && !change.replayedMembership)
                   personal?.discardPersonal(change.channelId);
+                // Sharing a channel can expose a previously hidden login.
+                // Leaving it can also revoke access to an existing owner.
+                if (change.own === "left")
+                  authorsFor(current).invalidateMentions();
+                else authorsFor(current).invalidateMissingMentions();
                 audience.membership(change.channelId, change.own);
                 break;
               case "teamDeparture":
@@ -381,6 +386,7 @@ export function useAccountPostObserver(
                 // a loss of team access when ownership cannot be established.
                 if (change.own && !change.replayedMembership)
                   personal?.discardPersonal();
+                if (change.own) authorsFor(current).invalidateMentions();
                 audience.teamDeparture(change.teamId, change.own);
                 break;
               case "activeMembersChanged":
@@ -391,6 +397,8 @@ export function useAccountPostObserver(
                 break;
               case "policyChanged":
                 if (change.policyGeneration <= policyGeneration) break;
+                if (change.freshQueue || policyGeneration > 0)
+                  authorsFor(current).invalidateMentions();
                 policyGeneration = change.policyGeneration;
                 if (change.freshQueue) {
                   personal?.discardPersonal();

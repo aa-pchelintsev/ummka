@@ -681,7 +681,7 @@ export function createWarmAuthorProfiles() {
     },
     invalidateMissingMentions() {
       if (closed) return;
-      // new_user carries no username. Recheck unresolved candidates only.
+      // New accounts and channel joins expose no login. Keep known owners.
       const names = new Set<string>();
       for (const [name, binding] of mentionOwners)
         if (!binding.profile && !binding.refused) names.add(name);
