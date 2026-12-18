@@ -4573,22 +4573,30 @@ test("the visible reactions edge reads the next local page offline", async () =>
   try {
     act(() => window.dispatchEvent(new Event("offline")));
     const read = account.readReceivedReactions;
+    const cursor = { at: 70, id: root.id };
     read.mockResolvedValue({
       membership: "0",
       items: [{ post: { ...root, message: "First reaction" }, at: 70 }],
-      next: { at: 70, id: root.id },
+      next: cursor,
     });
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Reactions to my messages" }),
-    );
-    const load = await screen.findByRole("button", { name: "Load more" });
+    const opener = await screen.findByRole("button", {
+      name: "Reactions to my messages",
+    });
+    await act(async () => {
+      fireEvent.click(opener);
+    });
+    const load = screen.getByRole("button", { name: "Load more" });
+    const visible = markers.get(load);
+    if (!visible) throw new Error("Missing reaction page observer");
     read.mockResolvedValueOnce({
       membership: "0",
       items: [{ post: { ...reply, message: "Older reaction" }, at: 20 }],
       next: null,
     });
-    await act(async () => markers.get(load)?.());
-    await screen.findByRole("button", { name: /Older reaction/ });
+    await act(async () => visible());
+    expect(read).toHaveBeenLastCalledWith(winter, cursor);
+    expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /Older reaction/ })).toBeTruthy();
     expect(markers.has(load)).toBe(false);
   } finally {
     online.mockRestore();
@@ -7840,6 +7848,8 @@ test.skipIf(!isAndroid)(
 );
 
 test.each([
+  ["Members", "Close members"],
+  ["Channel files", "Close channel files"],
   ["Pinned messages", "Close collection"],
   ["Channel bookmarks", "Close channel bookmarks"],
 ] as const)(
@@ -7850,7 +7860,7 @@ test.each([
     const row = () =>
       within(
         screen.getByRole("complementary", { name: "About this channel" }),
-      ).getByRole("button", { name });
+      ).getByRole("button", { name: name === "Members" ? /^Members/ : name });
     const open = async () => {
       fireEvent.click(row());
       return within(await screen.findByRole("complementary", { name }));
