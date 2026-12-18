@@ -368,6 +368,7 @@ async fn check_wire(
 
 #[cfg(all(test, not(target_os = "android")))]
 #[tokio::test]
+#[ignore = "requires the local servers and CA started by scripts/native-http/check.ts"]
 async fn wire() -> CheckResult {
     let pem = std::fs::read(std::env::var("UMMKA_HTTP_TEST_CA")?)?;
     let ca = reqwest::Certificate::from_pem(&pem)?;
