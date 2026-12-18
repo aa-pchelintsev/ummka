@@ -148,8 +148,9 @@ import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
-  adoptPostOrder,
   createLiveUnread,
+  createUnreadDelivery,
+  signedChannelPage,
   unreadViewportPosition,
 } from "./live-unread.ts";
 import { MediaDownloads } from "./MediaViewer.tsx";
@@ -419,23 +420,6 @@ function Notice({
     </div>
   );
 }
-function signedChannelPage(
-  rows: readonly ChannelPostChange[],
-  order?: readonly string[],
-) {
-  const removed: string[] = [];
-  const saved = new Map<string, Extract<ChannelPostChange, { kind: "save" }>>();
-  for (const row of rows) {
-    if (row.kind === "remove") removed.push(row.id);
-    else if (order) saved.set(row.id, row);
-  }
-  const forward = (order?.slice().reverse() ?? []).flatMap((id) => {
-    const row = saved.get(id);
-    return row ? [row] : [];
-  });
-  return { removed, forward };
-}
-
 const threadListFeedbackRoute = "thread-list";
 const workingDraftsRoute = "working-drafts";
 
@@ -3869,10 +3853,7 @@ export function ChannelsWorkspace({
             (row.kind === "deleted" && row.postId === activeReader.rootId)),
       );
       const threadAtEnd = threadBefore?.down.status === "end";
-      const committed = new Map<
-        string,
-        Extract<ChannelPostChange, { kind: "save" }>
-      >();
+      const delivery = createUnreadDelivery();
       let threadPageCommitted = false;
       // The same history read that refreshes the open timeline provides the
       // author and timestamp. Only use commits from this delivery attempt.
@@ -3881,10 +3862,7 @@ export function ChannelsWorkspace({
             eventChannel,
             (source, rows, order) => {
               if (source !== signal || signal.aborted || !rows) return;
-              const { removed, forward } = signedChannelPage(rows, order);
-              for (const id of removed) committed.delete(id);
-              for (const row of forward) committed.set(row.id, row);
-              adoptPostOrder(committed, forward);
+              delivery.add(rows, order);
               // A saved window can appear while the signed delivery is held.
               channelBaseline ??= timeline.getSnapshot().page;
             },
@@ -3936,13 +3914,11 @@ export function ChannelsWorkspace({
       if (!outcome && channelBaseline && (channelChanges.length || recovered))
         channelUnread.record(
           recovered ? { kind: "recovered-page" } : channelChanges,
-          [...committed.values()]
-            .filter((row) => !settings.collapsedThreads || !row.rootId)
-            .sort((first, second) => first.createAt - second.createAt),
+          delivery.posts(settings.collapsedThreads),
           channelBaseline.posts,
           userId,
           unreadViewportPosition(timeline.viewport.current, "channel"),
-          committed.size > 0,
+          delivery.hasPosts(),
         );
       if (
         !outcome &&
