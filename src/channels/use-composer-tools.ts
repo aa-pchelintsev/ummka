@@ -49,6 +49,18 @@ export function useComposerFormatting(formattingKey: FormattingBarContext) {
   return { preferences, snapshot, hidden };
 }
 
+// A formatting command can leave the selection inside the inserted markup.
+// The edit ends where the unchanged suffix starts, after any closing marks.
+function editEnd(previous: string, next: string) {
+  let end = next.length;
+  let before = previous.length;
+  while (end > 0 && before > 0 && next[end - 1] === previous[before - 1]) {
+    end--;
+    before--;
+  }
+  return end;
+}
+
 export function useComposerTools({
   attach,
   unreadable,
@@ -56,6 +68,7 @@ export function useComposerTools({
   draft,
   message,
   change,
+  onEdit,
   emojiAccount,
   formattingKey,
   online,
@@ -71,6 +84,7 @@ export function useComposerTools({
   draft?: { pendingInput: () => AbortSignal; refresh: () => Promise<void> };
   message: string;
   change: (message: string, expected?: string, recalled?: boolean) => boolean;
+  onEdit: (message: string, editEnd: number) => void;
   emojiAccount: ComposerEmojiHistoryAccount;
   formattingKey: FormattingBarContext;
   online: boolean;
@@ -198,7 +212,8 @@ export function useComposerTools({
     if (next.text === message) focusField();
     else {
       focus.current = "field";
-      change(next.text, undefined, recalled);
+      if (change(next.text, undefined, recalled))
+        onEdit(next.text, editEnd(message, next.text));
     }
   }
   function format(action: ComposerFormat) {
@@ -258,6 +273,7 @@ export function useComposerTools({
     const changed = updated !== saved.text;
     if (changed && !change(updated, saved.text)) return false;
     const caret = start + insert.length;
+    if (changed) onEdit(updated, caret);
     selection.current = { text: updated, range: [caret, caret, "none"] };
     return changed;
   }

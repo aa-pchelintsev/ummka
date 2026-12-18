@@ -301,6 +301,84 @@ test.each([
   },
 );
 
+async function channelDraft() {
+  const { connection } = storage();
+  const props = inputs(connection);
+  const post = props.sendContext.post;
+  const search = vi.fn().mockResolvedValue([]);
+  const mentions = {
+    ...post,
+    teamId: "t".repeat(26),
+    account: { ...post.account, readMentionPeople: vi.fn() },
+    groups: post.settings,
+    channels: {
+      joined: [
+        {
+          id: "c".repeat(26),
+          name: "design-review",
+          displayName: "Design",
+          kind: "O" as const,
+          deleteAt: 0,
+          purpose: "",
+        },
+      ],
+      search,
+      canSearch: true,
+      delayed: false,
+      archives: false,
+    },
+  };
+  render(<DraftComposer {...props} online mentions={mentions} />);
+  const input = await field();
+  input.focus();
+  return { input, search };
+}
+
+test("formatting before a completed channel keeps subsequent prose out of search", async () => {
+  const { input, search } = await channelDraft();
+  fireEvent.change(input, { target: { value: "See ~design" } });
+  fireEvent.click(screen.getByRole("option", { name: /~design-review/ }));
+  expect(input.value).toBe("See ~design-review ");
+  fireEvent.change(input, { target: { value: "See ~design-review, next" } });
+  input.setSelectionRange(0, 3);
+  fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+  expect(input.value).toBe("**See** ~design-review, next");
+  fireEvent.change(input, { target: { value: input.value + " steps" } });
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 250)));
+  expect(search).not.toHaveBeenCalled();
+  expect(
+    input.closest(".draft-box")?.querySelector(".draft-command-popup"),
+  ).toBeNull();
+});
+
+test("formatting after a retained dash keeps it outside the channel address", async () => {
+  const { input, search } = await channelDraft();
+  const term = "See ~design";
+  fireEvent.change(input, {
+    target: {
+      value: term + "-next",
+      selectionStart: term.length,
+      selectionEnd: term.length,
+    },
+  });
+  fireEvent.click(screen.getByRole("option", { name: /~design-review/ }));
+  const prefix = "See ~design-review-";
+  expect(input.value).toBe(prefix + "next");
+  input.setSelectionRange(prefix.length, prefix.length + 1);
+  fireEvent.keyDown(input, { key: "b", ctrlKey: true });
+  expect(input.value).toBe(prefix + "**n**ext");
+  const caret = prefix.length + 1;
+  fireEvent.change(input, {
+    target: {
+      value: prefix + "x**n**ext",
+      selectionStart: caret,
+      selectionEnd: caret,
+    },
+  });
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 250)));
+  expect(search).not.toHaveBeenCalled();
+});
+
 test("format and preview return the source selection without saving or submitting on a view toggle", async () => {
   const { connection, rows } = storage();
   rows.set("A/", { message: "🎉 первая\nвторая", revision: "1" });

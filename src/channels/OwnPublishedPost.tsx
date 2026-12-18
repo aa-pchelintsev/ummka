@@ -581,6 +581,7 @@ export function OwnPostInlineEditor({
     field,
     message,
     change: changeMessage,
+    onEdit: (value, end) => suggestions.trackEdit(value, end),
     emojiAccount: actions.emojiAccount,
     formattingKey,
     online: actions.online,
