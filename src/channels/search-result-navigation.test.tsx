@@ -4118,6 +4118,39 @@ test.each([0, 1, 39])(
   },
 );
 
+test("canceling a pending Reactions revisit preserves the result return route and row", async () => {
+  resizeWorkspace(1440);
+  const { account } = fixture();
+  const page = {
+    membership: "0",
+    items: [{ post: { ...reply, message: "Retained result" }, at: 100 }],
+    next: null,
+  };
+  account.readReceivedReactions.mockResolvedValue(page);
+  const open = () =>
+    screen.getByRole("button", { name: "Reactions to my messages" });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Reactions to my messages" }),
+  );
+  const row = () => screen.findByRole("button", { name: /Retained result/ });
+  fireEvent.click(await row());
+  const back = await screen.findByRole("button", { name: "Back to reactions" });
+  let finish!: () => void;
+  account.readReceivedReactions.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ ...page, items: [] });
+      }),
+  );
+  fireEvent.click(open());
+  expect(back.isConnected).toBe(true);
+  fireEvent.keyDown(open(), { key: "Escape" });
+  await act(async () => finish());
+  expect(back.isConnected).toBe(true);
+  fireEvent.click(back);
+  expect((await row()).getAttribute("aria-current")).toBe("true");
+});
+
 test("back to reactions keeps the opened row at its viewport offset after insertion", async () => {
   resizeWorkspace(1440);
   const { account } = fixture();

@@ -43,7 +43,11 @@ export function reactionAuthors(post: ReceivedPost) {
   );
 }
 
-export function openReactionList(account: Account, teamId: string) {
+export function openReactionList(
+  account: Account,
+  teamId: string,
+  initialPages = 1,
+) {
   const listeners = new Set<() => void>();
   const denied = new Set<string>();
   const initial: State = {
@@ -57,7 +61,7 @@ export function openReactionList(account: Account, teamId: string) {
   let visit: AbortController | undefined;
   let connected = false;
   let revision = 0;
-  let pages = 1;
+  let pages = initialPages;
   let stop: (() => void) | undefined;
   let received = false;
   let refreshing: Promise<void> | undefined;
@@ -265,6 +269,9 @@ export function openReactionList(account: Account, teamId: string) {
   }
   return {
     getSnapshot: () => state,
+    get pageCount() {
+      return pages;
+    },
     trackReading(ids?: () => readonly string[]) {
       reading = ids;
     },

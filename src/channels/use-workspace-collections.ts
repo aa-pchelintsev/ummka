@@ -84,10 +84,10 @@ export function useWorkspaceCollections(
     | null
   >(null);
   const [preparingReactions, setPreparingReactions] = useState(false);
-  const preparing = useRef<(() => void) | null>(null);
+  const preparing = useRef<ReturnType<typeof openReactionList> | null>(null);
   const cancelPreparation = useCallback(() => {
     if (!preparing.current) return;
-    preparing.current();
+    preparing.current.close();
     preparing.current = null;
     setPreparingReactions(false);
   }, []);
@@ -264,7 +264,7 @@ export function useWorkspaceCollections(
   }, [view, online, reading]);
   useLayoutEffect(
     () => () => {
-      preparing.current?.();
+      preparing.current?.close();
       preparing.current = null;
       activation.current?.controller.abort();
       owned.current = null;
@@ -340,21 +340,25 @@ export function useWorkspaceCollections(
     const owner = { key: ++generation.current, opener };
     let next: View;
     if (source.kind === "reactions") {
-      if (previousReactions.current?.teamId !== source.teamId) {
-        previousReactions.current?.model.close();
-        previousReactions.current = {
-          model: openReactionList(account, source.teamId),
-          teamId: source.teamId,
-        };
-      }
-      const { model, place } = previousReactions.current;
-      if (owned.current?.model === model) close(false);
+      // The current model may still own a result's Back route. Prepare a
+      // separate visit so cancellation leaves its rows and origin intact.
+      const previous =
+        previousReactions.current?.teamId === source.teamId
+          ? previousReactions.current
+          : undefined;
+      const model = openReactionList(
+        account,
+        source.teamId,
+        previous?.model.pageCount,
+      );
+      preparing.current = model;
       for (const id of deniedChannels.current) model.setChannelDenied(id, true);
-      const local = model.beginVisit(online, reactionReadingIds(place));
+      const local = model.beginVisit(
+        online,
+        reactionReadingIds(previous?.place),
+      );
       // Keep the current surface during a quick SQLite read. A stalled read
       // must still let the user reach the panel and its close button.
-      const cancel = () => model.suspend();
-      preparing.current = cancel;
       setPreparingReactions(true);
       let timer: number | undefined;
       await Promise.race([
@@ -364,9 +368,11 @@ export function useWorkspaceCollections(
         }),
       ]);
       window.clearTimeout(timer);
-      if (preparing.current !== cancel) return false;
+      if (preparing.current !== model) return false;
       preparing.current = null;
       setPreparingReactions(false);
+      previousReactions.current?.model.close();
+      previousReactions.current = { ...previous, teamId: source.teamId, model };
       next = { ...owner, ...source, model };
     } else if (source.kind === "mentions") {
       previousMentions.current ??= {
@@ -402,6 +408,7 @@ export function useWorkspaceCollections(
     else if (!deniedChannels.current.delete(id)) return;
     saved.current?.model.setChannelDenied(id, denied);
     previousReactions.current?.model.setChannelDenied(id, denied);
+    preparing.current?.setChannelDenied(id, denied);
     previousMentions.current?.model.setChannelDenied(id, denied);
   }, []);
   async function activate(
