@@ -4952,11 +4952,12 @@ export function ChannelsWorkspace({
   useWorkspaceBack(
     attachments.backOwner ?? overlayOpen,
     back.escape,
-    back.native &&
-      (() => {
-        collections.cancelPreparation();
-        back.native?.();
-      }),
+    collections.preparingReactions
+      ? () => {
+          collections.cancelPreparation();
+          back.native?.();
+        }
+      : back.native,
   );
   useEffect(() => {
     const request = position?.system;

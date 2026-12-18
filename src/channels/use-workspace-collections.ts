@@ -83,10 +83,13 @@ export function useWorkspaceCollections(
       })
     | null
   >(null);
+  const [preparingReactions, setPreparingReactions] = useState(false);
   const preparing = useRef<(() => void) | null>(null);
   const cancelPreparation = useCallback(() => {
-    preparing.current?.();
+    if (!preparing.current) return;
+    preparing.current();
     preparing.current = null;
+    setPreparingReactions(false);
   }, []);
   useEffect(() => {
     // A mouse click can leave keyboard focus on the document body.
@@ -350,6 +353,7 @@ export function useWorkspaceCollections(
       // must still let the user reach the panel and its close button.
       const cancel = () => model.suspend();
       preparing.current = cancel;
+      setPreparingReactions(true);
       let timer: number | undefined;
       await Promise.race([
         local,
@@ -360,6 +364,7 @@ export function useWorkspaceCollections(
       window.clearTimeout(timer);
       if (preparing.current !== cancel) return false;
       preparing.current = null;
+      setPreparingReactions(false);
       next = { ...owner, ...source, model };
     } else if (source.kind === "mentions") {
       previousMentions.current ??= {
@@ -437,6 +442,7 @@ export function useWorkspaceCollections(
     retainPins,
     setChannelDenied,
     open: show,
+    preparingReactions,
     cancelPreparation,
     close,
     abort,

@@ -6837,9 +6837,9 @@ test.each(["channel", "files", "cancelled"] as const)(
   },
 );
 
-test.skipIf(!isAndroid)(
-  "system Back cancels the pending compact Reactions entry before opening the drawer",
-  async () => {
+test.skipIf(!isAndroid).each(["channel", "navigation"])(
+  "system Back cancels the pending compact Reactions entry from %s",
+  async (source) => {
     resizeWorkspace(390);
     const { account } = fixture();
     account.readReactionActivity.mockResolvedValue({
@@ -6855,6 +6855,14 @@ test.skipIf(!isAndroid)(
           finish = () => resolve({ membership: "0", items: [], next: null });
         }),
     );
+    if (source === "navigation") {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Open channels" }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+      await act(async () => nativeBack?.());
+      expect(nativeBack).toBeUndefined();
+    }
     const entry = await screen.findByRole("button", {
       name: "Mentions and reactions",
     });
@@ -6864,10 +6872,11 @@ test.skipIf(!isAndroid)(
     fireEvent.click(entry);
     expect(account.readReceivedReactions).toHaveBeenCalledOnce();
     await act(async () => nativeBack?.());
-    await screen.findByRole("button", { name: "Close channels" });
+    if (source === "channel")
+      await screen.findByRole("button", { name: "Close channels" });
     await act(async () => finish());
-    await act(async () => nativeBack?.());
-    expect(screen.queryByRole("tab")).toBeNull();
+    if (source === "channel") await act(async () => nativeBack?.());
+    expect(screen.queryByRole("tab", { name: "Reactions" })).toBeNull();
     expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
   },
 );
