@@ -349,7 +349,11 @@ export function accountHistorySync(
     confirmed: ReadonlySet<string>,
     signal: AbortSignal,
     yieldToJournal: () => Promise<void>,
+    generation: number | undefined,
   ) {
+    // A replacement queue can arrive before this sweep registers a scan.
+    // Only its own pages can exclude bodies from the new verification.
+    if (generation !== queueGeneration) return;
     async function scan(
       active: AbortSignal,
       yieldTurn: () => Promise<void>,
@@ -453,6 +457,7 @@ export function accountHistorySync(
     signal: AbortSignal,
     yieldToJournal: () => Promise<void>,
   ) {
+    const generation = queueGeneration;
     const collapsedThreads = state.collapsed;
     const scope = { channelId, collapsedThreads };
     const readPage = async (query: ChannelRefreshRequest) => {
@@ -543,6 +548,7 @@ export function accountHistorySync(
           new Set(cutHead.changes.map((row) => row.id)),
           signal,
           yieldToJournal,
+          generation,
         );
       return;
     }
@@ -631,6 +637,7 @@ export function accountHistorySync(
         confirmed,
         signal,
         yieldToJournal,
+        generation,
       );
       for (const address of state.threads.values())
         if (address.channelId === channelId) prepare(address, false, true);

@@ -3249,3 +3249,61 @@ test("a capped scan keeps both cursors while a second channel retries, and stops
     vi.useRealTimers();
   }
 });
+
+test("a fresh queue replaces the confirmed set even before a capped head returns", async () => {
+  const { sync, owner, store, lifetime, address } = fixture(100);
+  const started = pending<void>(),
+    head = pending<void>();
+  const root = "a".repeat(26),
+    reply = "b".repeat(26);
+  store.members.mockImplementation(async (_channel, _root, after) =>
+    after
+      ? []
+      : [
+          { id: root, reply: false },
+          { id: reply, reply: true },
+        ],
+  );
+  let first = true;
+  owner.page.mockImplementation(async (q) => {
+    const since = q.kind === "since";
+    const id = since ? reply : root;
+    const changes = first
+      ? [{ id, rootId: root, createAt: 80, version: 102 }]
+      : [];
+    if (!since && first) {
+      started.resolve();
+      await head.promise;
+      first = false;
+    }
+    return {
+      changes,
+      order: changes.map((row) => row.id),
+      updated: 102,
+      oldest: 80,
+      limited: since,
+    };
+  });
+  try {
+    sync.online(true);
+    await started.promise;
+    sync.freshQueue(2);
+    head.resolve();
+    await vi.waitFor(() => {
+      expect(owner.verifyPost).toHaveBeenCalledWith(
+        address.channelId,
+        reply,
+        expect.any(AbortSignal),
+      );
+      expect(owner.summary).toHaveBeenCalledWith(
+        { ...address, rootId: root },
+        expect.any(AbortSignal),
+      );
+    });
+    expect(owner.catalog).toHaveBeenCalledTimes(2);
+    expect(store.advance).toHaveBeenCalledOnce();
+  } finally {
+    lifetime.abort();
+    head.resolve();
+  }
+});
