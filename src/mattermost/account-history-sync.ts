@@ -173,18 +173,20 @@ export function accountHistorySync(
   let backoff = 1000;
   let retryAt = 0;
   let rateLimited = false;
-  const cappedChecks = new Map<string, AbortController>();
+  const cappedChecks = new Map<
+    string,
+    { controller: AbortController; resume: () => void }
+  >();
   function cancelCapped(channelId: string) {
-    cappedChecks.get(channelId)?.abort();
+    cappedChecks.get(channelId)?.controller.abort();
     cappedChecks.delete(channelId);
   }
   function retainCapped(previous: Catalog | undefined, state: Catalog) {
     if (!cappedChecks.size) return;
     // The two cursors partition saved rows by subscription. Restart only
     // when that partition or the membership used by the scan has changed.
-    for (const [id, check] of cappedChecks) {
+    for (const id of cappedChecks.keys()) {
       if (
-        check.signal.aborted ||
         !state.collapsed ||
         !state.channels.has(id) ||
         state.channels.get(id) !== previous?.channels.get(id)
@@ -354,49 +356,64 @@ export function accountHistorySync(
     // A replacement queue can arrive before this sweep registers a scan.
     // Only its own pages can exclude bodies from the new verification.
     if (generation !== queueGeneration) return;
-    async function scan(
-      active: AbortSignal,
-      yieldTurn: () => Promise<void>,
-      summaries = false,
-    ) {
+    async function scan(next: () => Promise<boolean>, active: AbortSignal) {
+      while (!(await next())) active.throwIfAborted();
+    }
+    if (!state.collapsed)
+      return scan(
+        savedBodyChecks(channelId, null, confirmed, signal, {
+          state,
+          summaries: false,
+          yieldToJournal,
+        }),
+        signal,
+      );
+    const previous = cappedChecks.get(channelId);
+    if (previous) return previous.resume();
+
+    // Each cursor holds one SQLite page and at most one outstanding read.
+    // Retry only the failed cursor, at the same row, without waiting for
+    // the other pass or repeating a completed pass.
+    const controller = new AbortController();
+    const active = AbortSignal.any([signal, controller.signal]);
+    let remaining = 2;
+    function pass(summaries: boolean) {
       const next = savedBodyChecks(channelId, null, confirmed, active, {
         state,
         summaries,
-        yieldToJournal: yieldTurn,
+        async yieldToJournal() {
+          if (journalQueued && running) await running;
+        },
       });
-      while (!(await next())) active.throwIfAborted();
-    }
-    if (!state.collapsed) return scan(signal, yieldToJournal);
-    if (cappedChecks.has(channelId)) return;
-    // Keep at most one queued root per capped channel. The account journal
-    // must not wait behind full fills, a visit or a summary in backoff.
-    const controller = new AbortController();
-    cappedChecks.set(channelId, controller);
-    const active = AbortSignal.any([signal, controller.signal]);
-    // Independent cursors bound memory to one SQLite page per pass. A full
-    // fill can delay summary work without hiding a later reply deletion.
-    const yieldTurn = async () => {
-      if (journalQueued && running) await running;
-    };
-    void Promise.all([
-      scan(active, yieldTurn),
-      scan(active, yieldTurn, true),
-    ]).then(
-      () => {
-        if (active.aborted) return;
+      let ready = true;
+      return async () => {
+        if (!ready || active.aborted) return;
+        ready = false;
+        try {
+          await scan(next, active);
+        } catch (error) {
+          if (active.aborted) return;
+          ready = true;
+          recover = true;
+          later(error);
+          return;
+        }
+        if (active.aborted || --remaining > 0) return;
         cappedChecks.delete(channelId);
         if (baseline.size && !reactionsPending && !reactionTurn) {
           reactionsPending = true;
           wake();
         }
-      },
-      (error) => {
-        if (active.aborted) return;
-        controller.abort();
-        recover = true;
-        later(error);
-      },
-    );
+      };
+    }
+    const points = pass(false);
+    const summaries = pass(true);
+    function resume() {
+      void points();
+      void summaries();
+    }
+    cappedChecks.set(channelId, { controller, resume });
+    resume();
   }
   async function readRecoveryPage(
     state: Catalog,
@@ -643,6 +660,8 @@ export function accountHistorySync(
         if (address.channelId === channelId) prepare(address, false, true);
       return;
     }
+    // A complete delta supersedes any pending fallback for this channel.
+    if (generation === queueGeneration) cancelCapped(channelId);
     const summaries: Promise<void>[] = [];
     if (collapsedThreads) {
       const changed = new Set(

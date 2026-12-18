@@ -3307,3 +3307,95 @@ test("a fresh queue replaces the confirmed set even before a capped head returns
     head.resolve();
   }
 });
+
+function cappedPassFixture() {
+  const account = fixture(100);
+  const { owner, store } = account;
+  owner.page.mockImplementation(async (q) => ({
+    order: [],
+    changes: [],
+    updated: 102,
+    oldest: 101,
+    limited: q.kind === "since",
+  }));
+  const first = "a".repeat(26),
+    root = "b".repeat(26),
+    last = "c".repeat(26);
+  store.members.mockImplementation(async (_channel, _root, after) =>
+    after
+      ? []
+      : [
+          { id: first, reply: true },
+          { id: root, reply: false },
+          { id: last, reply: true },
+        ],
+  );
+  return { ...account, first, last };
+}
+
+test("a failing summary cannot starve the later reply checks of a capped channel", async () => {
+  const { accountThreadHistorySync } = await import("./thread-history-sync.ts");
+  vi.useFakeTimers();
+  const { sync, owner, store, lifetime, first, last } = cappedPassFixture();
+  const worker = accountThreadHistorySync(lifetime.signal, vi.fn(), vi.fn());
+  const read = vi.fn(async () => {
+    throw "history_storage_unavailable";
+  });
+  owner.summary.mockImplementation((a, signal) =>
+    worker.summary(a, read, signal),
+  );
+  owner.cancel.mockImplementation(worker.cancel);
+  owner.verifyPost.mockImplementation(async (_channel, _id, signal) => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    signal.throwIfAborted();
+  });
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(owner.verifyPost.mock.calls.map(([, id]) => id)).toEqual([
+      first,
+      last,
+    ]);
+    expect(read).toHaveBeenCalledOnce();
+    expect(store.advance).toHaveBeenCalledOnce();
+    expect(owner.initializeActivity).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(owner.verifyPost).toHaveBeenCalledTimes(2);
+    expect(store.advance).toHaveBeenCalledOnce();
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("a capped reply retries at its own cursor while a summary waits behind a full fill", async () => {
+  vi.useFakeTimers();
+  const { sync, owner, store, lifetime, first, last } = cappedPassFixture();
+  const held = pending<void>();
+  owner.summary.mockReturnValue(held.promise);
+  owner.verifyPost
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(
+      new ResponseError(new Response(null, { status: 503 })),
+    );
+  try {
+    sync.online(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(owner.verifyPost.mock.calls.map(([, id]) => id)).toEqual([
+      first,
+      last,
+      last,
+    ]);
+    expect(owner.summary).toHaveBeenCalledOnce();
+    expect(store.advance).toHaveBeenCalledOnce();
+    expect(owner.initializeActivity).not.toHaveBeenCalled();
+    held.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(owner.initializeActivity).toHaveBeenCalledOnce();
+  } finally {
+    lifetime.abort();
+    held.resolve();
+    vi.useRealTimers();
+  }
+});
