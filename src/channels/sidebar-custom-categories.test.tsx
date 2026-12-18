@@ -1388,9 +1388,9 @@ test.runIf(!isMobile)(
   },
 );
 
-test.runIf(!isMobile)(
-  "Escape cancels a drag after hovering over a clipped category name",
-  async () => {
+test.runIf(!isMobile).each([false, true])(
+  "Escape dismisses a clipped name and cancels the category press (drag started %s)",
+  async (started) => {
     onTestFinished(observeTextTooltips(window));
     const { move } = categoryOrderFixture();
     const source = await screen.findByRole("button", {
@@ -1405,11 +1405,14 @@ test.runIf(!isMobile)(
     vi.spyOn(label, "scrollWidth", "get").mockReturnValue(120);
     categoryDragBounds(source);
     dragPointer(source, "pointerdown", 170);
-    dragPointer(target, "pointermove", 90);
-    expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    if (started) {
+      dragPointer(target, "pointermove", 90);
+      expect(document.querySelector(".sidebar-drop-line")).not.toBeNull();
+    }
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      fireEvent.pointerOver(label, { pointerType: "mouse", buttons: 1 });
+      if (started)
+        fireEvent.pointerOver(label, { pointerType: "mouse", buttons: 1 });
       vi.advanceTimersByTime(600);
       expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
       fireEvent.keyDown(source, { key: "Tab" });
@@ -1420,6 +1423,7 @@ test.runIf(!isMobile)(
       ).toBe("Teams");
       fireEvent.keyDown(target, { key: "Escape" });
       expect(document.querySelector(".text-tooltip:not([hidden])")).toBeNull();
+      dragPointer(target, "pointermove", 90);
       dragPointer(target, "pointerup", 90);
       expect(move).not.toHaveBeenCalled();
       expect(document.querySelector(".sidebar-drag-ghost")).toBeNull();

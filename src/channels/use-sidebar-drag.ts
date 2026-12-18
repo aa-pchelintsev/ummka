@@ -352,9 +352,13 @@ export function useSidebarDrag(
     // The document tooltip handler consumes Escape when Tab reveals a clipped label.
     // Cancel first, then let that same key dismiss the tooltip.
     function cancelPointerDrag(event: KeyboardEvent) {
-      if (event.key === "Escape" && active?.kind === "pointer") {
+      if (event.key !== "Escape") return;
+      if (active?.kind === "pointer") {
         event.preventDefault();
         cancel();
+      } else if (waiting) {
+        suppressClick = waiting.source.kind === "category";
+        stopWaiting();
       }
     }
 
@@ -464,7 +468,6 @@ export function useSidebarDrag(
     function keyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || !list) return;
       if (!active) {
-        if (event.key === "Escape") stopWaiting();
         if (
           event.key !== " " ||
           event.repeat ||
