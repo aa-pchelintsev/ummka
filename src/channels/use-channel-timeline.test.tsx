@@ -1497,6 +1497,53 @@ test.each([true, false])(
   },
 );
 
+test.each(["latest", "unread"] as const)(
+  "a %s jump keeps a committed discussion removal for an entering row",
+  async (kind) => {
+    const native = account();
+    const current = page(root);
+    native.readChannelWindow.mockResolvedValue(current);
+    const channel = open(native, { request: focus(), online: false });
+    await waitFor(() => expect(channel.result.current.page).toBe(current));
+    const held = deferred<LocalChannelWindow>();
+    native.readChannelWindow
+      .mockReturnValueOnce(held.promise)
+      .mockReturnValue(deferred<LocalChannelWindow>().promise);
+    await act(async () => {
+      const jump =
+        kind === "latest"
+          ? channel.result.current.loadLatest(new AbortController().signal)
+          : channel.result.current.loadUnread([newer.id]);
+      native.notify(channelId, undefined, [
+        {
+          ...newer,
+          kind: "save",
+          threadSummaryObservation: "12",
+          threadSummary: { replyCount: 0, lastReplyAt: 0, participantIds: [] },
+        },
+      ]);
+      held.resolve(
+        end({
+          ...newer,
+          message: "Edited",
+          threadSummaryObservation: "11",
+          threadSummary: {
+            replyCount: 3,
+            lastReplyAt: 300,
+            participantIds: [],
+          },
+        }),
+      );
+      await expect(jump).resolves.toBe(kind === "latest" ? newer.id : true);
+    });
+    expect(channel.result.current.page?.posts[0]).toMatchObject({
+      message: "Edited",
+      threadSummaryObservation: "12",
+      threadSummary: { replyCount: 0 },
+    });
+  },
+);
+
 test("a late channel page can change the body without rewinding the retained discussion", async () => {
   const native = account();
   const summary = {

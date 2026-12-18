@@ -406,7 +406,7 @@ pub(crate) enum PublishedPostWrite {
     },
     Removed {
         #[serde(rename = "eventRoot", skip_serializing_if = "Option::is_none")]
-        event_root: Option<String>,
+        event_root: Option<Box<StoredPost>>,
     },
     Unavailable,
 }
@@ -1326,7 +1326,9 @@ impl AccountHistory {
                     PostChange::Remove { .. } => {
                         let event_root = if let Some(root) = &target.root_id {
                             ThreadSummary::invalidate_event(tx, channel, root)?
-                                .then(|| root.clone())
+                                .then(|| read.query_row([root], StoredPost::from_row))
+                                .transpose()?
+                                .map(Box::new)
                         } else {
                             // Even an unsaved editor needs a new revision after this deletion.
                             super::drafts::write_draft(

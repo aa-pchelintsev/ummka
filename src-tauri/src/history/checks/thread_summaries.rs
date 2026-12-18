@@ -366,7 +366,7 @@ fn check_removed_event_reply(
         assert_eq!(
             store.store_published_post_change(&ticket, &removal)?,
             crate::history::PublishedPostWrite::Removed {
-                event_root: Some(ROOT.into())
+                event_root: store.read_post(ROOT)?.map(Box::new)
             }
         );
     } else {

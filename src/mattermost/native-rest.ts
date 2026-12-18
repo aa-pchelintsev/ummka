@@ -1478,31 +1478,46 @@ export async function openAccountRestConnection(
     channelEvents.revokePersonal,
     channelEvents.hasPersonal,
   );
-  function refreshEventAfterDeletion(commit: { eventRoot?: string }) {
-    const root = commit.eventRoot;
-    if (!root) return;
+  type Removal = Extract<
+    ReturnType<typeof channelPostChange>,
+    { kind: "remove" }
+  >;
+  type RemovalCommit =
+    | { kind: "removed"; eventRoot?: LocalPost }
+    | { kind: "unavailable" }
+    | { retry: number };
+  function publishRemoval(
+    change: Removal,
+    source: AbortSignal,
+    eventRoot?: LocalPost,
+  ) {
+    historyChanges.notify(
+      change.channelId,
+      source,
+      eventRoot
+        ? [change, { ...eventRoot, kind: "save", cachedProjection: true }]
+        : [change],
+    );
+    if (!eventRoot) return;
     const signal = accountLifetime.signal;
     // The delete has committed. A disconnected reader can still open saved replies.
     void retryPostObservation(
-      () => api.readPostAnchor(root, signal),
+      () => api.readPostAnchor(eventRoot.id, signal),
       signal,
     ).catch(() => {});
   }
 
   function retainedPublishedPostCommit(
     load: number,
-    change: Extract<ReturnType<typeof channelPostChange>, { kind: "remove" }>,
+    change: Removal,
   ): ConfirmedPostHistoryRetry {
-    const { channelId } = change;
     const retry: ConfirmedPostHistoryRetry = {
       apply(signal) {
         return withAccountLifetime(
           (active) =>
             historyChanges.publishAfterCommit(async () => {
               active.throwIfAborted();
-              let commit:
-                | { kind: "removed" | "unavailable"; eventRoot?: string }
-                | { retry: number };
+              let commit: RemovalCommit;
               try {
                 commit = await invoke("retry_published_post_history_change", {
                   rid,
@@ -1525,8 +1540,7 @@ export async function openAccountRestConnection(
                   retry,
                 );
               if (commit.kind !== "removed") return "unavailable";
-              historyChanges.notify(channelId, active, [change]);
-              refreshEventAfterDeletion(commit);
+              publishRemoval(change, active, commit.eventRoot);
               return "applied";
             }),
           signal,
@@ -1808,8 +1822,7 @@ export async function openAccountRestConnection(
       return historyChanges.publishAfterCommit(async () => {
         type PublishedPostCommit =
           | { kind: "current"; post: LocalPost }
-          | { kind: "removed" | "unavailable"; eventRoot?: string }
-          | { retry: number };
+          | RemovalCommit;
         let commit: PublishedPostCommit;
         try {
           active.throwIfAborted();
@@ -1839,23 +1852,21 @@ export async function openAccountRestConnection(
         }
         if ("retry" in commit)
           throw new ConfirmedPostHistoryError("invalid_history_result");
-        const saved =
-          commit.kind === "current" && change.kind === "save"
-            ? { ...commit.post, kind: "save" as const }
-            : commit.kind === "removed" && change.kind === "remove"
-              ? change
-              : null;
-        if (!saved) throw new ConfirmedPostHistoryError("unavailable");
         // The caller correlates its publication with the write it opened.
         // The combined signal still owns transport and SQLite cancellation.
-        historyChanges.notify(channelId, signal ?? active, [
-          saved.kind === "save" &&
-          change.kind === "save" &&
+        const source = signal ?? active;
+        if (commit.kind === "removed" && change.kind === "remove") {
+          publishRemoval(change, source, commit.eventRoot);
+          return change;
+        }
+        if (commit.kind !== "current" || change.kind !== "save")
+          throw new ConfirmedPostHistoryError("unavailable");
+        const saved = { ...commit.post, kind: "save" as const };
+        historyChanges.notify(channelId, source, [
           saved.updateAt !== change.updateAt
             ? { ...saved, cachedProjection: true }
             : saved,
         ]);
-        if (commit.kind === "removed") refreshEventAfterDeletion(commit);
         return saved;
       });
     }, signal);

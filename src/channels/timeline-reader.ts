@@ -382,7 +382,7 @@ export function createTimelineReader(
     | {
         controller: AbortController;
         request: "channel" | "unread" | "latest" | Edge;
-        observations?: PageObservations;
+        observations: PageObservations;
       }
     | undefined;
   let savedEndCheck: AbortController | undefined;
@@ -891,7 +891,7 @@ export function createTimelineReader(
     for (const listener of listeners) listener();
   }
 
-  function publish(next: Snapshot, observations?: PageObservations) {
+  function publish(next: Snapshot, observations = pending?.observations) {
     // A channel-only recovery replaces the channel window, even while the
     // thread pane is still reading the linked reply.
     const detached =
@@ -1103,8 +1103,8 @@ export function createTimelineReader(
     retryChange = false;
     projection?.controller.abort();
     const operation = new AbortController();
-    // A claimed page or warm return can gain observations outside the mounted window.
-    const observations = edge || returnPlace ? pageObservations() : undefined;
+    // Any new window can gain observations outside the mounted rows.
+    const observations = pageObservations();
     pending = {
       controller: operation,
       request: edge ?? "channel",
@@ -1824,7 +1824,11 @@ export function createTimelineReader(
         if (pending?.controller === operation) pending = undefined;
       };
       request.addEventListener("abort", cancel, { once: true });
-      pending = { controller: operation, request: "latest" };
+      pending = {
+        controller: operation,
+        request: "latest",
+        observations: pageObservations(),
+      };
       const { signal } = operation;
       const scope = { channelId, collapsedThreads };
       if (Object.keys(state.edges).length || state.status === "refreshing")
@@ -1923,7 +1927,11 @@ export function createTimelineReader(
       const operation = new AbortController();
       const interrupted = pending?.request;
       pending?.controller.abort();
-      pending = { controller: operation, request: "unread" };
+      pending = {
+        controller: operation,
+        request: "unread",
+        observations: pageObservations(),
+      };
       projection?.controller.abort();
       if (typeof interrupted === "object") {
         const edges = { ...state.edges };
