@@ -78,8 +78,8 @@ security import "$certificate" -P "$APPLE_CERTIFICATE_PASSWORD" \
 intermediate_sha256='f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a'
 keychain_certificates=$(security find-certificate -a -Z "$keychain")
 if ! grep -Fxqi "SHA-256 hash: $intermediate_sha256" <<< "$keychain_certificates"; then
-    curl -fsSL --retry 3 -o "$intermediate" 'https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer'
-    printf '%s  %s\n' "$intermediate_sha256" "$intermediate" | shasum -a 256 -c -
+    sh scripts/contract/download-verified.sh "$intermediate" \
+        'https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer' "$intermediate_sha256"
     security add-certificates -k "$keychain" "$intermediate"
 fi
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"

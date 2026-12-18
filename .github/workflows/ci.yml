@@ -263,8 +263,9 @@ jobs:
       - name: Install pinned Chrome Headless Shell
         working-directory: ${{ runner.temp }}
         run: |
-          curl -fsSL --retry 3 -o chrome-headless-shell-mac-arm64.zip 'https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/mac-arm64/chrome-headless-shell-mac-arm64.zip'
-          echo '69320f6869c4defbbdac8b8fa83aef65dc63975e83bbd06899b75dbea5c464b3  chrome-headless-shell-mac-arm64.zip' | shasum -a 256 -c -
+          sh "$GITHUB_WORKSPACE/scripts/contract/download-verified.sh" chrome-headless-shell-mac-arm64.zip \
+            'https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.88/mac-arm64/chrome-headless-shell-mac-arm64.zip' \
+            69320f6869c4defbbdac8b8fa83aef65dc63975e83bbd06899b75dbea5c464b3
           unzip -q chrome-headless-shell-mac-arm64.zip
           echo "CHROME_BIN=$RUNNER_TEMP/chrome-headless-shell-mac-arm64/chrome-headless-shell" >> "$GITHUB_ENV"
       - run: npm run test:reaction-surfaces
@@ -398,8 +399,9 @@ jobs:
       - name: Install Temurin 17.0.21.1+2
         working-directory: ${{ runner.temp }}
         run: |
-          curl -fsSL --retry 3 -o jdk.tar.gz 'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz'
-          echo '0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4  jdk.tar.gz' | sha256sum -c -
+          sh "$GITHUB_WORKSPACE/scripts/contract/download-verified.sh" jdk.tar.gz \
+            'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz' \
+            0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4
           mkdir ummka-jdk
           tar -xzf jdk.tar.gz --strip-components=1 -C ummka-jdk
           echo "JAVA_HOME=$RUNNER_TEMP/ummka-jdk" >> "$GITHUB_ENV"
