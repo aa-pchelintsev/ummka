@@ -3,7 +3,7 @@ use crate::realtime::{
     ChannelPostChange, ChannelTyping, Continuity, EventActivity, EventAvailability,
     EventConnectionError, EventRoute, EventSettings, FollowedThreadChange, OwnDraftChange,
     OwnPostReminderReceipt, OwnReadChange, OwnScheduledPostChange, PersonalPost,
-    PostReactionAddress, ProfilePictureChange, ProfileStatusChange, TypingSlot,
+    PostReactionAddress, ProfileChange, TypingSlot,
 };
 use crate::sessions::{Account, AccountSessions};
 use serde::Serialize;
@@ -55,8 +55,7 @@ pub(crate) enum Notice {
     OwnScheduledPostChange(OwnScheduledPostChange),
     OwnPostReminderReceipt(OwnPostReminderReceipt),
     PersonalPost(PersonalPost),
-    ProfilePicture(ProfilePictureChange),
-    ProfileStatus(ProfileStatusChange),
+    ProfileChanged(ProfileChange),
     Typing {
         #[serde(flatten)]
         address: ChannelTyping,
@@ -576,8 +575,7 @@ enum Address {
     ScheduledPost(OwnScheduledPostChange),
     ReminderReceipt(OwnPostReminderReceipt),
     PersonalPost(PersonalPost),
-    ProfilePicture(ProfilePictureChange),
-    ProfileStatus(ProfileStatusChange, Option<ProfilePictureChange>),
+    ProfileChanged(ProfileChange),
     Typing(ChannelTyping, Instant),
     Reconcile,
 }
@@ -880,12 +878,7 @@ impl crate::realtime::EventConsumer for WindowSink {
             {
                 self.audience_changed(ChannelAudienceChange::ActiveMembersChanged)?;
             }
-            let picture = user.picture_change()?;
-            return Ok(if let Some(status) = user.status_change() {
-                Some(Address::ProfileStatus(status, picture))
-            } else {
-                picture.map(Address::ProfilePicture)
-            });
+            return Ok(Some(Address::ProfileChanged(user.change()?)));
         }
         if let Some(change) = event.post_reaction_address(self.account.user_id())? {
             return Ok(Some(Address::Reaction(change)));
@@ -1047,20 +1040,7 @@ impl crate::realtime::EventConsumer for WindowSink {
                 Address::ScheduledPost(change) => Notice::OwnScheduledPostChange(change),
                 Address::PersonalPost(post) => Notice::PersonalPost(post),
                 Address::ReminderReceipt(receipt) => Notice::OwnPostReminderReceipt(receipt),
-                Address::ProfilePicture(change) => Notice::ProfilePicture(change),
-                Address::ProfileStatus(status, picture) => {
-                    if let Some(change) = picture {
-                        deliver(
-                            &self.owner,
-                            &self.observer,
-                            &self.events,
-                            Notice::ProfilePicture(change),
-                            None,
-                        )
-                        .await?;
-                    }
-                    Notice::ProfileStatus(status)
-                }
+                Address::ProfileChanged(change) => Notice::ProfileChanged(change),
                 Address::Typing(address, received) => Notice::Typing {
                     address,
                     decoded_offset_ms: u64::try_from(

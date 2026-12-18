@@ -25989,3 +25989,59 @@ test("a punctuated person stays clickable when returning before the next usernam
     await act(async () => held.resolve([person]));
   }
 });
+
+test("an active reader reuses verified mentions across channels and rechecks just the changed user", async () => {
+  const person = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const sam = channelProfile({ id: "s".repeat(26), username: "sam" });
+  const account = mount(true, true, {
+    accountEvents: true,
+    contents: { message: "@sam and @vera." },
+    additionalProfiles: [person, sam],
+  });
+  const reader = account.observeChannelEvents.mock.calls[0][4];
+  if (!reader) throw Error("Missing reader");
+  act(() => reader(true));
+  const names = () =>
+    account.refreshSavedProfiles.mock.calls
+      .map(([q]) => q.usernames)
+      .filter((logins) => logins.length);
+  account.refreshSavedProfiles.mockImplementation(async ({ usernames }) =>
+    [person, sam].filter((p) => usernames.includes(p.username)),
+  );
+  const choose = async (name: string) => {
+    const trigger = screen.queryByRole("button", { name: "Open channels" });
+    if (trigger) fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("button", { name }));
+    await screen.findByRole("main", { name });
+  };
+  await screen.findByRole("button", { name: "@vera" });
+  await choose("Design");
+  await choose("General");
+  await screen.findByRole("button", { name: "@vera" });
+  await act(async () =>
+    account.deliverAccountNotice({
+      kind: "profileChanged",
+      userId: "z".repeat(26),
+      username: "unrelated",
+    }),
+  );
+  expect(names()).toEqual([["sam", "vera", "vera."]]);
+  await act(async () =>
+    account.deliverAccountNotice({
+      kind: "profileChanged",
+      userId: person.id,
+      username: "vera",
+    }),
+  );
+  await waitFor(() =>
+    expect(names()).toEqual([
+      ["sam", "vera", "vera."],
+      ["vera", "vera."],
+    ]),
+  );
+  await screen.findByRole("button", { name: "@vera" });
+  act(() => reader(false));
+  act(() => reader(true));
+  await waitFor(() => expect(names().at(-1)).toEqual(["sam", "vera", "vera."]));
+  await screen.findByRole("button", { name: "@vera" });
+});

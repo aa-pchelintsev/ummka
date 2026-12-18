@@ -129,12 +129,13 @@ export type ChannelEventNotice =
   | { kind: "channelPrivacyChanged"; teamId: string; channelId: string }
   | { kind: "threadModeChanged" }
   | { kind: "collapsePreference"; collapsed: boolean }
-  | { kind: "profilePicture"; userId: string; lastPictureUpdate: number }
   | {
-      kind: "profileStatus";
+      kind: "profileChanged";
       userId: string;
-      updateAt: number;
-      customStatus: string;
+      username?: string;
+      lastPictureUpdate?: number;
+      updateAt?: number;
+      customStatus?: string;
     }
   | {
       kind: "ownChannelMembership";

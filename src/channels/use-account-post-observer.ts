@@ -119,6 +119,7 @@ export function useAccountPostObserver(
     let policyQueued = false;
     let policyGeneration = 0;
     let transport = new AbortController();
+    let readerActive = false;
     let unfinished:
       | { controller: AbortController; signal: AbortSignal }
       | undefined;
@@ -177,7 +178,10 @@ export function useAccountPostObserver(
         transport.abort();
         return;
       }
-      if (transport.signal.aborted) transport = new AbortController();
+      if (transport.signal.aborted) {
+        transport = new AbortController();
+        authorsFor(current).invalidateMentions();
+      }
       if (unfinished?.signal.aborted && !owner.signal.aborted)
         startCatalogs(owner.signal);
     }
@@ -253,20 +257,21 @@ export function useAccountPostObserver(
         );
         return;
       }
-      if (notice.kind === "profileStatus") {
-        authorsFor(current).observeStatus(
-          notice.userId,
-          notice.updateAt,
-          customUserStatus(notice.customStatus),
-        );
-        return;
-      }
-      if (notice.kind === "profilePicture") {
+      if (notice.kind === "profileChanged") {
         current.lifetime.throwIfAborted();
-        publishAvatarRevision(current, {
-          id: notice.userId,
-          lastPictureUpdate: notice.lastPictureUpdate,
-        });
+        const authors = authorsFor(current);
+        if (notice.customStatus !== undefined && notice.updateAt !== undefined)
+          authors.observeStatus(
+            notice.userId,
+            notice.updateAt,
+            customUserStatus(notice.customStatus),
+          );
+        if (notice.lastPictureUpdate !== undefined)
+          publishAvatarRevision(current, {
+            id: notice.userId,
+            lastPictureUpdate: notice.lastPictureUpdate,
+          });
+        authors.invalidateMentions(notice.userId, notice.username);
         return;
       }
       // Scheduling reads never gate the receipts for the shared subscription.
@@ -401,7 +406,12 @@ export function useAccountPostObserver(
                 break;
             }
           },
-          connectionChanged,
+          (available) => {
+            if (owner.signal.aborted) return;
+            readerActive = available;
+            authorsFor(current).setMentionReader(available);
+            connectionChanged(available);
+          },
           () => active.current?.channelId ?? null,
           targetPlatform === "android" ? "workspace" : undefined,
         )
@@ -419,6 +429,7 @@ export function useAccountPostObserver(
       window.removeEventListener("online", retry);
       resume.current = null;
       owner.abort();
+      if (readerActive) authorsFor(current).setMentionReader(false);
       stopDepartures?.();
     };
   }, [account, sessionIssue, retry, scheduledPosts, workingDrafts, personal]);

@@ -2,6 +2,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -31,6 +32,24 @@ type AliasObservation = {
   matchedId?: string;
   id?: string;
 };
+// A missing longer spelling can disambiguate punctuation only while its
+// owner and signed lookup have not changed. Groups need the same check.
+function currentOmission(
+  observation: AliasObservation | undefined,
+  owner:
+    | { blocksGroup: boolean; ownershipRevision: bigint; order: number }
+    | undefined,
+) {
+  return (
+    observation?.outcome === "omitted" &&
+    observation.id === undefined &&
+    observation.order !== undefined &&
+    !owner?.blocksGroup &&
+    observation.ownershipAtRequest === (owner?.ownershipRevision ?? 0n) &&
+    observation.order >= (owner?.order ?? 0)
+  );
+}
+
 export function useWorkspaceProfiles(
   connection: ProfileConnection,
   query: ProfileQuery,
@@ -124,6 +143,7 @@ export function useWorkspaceProfiles(
   } | null>(null);
   const refused =
     refusal?.cycle === cycle && refusal.keys === keys ? refusal.ids : undefined;
+  const [lookupRevision, recheck] = useReducer((value: number) => value + 1, 0);
   const checked = useRef<{
     connection: ProfileConnection;
     online: boolean;
@@ -157,6 +177,7 @@ export function useWorkspaceProfiles(
         : current,
     );
   }, [authors, connection, online, keys, cycle, mentionNames]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a profile event restarts the visible name lookup.
   useEffect(() => {
     const previous = checked.current;
     const seen =
@@ -260,15 +281,27 @@ export function useWorkspaceProfiles(
       }
       if (!online) return;
 
+      const owners = selectOwners();
+      const known = (name: string) => !!owners.get(name)?.verified;
+      function needsLookup(name: string) {
+        if (!mentionNames.has(name)) return !seen.names.has(name);
+        if (seen.mentions.has(name)) return false;
+        // Outside a live reader, a second pane cannot rely on events to
+        // invalidate the first pane's owner.
+        if (!authors.observesMentions()) return true;
+        if (known(name)) return false;
+        const previous = seen.observed.get(name);
+        return !(
+          previous?.mentionCycle === cycle &&
+          currentOmission(previous, owners.get(name)) &&
+          hasKnownMentionPrefix(name, known)
+        );
+      }
       const missing = {
         ids: ids.filter(
           (id) => !seen.ids.has(id) && !authors.verified(id, seen),
         ),
-        usernames: usernames.filter(
-          (name) =>
-            !seen.names.has(name) ||
-            (mentionNames.has(name) && !seen.mentions.has(name)),
-        ),
+        usernames: usernames.filter(needsLookup),
       };
       if (!missing.ids.length && !missing.usernames.length) return;
       stage = "network";
@@ -400,6 +433,16 @@ export function useWorkspaceProfiles(
       publishNames(rows, order);
     }
     const unsubscribe = authors.observeConfirmedProfiles({
+      mentionsInvalidated(invalidated) {
+        if (!online || !usernames.some((name) => invalidated.has(name))) return;
+        for (const name of invalidated) {
+          seen.names.delete(name);
+          seen.mentions.delete(name);
+          seen.observed.delete(name);
+        }
+        controller.abort();
+        recheck();
+      },
       changed(id, profile) {
         if (!profile?.nameObservation || !names.has(profile.username)) return;
         if (online && !seen.names.has(profile.username)) return;
@@ -463,6 +506,7 @@ export function useWorkspaceProfiles(
     cycle,
     mentionNames,
     selectOwners,
+    lookupRevision,
   ]);
 
   return useMemo<
@@ -527,22 +571,13 @@ export function useWorkspaceProfiles(
         ? new Set(
             [...mentionNames].filter((name) => {
               const observation = result.observed.get(name);
-              // A group lookup can use the omission only while the same
-              // username ownership snapshot is current.
-              const owner = knownOwners.get(name);
               return (
-                observation?.outcome === "omitted" &&
+                currentOmission(observation, knownOwners.get(name)) &&
                 (result.confirmed.has(name) ||
-                  (observation.mentionCycle === cycle &&
+                  (observation?.mentionCycle === cycle &&
                     hasKnownMentionPrefix(name, (shorter) =>
                       Object.hasOwn(mentionUsernames, shorter),
                     ))) &&
-                observation.id === undefined &&
-                observation.order !== undefined &&
-                !owner?.blocksGroup &&
-                observation.ownershipAtRequest ===
-                  (owner?.ownershipRevision ?? 0n) &&
-                observation.order >= (owner?.order ?? 0) &&
                 !claimedMentions.has(name)
               );
             }),

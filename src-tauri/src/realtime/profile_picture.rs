@@ -5,15 +5,19 @@ use serde_json::{Map, Value};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ProfilePictureChange {
+pub(crate) struct ProfileChange {
     user_id: String,
-    last_picture_update: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_picture_update: Option<i64>,
+    #[serde(flatten)]
+    status: Option<ProfileStatusChange>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ProfileStatusChange {
-    user_id: String,
+struct ProfileStatusChange {
     update_at: u64,
     custom_status: String,
 }
@@ -78,22 +82,33 @@ impl UpdatedUser<'_> {
         Ok(Some(deleted_at == 0))
     }
 
-    pub(crate) fn status_change(&self) -> Option<ProfileStatusChange> {
+    pub(crate) fn change(&self) -> Result<ProfileChange, EventConnectionError> {
+        Ok(ProfileChange {
+            user_id: self.id.to_owned(),
+            username: self
+                .fields
+                .get("username")
+                .and_then(Value::as_str)
+                .filter(|name| !name.is_empty() && name.len() <= 64)
+                .map(str::to_owned),
+            last_picture_update: self.picture_change()?,
+            status: self.status_change(),
+        })
+    }
+
+    fn status_change(&self) -> Option<ProfileStatusChange> {
         let custom_status = self.fields.get("props")?.get("customStatus")?.as_str()?;
         let update_at = self.fields.get("update_at")?.as_u64()?;
         if update_at >= (1_u64 << 53) {
             return None;
         }
         Some(ProfileStatusChange {
-            user_id: self.id.to_owned(),
             update_at,
             custom_status: custom_status.to_owned(),
         })
     }
 
-    pub(crate) fn picture_change(
-        &self,
-    ) -> Result<Option<ProfilePictureChange>, EventConnectionError> {
+    fn picture_change(&self) -> Result<Option<i64>, EventConnectionError> {
         let Some(value) = self.fields.get("last_picture_update") else {
             return Ok(None);
         };
@@ -101,10 +116,7 @@ impl UpdatedUser<'_> {
             .as_i64()
             .filter(|value| value.unsigned_abs() < (1_u64 << 53))
             .ok_or_else(malformed)?;
-        Ok((version != 0).then(|| ProfilePictureChange {
-            user_id: self.id.to_owned(),
-            last_picture_update: version,
-        }))
+        Ok((version != 0).then_some(version))
     }
 }
 
@@ -124,7 +136,7 @@ mod tests {
         }
     }
 
-    fn picture(event: &ServerEvent) -> Result<Option<ProfilePictureChange>, EventConnectionError> {
+    fn picture(event: &ServerEvent) -> Result<Option<i64>, EventConnectionError> {
         match event.updated_user(ACCOUNT)? {
             Some(user) => user.picture_change(),
             None => Ok(None),
@@ -138,7 +150,12 @@ mod tests {
                 json!({ "id": id, "last_picture_update": version, "position": "private", "props": {} }),
                 json!({ "user_id": recipient, "channel_id": "", "team_id": "", "omit_users": null }),
             );
-            let changed = picture(&event).unwrap().unwrap();
+            let changed = event
+                .updated_user(ACCOUNT)
+                .unwrap()
+                .unwrap()
+                .change()
+                .unwrap();
             assert_eq!(
                 serde_json::to_value(changed).unwrap(),
                 json!({"userId":id,"lastPictureUpdate":version})
@@ -147,16 +164,16 @@ mod tests {
     }
 
     #[test]
-    fn signed_status_update_and_clear_project_only_the_explicit_status() {
+    fn profile_changes_include_identity_picture_and_explicit_status_without_private_fields() {
         for status in [r#"{"emoji":"eye","text":"On duty"}"#, ""] {
             let event = event(
-                json!({"id": PEER, "update_at": 18, "props": {"customStatus": status, "private": "ignored"}}),
+                json!({"id": PEER, "username":"vera","last_picture_update":12,"position":"private","update_at": 18, "props": {"customStatus": status, "private": "ignored"}}),
                 json!({"user_id": ""}),
             );
             let update = event.updated_user(ACCOUNT).unwrap().unwrap();
             assert_eq!(
-                serde_json::to_value(update.status_change().unwrap()).unwrap(),
-                json!({"userId": PEER, "updateAt": 18, "customStatus": status}),
+                serde_json::to_value(update.change().unwrap()).unwrap(),
+                json!({"userId": PEER, "username":"vera","lastPictureUpdate":12,"updateAt": 18, "customStatus": status}),
             );
         }
         let unrelated = event(

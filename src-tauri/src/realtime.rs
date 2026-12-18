@@ -22,7 +22,7 @@ mod post_change;
 mod post_reaction;
 pub(crate) use post_reaction::PostReactionAddress;
 mod profile_picture;
-pub(crate) use profile_picture::{ProfilePictureChange, ProfileStatusChange};
+pub(crate) use profile_picture::ProfileChange;
 mod read_state;
 pub use read_state::{FollowedThreadChange, OwnReadChange};
 mod personal_post;

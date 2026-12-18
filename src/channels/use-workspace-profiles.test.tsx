@@ -1558,3 +1558,53 @@ test("reopening a mention shows the confirmed owner while a background lookup ch
     await act(async () => held.resolve([]));
   }
 });
+
+test("a hidden mention changes owner only after revalidation, including a delayed old grant", async () => {
+  const connection = account();
+  const authors = accountProfilesFor(connection.lifetime);
+  authors.setMentionReader(true);
+  const replacement = { ...member, id: "n".repeat(26) };
+  const held = deferred<(typeof member)[]>();
+  connection.readSavedProfiles.mockResolvedValue(rows);
+  connection.profileReads
+    .mockResolvedValueOnce([member])
+    .mockReturnValueOnce(held.promise);
+  const view = renderHook(
+    (visible: boolean) =>
+      useWorkspaceProfiles(
+        connection,
+        { ids: [], usernames: [], mentions: visible ? ["member"] : [] },
+        true,
+        sessionIssue,
+      ),
+    { initialProps: true },
+  );
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(member.id),
+  );
+  view.rerender(false);
+  const late = authors.begin([member.id]);
+  act(() => {
+    authors.invalidateMentions(replacement.id, "member");
+    late.observeMentionClaims({ member: member.id }, 2n);
+    late.publish(
+      [member.id],
+      () => ({ ...member, nameObservation: "2" }),
+      "server",
+    );
+    late.stop();
+  });
+  expect(connection.profileReads).toHaveBeenCalledOnce();
+  view.rerender(true);
+  await waitFor(() => expect(connection.profileReads).toHaveBeenCalledTimes(2));
+  expect(view.result.current.mentionUsernames?.member).toBeUndefined();
+  connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [replacement.id]: replacement },
+    usernames: { member: replacement.id },
+    ownershipRevision: "3",
+  });
+  await act(async () => held.resolve([replacement]));
+  await waitFor(() =>
+    expect(view.result.current.mentionUsernames?.member).toBe(replacement.id),
+  );
+});

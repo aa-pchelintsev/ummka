@@ -490,11 +490,11 @@ async fn bulk_guest_deactivation_invalidates_and_resets_remembered_activity() {
         ),
         observed_active(),
     ] {
-        assert!(
-            sink.project(event, Continuity::Continuing, &test_cursor())
-                .unwrap()
-                .is_none()
-        );
+        let profile = event.name == "user_updated";
+        let address = sink
+            .project(event, Continuity::Continuing, &test_cursor())
+            .unwrap();
+        assert_eq!(matches!(address, Some(Address::ProfileChanged(_))), profile);
     }
     let packets = packets.lock().unwrap();
     assert_eq!(

@@ -62,6 +62,7 @@ export type ProfileVisibility = {
 };
 
 type ProfileObserver = {
+  mentionsInvalidated?: (names: ReadonlySet<string>) => void;
   changed: (
     id: string,
     profile: ChannelProfile | null,
@@ -162,8 +163,11 @@ export function createWarmAuthorProfiles() {
     lookup?: { revision: bigint; id: string | null; ambiguous: boolean };
     ambiguous?: boolean;
     refused?: boolean;
+    invalidated?: boolean;
+    verified?: boolean;
   };
   const mentionOwners = new Map<string, Binding>();
+  let observingMentions = false;
   const visibleNames = new Map<object, ReadonlySet<string>>();
   function isMentionVisible(name: string) {
     return [...visibleNames.values()].some((names) => names.has(name));
@@ -334,6 +338,7 @@ export function createWarmAuthorProfiles() {
       // A projected profile can arrive before the native ownership receipt.
       if (!committed || !binding || binding.id || binding.refused) return false;
       binding.id = id;
+      binding.verified = true;
       binding.ambiguous = false;
       return true;
     }
@@ -350,6 +355,7 @@ export function createWarmAuthorProfiles() {
       lookup: binding?.lookup,
       order: binding?.order ?? 0,
       id: committed && !binding?.refused ? id : undefined,
+      verified: committed && !binding?.refused,
       ambiguous: !committed && binding?.ambiguous,
       claimFloor: grant,
       refused: binding?.refused,
@@ -592,6 +598,7 @@ export function createWarmAuthorProfiles() {
         profile: ChannelProfile | null | undefined;
         lookup?: Binding["lookup"];
         order: number;
+        verified: boolean;
         blocksGroup: boolean;
         withholdsAlias: boolean;
         ownershipRevision: bigint;
@@ -611,15 +618,18 @@ export function createWarmAuthorProfiles() {
             !binding.order &&
             binding.claimFloor === undefined;
           const profile = lookupOnly ? undefined : (binding.profile ?? null);
+          const verified = !!profile && !!binding.verified;
           const blocksGroup = Boolean(binding.ambiguous || binding.id);
           const withholdsAlias =
-            !profile && Boolean(binding.refused || blocksGroup);
+            !profile &&
+            Boolean(binding.refused || binding.invalidated || blocksGroup);
           const ownershipRevision = binding.claimFloor ?? 0n;
           next.set(
             name,
             previous?.order === binding.order &&
               previous.profile === profile &&
               previous.lookup === binding.lookup &&
+              previous.verified === verified &&
               previous.blocksGroup === blocksGroup &&
               previous.withholdsAlias === withholdsAlias &&
               previous.ownershipRevision === ownershipRevision
@@ -628,6 +638,7 @@ export function createWarmAuthorProfiles() {
                   profile,
                   lookup: binding.lookup,
                   order: binding.order,
+                  verified,
                   blocksGroup,
                   withholdsAlias,
                   ownershipRevision,
@@ -641,6 +652,44 @@ export function createWarmAuthorProfiles() {
           selected = next;
         return selected;
       };
+    },
+    observesMentions: () => observingMentions && !closed,
+    setMentionReader(active: boolean) {
+      observingMentions = active;
+    },
+    invalidateMentions(userId?: string, username?: string) {
+      if (closed) return;
+      const names = new Set<string>();
+      for (const [name, binding] of mentionOwners) {
+        if (
+          !userId ||
+          binding.id === userId ||
+          binding.lookup?.id === userId ||
+          name === username
+        )
+          names.add(name);
+      }
+      for (const visible of visibleNames.values())
+        for (const name of visible)
+          if (!userId || name === username) names.add(name);
+      if (!names.size) return;
+      // The socket only invalidates a name. Keep ownership fences until a
+      // newer signed lookup identifies the owner, even across a late IPC reply.
+      const order = ++observationOrder;
+      for (const name of names) {
+        const previous = mentionOwners.get(name);
+        mentionOwners.set(name, {
+          ...previous,
+          order,
+          profile: undefined,
+          id: undefined,
+          invalidated: true,
+        });
+      }
+      trimMentions();
+      for (const observer of profileObservers)
+        observer.mentionsInvalidated?.(names);
+      changed();
     },
     clearWarmMentionProfiles() {
       let removed = false;
@@ -676,7 +725,11 @@ export function createWarmAuthorProfiles() {
           ? binding.profile.id !== id
           : ownershipChanged;
         if (id !== null) {
-          if (changedOwner && reconcileOwner(name, id, revision))
+          if (
+            !binding.invalidated &&
+            changedOwner &&
+            reconcileOwner(name, id, revision)
+          )
             updated = true;
         } else if (
           (contested || (changedOwner && (!binding.id || binding.profile))) &&
@@ -720,7 +773,7 @@ export function createWarmAuthorProfiles() {
             current.profile.deleteAt)
         )
           return;
-        if (previous?.refused && !matched) return;
+        if ((previous?.refused || previous?.invalidated) && !matched) return;
         if (
           revision < (previous?.claimFloor ?? 0n) ||
           conflictsWithSnapshot(previous, profile.id, revision)
@@ -730,6 +783,10 @@ export function createWarmAuthorProfiles() {
           return;
         if (previous?.profile === profile && previous.order === signedOrder) {
           previous.claimFloor = revision;
+          if (matched && !previous.verified) {
+            previous.verified = true;
+            changed();
+          }
           return;
         }
       }
@@ -739,6 +796,8 @@ export function createWarmAuthorProfiles() {
         order: signedOrder,
         id: profile?.id,
         profile,
+        verified:
+          matched || (previous?.id === profile?.id && previous?.verified),
         claimFloor: profile ? revision : previous?.claimFloor,
         refused: !profile,
         ambiguous: !profile && previous?.ambiguous,
@@ -787,6 +846,9 @@ export function createWarmAuthorProfiles() {
           aliasReceipt = claims;
           let replaced = false;
           for (const [name, id] of Object.entries(claims)) {
+            const prior = mentionOwners.get(name);
+            if (prior?.invalidated && prior.order > readOrder) continue;
+            if (prior?.invalidated && id !== null) prior.invalidated = false;
             const ambiguous = ambiguousNames.includes(name);
             const snapshot = applyOwnershipSnapshot(
               name,

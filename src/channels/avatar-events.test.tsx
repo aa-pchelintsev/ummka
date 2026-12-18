@@ -48,7 +48,7 @@ const picture = (
   userId: string,
   lastPictureUpdate: number,
 ): ChannelEventNotice => ({
-  kind: "profilePicture",
+  kind: "profileChanged",
   userId,
   lastPictureUpdate,
 });
@@ -173,7 +173,7 @@ test("signed profile reconciliation reads an offscreen status with the visible a
   await send(picture(offscreen.id, 13));
   await send(picture("x".repeat(26), 14));
   await send({
-    kind: "profileStatus",
+    kind: "profileChanged",
     userId: offscreen.id,
     updateAt: 10,
     customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
@@ -228,13 +228,13 @@ test("signed profile reconciliation reads an offscreen status with the visible a
   expect(container.querySelector(".custom-user-status-mark")).toBeNull();
 
   await send({
-    kind: "profileStatus",
+    kind: "profileChanged",
     userId: offscreen.id,
     updateAt: 17,
     customStatus: JSON.stringify({ emoji: "eye", text: "On duty" }),
   });
   await send({
-    kind: "profileStatus",
+    kind: "profileChanged",
     userId: peer.id,
     updateAt: 17,
     customStatus: JSON.stringify({ emoji: "house", text: "Away" }),
