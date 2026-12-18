@@ -264,6 +264,11 @@ import {
 } from "./use-account-post-observer.ts";
 import { useChannelArchiveDialog } from "./use-channel-archive-dialog.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
+import {
+  type ChannelInfoEntry,
+  type ChannelInfoSource,
+  useChannelInfoNavigation,
+} from "./use-channel-info-navigation.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
@@ -478,7 +483,6 @@ export function ChannelsWorkspace({
   const draftPlace = useRef<CollectionReadingPlace | undefined>(undefined);
   const draftViewport = useRef<HTMLDivElement>(null);
   const refreshMembers = useRef<((id: string) => void) | null>(null);
-  const manageMembersBack = useRef<(() => void) | null>(null);
   const cancelDraftChoice = useRef<((mode?: "pending") => boolean) | null>(
     null,
   );
@@ -589,15 +593,9 @@ export function ChannelsWorkspace({
     }
   }, [directoryOpen]);
   const [channelMenuOpen, setChannelMenuOpen] = useState<ChannelMenu>(null);
-  const [infoChannel, setInfoChannel] = useState<{
-    id: string;
-    opener: HTMLButtonElement;
-    direct?: "menu" | "memberCount";
-    requestId?: number;
-    stage: "overview" | "pins" | "members" | "files" | "bookmarks";
-    fileOrigin?: { postId: string; button: HTMLButtonElement };
-    returnedFrom?: "members" | "pins" | "files" | "bookmarks";
-  } | null>(null);
+  const focusAfterClose = useRef<HTMLButtonElement | null>(null);
+  const info = useChannelInfoNavigation(focusAfterClose);
+  const infoChannel = info.panel;
   const fileNavigation = useRef<AbortController | null>(null);
   const fileReading = useRef<TimelinePlace | null>(null);
   const fileChannel =
@@ -620,11 +618,6 @@ export function ChannelsWorkspace({
   } | null>(null);
   const [editUnavailable, setEditUnavailable] = useState<string | null>(null);
   const [archiveNotice, setArchiveNotice] = useState<string | null>(null);
-  const focusAfterClose = useRef<HTMLButtonElement | null>(null);
-  function closeInfo() {
-    focusAfterClose.current = infoChannel?.opener ?? null;
-    setInfoChannel(null);
-  }
   function closeNotification(backToSource: boolean) {
     if (!notification) return;
     if (backToSource && notification.source === "menu")
@@ -1560,7 +1553,7 @@ export function ChannelsWorkspace({
         if (drawerOpener) setPage("conversation");
       },
       beforeSearch: () => {
-        setInfoChannel(null);
+        info.discard();
         collections.close(false);
         setChannelMenuOpen(null);
       },
@@ -1929,13 +1922,7 @@ export function ChannelsWorkspace({
       createdComposer.current = null;
       if (archiveNotice) setArchiveNotice(null);
       inbox.close();
-      setInfoChannel(
-        returning &&
-          infoChannel?.id === id &&
-          (infoChannel.stage === "pins" || infoChannel.stage === "files")
-          ? { ...infoChannel, requestId: undefined }
-          : null,
-      );
+      info.onChannelChoice(id, returning);
       setDirectoryOpen(false);
       if (!returning) {
         collections.close(false);
@@ -2165,7 +2152,7 @@ export function ChannelsWorkspace({
     collections.close(false);
     inbox.close();
     closeThread();
-    setInfoChannel(null);
+    info.discard();
     setChannelMenuOpen(null);
     setDirectoryOpen(false);
     setDraftSection({ kind: "list", place: draftPlace.current });
@@ -2333,7 +2320,7 @@ export function ChannelsWorkspace({
           rememberChannelReading();
           closeThread();
           workspace.messages.clear();
-          setInfoChannel(null);
+          info.discard();
           setChannelMenuOpen(null);
           setChoiceFailed(null);
           if (target) {
@@ -2498,7 +2485,7 @@ export function ChannelsWorkspace({
     function dismissPanels() {
       dismissDrafts();
       inbox.close();
-      setInfoChannel(null);
+      info.discard();
       setChannelMenuOpen(null);
     }
     if (
@@ -2742,7 +2729,7 @@ export function ChannelsWorkspace({
     if (browser.source?.kind === "search") search.leaveResults();
     else {
       collections.close(false);
-      setInfoChannel(null);
+      info.discard();
     }
     (
       visible ??
@@ -2816,7 +2803,7 @@ export function ChannelsWorkspace({
             search.leaveResults();
             collections.close(false);
             inbox.close();
-            setInfoChannel(null);
+            info.discard();
             setChannelMenuOpen(null);
           },
         },
@@ -3086,7 +3073,7 @@ export function ChannelsWorkspace({
     sameInfoPosition &&
     (Boolean(position) || (!search.panel && !collections.view));
   if (infoChannel !== null && !infoOpen && !pinsFromInfo && !fileDestination)
-    setInfoChannel(null);
+    info.discard();
   const channelFavorite =
     infoAvailable && channel
       ? favorite.action(channel.id, channel.kind, channel.deleteAt > 0)
@@ -3104,18 +3091,15 @@ export function ChannelsWorkspace({
     channel?.kind === "O" || channel?.kind === "P" ? team.id : null,
     sessionIssue,
     () => {
-      if (infoOpen) closeInfo();
+      if (infoOpen) info.close();
       directory.retry();
     },
   );
-  const membersFromHeader =
-    infoOpen &&
-    infoChannel.stage === "members" &&
-    infoChannel.direct === "memberCount";
+  const membersFromHeader = infoOpen && info.membersFromHeader;
   function openChannelInfo(
     opener: HTMLButtonElement,
-    stage: "overview" | "members" | "files" | "bookmarks" = "overview",
-    direct: "menu" | "memberCount" = "menu",
+    stage: ChannelInfoEntry = "overview",
+    direct: ChannelInfoSource = "menu",
   ) {
     if (!channel || !infoAvailable || (stage === "files" && !allowChannelFiles))
       return;
@@ -3124,13 +3108,7 @@ export function ChannelsWorkspace({
       search.dismiss();
     }
     setChannelMenuOpen(null);
-    setInfoChannel({
-      id: channel.id,
-      opener,
-      direct: stage === "overview" ? undefined : direct,
-      requestId: position?.request.requestId,
-      stage,
-    });
+    info.open(channel.id, opener, stage, direct, position?.request.requestId);
   }
   function openFileMessage(postId: string, button: HTMLButtonElement) {
     if (infoChannel?.stage !== "files") return;
@@ -3138,7 +3116,7 @@ export function ChannelsWorkspace({
     const controller = new AbortController();
     fileNavigation.current = controller;
     fileReading.current = readChannelPlace();
-    setInfoChannel({ ...infoChannel, fileOrigin: { postId, button } });
+    info.setFileOrigin({ postId, button });
     void workspace.messages.open(
       { kind: "post", id: postId, fromDialog: true },
       controller.signal,
@@ -3149,28 +3127,16 @@ export function ChannelsWorkspace({
     restoreConversation(id, fileReading.current);
     choose(id, true);
   }
-  function backToInfo(
-    returnedFrom: "members" | "pins" | "files" | "bookmarks",
-  ) {
-    if (infoChannel?.direct) return closeInfo();
-    if (infoChannel)
-      setInfoChannel({
-        ...infoChannel,
-        stage: "overview",
-        fileOrigin: undefined,
-        returnedFrom,
-      });
-  }
   function backFromPins() {
     collections.close(false);
-    backToInfo("pins");
+    info.back();
   }
   function closeCollection() {
     if (pinsFromInfo) {
       collections.close(false);
-      closeInfo();
+      info.close();
     } else {
-      setInfoChannel(null);
+      info.discard();
       collections.close();
     }
   }
@@ -4322,14 +4288,6 @@ export function ChannelsWorkspace({
     setDirectoryOpen(false);
     if (compact || !chosen) setPage("navigation");
   }
-  function leaveInfo() {
-    const stage = infoChannel?.stage;
-    if (stage === "members" && manageMembersBack.current)
-      manageMembersBack.current();
-    else if (stage === "members" || stage === "files" || stage === "bookmarks")
-      backToInfo(stage);
-    else closeInfo();
-  }
   function workingDraftTitle(row: WorkingDraftRow) {
     const room = snapshot?.data.channels.find(({ id }) => id === row.channelId);
     if (row.rootId && row.channelId === chosen) {
@@ -4872,7 +4830,7 @@ export function ChannelsWorkspace({
       ownPublished.form?.kind === "edit" ? () => ownPublished.close() : null,
     drafts: draftVisible && page === "conversation" ? leaveDraftList : null,
     directory: directoryOpen ? leaveDirectory : null,
-    info: infoOpen ? leaveInfo : null,
+    info: infoOpen ? info.leave : null,
     files: filesBack,
     pinsFromInfo: pinsFromInfo ? backFromPins : null,
     inboxThread: selection ? closeInboxThread : null,
@@ -5599,7 +5557,7 @@ export function ChannelsWorkspace({
                         : null
                     }
                     onClick={() => {
-                      if (membersFromHeader) return closeInfo();
+                      if (membersFromHeader) return info.close();
                       if (membersButton.current)
                         openChannelInfo(
                           membersButton.current,
@@ -5631,7 +5589,7 @@ export function ChannelsWorkspace({
                   expanded={pinsFromInfo || (infoOpen && !infoChannel.direct)}
                   control={infoButton}
                   onClick={() => {
-                    if (infoOpen && !infoChannel.direct) return closeInfo();
+                    if (infoOpen && !infoChannel.direct) return info.close();
                     if (pinsFromInfo && !collectionDestination)
                       return closeCollection();
                     if (infoButton.current) openChannelInfo(infoButton.current);
@@ -5706,7 +5664,7 @@ export function ChannelsWorkspace({
                       topic={channelTopic}
                       openedTopic={
                         infoOpen && infoChannel.stage === "overview"
-                          ? { id: channelInfoId, close: closeInfo }
+                          ? { id: channelInfoId, close: info.close }
                           : undefined
                       }
                       kind={channel.kind}
@@ -5891,14 +5849,13 @@ export function ChannelsWorkspace({
               name={roomTitle}
               language={language}
               online={online}
-              back={() => backToInfo("files")}
+              back={info.back}
               direct={Boolean(infoChannel.direct)}
-              close={closeInfo}
+              close={info.close}
               sessionIssue={sessionIssue}
               cancelNavigation={() => {
                 fileNavigation.current?.abort();
-                if (infoChannel.fileOrigin)
-                  setInfoChannel({ ...infoChannel, fileOrigin: undefined });
+                if (infoChannel.fileOrigin) info.setFileOrigin();
               }}
               showMessage={openFileMessage}
             />
@@ -5925,11 +5882,11 @@ export function ChannelsWorkspace({
               language={language}
               online={online}
               nameFormat={settings?.nameFormat ?? "username"}
-              back={membersFromHeader ? undefined : () => backToInfo("members")}
+              back={membersFromHeader ? undefined : info.back}
               refreshMembers={refreshMembers}
-              manageBack={manageMembersBack}
+              manageBack={info.manageMembersBack}
               direct={Boolean(infoChannel.direct)}
-              close={closeInfo}
+              close={info.close}
               sessionIssue={sessionIssue}
             />
           ) : infoOpen && channel && infoChannel.stage === "bookmarks" ? (
@@ -5954,8 +5911,8 @@ export function ChannelsWorkspace({
               language={language}
               sessionIssue={sessionIssue}
               direct={Boolean(infoChannel.direct)}
-              back={() => backToInfo("bookmarks")}
-              close={closeInfo}
+              back={info.back}
+              close={info.close}
             />
           ) : infoOpen && channel ? (
             <ChannelInformationPanel
@@ -5970,24 +5927,18 @@ export function ChannelsWorkspace({
               online={online}
               sessionIssue={sessionIssue}
               denied={() => {
-                closeInfo();
+                info.close();
                 directory.retry();
               }}
-              close={closeInfo}
+              close={info.close}
               focusRow={infoChannel.returnedFrom}
-              openBookmarks={() =>
-                setInfoChannel({ ...infoChannel, stage: "bookmarks" })
-              }
+              openBookmarks={() => info.show("bookmarks")}
               openFiles={
-                allowChannelFiles
-                  ? () => setInfoChannel({ ...infoChannel, stage: "files" })
-                  : undefined
+                allowChannelFiles ? () => info.show("files") : undefined
               }
-              openMembers={() =>
-                setInfoChannel({ ...infoChannel, stage: "members" })
-              }
+              openMembers={() => info.show("members")}
               openPins={() => {
-                setInfoChannel({ ...infoChannel, stage: "pins" });
+                info.show("pins");
                 collectionReading.current = readChannelPlace();
                 collections.open(
                   { kind: "pins", channelId: channel.id },
@@ -6385,9 +6336,7 @@ export function ChannelsWorkspace({
         returningToAddress={Boolean(position?.readingReturn)}
         returningToPanel={
           infoOpen
-            ? (infoChannel.stage === "overview" &&
-                Boolean(infoChannel.returnedFrom)) ||
-              (infoChannel.stage === "files" && Boolean(infoChannel.fileOrigin))
+            ? info.returning
             : Boolean(collections.view && collections.restore)
         }
         panelRoute={infoOpen ? infoChannel.stage : collections.view?.key}
@@ -6434,7 +6383,7 @@ export function ChannelsWorkspace({
           }
           publishedReading?.interrupt();
           workspace.systemPost?.stop("paused");
-          setInfoChannel(null);
+          info.discard();
           restoreDirectoryFocus.current = directoryOpen;
           setDirectoryOpen(false);
           search.abortPending();
@@ -6886,7 +6835,7 @@ export function ChannelsWorkspace({
                   publishedReading?.interrupt();
                   setClosedRequest(position?.request.requestId ?? null);
                   collections.close(false);
-                  setInfoChannel(null);
+                  info.discard();
                   setThread({ post, opening });
                 };
                 if (

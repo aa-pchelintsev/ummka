@@ -7840,6 +7840,8 @@ test.skipIf(!isAndroid)(
 );
 
 test.each([
+  ["Members", "Close members"],
+  ["Channel files", "Close channel files"],
   ["Pinned messages", "Close collection"],
   ["Channel bookmarks", "Close channel bookmarks"],
 ] as const)(
@@ -7850,7 +7852,7 @@ test.each([
     const row = () =>
       within(
         screen.getByRole("complementary", { name: "About this channel" }),
-      ).getByRole("button", { name });
+      ).getByRole("button", { name: name === "Members" ? /^Members/ : name });
     const open = async () => {
       fireEvent.click(row());
       return within(await screen.findByRole("complementary", { name }));
