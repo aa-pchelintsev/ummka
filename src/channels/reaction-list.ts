@@ -55,6 +55,7 @@ export function openReactionList(account: Account, teamId: string) {
   };
   let state = initial;
   let visit: AbortController | undefined;
+  let connected = false;
   let revision = 0;
   let pages = 1;
   let stop: (() => void) | undefined;
@@ -226,6 +227,7 @@ export function openReactionList(account: Account, teamId: string) {
   }
   function revalidate(online: boolean) {
     suspend();
+    connected = online;
     const task = refresh(online);
     refreshing = task;
     return task.finally(() => {
@@ -269,11 +271,19 @@ export function openReactionList(account: Account, teamId: string) {
     retainTraversal(ids: readonly string[]) {
       traversal = new Set(ids);
     },
-    beginVisit() {
+    beginVisit(online: boolean, retained: string[]) {
       traversal.clear();
-      // Re-read access before showing a preview retained from a closed panel.
+      // Recheck local access before showing any previews from the last visit.
       state = initial;
       received = false;
+      if (!retained.length) pages = 1;
+      reading = () => retained;
+      void revalidate(online);
+      // Switch panes after the local read, without waiting for the server.
+      return rebuilding;
+    },
+    setOnline(online: boolean) {
+      if (online !== connected) void revalidate(online);
     },
     subscribe(listener: () => void) {
       listeners.add(listener);

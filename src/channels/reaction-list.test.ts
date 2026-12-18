@@ -59,12 +59,12 @@ test("appends older pages, keeps the open order during changes and restores late
   );
   expect(order()).toEqual(["a", "b", "c"]);
   model.suspend();
-  model.beginVisit();
-  expect(order()).toEqual([]);
   read
     .mockResolvedValueOnce(page([item("c", 40), item("a", 30)], true))
     .mockResolvedValueOnce(page([item("b", 20)]));
-  await model.revalidate(false);
+  const opening = model.beginVisit(false, ["b"]);
+  expect(order()).toEqual([]);
+  await opening;
   expect(order()).toEqual(["c", "a", "b"]);
   model.close();
 });

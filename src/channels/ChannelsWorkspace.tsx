@@ -672,12 +672,12 @@ export function ChannelsWorkspace({
       currentActivity?.standalone ??
       (inbox.visible ? !inbox.selection : !chosen);
     if (tab === "reactions")
-      showCollection(
+      return showCollection(
         { kind: "reactions", teamId: team.id, standalone },
         opener,
       );
-    else if (archivePolicy !== undefined)
-      showCollection(
+    if (archivePolicy !== undefined)
+      return showCollection(
         {
           kind: "mentions",
           archivedChannels: archivePolicy,
@@ -807,13 +807,13 @@ export function ChannelsWorkspace({
             language={language}
             selected={currentActivity.kind}
             fresh={activity.hasNew}
-            onSelect={(tab) => {
-              if (tab === "mentions" && archivePolicy === undefined) return;
-              activity.select(tab);
-              showActivity(
+            onSelect={async (tab) => {
+              const opened = await showActivity(
                 tab,
                 mentionOpener.current ?? currentActivity.opener,
               );
+              if (opened) activity.select(tab);
+              return opened;
             }}
           />
         )
@@ -2535,7 +2535,7 @@ export function ChannelsWorkspace({
     workspace.messages.clear();
     setDirectoryOpen(false);
     collectionReading.current = readChannelPlace();
-    collections.open(source, opener);
+    return collections.open(source, opener);
   }
   function rememberChannelReading() {
     if (
@@ -5490,7 +5490,9 @@ export function ChannelsWorkspace({
       className="workspace-window"
       data-width-class={widthClass}
       onFocusCapture={retainResultControl}
+      onKeyDownCapture={collections.cancelPreparation}
       onClickCapture={(event) => {
+        collections.cancelPreparation();
         if (
           !inbox.visible &&
           event.target instanceof Element &&

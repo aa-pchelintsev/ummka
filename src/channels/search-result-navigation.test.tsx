@@ -4200,6 +4200,50 @@ test.each(["neighbor", "empty", "pending", "late neighbor"])(
   },
 );
 
+test.each(["ready", "cancel", "slow"])(
+  "switching from Saved waits for the local reaction page (%s)",
+  async (mode) => {
+    resizeWorkspace(1440);
+    const { account } = fixture();
+    const saved = await screen.findByRole("button", { name: "Saved messages" });
+    fireEvent.click(saved);
+    const previous = await screen.findByRole("button", {
+      name: /Saved reply preview/,
+    });
+    const page = {
+      membership: "0",
+      items: [{ post: { ...root, message: "Local reaction" }, at: 100 }],
+      next: null,
+    };
+    let release!: (value: typeof page) => void;
+    const local = new Promise<typeof page>((resolve) => {
+      release = resolve;
+    });
+    account.readReceivedReactions.mockReturnValueOnce(local);
+    account.refreshReceivedReactions.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Reactions to my messages" }),
+    );
+    expect(previous.isConnected).toBe(true);
+    expect(screen.queryByRole("heading", { name: "Reactions" })).toBeNull();
+    if (mode === "cancel") fireEvent.click(saved);
+    if (mode === "slow") await screen.findByText("Loading reactions…");
+    await act(async () => release(page));
+    expect(previous.isConnected).toBe(false);
+    if (mode === "cancel") {
+      expect(screen.queryByRole("heading", { name: "Reactions" })).toBeNull();
+      expect(account.refreshReceivedReactions).not.toHaveBeenCalled();
+      expect(account.markReactionActivitySeen).not.toHaveBeenCalled();
+    } else {
+      expect(
+        screen.getByRole("button", { name: /Local reaction/ }),
+      ).toBeTruthy();
+      expect(account.readReceivedReactions).toHaveBeenCalledTimes(1);
+      expect(account.refreshReceivedReactions).toHaveBeenCalledTimes(1);
+    }
+  },
+);
+
 test("a slow reaction refresh shows progress above usable rows after the collection delay", async () => {
   resizeWorkspace(1440);
   const { account } = fixture();
