@@ -1339,15 +1339,26 @@ test("reaction notices schedule exact visible rows across both panes and leave t
   const hiddenAddress = { channelId: general, postId: secondRoot.id };
   const otherChannel = { ...rootAddress, channelId: "z".repeat(26) };
   const target = live.target();
-  await act(async () =>
-    target.apply(
+  const feeds = [main, thread].map((pane) =>
+    vi.spyOn(pane, "querySelectorAll"),
+  );
+  await act(async () => {
+    const delivery = target.apply(
       {
         kind: "reactions",
         addresses: [rootAddress, replyAddress, hiddenAddress, otherChannel],
       },
       target.signal,
-    ),
-  );
+    );
+    // Count only delivery, before the next animation frame checks for new rows.
+    for (const feed of feeds) {
+      expect(
+        feed.mock.calls.filter(([selector]) => selector === "[data-post-id]"),
+      ).toHaveLength(1);
+      feed.mockRestore();
+    }
+    await delivery;
+  });
   expect(live.account.refreshLivePostReactions).toHaveBeenCalledWith(
     [rootAddress, replyAddress],
     target.signal,

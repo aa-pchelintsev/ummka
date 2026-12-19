@@ -206,6 +206,10 @@ import {
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
+import {
+  visibleReactionPostIds,
+  watchReactionViewport,
+} from "./reaction-viewport.ts";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
 import { restoreReadingLink } from "./restore-reading-link.ts";
 import { SearchMark } from "./SearchMark.tsx";
@@ -3711,22 +3715,16 @@ export function ChannelsWorkspace({
     channelHistoryAccess,
     retainedChannels,
   ]);
-  const visibleReactionPosts = useEffectEvent(() => {
-    if (!eventChannel) return [];
-    const visible = new Set<string>();
-    const find = (pane: HTMLElement | null | undefined) => {
-      if (!pane?.clientHeight) return;
-      for (const row of measureTimeline(pane).anchors)
-        if (row.published) visible.add(row.id);
-    };
-    if (!inbox.visible) find(timeline.viewport.current);
-    if (eventThread.current?.reader.channelId === eventChannel)
-      find(host.current?.querySelector<HTMLElement>(".thread-feed"));
-    return Array.from(visible, (postId) => ({
-      channelId: eventChannel,
-      postId,
-    }));
-  });
+  const visibleReactionPosts = useEffectEvent(() =>
+    eventChannel
+      ? visibleReactionPostIds(
+          inbox.visible ? null : timeline.viewport.current,
+          eventThread.current?.reader.channelId === eventChannel
+            ? host.current?.querySelector<HTMLElement>(".thread-feed")
+            : null,
+        )
+      : new Set<string>(),
+  );
   const reactionViewportChanged =
     useRef<(recheckVisible?: boolean) => void>(undefined);
   useLayoutEffect(() => {
@@ -3753,19 +3751,8 @@ export function ChannelsWorkspace({
           ? thread
           : null;
       if (inbox.visible && !activeReader) return;
-      const pane = inbox.visible ? null : timeline.viewport.current;
-      const place = pane ? measureTimeline(pane) : undefined;
-      const visibleIds =
-        place?.anchors.filter((row) => row.published).map((row) => row.id) ??
-        [];
-      const replies = host.current?.querySelector<HTMLElement>(".thread-feed");
-      const replyAnchors = replies?.clientHeight
-        ? measureTimeline(replies).anchors
-        : [];
       if (notice.kind === "reactions") {
-        const visible = new Set(
-          visibleReactionPosts().map(({ postId }) => postId),
-        );
+        const visible = visibleReactionPosts();
         connection.refreshLivePostReactions(
           notice.addresses.filter(
             ({ channelId, postId }) =>
@@ -3776,6 +3763,15 @@ export function ChannelsWorkspace({
         return;
       }
 
+      const pane = inbox.visible ? null : timeline.viewport.current;
+      const place = pane ? measureTimeline(pane) : undefined;
+      const visibleIds =
+        place?.anchors.filter((row) => row.published).map((row) => row.id) ??
+        [];
+      const replies = host.current?.querySelector<HTMLElement>(".thread-feed");
+      const replyAnchors = replies?.clientHeight
+        ? measureTimeline(replies).anchors
+        : [];
       const firstVisibleReply = replyAnchors.find(
         (row) => row.published && row.id !== activeReader?.rootId,
       )?.id;
@@ -4092,49 +4088,23 @@ export function ChannelsWorkspace({
     };
     eventSlot.current = target;
     retryEvents?.();
-    // An event can mark a cached row while it is outside both open feeds.
-    // Check it once when it enters a viewport, including return to a channel.
-    const pane = host.current;
-    let previous = new Set<string>();
-    let frame: number | undefined;
-    function schedule() {
-      if (document.visibilityState === "hidden" || !navigator.onLine) return;
-      frame ??= window.requestAnimationFrame(() => {
-        frame = undefined;
-        if (document.visibilityState === "hidden" || !navigator.onLine) return;
-        const visible = visibleReactionPosts();
-        const entered = visible.filter(({ postId }) => !previous.has(postId));
-        previous = new Set(visible.map(({ postId }) => postId));
-        if (entered.length)
-          connection.refreshLivePostReactions(entered, owner.signal);
-      });
-    }
-    function scroll(event: Event) {
-      if (
-        event.target === timeline.viewport.current ||
-        event.target === pane?.querySelector(".thread-feed")
-      )
-        schedule();
-    }
-    function foreground() {
-      previous = new Set();
-      schedule();
-    }
-    const checkViewport = (recheckVisible?: boolean) =>
-      recheckVisible ? foreground() : schedule();
-    reactionViewportChanged.current = checkViewport;
-    pane?.addEventListener("scroll", scroll, { capture: true, passive: true });
-    window.addEventListener("online", foreground);
-    document.addEventListener("visibilitychange", foreground);
-    const unsubscribe = eventThread.current?.reader.subscribe(schedule);
-    schedule();
+    const reactions = watchReactionViewport({
+      host: host.current,
+      timeline: timeline.viewport,
+      reader: eventThread.current?.reader,
+      visible: () => visibleReactionPosts(),
+      refresh(postIds) {
+        if (eventChannel)
+          connection.refreshLivePostReactions(
+            postIds.map((postId) => ({ channelId: eventChannel, postId })),
+            owner.signal,
+          );
+      },
+    });
+    reactionViewportChanged.current = reactions.check;
     return () => {
-      if (frame !== undefined) window.cancelAnimationFrame(frame);
-      unsubscribe?.();
-      pane?.removeEventListener("scroll", scroll, true);
-      window.removeEventListener("online", foreground);
-      document.removeEventListener("visibilitychange", foreground);
-      if (reactionViewportChanged.current === checkViewport)
+      reactions.stop();
+      if (reactionViewportChanged.current === reactions.check)
         reactionViewportChanged.current = undefined;
       if (eventSlot.current === target) eventSlot.current = null;
       owner.abort();
