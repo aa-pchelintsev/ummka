@@ -13,7 +13,7 @@ type Results = {
   entries: readonly EmojiEntry[];
   phase: "idle" | "loading" | "ready" | "failed" | "disabled";
 };
-type Browse = Results & { nextPage: number | null };
+type Browse = Results & { nextPage: number | null; hasCompletePass?: boolean };
 type Search = Results & { term: string };
 
 const pageSize = 200;
@@ -139,6 +139,7 @@ function createCatalog(account: EmojiCatalogAccount) {
           entries: [...merged.values()],
           phase: last ? "ready" : "loading",
           nextPage: last ? null : page + 1,
+          hasCompletePass: last || browse.hasCompletePass,
         });
         pump();
         if (last) return;

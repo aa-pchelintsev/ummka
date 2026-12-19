@@ -451,16 +451,18 @@ export function ComposerEmojiPicker({
   // catalog can establish absence, never a partial page or a failed refresh.
   const missingRecent = useMemo(() => {
     const missing = new Set<string>();
-    if (server.browse.phase === "ready") {
+    if (server.browse.hasCompletePass) {
       for (const entry of recent)
         if (entry.kind === "custom") missing.add(entry.id);
       for (const entry of browsingEntries) missing.delete(entry.id);
     }
     return missing;
-  }, [recent, browsingEntries, server.browse.phase]);
+  }, [recent, browsingEntries, server.browse.hasCompletePass]);
   useEffect(() => {
-    for (const id of missingRecent) account.imageSources.discardEmoji?.(id);
-  }, [account, missingRecent]);
+    if (server.browse.phase === "ready") {
+      for (const id of missingRecent) account.imageSources.discardEmoji?.(id);
+    }
+  }, [account, missingRecent, server.browse.phase]);
   const customEmpty =
     server.browse.phase === "ready" && !browsingEntries.length;
   const browseTail = server.browse.phase === "failed" || customEmpty;

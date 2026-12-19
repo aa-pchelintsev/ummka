@@ -284,14 +284,15 @@ mod tests {
                     Ok(Response::builder()
                         .header("Content-Type", "image/png")
                         .extension(SystemTime::now() + Duration::from_secs(300))
-                        .body(vec![1; 256 * 1024])
+                        .body(vec![1; if n < 511 { 256 * 1024 } else { 300 * 1024 }])
                         .unwrap())
                 };
                 read(&owner, &sessions, &format!("{n:026}"), true, fetch)
                     .await
                     .unwrap();
             }
-            assert_eq!(gets, 512);
+            // 256 KiB remain. No transfer starts for a 300 KiB candidate on either pass.
+            assert_eq!(gets, 511);
         }
     }
 }

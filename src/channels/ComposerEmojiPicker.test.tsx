@@ -221,16 +221,18 @@ test("reads account history as recorded and applies the preferred tone without r
     },
   };
   const close = vi.fn(() => true);
-  render(
-    <ComposerEmojiPicker
-      account={account}
-      anchor={document.createElement("button")}
-      keyboard
-      language="en"
-      online
-      close={close}
-    />,
-  );
+  const open = () =>
+    render(
+      <ComposerEmojiPicker
+        account={account}
+        anchor={document.createElement("button")}
+        keyboard
+        language="en"
+        online
+        close={close}
+      />,
+    );
+  const first = open();
   const history = within(screen.getByRole("rowgroup", { name: "Recent" }));
   expect(
     (await history.findByRole("gridcell", { name: "+1" })).textContent,
@@ -240,6 +242,18 @@ test("reads account history as recorded and applies the preferred tone without r
     "c".repeat(26),
   );
   expect(history.queryByText("Emoji you use will appear here.")).toBeNull();
+  first.unmount();
+  let reject!: (error: Error) => void;
+  account.readCustomEmojiPage.mockReturnValueOnce(
+    new Promise((_, fail) => {
+      reject = fail;
+    }),
+  );
+  open();
+  expect(screen.queryByRole("gridcell", { name: "from_history" })).toBeNull();
+  await act(async () => reject(new Error("offline")));
+  expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByRole("gridcell", { name: "from_history" })).toBeNull();
   const search = screen.getByRole("combobox");
   fireEvent.change(search, { target: { value: "thumbsup" } });
   const preferred = await screen.findByRole("gridcell", {

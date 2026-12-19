@@ -23,7 +23,8 @@ pub(crate) fn now() -> i64 {
 }
 
 const SPACE_USED: &str = "SELECT coalesce(sum(length(body)),0) FROM emoji INDEXED BY emoji_bytes";
-const RESERVE: i64 = 256 * 1024;
+// MaxEmojiFileSize in server/channels/app/emoji.go in Mattermost 10.10.1 and 12.1.0.
+pub(crate) const PREFETCH_LIMIT: usize = 512 * 1024;
 
 impl AccountHistory {
     pub(crate) fn can_warm_emoji(&mut self, id: &str) -> Result<bool, HistoryError> {
@@ -47,7 +48,7 @@ impl AccountHistory {
                 [now()],
                 |row| row.get(0),
             )?;
-            Ok(used <= DISK_BYTES - RESERVE)
+            Ok(used <= DISK_BYTES - PREFETCH_LIMIT as i64)
         })
     }
 
@@ -105,7 +106,7 @@ impl AccountHistory {
                  CREATE INDEX IF NOT EXISTS emoji_bytes ON emoji(length(body), expires);
                  CREATE INDEX IF NOT EXISTS emoji_expiry ON emoji(expires)"
             )?;
-            tx.execute("DELETE FROM emoji WHERE expires<=?",[now()])?;
+            tx.execute("DELETE FROM emoji WHERE expires<=?", [now()])?;
             tx.execute(
                 "INSERT OR REPLACE INTO emoji(id,mime,expires,body) VALUES(?,?,?,?)",
                 params![id, image.mime, image.expires, image.bytes],
@@ -116,7 +117,9 @@ impl AccountHistory {
                 [], |row| row.get::<_, i64>(0),
             )? - DISK_BYTES;
             // Another download may have consumed the space since admission.
-            if background && excess > 0 {return tx.rollback();}
+            if background && excess > 0 {
+                return tx.rollback();
+            }
             while excess > 0 {
                 let removed = tx.query_row(
                     "DELETE FROM emoji WHERE rowid=(SELECT min(rowid) FROM emoji) RETURNING length(body)",

@@ -641,6 +641,9 @@ async fn image_response(
         .trim()
         .to_ascii_lowercase();
     let limit = match source {
+        ImageSource::Emoji { .. } if background && emoji_mime(&mime) => {
+            crate::history::emoji_cache::PREFETCH_LIMIT
+        }
         ImageSource::Emoji { .. } if emoji_mime(&mime) => 16 * 1024 * 1024,
         ImageSource::Profile { .. } | ImageSource::Team { .. } if mime == "image/png" => {
             1024 * 1024
