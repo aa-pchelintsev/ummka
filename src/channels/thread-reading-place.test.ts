@@ -73,3 +73,16 @@ test("a reply without a layout box cannot hide an earlier visible reply", () => 
   rows[120].row.getBoundingClientRect = () => new DOMRect();
   expect(firstVisibleThreadReply(pane, rows[56].box)?.row).toBe(rows[56].row);
 });
+
+test("the compact drawer hides the thread without measuring its mounted replies", () => {
+  const { pane, rows, reads } = replies();
+  pane.style.display = "none";
+  for (const { box } of rows) {
+    box.y = 0;
+    box.height = 0;
+  }
+  expect(
+    firstVisibleThreadReply(pane, pane.getBoundingClientRect()),
+  ).toBeUndefined();
+  expect(reads()).toBe(0);
+});

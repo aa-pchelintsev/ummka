@@ -1,6 +1,7 @@
 import { threadReplyEntranceY } from "./thread-selection-motion.ts";
 
 export function firstVisibleThreadReply(pane: HTMLElement, bounds: DOMRect) {
+  if (bounds.bottom <= bounds.top) return;
   const rows = pane.querySelectorAll<HTMLElement>(
     ".thread-reply [data-post-id]",
   );
