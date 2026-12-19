@@ -182,9 +182,14 @@ import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
   type PublishedReadingOrigin,
+  readingCollection,
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
-import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
+import {
+  LocalCollectionBar,
+  ResultTraversalBar,
+  resultBackLabel,
+} from "./ResultTraversalBar.tsx";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
 import { restoreReadingLink } from "./restore-reading-link.ts";
 import { SearchMark } from "./SearchMark.tsx";
@@ -247,6 +252,7 @@ import { useChannelRestoration } from "./use-channel-restoration.ts";
 import { useChannelSelection } from "./use-channel-selection.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
+import { useCollectionNavigation } from "./use-collection-navigation.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
 import { useComposerLeave } from "./use-composer-leave.tsx";
 import {
@@ -642,11 +648,7 @@ export function ChannelsWorkspace({
   const [widthClass, setWidthClass] =
     useState<ReturnType<typeof workspaceWidthClass>>("compact");
   const compact = widthClass === "compact";
-  const currentActivity =
-    collections.view?.kind === "reactions" ||
-    collections.view?.kind === "mentions"
-      ? collections.view
-      : null;
+  const currentActivity = collections.activity;
   function showActivity(tab: ActivityTab, opener: HTMLButtonElement) {
     const standalone =
       currentActivity?.standalone ??
@@ -2016,35 +2018,23 @@ export function ChannelsWorkspace({
       ? measureTimeline(pane, timeline.latest)
       : null;
   }
-  const originalSelection = collections.origin.current;
-  const collectionOrigin = useMemo(() => {
-    if (!originalSelection || !reactionItems) return originalSelection;
-    const available = new Set(reactionItems.map((post) => post.id));
-    return {
-      ...originalSelection,
-      ids: originalSelection.ids.filter(
-        (id) => id === focusRequest?.post.id || available.has(id),
-      ),
-    };
-  }, [originalSelection, reactionItems, focusRequest?.post.id]);
-  const browsingCollection = Boolean(
-    browser.source &&
-      browser.source.kind !== "search" &&
-      collections.view?.model === browser.source.model,
-  );
-  const liveCollection = browsingCollection ? browser.position : null;
-  const collectionIndex =
-    focusRequest && position && !position.system && collectionOrigin
-      ? liveCollection
-        ? liveCollection.number - 1
-        : currentActivity || position.readingReturn
-          ? collectionOrigin.ids.indexOf(focusRequest.post.id)
-          : -1
-      : -1;
-  const collectionDestination =
-    position && (browsingCollection || collectionIndex >= 0)
-      ? collections.view
-      : null;
+  const collectionNavigation = useCollectionNavigation({
+    collections,
+    messages: workspace.messages,
+    position,
+    online,
+    onRestore(source) {
+      restoreConversation(source?.channelId ?? null, source?.reading ?? null);
+      if (pinsFromInfo && search.panel) search.dismiss();
+      if (source?.channelId) choose(source.channelId, true);
+      else workspace.messages.clear();
+    },
+  });
+  const {
+    origin: collectionOrigin,
+    destination: collectionDestination,
+    local: localCollection,
+  } = collectionNavigation;
   const savedSource = position?.saved;
   const [savedReminder, setSavedReminder] = useState<{
     source: NonNullable<typeof savedSource>;
@@ -2069,31 +2059,6 @@ export function ChannelsWorkspace({
     return () => window.clearTimeout(timeout);
   }, [savedRevoked, feedbackDeferred]);
   useSavedRevocationFocus(host, position);
-  function returnToCollection() {
-    if (focusRequest) restoreCollection(focusRequest.post.id);
-  }
-  function restoreCollection(id: string) {
-    // Back cancels the step before leaving the last confirmed row.
-    const pending = collections.abort();
-    if (pending && pending !== id) return;
-    const source = collections.restoreRow(id);
-    restoreConversation(source?.channelId ?? null, source?.reading ?? null);
-    if (pinsFromInfo && search.panel) search.dismiss();
-    if (source?.channelId) choose(source.channelId, true);
-    else workspace.messages.clear();
-  }
-  function stepCollection(delta: -1 | 1, control: HTMLElement) {
-    const postId = collectionOrigin?.ids[collectionIndex + delta];
-    if (
-      !online ||
-      !collectionDestination ||
-      !postId ||
-      workspace.messages.dialogOpen
-    )
-      return;
-    cancelCollectionOpen();
-    resultOpening.openCollectionPost(postId, control);
-  }
   const notice = (message: string, retry?: () => void, alert = false) => (
     <Notice message={message} label={text.retry} retry={retry} alert={alert} />
   );
@@ -3154,6 +3119,7 @@ export function ChannelsWorkspace({
       (channel.kind === "D" ? text.conversation.D : text.nav)
     : text.choose;
   const resultOpening = workspaceResultOpening({
+    openCollectionPost: collectionNavigation.openPost,
     workspace,
     collections,
     channelId: chosen,
@@ -3647,20 +3613,7 @@ export function ChannelsWorkspace({
     if (settings && !readingBlocked)
       readingReturn?.back(settings.collapsedThreads);
   }
-  const traversalLabel =
-    traversalSource?.kind === "search"
-      ? searchCopy[language].back
-      : traversalSource?.kind === "pins"
-        ? collectionLabels.pinsBack
-        : collectionLabels.savedBack;
-  const collectionLabel =
-    collectionDestination?.kind === "reactions"
-      ? reactionLabels.back
-      : collectionDestination?.kind === "mentions"
-        ? mentionLabels.back
-        : collectionDestination?.kind === "pins"
-          ? collectionLabels.pinsBack
-          : collectionLabels.savedBack;
+  const traversalLabel = resultBackLabel(language, traversalSource?.kind);
   const back = workspaceBack({
     settings: settingsOpen ? () => setSettingsOpen(null) : null,
     menu: channelMenuOpen ? leaveChannelMenu : null,
@@ -3695,7 +3648,10 @@ export function ChannelsWorkspace({
       ? { label: traversalLabel, run: returnToResults }
       : null,
     collection: collectionDestination
-      ? { label: collectionLabel, run: returnToCollection }
+      ? {
+          label: resultBackLabel(language, collectionDestination.kind),
+          run: collectionNavigation.back,
+        }
       : null,
     collectionList:
       collections.view && !position ? () => collections.close() : null,
@@ -3960,39 +3916,6 @@ export function ChannelsWorkspace({
           ) === "visible"
         )
           request.shown(request.target.postId);
-        let collection: PublishedReadingOrigin["collection"];
-        if (position?.saved && focusRequest) {
-          collection = {
-            kind: "saved-team",
-            postId: focusRequest.post.id,
-            source: position.saved,
-          };
-        } else if (collectionDestination && collectionOrigin) {
-          const source = collectionDestination;
-          collection = {
-            kind: "workspace",
-            row: {
-              ...collectionOrigin,
-              id: focusRequest?.post.id ?? collectionOrigin.id,
-            },
-            source:
-              source.kind === "all"
-                ? { kind: "all" }
-                : source.kind === "pins"
-                  ? { kind: "pins", channelId: source.channelId }
-                  : source.kind === "reactions"
-                    ? {
-                        kind: "reactions",
-                        standalone: source.standalone,
-                        teamId: team.id,
-                      }
-                    : {
-                        kind: "mentions",
-                        archivedChannels: source.archivedChannels,
-                        standalone: source.standalone,
-                      },
-          };
-        }
         const origin = scene?.contains(anchor)
           ? capturePublishedReadingOrigin(anchor, {
               teamId: team.id,
@@ -4001,7 +3924,12 @@ export function ChannelsWorkspace({
               threadChannelId: panePost?.channelId,
               label: roomTitle,
               threadLabel,
-              collection,
+              collection: readingCollection(
+                position?.saved,
+                focusRequest?.post.id,
+                collectionDestination,
+                collectionOrigin,
+              ),
               inbox:
                 selection && inboxMain.current && inboxList.current
                   ? { ...inboxMain.current, list: inboxList.current }
@@ -4076,9 +4004,11 @@ export function ChannelsWorkspace({
     setPage("conversation");
     const collection = linkPlacement.origin.collection;
     if (collection?.kind !== "workspace" || !savedButton.current) return;
-    if (collections.view?.kind !== collection.source.kind)
-      collections.open(collection.source, savedButton.current);
-    collections.origin.current = collection.row;
+    collections.resumeRow(
+      collection.source,
+      collection.row,
+      savedButton.current,
+    );
   });
   const lastReadingNotice = useRef(readingReturn?.notice);
   useLayoutEffect(() => {
@@ -4221,9 +4151,9 @@ export function ChannelsWorkspace({
         if (
           savedLinkReturn.source.teamId === team.id &&
           collections.view?.kind === "all" &&
-          collections.origin.current
+          collections.getOrigin()
         )
-          restoreCollection(savedLinkReturn.postId);
+          collectionNavigation.restore(savedLinkReturn.postId);
         else void workspace.messages.returnToSaved(event.currentTarget);
       }}
     >
@@ -4950,48 +4880,17 @@ export function ChannelsWorkspace({
                     {collectionReadingStatus}
                   </ResultTraversalBar>
                 )}
-                {!browsingCollection &&
-                  collectionOrigin &&
-                  collectionDestination &&
-                  (collectionDestination.kind === "pins" ? (
-                    <CollectionReturnBar>
-                      <CollectionReturnButton onClick={returnToCollection}>
-                        {collectionLabel}
-                      </CollectionReturnButton>
-                    </CollectionReturnBar>
-                  ) : (
-                    <CollectionResultSteps
-                      name={
-                        collectionDestination.kind === "reactions"
-                          ? reactionLabels.title
-                          : collectionDestination.kind === "mentions"
-                            ? mentionLabels.title
-                            : collectionLabels.saved
-                      }
-                      icon={
-                        collectionDestination.kind === "reactions" ? (
-                          <ReactionIcon />
-                        ) : collectionDestination.kind === "mentions" ? (
-                          <MentionMark />
-                        ) : (
-                          <CollectionMark kind="all" />
-                        )
-                      }
-                      backLabel={collectionLabel}
-                      language={language}
-                      steps={{
-                        index: collectionIndex,
-                        count: collectionOrigin.ids.length,
-                        partial: collectionOrigin.partial,
-                        open: stepCollection,
-                      }}
-                      blocked={resultStepBlocked}
-                      back={returnToCollection}
-                      end={endCollection}
-                    >
-                      {collectionReadingStatus}
-                    </CollectionResultSteps>
-                  ))}
+                {localCollection && (
+                  <LocalCollectionBar
+                    collection={localCollection}
+                    language={language}
+                    blocked={resultStepBlocked}
+                    back={collectionNavigation.back}
+                    end={endCollection}
+                  >
+                    {collectionReadingStatus}
+                  </LocalCollectionBar>
+                )}
               </>
             )
           )

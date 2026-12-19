@@ -15,7 +15,10 @@ import type { integrationCardFields } from "./published-post-summary.ts";
 import { isReadingLinkExpanded } from "./reading-disclosure.ts";
 import type { ThreadInboxPlace } from "./thread-inbox.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
-import type { RowOrigin } from "./use-workspace-collections.ts";
+import type {
+  CollectionSource,
+  RowOrigin,
+} from "./use-workspace-collections.ts";
 import { workspaceFailure } from "./workspace-data.ts";
 
 export type PublishedReadingOrigin = {
@@ -39,24 +42,43 @@ export type PublishedReadingOrigin = {
   };
   collection?:
     | { kind: "saved-team"; source: SavedCollectionOrigin; postId: string }
-    | {
-        kind: "workspace";
-        row: RowOrigin;
-        source:
-          | { kind: "all" }
-          | { kind: "pins"; channelId: string }
-          | {
-              kind: "reactions";
-              teamId: string;
-              standalone: boolean;
-            }
-          | {
-              kind: "mentions";
-              archivedChannels: boolean;
-              standalone: boolean;
-            };
-      };
+    | { kind: "workspace"; row: RowOrigin; source: CollectionSource };
 };
+
+// A live view also owns a model and a DOM opener. Neither belongs in link history.
+function readingSource(view: CollectionSource): CollectionSource {
+  const { kind } = view;
+  switch (kind) {
+    case "all":
+      return { kind };
+    case "pins":
+      return { kind, channelId: view.channelId };
+    case "reactions":
+      return { kind, standalone: view.standalone, teamId: view.teamId };
+    case "mentions":
+      return {
+        kind,
+        standalone: view.standalone,
+        archivedChannels: view.archivedChannels,
+      };
+  }
+}
+
+export function readingCollection(
+  saved: SavedCollectionOrigin | undefined,
+  postId: string | undefined,
+  view: CollectionSource | null,
+  origin: RowOrigin | null,
+): PublishedReadingOrigin["collection"] {
+  if (saved && postId) return { kind: "saved-team", postId, source: saved };
+  if (!view || !origin) return;
+  return {
+    kind: "workspace",
+    row: { ...origin, id: postId ?? origin.id },
+    source: readingSource(view),
+  };
+}
+
 type ReadingScope = Pick<
   PublishedReadingOrigin,
   "teamId" | "collection" | "inbox"

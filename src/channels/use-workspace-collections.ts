@@ -44,6 +44,7 @@ type Mentions = {
   standalone: boolean;
 };
 type Reactions = { kind: "reactions"; standalone: boolean; teamId: string };
+export type CollectionSource = Source | Mentions | Reactions;
 type View = { key: number; opener: HTMLButtonElement } & (
   | (Source & { model: ReturnType<typeof openPostCollection> })
   | (Reactions & { model: ReturnType<typeof openReactionList> })
@@ -333,7 +334,7 @@ export function useWorkspaceCollections(
     previousMentions.current = null;
   });
   async function show(
-    source: Source | Mentions | Reactions,
+    source: CollectionSource,
     opener: HTMLButtonElement,
     beforeOpen?: () => void,
   ) {
@@ -426,6 +427,20 @@ export function useWorkspaceCollections(
       if (activation.current?.controller === request) activation.current = null;
     }
   }
+  function rememberRow(row: RowOrigin) {
+    origin.current = row;
+    if (view?.kind === "reactions") view.model.retainTraversal(row.ids);
+  }
+
+  function resumeRow(
+    source: CollectionSource,
+    row: RowOrigin,
+    opener: HTMLButtonElement,
+  ) {
+    if (view?.kind !== source.kind) void show(source, opener);
+    origin.current = row;
+  }
+
   function restoreRow(id: string, neighbor?: number) {
     if (!origin.current) return null;
     const row = {
@@ -443,6 +458,7 @@ export function useWorkspaceCollections(
   }
   return {
     view,
+    activity: mentions ?? reactions,
     state,
     mentionState,
     reactionState,
@@ -459,6 +475,8 @@ export function useWorkspaceCollections(
     activate,
     restore,
     restoreRow,
-    origin,
+    rememberRow,
+    resumeRow,
+    getOrigin: () => origin.current,
   };
 }

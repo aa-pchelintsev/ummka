@@ -49,6 +49,39 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 
+import { readingCollection } from "./published-reading-history.ts";
+
+test.each([
+  { kind: "all" },
+  { kind: "pins", channelId: "channel" },
+  { kind: "mentions", archivedChannels: false, standalone: true },
+  { kind: "reactions", teamId: "team", standalone: false },
+] as const)(
+  "link history keeps only the $kind source and the current row",
+  (source) => {
+    const view = {
+      ...source,
+      opener: document.createElement("button"),
+      model: {},
+    };
+    const row = {
+      id: "first",
+      ids: ["first", "next"],
+      partial: true,
+      channelId: "channel",
+      scroll: 120,
+      offset: 15,
+      reading: null,
+    };
+    expect(readingCollection(undefined, "next", view, row)).toStrictEqual({
+      kind: "workspace",
+      source,
+      row: { ...row, id: "next" },
+    });
+    expect(row.id).toBe("first");
+  },
+);
+
 const readingBack = () =>
   screen.findByRole("button", { name: /^Back to link/ });
 
@@ -108,6 +141,42 @@ test("successive published links remember the exact channel and thread origins i
   expect(channel.commit()).toBe(true);
   expect(await history.prepareReturn(signal)).toEqual({ kind: "empty" });
   expect(acks).toEqual([]);
+});
+
+test("a link from Reactions returns to the focused post and then to its original row", async () => {
+  const { account, source } = publishedConversation(
+    `[Open reply](${href(reply.id)})`,
+  );
+  account.readReceivedReactions.mockResolvedValue({
+    membership: "0",
+    items: [{ post: source, at: 100 }],
+    next: null,
+  });
+  await openSyntheticDesign();
+  const reactions = screen.queryByRole("button", {
+    name: /Reactions to my messages/,
+  });
+  if (reactions) fireEvent.click(reactions);
+  else {
+    fireEvent.click(
+      screen.getByRole("button", { name: /Mentions and reactions/ }),
+    );
+    fireEvent.click(await screen.findByRole("tab", { name: "Reactions" }));
+  }
+  const row = () => screen.findByRole("button", { name: /Open reply/ });
+  fireEvent.click(await row());
+  await waitForPublishedReceipt(source.id);
+  const link = () => screen.getByRole("link", { name: "Open reply" });
+  fireEvent.click(link());
+  await waitForPublishedReceipt(reply.id);
+  fireEvent.click(await readingBack());
+  await waitFor(() => expect(document.activeElement).toBe(link()));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Back to reactions" }),
+  );
+  const restored = await row();
+  await waitFor(() => expect(document.activeElement).toBe(restored));
+  expect(restored.getAttribute("aria-current")).toBe("true");
 });
 
 test("returning to a link in a pinned post keeps a single action back to its row", async () => {

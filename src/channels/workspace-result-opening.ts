@@ -9,6 +9,7 @@ import type { useWorkspaceCollections } from "./use-workspace-collections.ts";
 export function workspaceResultOpening({
   workspace,
   collections,
+  openCollectionPost,
   channelId,
   channelTitle,
   teamName,
@@ -17,6 +18,7 @@ export function workspaceResultOpening({
 }: {
   workspace: TeamWorkspace;
   collections: ReturnType<typeof useWorkspaceCollections>;
+  openCollectionPost: (id: string, control: HTMLElement) => void;
   channelId: string | null;
   channelTitle: string;
   teamName: string;
@@ -25,11 +27,6 @@ export function workspaceResultOpening({
 }) {
   const { browser } = workspace.messages;
 
-  function openCollectionPost(id: string, control: HTMLElement) {
-    void collections.activate(id, (signal) =>
-      workspace.messages.open({ kind: "post", id }, signal, control),
-    );
-  }
   function openTraversalResult(
     kind: ResultSource["kind"],
     target: { kind: "post" | "file"; id: string },
@@ -39,7 +36,7 @@ export function workspaceResultOpening({
       Parameters<MessageNavigation["open"]>[0]["result"]
     > = {},
   ) {
-    const from = collections.origin.current;
+    const from = collections.getOrigin();
     const saved =
       kind === "saved" && from && collections.view?.kind === "all"
         ? {
@@ -126,8 +123,7 @@ export function workspaceResultOpening({
           ? null
           : (readChannelPlace() ?? collectionReading.current),
     };
-    collections.origin.current = from;
-    if (view.kind === "reactions") view.model.retainTraversal(ids);
+    collections.rememberRow(from);
     if (view.kind === "mentions" || view.kind === "reactions") {
       openCollectionPost(id, origin);
       return;
@@ -158,5 +154,5 @@ export function workspaceResultOpening({
     );
   }
 
-  return { openSearch, openCollectionRow, openCollectionPost, step };
+  return { openSearch, openCollectionRow, step };
 }
