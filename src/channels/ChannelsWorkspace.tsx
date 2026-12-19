@@ -57,7 +57,6 @@ import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
-import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
   channelUnreadCounts,
@@ -236,8 +235,6 @@ import {
   type ChannelHistoryAccess,
   confirmHistoryBodies,
   firstChannelUnread,
-  type RetainedChannelWindow,
-  type TimelineRequest,
   updateRetainedPage,
 } from "./timeline-reader.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
@@ -250,6 +247,7 @@ import {
   type ChannelInfoSource,
   useChannelInfoNavigation,
 } from "./use-channel-info-navigation.ts";
+import { useChannelRestoration } from "./use-channel-restoration.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
@@ -1216,18 +1214,21 @@ export function ChannelsWorkspace({
     }),
     [connection, team.id],
   );
-  const historyWindowScope = useMemo(
-    () => ({
-      account: historyAccessScope,
-      collapsedThreads: settings?.collapsedThreads ?? null,
-      windows: new Map<string, RetainedChannelWindow>(),
-    }),
-    [historyAccessScope, settings?.collapsedThreads],
+  const {
+    retainedChannels,
+    restorationFor,
+    restoreConversation,
+    retainChannel,
+    retainedReturn,
+    forgetChannel,
+    releaseWindow,
+  } = useChannelRestoration(
+    connection,
+    team.id,
+    settings?.collapsedThreads ?? null,
   );
   const channelHistoryAccess = historyAccessScope.channels;
   const infoReadings = historyAccessScope.listReadings;
-  const retainedChannels = historyWindowScope.windows;
-  useLayoutEffect(() => () => retainedChannels.clear(), [retainedChannels]);
   const inbox = useWorkspaceThreadInbox(
     connection,
     team.id,
@@ -1300,14 +1301,6 @@ export function ChannelsWorkspace({
     inboxWasVisible.current = inbox.visible;
   }, [inbox.visible, inbox.model, setPage]);
   const collectionReading = useRef<TimelinePlace | null>(null);
-  const restoreVersion = useRef(0);
-  const [restoredChannel, setRestoredChannel] = useState<{
-    channelId: string;
-    request: Extract<TimelineRequest, { kind: "restore" | "return" }>;
-    place?: TimelinePlace;
-    composerHeight?: number;
-    owner?: typeof retainedChannels;
-  } | null>(null);
   const appliedSavedReturn =
     useRef<TeamWorkspace["messages"]["savedReturn"]>(null);
   const waitingChannel = useRef<number | null>(null);
@@ -1342,14 +1335,11 @@ export function ChannelsWorkspace({
     collections.open({ kind: "all", returnRow: place }, savedButton.current);
   });
   const restoration =
-    (!position || readingInbox) &&
-    restoredChannel?.channelId === chosen &&
-    (!restoredChannel.owner ||
-      (restoredChannel.owner === retainedChannels &&
-        !directoryDenied &&
-        chosen &&
-        publishedChannelIds.has(chosen)))
-      ? restoredChannel
+    !position || readingInbox
+      ? restorationFor(
+          chosen,
+          !directoryDenied && !!chosen && publishedChannelIds.has(chosen),
+        )
       : null;
   const returningComposerHeight = restoration?.composerHeight;
   const previousVisit = unreadVisitTime(
@@ -1375,21 +1365,11 @@ export function ChannelsWorkspace({
     previousVisit == null ? undefined : { userId, lastViewedAt: previousVisit },
     channelActive && !directoryDenied,
   );
-  useLayoutEffect(() => {
-    // The reader has taken this snapshot. Keep the route and coordinates,
-    // without holding another copy of the messages in navigation state.
-    if (restoration?.request.kind !== "return" || !restoration.request.window)
-      return;
-    // Keep accepting history commits until the new reader has subscribed.
-    if (
-      retainedChannels.get(restoration.channelId) === restoration.request.window
-    )
-      retainedChannels.delete(restoration.channelId);
-    const request = { ...restoration.request, window: undefined };
-    setRestoredChannel((current) =>
-      current === restoration ? { ...current, request } : current,
-    );
-  }, [restoration, retainedChannels]);
+  // Subscribe the new timeline before releasing its retained window.
+  useLayoutEffect(
+    () => releaseWindow(restoration),
+    [releaseWindow, restoration],
+  );
   const channelVisit = useChannelVisit(
     connection,
     team.id,
@@ -1845,7 +1825,7 @@ export function ChannelsWorkspace({
     const keepCurrentReading = !switchingChannel && !position && !inbox.visible;
     if (!returning && switchingChannel && !inbox.visible)
       rememberChannelReading();
-    const { collapsedThreads } = historyWindowScope;
+    const collapsedThreads = settings?.collapsedThreads ?? null;
     const retained =
       !returning &&
       switchingChannel &&
@@ -1853,8 +1833,9 @@ export function ChannelsWorkspace({
       unreadVisitTime(
         snapshot?.data.channels.find((room) => room.id === id),
         collapsedThreads,
-      ) === null &&
-      retainedChannels.has(id);
+      ) === null
+        ? retainedReturn(id)
+        : undefined;
     // A confirmed channel choice supersedes pending post reads even while
     // SQLite is saving it and the source pane still owns the screen.
     workspace.messages.cancelPending();
@@ -1879,68 +1860,8 @@ export function ChannelsWorkspace({
       if (switchingChannel || drawerOpener) closeThread();
     }
     if (returning) leaveSource();
-    const restoreRetained = retained
-      ? (accepted: boolean) => {
-          if (!accepted) {
-            retainedChannels.delete(id);
-            return;
-          }
-          const window = retainedChannels.get(id);
-          setRestoredChannel(
-            window
-              ? {
-                  channelId: id,
-                  request: {
-                    kind: "return",
-                    requestId: ++restoreVersion.current,
-                    rid: historyWindowScope.account.connection.rid,
-                    teamId: historyWindowScope.account.teamId,
-                    collapsedThreads,
-                    window,
-                  },
-                  place: window.place,
-                  composerHeight: window.composerHeight,
-                  owner: retainedChannels,
-                }
-              : null,
-          );
-        }
-      : undefined;
-    chooseChannel(id, restoreRetained, {
-      prepareRetained: retained
-        ? async (signal) => {
-            const window = retainedChannels.get(id);
-            if (!window || !hasOpeningQuotes(window.page.posts)) return;
-            const page = window.page;
-            const prepared = await connection.prepareOpeningPosts(
-              page.posts,
-              signal,
-            );
-            signal.throwIfAborted();
-            if (retainedChannels.get(id) !== window) return;
-            if (window.page === page) {
-              window.page = { ...page, posts: prepared };
-              return;
-            }
-            // Committed observations can update the retained page during
-            // the SQLite read. Project only cards that still belong to its rows.
-            const cards = new Map(
-              page.posts.map((post, index) => [
-                post.cards,
-                prepared[index].cards,
-              ]),
-            );
-            window.page = {
-              ...window.page,
-              posts: window.page.posts.map((post) => {
-                const projected = cards.get(post.cards);
-                return projected && projected !== post.cards
-                  ? { ...post, cards: projected }
-                  : post;
-              }),
-            };
-          }
-        : undefined,
+    chooseChannel(id, retained?.commit, {
+      prepareRetained: retained?.prepare,
       focusOnCommit: () =>
         quick?.focusDestination === true ||
         (quick?.origin != null && document.activeElement === quick.origin),
@@ -2455,35 +2376,13 @@ export function ChannelsWorkspace({
     });
   }
   function rememberChannelReading() {
-    if (
-      !chosen ||
-      !settings ||
-      position ||
-      directoryOpen ||
-      !timeline.page?.posts.length ||
-      (timeline.status !== "ready" &&
-        timeline.status !== "offline" &&
-        !(
-          timeline.status === "loading" &&
-          restoration?.request.kind === "return"
-        )) ||
-      timeline.notice === "forbidden"
-    )
-      return;
-    const pane = timeline.viewport.current;
-    if (!pane?.clientHeight) return;
-    retainedChannels.delete(chosen);
-    retainedChannels.set(chosen, {
-      page: timeline.page,
-      place: measureTimeline(pane, timeline.latest),
-      composerHeight: draftField.current
-        ?.closest(".draft-wrap")
-        ?.getBoundingClientRect().height,
-    });
-    if (retainedChannels.size > 4) {
-      const oldest = retainedChannels.keys().next();
-      if (!oldest.done) retainedChannels.delete(oldest.value);
-    }
+    if (chosen && !position && !directoryOpen)
+      retainChannel(
+        chosen,
+        timeline,
+        draftField.current,
+        restoration?.request.kind === "return",
+      );
   }
   function rememberInboxChannel() {
     const feed = timeline.viewport.current;
@@ -2566,25 +2465,6 @@ export function ChannelsWorkspace({
     revocationFocused.current = savedRevoked;
     post.focus({ preventScroll: true });
   });
-  function restoreConversation(
-    channelId: string | null,
-    reading: TimelinePlace | null,
-  ) {
-    const anchors = reading?.anchors
-      .filter(({ published }) => published)
-      .map(({ id }) => id);
-    if (channelId && reading && anchors?.length) {
-      setRestoredChannel({
-        channelId,
-        request: {
-          kind: "restore",
-          requestId: ++restoreVersion.current,
-          position: anchors,
-        },
-        place: reading,
-      });
-    } else setRestoredChannel(null);
-  }
   function returnToCollection() {
     if (focusRequest) restoreCollection(focusRequest.post.id);
   }
@@ -2935,14 +2815,7 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (directoryDenied) return;
     if (chosen && (historyDenied || timeline.status === "inaccessible")) {
-      retainedChannels.delete(chosen);
-      setRestoredChannel((current) =>
-        current?.owner === retainedChannels &&
-        current.channelId === chosen &&
-        current.place
-          ? { ...current, place: undefined, composerHeight: undefined }
-          : current,
-      );
+      forgetChannel(chosen);
     }
     if (chosen) {
       const previous = channelHistoryAccess.get(chosen);
@@ -2966,7 +2839,7 @@ export function ChannelsWorkspace({
     historyDenied,
     channelHistoryAccess,
     directoryDenied,
-    retainedChannels,
+    forgetChannel,
     timeline.firstInaccessiblePostTime,
     timeline.status,
   ]);
