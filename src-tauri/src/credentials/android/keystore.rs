@@ -105,15 +105,15 @@ pub(super) fn open(aad: &[u8], sealed: &[u8]) -> Result<Option<Vec<u8>>, Credent
     })
 }
 
-pub(super) fn login_changed() -> Result<(), CredentialError> {
+pub(super) fn login_changed() -> Result<bool, CredentialError> {
     with_vault(|env, vault| {
         env.call_method(
             vault,
             jni_str!("pushLoginChanged"),
-            jni_sig!(() -> void),
+            jni_sig!(() -> boolean),
             &[],
-        )?;
-        Ok(())
+        )?
+        .z()
     })
 }
 

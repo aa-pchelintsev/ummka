@@ -10,6 +10,8 @@ open class UmmkaApplication : Application() {
 
     private external fun initializeDocumentResolver(resolver: DeviceDocuments)
 
+    internal open fun schedulePushSync(): Boolean = PushAccounts.schedule(this)
+
     override fun onCreate() {
         super.onCreate()
         // The isolated PDF service has its own UID and receives only file descriptors.

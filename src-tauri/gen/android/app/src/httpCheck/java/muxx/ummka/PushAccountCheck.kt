@@ -60,6 +60,13 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     vault("deleted:$port")
     stage("push-rollback")
     check(PushAccounts.sync("initial"))
+    val application = app.applicationContext as HttpCheckApplication
+    application.acceptPushSync = false
+    try {
+        vault("refusal:$port")
+    } finally {
+        application.acceptPushSync = true
+    }
     vault("rollback:$port")
     check(PushAccounts.registered(north))
     check(PushAccounts.sync("initial"))
@@ -74,7 +81,7 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     check(manager.activeNotifications.all { it.tag?.matches(Regex("push[.][0-9a-f]{64}")) == true })
     check(manager.activeNotifications.map { it.notification.contentIntent }.distinct().size == 2)
     stage("push-read")
-    val sessions = SessionVault(app)
+    val sessions = SessionVault(application)
     check(sessions.pushCards(north, "") == post)
     stage("push-remove")
     sessions.pushCards(north, post)

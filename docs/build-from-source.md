@@ -124,7 +124,7 @@ On a device with Google Play services, open Ummka from the launcher, allow notif
 
 Each change reads the registry ETag and sends it back in If-Match. A confirmed DELETE prevents older requests from restoring a binding. A timeout alone leaves the result unknown. The client keeps a pending flag until it reconciles the registration or removes the local login. It never keeps old credentials on disk for cleanup after sign-out. Local removal without connectivity can leave a remote registration active.
 
-A stopped worker checks cancellation after blocking preparation and before sending a write. Sign-out interrupts an active refresh on that server. A local cleanup that outlives the three-second deadline keeps sync from replacing the registration until the write finishes.
+Before removing a binding for a login still on disk, Ummka requires confirmation that Android has scheduled recovery. If scheduling fails, a replacement must commit before removal. A stopped worker checks cancellation after blocking preparation and before sending a write. Sign-out interrupts an active refresh on that server. A local cleanup that outlives the three-second deadline keeps sync from replacing the registration until the write finishes.
 
 Before a release, check the following on a test server.
 
@@ -143,7 +143,7 @@ Before a release, check the following on a test server.
 13. Confirm DELETE, delay the SQLite write past the deadline and refuse logout. Verify that sync waits for cleanup and then restores the surviving login. Repeat with a failed replacement sign-in.
 14. On a clean install, decline notifications, sign in and close the activity. Grant notifications in Android Settings. Verify that Firebase automatic token refresh starts and a later token change updates the registration without opening Ummka.
 15. In flat history, read a channel locally and on another device while the membership endpoint is unavailable. Check that the signed receipt clears covered replies and leaves newer ones. In collapsed mode, check that an unread thread stays visible.
-16. With no pending sync, replace a login and stop the process after the plugin confirms DELETE but before SQLite commits. Keep the activity closed. Check that the persisted job registers the original login again.
+16. With no pending sync, replace a login and stop the process after the plugin confirms DELETE but before SQLite commits. Keep the activity closed. Check that the persisted job registers the original login again. Repeat with an empty queue, scheduler refusal and a failed replacement commit. Verify the original binding never leaves the server.
 
 ### Android checks
 

@@ -213,15 +213,27 @@ impl CredentialStore for AndroidCredentialStore {
         let guard = lock.blocking_read();
         let mut db = self.connect()?;
         let mut same_session = false;
+        let mut deferred = None;
         if push::registration(&db, account)?.needs_delete()
             && let Ok(Some(old)) = Self::read_token(&db, account)
         {
             same_session = old.secret() == token.secret();
             if !same_session {
-                push::remove_previous(account, &old);
+                // Only remove a still-saved login if Android accepted durable
+                // recovery. On refusal, wait until the replacement commits.
+                if push::retry() {
+                    push::remove_previous(account, &old);
+                } else {
+                    deferred = Some(old);
+                }
             }
         }
         let saved = self.save_login(&mut db, account, token, same_session);
+        if saved.is_ok()
+            && let Some(old) = deferred
+        {
+            push::remove_previous(account, &old);
+        }
         drop(guard);
         // A failed transaction can leave the original login signed in after
         // its remote registration was removed. Reconcile whichever row won.

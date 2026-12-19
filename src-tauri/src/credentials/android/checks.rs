@@ -58,14 +58,18 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
             Ok(())
         };
-        if step == "rollback" {
+        if matches!(step, "rollback" | "refusal") {
             let login = Account::new(&format!("{base}/north"), FIRST)?;
             let db = store.connect()?;
             reject_commits(&db)?;
             let result = store.save(&login, &SessionToken::new("next-login")?);
             allow_commits(&db)?;
             assert!(result.is_err());
-            control("deleted")?;
+            control(if step == "refusal" {
+                "bound"
+            } else {
+                "deleted"
+            })?;
             assert!(
                 store
                     .read(&login)?
