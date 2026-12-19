@@ -29,6 +29,22 @@ export async function checkComposerTools({
     )
       throw Error("The reply must grow and keep the last line visible");
   });
+  flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Preview" })));
+  const longPreview = ui.getByRole("region", { name: "Message preview" });
+  await waitFor(() => {
+    const limit = parseFloat(
+      editor.style.getPropertyValue("--draft-text-limit"),
+    );
+    if (
+      !(longPreview.offsetHeight <= limit && longPreview.scrollHeight > limit)
+    )
+      throw Error("The preview including padding must fit the draft limit");
+  });
+  const line = Math.ceil(parseFloat(getComputedStyle(reply).lineHeight));
+  longPreview.style.setProperty("--draft-text-limit", `${line}px`);
+  if (longPreview.offsetHeight > line)
+    throw Error("The minimum preview height exceeds one line");
+  flushSync(() => fireEvent.keyDown(longPreview, { key: "Escape" }));
   flushSync(() => fireEvent.input(reply, { target: { value: start } }));
   await waitFor(() => {
     if (reply.clientHeight !== initialHeight || channel.value !== neighbor)

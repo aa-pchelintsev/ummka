@@ -68,6 +68,11 @@
   overscroll-behavior: contain;
   outline-offset: -2px;
 }
+.draft-box .composer-preview {
+  box-sizing: border-box;
+  min-block-size: min(38px, var(--draft-text-limit, 38px));
+  padding-block: clamp(0px, (var(--draft-text-limit, 3em) - 1.5em) / 2, 8px);
+}
 .composer-preview > ul {
   display: flex;
   flex-wrap: wrap;

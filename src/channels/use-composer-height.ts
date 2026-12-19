@@ -58,6 +58,18 @@ export function useComposerHeight(
         ? content.getBoundingClientRect().top - pane.getBoundingClientRect().top
         : 0;
       const available = height - top - (wrap.offsetHeight - body.offsetHeight);
+      const files = box.querySelector<HTMLElement>(".draft-attachments");
+      if (files) {
+        const minimum = Math.max(
+          line,
+          parseFloat(getComputedStyle(field).minHeight),
+        );
+        const cap = Math.max(
+          0,
+          Math.floor(available + files.offsetHeight - minimum),
+        );
+        files.style.setProperty("--draft-files-limit", `${cap}px`);
+      }
       const lines = Math.min(
         Math.max(2, Math.round(room / line)),
         Math.max(1, Math.floor(available / line)),
