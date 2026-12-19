@@ -161,6 +161,8 @@ export function accountThreadHistorySync(
   let resumeAt = 0;
   let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   let opening: string | undefined;
+  // A rate-limit pause ends the drain, but not the queue's turn.
+  let ordinaryTurn = false;
   // Direct and group conversations can appear under multiple teams.
   const keyOf = (a: ThreadHistoryAddress) =>
     JSON.stringify([a.channelId, a.rootId, a.collapsedThreads]);
@@ -325,6 +327,19 @@ export function accountThreadHistorySync(
     return false;
   }
 
+  function canRefreshNow(job: Job) {
+    if (
+      !job.refresh ||
+      job.readSummary ||
+      job.checkNext ||
+      (job.checkVisit && reconcileVisit)
+    )
+      return false;
+    // A queued verification starts at the latest page. Its subsequent
+    // pages walk the archive and must keep their signed cursor.
+    return job.verify ? !job.older : !job.forward && !job.olderTurn;
+  }
+
   async function drain() {
     if (running) return;
     running = true;
@@ -334,8 +349,16 @@ export function accountThreadHistorySync(
         const eligible = [...jobs.entries()].filter(
           ([, job]) => job.retryAt <= now,
         );
+        // Give a fresh tail one early turn. Leave the next ordinary turn
+        // in queue order so a busy account still fills older pages.
+        const visit = eligible.find(([key]) => key === opening);
+        const refreshTurn: [string, Job] | undefined =
+          visit || ordinaryTurn
+            ? undefined
+            : eligible.find(([, job]) => canRefreshNow(job));
         const first =
-          eligible.find(([key]) => key === opening) ??
+          visit ??
+          refreshTurn ??
           eligible.find(([, job]) => !job.readSummary) ??
           eligible[0];
         if (!first || resumeAt > now) {
@@ -352,6 +375,7 @@ export function accountThreadHistorySync(
         }
         const [key, job] = first;
         if (key === opening) opening = undefined;
+        else ordinaryTurn = Boolean(refreshTurn);
         const refresh = job.refresh;
         const olderTurn = job.olderTurn;
         let complete: boolean;
@@ -471,6 +495,7 @@ export function accountThreadHistorySync(
       if (promoted) void drain();
       return existing.promise;
     }
+    if (!jobs.size) ordinaryTurn = false;
     const promise: Promise<void> = new Promise<void>((resolve, reject) => {
       jobs.set(key, {
         address,

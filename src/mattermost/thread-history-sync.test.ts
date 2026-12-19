@@ -767,3 +767,102 @@ test("an original saved by a page queued during Retry-After needs no quote GET",
     vi.useRealTimers();
   }
 });
+
+test("an opening and fresh replies get a turn ahead of archive pages without starving them", async () => {
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(19)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+    async ({ rootId, direction, cursor }) => {
+      calls.push(`${rootId} ${direction} ${cursor?.id ?? "head"}`);
+      return { kind: "page", next: null };
+    },
+  );
+  const thread = (rootId: string) => ({ ...address, rootId });
+  const archive = ["active", "older", "oldest"].map((id) =>
+    worker.ensure(thread(id), false, true),
+  );
+  const fresh = worker.ensure(thread("updated"));
+  expect(worker.ensure(thread("updated"))).toBe(fresh);
+  const alsoFresh = worker.ensure(thread("second"), false, true);
+  expect(worker.ensure(thread("second"))).toBe(alsoFresh);
+  const opening = worker.ensure(thread("opened"), true, false, true);
+  await Promise.all([...archive, fresh, alsoFresh, opening]);
+  expect(calls).toEqual([
+    "active up head",
+    "opened down 19",
+    "updated down 19",
+    "older up head",
+    "second up head",
+    "oldest up head",
+    "second down 19",
+  ]);
+});
+
+test("a promoted refresh leaves an ordinary turn after the account retry deadline", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    const calls: string[] = [];
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({ kind: "missing" }),
+      async ({ rootId }) => {
+        calls.push(rootId);
+        if (rootId === "fresh" && calls.length === 2)
+          throw new ResponseError(
+            new Response(null, {
+              status: 429,
+              headers: { "retry-after": "3" },
+            }),
+          );
+        return { kind: "inaccessible" };
+      },
+    );
+    const active = worker.ensure(address, false, true);
+    const archive = worker.ensure(
+      { ...address, rootId: "archive" },
+      false,
+      true,
+    );
+    const refresh = worker.ensure({ ...address, rootId: "fresh" });
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(calls).toEqual([address.rootId, "fresh"]);
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all([active, archive, refresh]);
+    expect(calls).toEqual([address.rootId, "fresh", "archive", "fresh"]);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("a superseded visit delta does not take a ready reply refresh turn", async () => {
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({ kind: "missing" }),
+    async ({ rootId }) => {
+      calls.push(rootId);
+      return { kind: "inaccessible" };
+    },
+    async ({ rootId }) => {
+      calls.push(`visit ${rootId}`);
+      return { verify: false };
+    },
+  );
+  await Promise.all([
+    worker.ensure(address, false, true),
+    worker.ensure({ ...address, rootId: "previous" }, true, false, true),
+    worker.ensure({ ...address, rootId: "fresh" }),
+    worker.ensure({ ...address, rootId: "current" }, true, false, true),
+  ]);
+  expect(calls.slice(0, 3)).toEqual([address.rootId, "visit current", "fresh"]);
+  expect(calls).toContain("visit previous");
+});
