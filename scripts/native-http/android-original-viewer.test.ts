@@ -19,7 +19,7 @@ const finished = `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}\nINST
 function viewer(
   commands: string[][],
   snapshots: (index: number) => string | Error,
-  stopResult = `${stopping}\n${finished}`,
+  stopResult: string | Error = `${stopping}\n${finished}`,
 ) {
   let finish!: (output: string) => void;
   let fail!: (error: Error) => void;
@@ -56,6 +56,7 @@ function viewer(
           return `Broadcast completed: result=-1, data="snapshot:${reply}"`;
         }
         case "stop":
+          if (stopResult instanceof Error) throw stopResult;
           finish(stopResult);
           return "Broadcasting: Intent";
       }
@@ -150,7 +151,10 @@ test("shutdown needs both watcher receipts in order from the same process", asyn
         `${app}/.MainActivity`,
         "1",
       ),
-      message,
+      (error) =>
+        error instanceof AggregateError &&
+        error.errors[0] === back &&
+        message.test(String(error.errors[1])),
     );
     assert.equal(
       commands.filter(
@@ -159,6 +163,26 @@ test("shutdown needs both watcher receipts in order from the same process", asyn
       1,
     );
   }
+});
+
+test("an offline cleanup retains the original viewer failure", async () => {
+  const commands: string[][] = [];
+  const offline = Error("adb: device offline");
+  const snapshot = () =>
+    `${pid}:${Buffer.from(xml.replace("Ummka &amp; viewer", "Ummka viewer check")).toString("base64")}`;
+  await assert.rejects(
+    checkAndroidViewerGrant(
+      viewer(commands, snapshot, offline),
+      app,
+      `${app}/.MainActivity`,
+      "1",
+    ),
+    (error) => {
+      assert(error instanceof AggregateError);
+      assert.deepEqual(error.errors, [back, offline]);
+      return true;
+    },
+  );
 });
 
 test("an unexpected process exit or another process's XML never authorizes a tap", async () => {
