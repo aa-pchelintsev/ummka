@@ -204,6 +204,8 @@ test("a retired emoji reader cannot publish a delayed miss", async () => {
   const old = new AbortController();
   const miss = vi.fn();
   const sources = accountImageSources(1, life.signal, miss);
+  const notify = vi.fn();
+  sources.onMissingEmoji(notify);
   const target = { kind: "emoji", id: "a".repeat(26) } as const;
   vi.mocked(invoke)
     .mockResolvedValueOnce("picture")
@@ -224,6 +226,7 @@ test("a retired emoji reader cannot publish a delayed miss", async () => {
   finish({ status: 404 });
   await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   expect(miss).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
   life.abort();
 });
 
@@ -255,6 +258,8 @@ test("a confirmed emoji miss revokes the address and excludes it from reuse", as
   const reader = new AbortController();
   const miss = vi.fn();
   const sources = accountImageSources(1, life.signal, miss);
+  const notify = vi.fn();
+  sources.onMissingEmoji(notify);
   const target = { kind: "emoji", id: "a".repeat(26) } as const;
   vi.mocked(invoke).mockResolvedValueOnce("old").mockResolvedValue(undefined);
   const first = await sources.acquire(target, reader.signal);
@@ -264,6 +269,7 @@ test("a confirmed emoji miss revokes the address and excludes it from reuse", as
     path: "old",
   });
   expect(miss).toHaveBeenCalledExactlyOnceWith(target.id);
+  expect(notify).toHaveBeenCalledExactlyOnceWith(target.id);
   reader.abort();
   expect(sources.peek(target)).toBeUndefined();
   vi.mocked(invoke).mockResolvedValueOnce("new");

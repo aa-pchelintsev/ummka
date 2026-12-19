@@ -76,13 +76,16 @@ impl AccountHistory {
             tx.execute("DELETE FROM recent_emoji WHERE emoji_id=?", [id])?;
             Ok(())
         })?;
-        self.write(|_| {
+        // The committed deletion already excludes these bytes. An unwritable
+        // disposable cache must not trigger retries of a successful history write.
+        let _ = self.write(|_| {
             if path.is_file() {
                 let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
                 db.execute("DELETE FROM emoji WHERE id=?", [id])?;
             }
             Ok(())
-        })
+        });
+        Ok(())
     }
 
     pub(crate) fn cached_emoji(&mut self, id: &str) -> Result<Option<EmojiImage>, HistoryError> {

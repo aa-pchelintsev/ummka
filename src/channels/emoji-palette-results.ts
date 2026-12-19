@@ -72,18 +72,22 @@ function createCatalog(account: EmojiCatalogAccount) {
     pump();
   }
 
+  function markMissing(id: string) {
+    if (denied || browse.missing?.has(id)) return;
+    received.delete(id);
+    pending.delete(id);
+    checks.delete(id);
+    publish({
+      ...browse,
+      entries: browse.entries.filter((entry) => entry.id !== id),
+      missing: new Set(browse.missing).add(id),
+    });
+  }
+
   async function load(id: string, verifyAbsence: boolean) {
     if (!verifyAbsence) return prefetch?.(id);
     const started = revision;
-    if ((await verify?.(id)) && started === revision) {
-      received.delete(id);
-      pending.delete(id);
-      publish({
-        ...browse,
-        entries: browse.entries.filter((entry) => entry.id !== id),
-        missing: new Set(browse.missing).add(id),
-      });
-    }
+    if ((await verify?.(id)) && started === revision) markMissing(id);
   }
 
   // Leave two native transfers available for tiles even before the first paint.
@@ -155,6 +159,7 @@ function createCatalog(account: EmojiCatalogAccount) {
     publish(retiredBrowse);
   }
 
+  account.imageSources?.onMissingEmoji?.(markMissing);
   account.lifetime?.addEventListener("abort", revoke, { once: true });
   if (denied) browse = retiredBrowse;
 

@@ -371,3 +371,34 @@ test("retains results on a transient failure, then retires them and an in-flight
   expect(other.getSnapshot().browse.entries).toEqual([]);
   expect(other.getSnapshot().denied).toBe(false);
 });
+
+test("a visible tile can retire an ID returned by the catalog before deletion", async () => {
+  const api = account();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 2))
+    .mockRejectedValue(new Error("offline"));
+  let missing!: (id: string) => void;
+  const connection = {
+    ...api,
+    imageSources: {
+      onMissingEmoji(listener: (id: string) => void) {
+        missing = listener;
+      },
+      peek: () => undefined,
+      acquire: vi.fn(),
+    },
+  };
+  const picker = openEmojiPaletteResults(connection);
+  await picker.refresh();
+  expect(picker.getSnapshot().browse.entries).toHaveLength(2);
+  missing(row(0).id);
+  expect(picker.getSnapshot().browse.entries.map((entry) => entry.id)).toEqual([
+    row(1).id,
+  ]);
+  picker.close();
+  const next = openEmojiPaletteResults(connection);
+  await next.refresh();
+  expect(next.getSnapshot().browse.phase).toBe("failed");
+  expect(next.getSnapshot().browse.missing?.has(row(0).id)).toBe(true);
+  next.close();
+});

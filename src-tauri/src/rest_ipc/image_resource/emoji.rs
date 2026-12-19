@@ -82,11 +82,6 @@ pub(super) async fn discard(
     sessions: &AccountSessions,
     id: String,
 ) -> Result<(), ExchangeError> {
-    let transfer = owner
-        .http
-        .emoji_transfer(&id)
-        .ok_or(ExchangeError::UnknownConnection)?;
-    let _guard = transfer.lock().await;
     owner
         .http
         .emoji_state()
@@ -101,10 +96,34 @@ pub(super) async fn discard(
         .lock()
         .unwrap()
         .retain(|(key, _)| key != &id);
-    // Physical eviction is best effort. A failed write cannot undo a signed 404.
-    let _ = owner
-        .with_history(sessions, move |history| history.discard_emoji(&id))
-        .await;
+    let key = id.clone();
+    if owner
+        .with_history(sessions, move |history| history.discard_emoji(&key))
+        .await
+        .is_err()
+        && let Some(login) = owner.http.for_login_work()
+    {
+        // A busy history writer can outlive this window. Retry on the same
+        // login, releasing the history mutex between attempts.
+        let sessions = sessions.clone();
+        tauri::async_runtime::spawn(async move {
+            let retry = Session::new(login);
+            for delay in [100, 1000, 5000] {
+                tokio::select! {
+                    _ = retry.lifetime.cancelled() => return,
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {}
+                }
+                let key = id.clone();
+                if retry
+                    .with_history(&sessions, move |history| history.discard_emoji(&key))
+                    .await
+                    .is_ok()
+                {
+                    break;
+                }
+            }
+        });
+    }
     Ok(())
 }
 
@@ -153,10 +172,17 @@ pub(super) async fn read(
     } else {
         TRANSFER_TIMEOUT
     };
-    let mut response = tokio::time::timeout(timeout, fetch)
+    let result = tokio::time::timeout(timeout, fetch)
         .await
-        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
+        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?;
     drop(permit);
+    if matches!(result, Err(StatusCode::NOT_FOUND)) {
+        // image_response only returns 404 for a verified Mattermost missing ID.
+        discard(owner, sessions, id.to_owned())
+            .await
+            .map_err(|_| StatusCode::FORBIDDEN)?;
+    }
+    let mut response = result?;
     if let Some(expires) = response
         .extensions_mut()
         .remove::<std::time::SystemTime>()
@@ -352,6 +378,72 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(tile.body(), &[8]);
+    }
+
+    #[tokio::test]
+    async fn visible_emoji_deletion_retries_a_failed_history_write_across_reconnect() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = Arc::new(TestVault::with_history(root.path().to_owned()));
+        let sessions = using(vault.clone());
+        let site = "https://deleted.example.test";
+        let user = "a".repeat(26);
+        sessions.activate(site, &user, "test").await.unwrap();
+        let owner = Session::new(
+            RestConnection::new(site)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap(),
+        );
+        let id = "b".repeat(26);
+        let mut history = owner.http.open_history(&sessions).await.unwrap();
+        history
+            .remember_recent_emoji(&crate::history::RecentEmoji::Custom {
+                id: id.clone(),
+                name: "gone".into(),
+            })
+            .unwrap();
+        history.write(|tx|tx.execute_batch(
+            "CREATE TRIGGER blocked BEFORE INSERT ON deleted_emoji BEGIN SELECT RAISE(ABORT,'busy'); END;"
+        )).unwrap();
+        let fetch = async { Err(StatusCode::NOT_FOUND) };
+        assert_eq!(
+            read(&owner, &sessions, &id, false, fetch)
+                .await
+                .unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+        assert!(
+            owner
+                .http
+                .emoji_state()
+                .unwrap()
+                .missing
+                .lock()
+                .unwrap()
+                .contains(&id)
+        );
+        assert_eq!(history.read_recent_emoji().unwrap().len(), 1);
+        drop(owner);
+        history
+            .write(|tx| tx.execute_batch("DROP TRIGGER blocked"))
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while !history.read_recent_emoji().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let restarted = using(vault);
+        let login = RestConnection::new(site)
+            .unwrap()
+            .for_account(&restarted, &user)
+            .await
+            .unwrap();
+        let mut reopened = login.open_history(&restarted).await.unwrap();
+        assert!(reopened.read_recent_emoji().unwrap().is_empty());
+        assert!(!reopened.can_warm_emoji(&id).unwrap());
     }
 
     #[tokio::test]
