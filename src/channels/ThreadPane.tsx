@@ -2068,6 +2068,7 @@ type FeedProps = {
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
   jumpFocused: boolean;
+  rootFocused: boolean;
   openingAnchor?: { id: string; offset: number };
   place: FeedPlace;
   edge?: Direction;
@@ -2418,6 +2419,16 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       }
     }
   }
+  private pageSettled(previous: FeedProps) {
+    const { state } = this.props;
+    return (
+      (previous.state.up.status === "loading" &&
+        state.up.status !== "loading") ||
+      (previous.state.down.status === "loading" &&
+        state.down.status !== "loading")
+    );
+  }
+
   getSnapshotBeforeUpdate(previous: FeedProps): FeedSnapshot | null {
     const pane = this.pane.current;
     const focused = document.activeElement;
@@ -2438,8 +2449,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       this.positionOpeningReply &&
       previous.focusedId &&
       previous.focusedId === this.props.focusedId &&
-      (previous.state.up.status === "loading" ||
-        previous.state.down.status === "loading") &&
+      this.pageSettled(previous) &&
       isReadingVisible(pane)
     ) {
       const row =
@@ -2467,6 +2477,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         : undefined;
     return {
       jumpFocused: focused === this.jumpButton.current,
+      rootFocused: Boolean(
+        focused && pane.contains(focused) && focused.closest(".thread-root"),
+      ),
       openingAnchor,
       place: append ? { ...place, atEnd: append === "end" } : place,
       edge: edge === "up" || edge === "down" ? edge : undefined,
@@ -2683,7 +2696,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     if (isReadingVisible(pane)) {
       const { openingAnchor } = snapshot;
       const row = openingAnchor && this.postRow(pane, openingAnchor.id);
-      if (openingAnchor && row) {
+      // A live projection can settle the older edge and append a reply
+      // in the same commit. Preserve the verified end in that case.
+      if (openingAnchor && row && !followsReply) {
         restoreTimelineAnchor(pane, row, {
           top: place.top,
           offset: openingAnchor.offset + threadReplyEntranceY(row),
@@ -2728,12 +2743,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.placeOpeningEnd();
     this.placeUnread();
     this.placeAcceptedReply();
-    if (
-      this.positionOpeningReply &&
-      (previous.state.up.status === "loading" ||
-        previous.state.down.status === "loading")
-    ) {
-      this.centerOpeningReply(false);
+    if (this.positionOpeningReply && this.pageSettled(previous)) {
+      if (!followsReply) this.centerOpeningReply(false);
       if (
         this.props.focusedId &&
         state.up.status !== "loading" &&
@@ -2744,8 +2755,11 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.rememberPlace();
     this.observeUnread();
     if (document.activeElement === document.body) {
-      // A confirmed empty discussion unmounts the focused jump button.
-      if (snapshot.jumpFocused && !this.jumpButton.current)
+      // The first older page can replace the temporary root with a continuation.
+      if (
+        (snapshot.jumpFocused && !this.jumpButton.current) ||
+        (snapshot.rootFocused && !pane.querySelector(".thread-root"))
+      )
         pane.focus({ preventScroll: true });
       else postFocus?.(pane);
     }

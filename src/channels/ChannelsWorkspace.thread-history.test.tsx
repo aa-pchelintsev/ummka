@@ -27,6 +27,7 @@ import {
   foreign,
   general,
   inboxItem,
+  liveReply,
   localRoot,
   notificationHistory,
   notificationMembership,
@@ -2120,132 +2121,198 @@ test.each(["inbox", "channel"] as const)(
   },
 );
 
-test.each([
-  { first: "up", scenario: "editor" },
-  { first: "down", scenario: "editor" },
-  { first: "up", scenario: "wheel" },
-  { first: "down", scenario: "root" },
-  { first: "down", scenario: "root at end" },
-  { first: "down", scenario: "short" },
-] as const)(
-  "a notification anchors the linked reply until manual scrolling ($first first, $scenario)",
-  async ({ first, scenario }) => {
-    const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
-    const later = {
-      ...reply,
-      id: "l".repeat(26),
-      message: "Later reply",
-      createAt: 250,
-      updateAt: 250,
-    };
-    const continuation =
-      scenario === "root" ? { id: later.id, createAt: later.createAt } : null;
-    const account = mount(true, true, { writable: true });
-    const incoming = { ...reply, userId: foreign };
-    const earlier = {
-      ...reply,
-      id: "k".repeat(26),
-      message: "Earlier reply",
-      createAt: 150,
-      updateAt: 150,
-    };
-    const post = localRoot();
-    const { state } = notificationMembership(
-      account,
-      post,
+async function openLinkedReply(
+  options: { more?: "up" | "down"; short?: boolean } = {},
+) {
+  const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
+  const later = {
+    ...reply,
+    id: liveReply.postId,
+    userId: foreign,
+    message: "Later reply",
+    createAt: 250,
+    updateAt: 250,
+  };
+  const continuation: { id: string; createAt: number } | null =
+    options.more === "down" ? { id: later.id, createAt: later.createAt } : null;
+  const { account, deliver } = liveWorkspace();
+  let live = false;
+  const incoming = { ...reply, userId: foreign };
+  const earlier = {
+    ...reply,
+    id: "k".repeat(26),
+    message: "Earlier reply",
+    createAt: 150,
+    updateAt: 150,
+  };
+  const older =
+    options.more === "up"
+      ? { id: earlier.id, createAt: earlier.createAt }
+      : null;
+  const post = localRoot();
+  const { state } = notificationMembership(
+    account,
+    post,
+    incoming,
+    "notification",
+  );
+  state.unreadReplies = 1;
+  account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+  const gates = { up: deferred<void>(), down: deferred<void>() };
+  let up = false;
+  let down = false;
+  account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
+  const boundary = (loaded: boolean, next: typeof continuation) => {
+    const cursor = loaded
+      ? next
+      : { id: incoming.id, createAt: incoming.createAt };
+    return cursor
+      ? { kind: "remote" as const, cursor }
+      : { kind: "end" as const };
+  };
+  account.readThreadWindow.mockImplementation(async () => ({
+    kind: "ready",
+    root: post,
+    replies: [
+      ...(up ? [earlier] : []),
       incoming,
-      "notification",
-    );
-    state.unreadReplies = 1;
-    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
-    const gates = { up: deferred<void>(), down: deferred<void>() };
-    let up = false;
-    let down = false;
-    account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
-    const remote = {
-      kind: "remote" as const,
-      cursor: { id: incoming.id, createAt: incoming.createAt },
-    };
-    account.readThreadWindow.mockImplementation(async () => ({
-      kind: "ready",
-      root: post,
-      replies: [
-        ...(up ? [earlier] : []),
-        incoming,
-        ...(continuation && down ? [later] : []),
-      ].map((r) => ({
-        ...r,
-        messageSource: null,
-      })),
-      up: up ? { kind: "end" } : remote,
-      down: !down
-        ? remote
-        : continuation
-          ? { kind: "remote", cursor: continuation }
-          : { kind: "end" },
-    }));
-    account.readThreadPage.mockImplementation(async ({ direction }) => {
-      await gates[direction].promise;
-      if (direction === "up") up = true;
-      else down = true;
+      ...((continuation && down) || live ? [later] : []),
+    ].map((r) => ({
+      ...r,
+      messageSource: null,
+    })),
+    up: boundary(up, older),
+    down: boundary(down, continuation),
+  }));
+  account.readThreadPage.mockImplementation(async ({ direction, cursor }) => {
+    if (!cursor && live)
       return {
         ...page,
         root: { ...root, isFollowing: true },
-        replies: direction === "up" ? [earlier] : continuation ? [later] : [],
-        next: direction === "up" ? null : continuation,
+        replies: [incoming, later],
       };
-    });
-    await screen.findByText(root.message);
-    account.setPosition(replyNotification(account.rid, incoming));
-    const feed = await screen.findByRole("region", { name: "Replies" });
-    const row = (await within(feed).findByText(incoming.message)).closest(
-      "article",
-    );
-    if (!row) throw Error("Missing linked reply");
-    const editor = await screen.findByRole("textbox", {
-      name: "Reply in thread…",
-    });
-    const expanded = () =>
-      scenario !== "short" && feed.textContent?.includes(earlier.message);
-    Object.defineProperties(feed, {
-      clientHeight: { value: 300 },
-      scrollHeight: { get: () => (expanded() ? 1200 : 300) },
-    });
-    feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
-    row.getBoundingClientRect = () =>
-      new DOMRect(0, (expanded() ? 1090 : 120) - feed.scrollTop, 400, 60);
-    const start = feed.querySelector<HTMLElement>(
-      ".thread-root [data-post-id]",
-    );
-    if (start)
-      start.getBoundingClientRect = () =>
-        new DOMRect(0, -feed.scrollTop, 400, 70);
-    if (scenario !== "short") act(() => editor.focus());
-    if (scenario === "wheel") fireEvent.wheel(feed, { deltaY: 30 });
+    await gates[direction].promise;
+    if (direction === "up") up = true;
+    else down = true;
+    return {
+      ...page,
+      root: { ...root, isFollowing: true },
+      replies:
+        direction === "up" ? [earlier] : continuation || live ? [later] : [],
+      next: direction === "up" ? older : continuation,
+    };
+  });
+  await screen.findByText(root.message);
+  account.setPosition(replyNotification(account.rid, incoming));
+  const feed = await screen.findByRole("region", { name: "Replies" });
+  const row = (await within(feed).findByText(incoming.message)).closest(
+    "article",
+  );
+  if (!row) throw Error("Missing linked reply");
+  const editor = await screen.findByRole("textbox", {
+    name: "Reply in thread…",
+  });
+  const expanded = () =>
+    !options.short && feed.textContent?.includes(earlier.message);
+  Object.defineProperties(feed, {
+    clientHeight: { value: 300 },
+    scrollHeight: {
+      get: () =>
+        expanded()
+          ? 1200
+          : feed.textContent?.includes(later.message) && live
+            ? 550
+            : 300,
+    },
+  });
+  feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+  row.getBoundingClientRect = () =>
+    new DOMRect(0, (expanded() ? 1090 : 120) - feed.scrollTop, 400, 60);
+  const start = feed.querySelector<HTMLElement>(".thread-root [data-post-id]");
+  if (!start) throw Error("Missing opening root");
+  start.getBoundingClientRect = () => new DOMRect(0, -feed.scrollTop, 400, 70);
+
+  return {
+    feed,
+    row,
+    editor,
+    start,
+    settle: (edge: "up" | "down") => act(async () => gates[edge].resolve()),
+    async append() {
+      live = true;
+      await deliver(liveReply);
+      await within(feed).findByText(later.message);
+    },
+    parked: () =>
+      openInbox.mock.results.at(-1)?.value.readingPlace(general, post.id),
+  };
+}
+
+test.each(["up", "down"] as const)(
+  "a notification keeps the linked reply visible with focus in the editor (%s first)",
+  async (first) => {
+    const { feed, row, editor, start, settle } = await openLinkedReply();
+    act(() => editor.focus());
     for (const edge of [first, first === "up" ? "down" : "up"] as const) {
-      const control =
-        edge === "up" && scenario.startsWith("root")
-          ? start?.querySelector("button")
-          : editor;
-      if (!control) throw Error("Missing root control");
-      if (edge === "up") act(() => control.focus());
-      await act(async () => gates[edge].resolve());
-      if (up) expect(document.activeElement).toBe(control);
-      if (!up) expect(feed.contains(start)).toBe(true);
-      if (scenario === "wheel" || scenario.startsWith("root"))
-        expect(feed.scrollTop).toBe(0);
-      else {
-        expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
-        expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-          feed.clientHeight,
-        );
-      }
+      await settle(edge);
+      if (first === "down" && edge === "down")
+        expect(feed.contains(start)).toBe(true);
+      expect(document.activeElement).toBe(editor);
+      expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+      expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        feed.clientHeight,
+      );
     }
-    expect(within(feed).getByText(earlier.message)).toBeTruthy();
-    if (scenario === "short") {
-      const inbox = openInbox.mock.results.at(-1)?.value;
-      handleEscape();
-      expect(inbox?.readingPlace(general, post.id)?.place.atEnd).toBe(true);
+    expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+  },
+);
+
+test("scroll input releases the notification anchor", async () => {
+  const { feed, editor, settle } = await openLinkedReply();
+  act(() => editor.focus());
+  fireEvent.wheel(feed, { deltaY: 30 });
+  await settle("up");
+  await settle("down");
+  expect(feed.scrollTop).toBe(0);
+});
+
+test.each(["up", "down", undefined] as const)(
+  "a focused root control keeps its place or returns focus to the feed (continuation %s)",
+  async (more) => {
+    const { feed, editor, start, settle } = await openLinkedReply({ more });
+    act(() => editor.focus());
+    await settle("down");
+    const control = start.querySelector("button");
+    if (!control) throw Error("Missing root control");
+    act(() => control.focus());
+    await settle("up");
+    if (more === "up") {
+      expect(feed.contains(start)).toBe(false);
+      expect(document.activeElement).toBe(feed);
+    } else {
+      expect(document.activeElement).toBe(control);
+      expect(feed.scrollTop).toBe(0);
     }
   },
 );
+
+test("a short notification thread parks at its verified end", async () => {
+  const { editor, settle, parked } = await openLinkedReply({ short: true });
+  await settle("down");
+  act(() => editor.focus());
+  await settle("up");
+  handleEscape();
+  expect(parked()?.place.atEnd).toBe(true);
+});
+
+test("a notification at the verified end follows a live reply while the older page is pending", async () => {
+  const { editor, feed, settle, append } = await openLinkedReply();
+  act(() => editor.focus());
+  await settle("down");
+  await append();
+  expect(document.activeElement).toBe(editor);
+  expect(feed.scrollTop).toBeGreaterThanOrEqual(
+    feed.scrollHeight - feed.clientHeight,
+  );
+  await settle("up");
+});
