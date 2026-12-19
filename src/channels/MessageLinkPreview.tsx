@@ -127,6 +127,7 @@ function Permalink({
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
   const initialReference = useRef(reference);
+  const [deleted, setDeleted] = useState(false);
   const connection = account?.connection;
   const nameFormat = account?.nameFormat;
   const isOnline = useEffectEvent(() => Boolean(account?.online));
@@ -146,6 +147,8 @@ function Permalink({
   const reveal = useRef(false);
   const { channelId, postId, channelType, team } = reference;
   useLayoutEffect(() => {
+    // Deletion is final for this keyed source, even across reconnects.
+    if (deleted) return;
     const seed =
       initialReference.current &&
       openingQuote(initialReference.current, nameFormat);
@@ -335,7 +338,9 @@ function Permalink({
         ids.includes(postId) ||
         (sourcePost?.rootId && ids.includes(sourcePost.rootId))
       ) {
+        owner.abort();
         invalidate();
+        setDeleted(true);
         return true;
       }
       if (ids.length && !sourcePost) {
@@ -428,7 +433,7 @@ function Permalink({
       }
     };
     if (online) read(true);
-    if (!seed && teamVisible) void saved();
+    if (!seed && teamVisible && !owner.signal.aborted) void saved();
     return () => {
       connectivity.current = null;
       cancelRetry?.();
@@ -437,6 +442,7 @@ function Permalink({
       owner.abort();
     };
   }, [
+    deleted,
     connection,
     nameFormat,
     channelId,

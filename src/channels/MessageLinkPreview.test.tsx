@@ -1165,3 +1165,36 @@ test.each([true, false])(
     }
   },
 );
+
+test.each(["source", "root"])(
+  "a deleted %s stays retired when the mounted quote reconnects",
+  async (which) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader(),
+        rootId = "r".repeat(26);
+      reader.local.mockResolvedValue({ ...source, rootId });
+      reader.remote.mockRejectedValue("network");
+      const { view, rerender } = connectedQuote(reader);
+      await tick();
+      expect(screen.getByText("Private release")).toBeTruthy();
+      act(() =>
+        reader.change({
+          kind: "deleted",
+          postId: which === "root" ? rootId : source.id,
+        }),
+      );
+      rerender(view(false));
+      rerender(view(true));
+      act(() => reader.change({ kind: "reconcile" }));
+      act(() => reader.notify());
+      await tick(3500);
+      expect(reader.remote).toHaveBeenCalledOnce();
+      expect(reader.local).toHaveBeenCalledOnce();
+      expect(screen.queryByText("Private release")).toBeNull();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
