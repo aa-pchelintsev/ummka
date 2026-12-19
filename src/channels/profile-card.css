@@ -70,6 +70,16 @@
   margin: 0;
   font-size: 1.06rem;
 }
+.profile-card-badge {
+  flex: none;
+  padding-inline: 5px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 0.75rem;
+  font-weight: 550;
+  line-height: 1.25;
+}
 .profile-card-identity p,
 .profile-card-last-active,
 .profile-card-details > [role="status"] {
@@ -175,8 +185,7 @@
 }
 .profile-card-role {
   flex: none;
-  /* Leave room for the handle even when a bot is also an admin. */
-  max-width: 70%;
+  max-width: 100%;
   font-size: 0.75rem;
 }
 bdi + .profile-card-role::before {
@@ -273,9 +282,13 @@ bdi + .profile-card-role::before {
 .profile-card-dialog .profile-card-username {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 0 6px;
 }
 .profile-card-dialog .profile-card-username bdi {
+  /* Let long handles shrink before wrapping a badge to another line. */
+  flex: 1 1 3em;
+  max-width: max-content;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -301,13 +314,9 @@ bdi + .profile-card-role::before {
   padding: 8px;
   grid-template-columns: minmax(0, 1fr);
 }
-[data-profile-compact] .profile-card-username {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
+[data-profile-compact].profile-card-dialog .profile-card-username bdi,
 [data-profile-compact] .profile-card-role {
   flex: initial;
-  max-width: 100%;
 }
 [data-profile-compact] .profile-card-role::before {
   content: none;

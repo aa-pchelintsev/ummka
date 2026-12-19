@@ -1485,7 +1485,7 @@ try {
         const heading = document.querySelector(".profile-card-identity h3");
         const login = document.querySelector(".profile-card-username bdi");
         const role = document.querySelector(
-          ".profile-card-username .profile-card-role",
+          ".profile-card-username .profile-card-badge",
         );
         if (!heading || !login || !role) return false;
         const line = login.getBoundingClientRect();
@@ -1495,6 +1495,7 @@ try {
           login.textContent === "@alertmanager-relay" &&
           login.scrollWidth <= login.clientWidth &&
           role.textContent === "Bot" &&
+          getComputedStyle(role).backgroundColor !== "rgba(0, 0, 0, 0)" &&
           tag.left > line.right &&
           tag.top < line.bottom &&
           tag.bottom > line.top

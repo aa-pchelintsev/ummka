@@ -106,15 +106,9 @@ export function ProfileCard({
     ? undefined
     : Number(Boolean(activity)) + Number(Boolean(timeZone));
   const hideGuests = useContext(HideGuestTags);
-  const role =
-    name &&
-    [
-      profile?.isBot && text.bot,
-      profile?.isGuest && !hideGuests && text.guest,
-      profile?.cardDetails?.systemAdmin && text.admin,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+  const bot = name && profile?.isBot;
+  const guest = name && profile?.isGuest && !hideGuests;
+  const admin = name && profile?.cardDetails?.systemAdmin;
   const email = name && profile?.cardDetails?.email;
   const waiting = refreshing && name && !profile?.isBot && !email;
   const showDescription = description?.trim() && (
@@ -143,13 +137,17 @@ export function ProfileCard({
           <h3 ref={heading} tabIndex={-1} title={title}>
             {title}
           </h3>
-          {(username || role) && (
+          {(username || bot || guest || admin) && (
             <p
               className="profile-card-username"
               title={username && `@${username}`}
             >
               {username && <bdi>@{username}</bdi>}
-              {role && <span className="profile-card-role">{role}</span>}
+              {bot && <span className="profile-card-badge">{text.bot}</span>}
+              {guest && (
+                <span className="profile-card-badge">{text.guest}</span>
+              )}
+              {admin && <span className="profile-card-role">{text.admin}</span>}
             </p>
           )}
         </div>
