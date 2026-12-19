@@ -2709,10 +2709,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       previous.state.down.status === "end" &&
       state.down.status === "end";
     const { openingAnchor, followsReply } = snapshot;
-    if (followsReply && this.props.focusedId && !openingAnchor) {
-      this.centering.cancel();
-      this.positionOpeningReply = false;
-    }
+    // A live append can precede the older page. Only cancel this frame:
+    // keyboard focus can still move before the opening finishes.
+    if (followsReply && this.props.focusedId) this.centering.cancel();
     if (isReadingVisible(pane)) {
       const row = openingAnchor && this.postRow(pane, openingAnchor.id);
       if (openingAnchor && row) {

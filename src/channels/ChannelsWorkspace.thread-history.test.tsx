@@ -2127,6 +2127,7 @@ async function openLinkedReply(
     more?: "up" | "down";
     short?: boolean;
     earlierCommitted?: boolean;
+    shortAppend?: boolean;
   } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
@@ -2219,13 +2220,25 @@ async function openLinkedReply(
   });
   const expanded = () =>
     !options.short && feed.textContent?.includes(earlier.message);
+  let top = 0;
   Object.defineProperties(feed, {
     clientHeight: { value: 300 },
+    scrollTop: {
+      get: () => top,
+      set: (value: number) => {
+        top = Math.max(
+          0,
+          Math.min(value, feed.scrollHeight - feed.clientHeight),
+        );
+      },
+    },
     scrollHeight: {
       get: () =>
         expanded()
           ? 1200
-          : feed.textContent?.includes(later.message) && live
+          : !options.shortAppend &&
+              feed.textContent?.includes(later.message) &&
+              live
             ? 550
             : 300,
     },
@@ -2401,3 +2414,20 @@ test.each(["event", "page"] as const)(
     expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
   },
 );
+
+test("an opening still honors root focus after a short live reply", async () => {
+  const { editor, feed, start, settle, append } = await openLinkedReply({
+    shortAppend: true,
+  });
+  act(() => editor.focus());
+  await settle("down");
+  await append("event");
+  expect(feed.scrollHeight).toBe(feed.clientHeight);
+  const control = start.querySelector("button");
+  if (!control) throw Error("Missing root control");
+  act(() => control.focus());
+  await settle("up");
+  expect(feed.scrollHeight).toBeGreaterThan(feed.clientHeight);
+  expect(document.activeElement).toBe(control);
+  expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+});
