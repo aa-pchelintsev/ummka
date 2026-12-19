@@ -1198,3 +1198,53 @@ test.each(["source", "root"])(
     }
   },
 );
+
+test("a departed channel stays quiet through reconnect until a confirmed join", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.local.mockResolvedValue(source);
+    reader.remote.mockRejectedValueOnce("network");
+    const { view, rerender } = connectedQuote(reader);
+    await tick();
+    act(() => reader.change({ kind: "left" }));
+    rerender(view(false));
+    rerender(view(true));
+    act(() => reader.change({ kind: "reconcile" }));
+    act(() => reader.notify());
+    await tick(3500);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    expect(reader.local).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Private release")).toBeNull();
+    act(() => reader.change({ kind: "joined" }));
+    await tick();
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("successive thread cutoffs retain the interrupted check until the latest saved read settles", async () => {
+  const reader = quoteReader();
+  const rootId = "r".repeat(26);
+  const reply = { ...source, rootId, createAt: 20 };
+  const first = pendingQuote(),
+    second = pendingQuote();
+  reader.local
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  reader.remote.mockReturnValueOnce(pendingQuote().promise);
+  renderQuote(reader.connection, undefined, await preparedQuote(reply));
+  for (const time of [1, 2])
+    act(() =>
+      reader.notify(undefined, [], undefined, undefined, undefined, [
+        { kind: "cutoff", rootId, time },
+      ]),
+    );
+  await act(async () => first.resolve(reply));
+  expect(reader.remote).toHaveBeenCalledOnce();
+  await act(async () => second.resolve(reply));
+  expect(reader.remote).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Updated quote")).toBeTruthy();
+});

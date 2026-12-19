@@ -143,15 +143,18 @@ function Permalink({
   const placeholder = useRef<HTMLSpanElement>(null);
   const card = useRef<HTMLDivElement>(null);
   // Permalink is keyed by account and source, not network connectivity.
+  const access = useRef({ member: true, team: true });
   const backoff = useRef({ at: 0, delay: 1000 });
   const reveal = useRef(false);
   const { channelId, postId, channelType, team } = reference;
   useLayoutEffect(() => {
     // Deletion is final for this keyed source, even across reconnects.
     if (deleted) return;
-    const seed =
-      initialReference.current &&
-      openingQuote(initialReference.current, nameFormat);
+    const visibility = access.current;
+    const canRead = () => visibility.team && visibility.member;
+    const seed = canRead()
+      ? openingQuote(initialReference.current, nameFormat)
+      : undefined;
     setQuoted(seed);
     if (!connection || !nameFormat) return;
     const api = connection;
@@ -160,7 +163,7 @@ function Permalink({
     const owner = new AbortController();
     let revision = 0;
     let projecting: AbortController | undefined;
-    let teamVisible = true;
+    let interrupted = false;
     let checking:
       | { controller: AbortController; localChanged: boolean }
       | undefined;
@@ -245,7 +248,7 @@ function Permalink({
       // body still waiting for its local profile. Revocations bump revision.
       return () => version === revision && !owner.signal.aborted;
     }
-    async function saved(recheck?: { interrupted: boolean }) {
+    async function saved(recheck = false) {
       const current = projection();
       try {
         const post = await getPost(false);
@@ -256,7 +259,7 @@ function Permalink({
           invalidate();
           return;
         }
-        if (recheck?.interrupted && !checking) read(true);
+        if (interrupted && post && !checking) read(true);
         await project(post, current);
       } catch {
         if (current()) setQuoted(undefined);
@@ -264,6 +267,7 @@ function Permalink({
     }
     async function check() {
       if (!online) return;
+      interrupted = false;
       if (backoff.current.at) return scheduleRetry();
       checking?.controller.abort();
       const attempt = {
@@ -303,7 +307,7 @@ function Permalink({
       }
     }
     function read(remote: boolean) {
-      if (!teamVisible || owner.signal.aborted) return;
+      if (!canRead() || owner.signal.aborted) return;
       if (remote) void check();
       else if (checking) checking.localChanged = true;
       else void saved();
@@ -319,19 +323,21 @@ function Permalink({
       setQuoted(undefined);
     }
     function invalidate() {
+      interrupted = false;
       cancelRetry?.();
       cancelRetry = undefined;
       backoff.current = { at: 0, delay: 1000 };
       clearProjection();
     }
     function recheckAccess() {
-      const interrupted = !!checking;
+      // Successive notices can supersede each other's saved reads.
+      interrupted ||= !!checking;
       clearProjection();
-      if (!teamVisible || owner.signal.aborted) return;
+      if (!canRead() || owner.signal.aborted) return;
       // Fence any captured snapshot, but preserve Retry-After. A new
       // membership-checked read can restore the body during backoff.
       if (!sourcePost && interrupted) read(true);
-      void saved(sourcePost ? { interrupted } : undefined);
+      void saved(!!sourcePost);
     }
     function removed(ids: string[]) {
       if (
@@ -401,16 +407,19 @@ function Permalink({
       (change) => {
         if (change.kind === "roster") {
           if (channelType !== "O" && channelType !== "P") return;
-          const previous = teamVisible;
-          teamVisible = change.teams.has(team);
-          if (!teamVisible) invalidate();
+          const previous = visibility.team;
+          visibility.team = change.teams.has(team);
+          if (!visibility.team) invalidate();
           else if (!previous) read(online);
         } else if (change.kind === "deleted") {
           removed([change.postId]);
         } else if (change.kind === "left") {
+          visibility.member = false;
           invalidate();
+        } else if (change.kind === "joined") {
+          visibility.member = true;
+          read(online);
         } else if (
-          change.kind === "joined" ||
           change.kind === "reconcile" ||
           (change.kind === "edited" && change.postId === postId)
         ) {
@@ -433,7 +442,7 @@ function Permalink({
       }
     };
     if (online) read(true);
-    if (!seed && teamVisible && !owner.signal.aborted) void saved();
+    if (!seed && canRead() && !owner.signal.aborted) void saved();
     return () => {
       connectivity.current = null;
       cancelRetry?.();
