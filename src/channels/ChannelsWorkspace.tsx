@@ -1,6 +1,5 @@
 import {
   type CSSProperties,
-  type FocusEvent,
   lazy,
   type ReactNode,
   type RefObject,
@@ -34,8 +33,6 @@ import {
   isClosingTeamAccess,
   type TeamSettingsVerifications,
 } from "../entry/team-settings-verifications.ts";
-import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
-import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
 import { resolveAccountDisplayTimezone } from "../mattermost/account-display-timezone.ts";
 import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
@@ -57,7 +54,6 @@ import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
-import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
   channelUnreadCounts,
@@ -184,7 +180,6 @@ import {
   type QuoteDraft,
   usePostActionScope,
 } from "./post-action-scope.ts";
-import { newestCollectionItems } from "./post-collection.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
@@ -202,7 +197,6 @@ import { SidebarCommands } from "./SidebarCommands.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
-import { searchResultPatterns } from "./search-result-text.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import {
   type DirectoryFocus,
@@ -236,8 +230,6 @@ import {
   type ChannelHistoryAccess,
   confirmHistoryBodies,
   firstChannelUnread,
-  type RetainedChannelWindow,
-  type TimelineRequest,
   updateRetainedPage,
 } from "./timeline-reader.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
@@ -250,6 +242,7 @@ import {
   type ChannelInfoSource,
   useChannelInfoNavigation,
 } from "./use-channel-info-navigation.ts";
+import { useChannelRestoration } from "./use-channel-restoration.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
@@ -295,6 +288,10 @@ import {
 } from "./use-workspace-event-target.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { useTeamRoles, useWorkspaceRead } from "./use-workspace-read.ts";
+import {
+  useSavedRevocationFocus,
+  useWorkspaceResultReturn,
+} from "./use-workspace-result-return.ts";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
 import { useWorkspaceThreadInbox } from "./use-workspace-thread-inbox.ts";
 import {
@@ -321,6 +318,7 @@ import {
   workspaceFailure,
   workspaceProfileQuery,
 } from "./workspace-data.ts";
+import { workspaceResultOpening } from "./workspace-result-opening.ts";
 import "./workspace.css";
 
 const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
@@ -1216,18 +1214,21 @@ export function ChannelsWorkspace({
     }),
     [connection, team.id],
   );
-  const historyWindowScope = useMemo(
-    () => ({
-      account: historyAccessScope,
-      collapsedThreads: settings?.collapsedThreads ?? null,
-      windows: new Map<string, RetainedChannelWindow>(),
-    }),
-    [historyAccessScope, settings?.collapsedThreads],
+  const {
+    retainedChannels,
+    restorationFor,
+    restoreConversation,
+    retainChannel,
+    retainedReturn,
+    forgetChannel,
+    releaseWindow,
+  } = useChannelRestoration(
+    connection,
+    team.id,
+    settings?.collapsedThreads ?? null,
   );
   const channelHistoryAccess = historyAccessScope.channels;
   const infoReadings = historyAccessScope.listReadings;
-  const retainedChannels = historyWindowScope.windows;
-  useLayoutEffect(() => () => retainedChannels.clear(), [retainedChannels]);
   const inbox = useWorkspaceThreadInbox(
     connection,
     team.id,
@@ -1300,14 +1301,6 @@ export function ChannelsWorkspace({
     inboxWasVisible.current = inbox.visible;
   }, [inbox.visible, inbox.model, setPage]);
   const collectionReading = useRef<TimelinePlace | null>(null);
-  const restoreVersion = useRef(0);
-  const [restoredChannel, setRestoredChannel] = useState<{
-    channelId: string;
-    request: Extract<TimelineRequest, { kind: "restore" | "return" }>;
-    place?: TimelinePlace;
-    composerHeight?: number;
-    owner?: typeof retainedChannels;
-  } | null>(null);
   const appliedSavedReturn =
     useRef<TeamWorkspace["messages"]["savedReturn"]>(null);
   const waitingChannel = useRef<number | null>(null);
@@ -1342,14 +1335,11 @@ export function ChannelsWorkspace({
     collections.open({ kind: "all", returnRow: place }, savedButton.current);
   });
   const restoration =
-    (!position || readingInbox) &&
-    restoredChannel?.channelId === chosen &&
-    (!restoredChannel.owner ||
-      (restoredChannel.owner === retainedChannels &&
-        !directoryDenied &&
-        chosen &&
-        publishedChannelIds.has(chosen)))
-      ? restoredChannel
+    !position || readingInbox
+      ? restorationFor(
+          chosen,
+          !directoryDenied && !!chosen && publishedChannelIds.has(chosen),
+        )
       : null;
   const returningComposerHeight = restoration?.composerHeight;
   const previousVisit = unreadVisitTime(
@@ -1375,21 +1365,11 @@ export function ChannelsWorkspace({
     previousVisit == null ? undefined : { userId, lastViewedAt: previousVisit },
     channelActive && !directoryDenied,
   );
-  useLayoutEffect(() => {
-    // The reader has taken this snapshot. Keep the route and coordinates,
-    // without holding another copy of the messages in navigation state.
-    if (restoration?.request.kind !== "return" || !restoration.request.window)
-      return;
-    // Keep accepting history commits until the new reader has subscribed.
-    if (
-      retainedChannels.get(restoration.channelId) === restoration.request.window
-    )
-      retainedChannels.delete(restoration.channelId);
-    const request = { ...restoration.request, window: undefined };
-    setRestoredChannel((current) =>
-      current === restoration ? { ...current, request } : current,
-    );
-  }, [restoration, retainedChannels]);
+  // Subscribe the new timeline before releasing its retained window.
+  useLayoutEffect(
+    () => releaseWindow(restoration),
+    [releaseWindow, restoration],
+  );
   const channelVisit = useChannelVisit(
     connection,
     team.id,
@@ -1471,16 +1451,7 @@ export function ChannelsWorkspace({
         channelLink?.stop("paused");
         workspace.messages.clear();
       },
-      open: (source, id, origin, scroll) => {
-        void browser.start(
-          { ...source, reading: readChannelPlace() },
-          id,
-          chosen,
-          scroll,
-          (target, signal) =>
-            openTraversalResult(source, target, signal, origin),
-        );
-      },
+      open: (...args) => resultOpening.openSearch(...args),
       release: browser.releaseSearch,
       cancelOpening: () => {
         inbox.cancelPreparation();
@@ -1845,7 +1816,7 @@ export function ChannelsWorkspace({
     const keepCurrentReading = !switchingChannel && !position && !inbox.visible;
     if (!returning && switchingChannel && !inbox.visible)
       rememberChannelReading();
-    const { collapsedThreads } = historyWindowScope;
+    const collapsedThreads = settings?.collapsedThreads ?? null;
     const retained =
       !returning &&
       switchingChannel &&
@@ -1853,8 +1824,9 @@ export function ChannelsWorkspace({
       unreadVisitTime(
         snapshot?.data.channels.find((room) => room.id === id),
         collapsedThreads,
-      ) === null &&
-      retainedChannels.has(id);
+      ) === null
+        ? retainedReturn(id)
+        : undefined;
     // A confirmed channel choice supersedes pending post reads even while
     // SQLite is saving it and the source pane still owns the screen.
     workspace.messages.cancelPending();
@@ -1879,68 +1851,8 @@ export function ChannelsWorkspace({
       if (switchingChannel || drawerOpener) closeThread();
     }
     if (returning) leaveSource();
-    const restoreRetained = retained
-      ? (accepted: boolean) => {
-          if (!accepted) {
-            retainedChannels.delete(id);
-            return;
-          }
-          const window = retainedChannels.get(id);
-          setRestoredChannel(
-            window
-              ? {
-                  channelId: id,
-                  request: {
-                    kind: "return",
-                    requestId: ++restoreVersion.current,
-                    rid: historyWindowScope.account.connection.rid,
-                    teamId: historyWindowScope.account.teamId,
-                    collapsedThreads,
-                    window,
-                  },
-                  place: window.place,
-                  composerHeight: window.composerHeight,
-                  owner: retainedChannels,
-                }
-              : null,
-          );
-        }
-      : undefined;
-    chooseChannel(id, restoreRetained, {
-      prepareRetained: retained
-        ? async (signal) => {
-            const window = retainedChannels.get(id);
-            if (!window || !hasOpeningQuotes(window.page.posts)) return;
-            const page = window.page;
-            const prepared = await connection.prepareOpeningPosts(
-              page.posts,
-              signal,
-            );
-            signal.throwIfAborted();
-            if (retainedChannels.get(id) !== window) return;
-            if (window.page === page) {
-              window.page = { ...page, posts: prepared };
-              return;
-            }
-            // Committed observations can update the retained page during
-            // the SQLite read. Project only cards that still belong to its rows.
-            const cards = new Map(
-              page.posts.map((post, index) => [
-                post.cards,
-                prepared[index].cards,
-              ]),
-            );
-            window.page = {
-              ...window.page,
-              posts: window.page.posts.map((post) => {
-                const projected = cards.get(post.cards);
-                return projected && projected !== post.cards
-                  ? { ...post, cards: projected }
-                  : post;
-              }),
-            };
-          }
-        : undefined,
+    chooseChannel(id, retained?.commit, {
+      prepareRetained: retained?.prepare,
       focusOnCommit: () =>
         quick?.focusDestination === true ||
         (quick?.origin != null && document.activeElement === quick.origin),
@@ -2455,35 +2367,13 @@ export function ChannelsWorkspace({
     });
   }
   function rememberChannelReading() {
-    if (
-      !chosen ||
-      !settings ||
-      position ||
-      directoryOpen ||
-      !timeline.page?.posts.length ||
-      (timeline.status !== "ready" &&
-        timeline.status !== "offline" &&
-        !(
-          timeline.status === "loading" &&
-          restoration?.request.kind === "return"
-        )) ||
-      timeline.notice === "forbidden"
-    )
-      return;
-    const pane = timeline.viewport.current;
-    if (!pane?.clientHeight) return;
-    retainedChannels.delete(chosen);
-    retainedChannels.set(chosen, {
-      page: timeline.page,
-      place: measureTimeline(pane, timeline.latest),
-      composerHeight: draftField.current
-        ?.closest(".draft-wrap")
-        ?.getBoundingClientRect().height,
-    });
-    if (retainedChannels.size > 4) {
-      const oldest = retainedChannels.keys().next();
-      if (!oldest.done) retainedChannels.delete(oldest.value);
-    }
+    if (chosen && !position && !directoryOpen)
+      retainChannel(
+        chosen,
+        timeline,
+        draftField.current,
+        restoration?.request.kind === "return",
+      );
   }
   function rememberInboxChannel() {
     const feed = timeline.viewport.current;
@@ -2553,38 +2443,7 @@ export function ChannelsWorkspace({
     );
     return () => window.clearTimeout(timeout);
   }, [savedRevoked, feedbackDeferred]);
-  const revocationFocused = useRef<typeof savedRevoked>(undefined);
-  useLayoutEffect(() => {
-    if (
-      !savedRevoked?.focusPost ||
-      revocationFocused.current === savedRevoked ||
-      !focusRequest
-    )
-      return;
-    const post = visibleResult(focusRequest.post.id);
-    if (!post) return;
-    revocationFocused.current = savedRevoked;
-    post.focus({ preventScroll: true });
-  });
-  function restoreConversation(
-    channelId: string | null,
-    reading: TimelinePlace | null,
-  ) {
-    const anchors = reading?.anchors
-      .filter(({ published }) => published)
-      .map(({ id }) => id);
-    if (channelId && reading && anchors?.length) {
-      setRestoredChannel({
-        channelId,
-        request: {
-          kind: "restore",
-          requestId: ++restoreVersion.current,
-          position: anchors,
-        },
-        place: reading,
-      });
-    } else setRestoredChannel(null);
-  }
+  useSavedRevocationFocus(host, position);
   function returnToCollection() {
     if (focusRequest) restoreCollection(focusRequest.post.id);
   }
@@ -2608,96 +2467,8 @@ export function ChannelsWorkspace({
     )
       return;
     cancelCollectionOpen();
-    openCollectionPost(postId, control);
+    resultOpening.openCollectionPost(postId, control);
   }
-  function openCollectionPost(id: string, control: HTMLElement) {
-    void collections.activate(id, (signal) =>
-      workspace.messages.open({ kind: "post", id }, signal, control),
-    );
-  }
-  function openTraversalResult(
-    source: Pick<ResultSource, "kind" | "model">,
-    target: { kind: "post" | "file"; id: string },
-    signal: AbortSignal,
-    control: HTMLElement,
-    result: NonNullable<
-      Parameters<MessageNavigation["open"]>[0]["result"]
-    > = {},
-  ) {
-    const from = collections.origin.current;
-    const saved =
-      source.kind === "saved" && from && collections.view?.kind === "all"
-        ? {
-            teamId: team.id,
-            teamName,
-            channelId: from.channelId,
-            index: newestCollectionItems(
-              collections.view.model.getSnapshot().value?.items ?? [],
-            ).findIndex(({ id }) => id === target.id),
-            scroll: from.scroll,
-            offset: from.id === target.id ? from.offset : undefined,
-            reading: from.reading,
-          }
-        : undefined;
-    return new Promise<boolean>((resolve, reject) => {
-      if (signal.aborted) return resolve(false);
-      const cancel = () => resolve(false);
-      signal.addEventListener("abort", cancel, { once: true });
-      void workspace.messages
-        .open(
-          { ...target, result, onAccepted: () => resolve(true) },
-          signal,
-          control,
-          saved,
-        )
-        .then(() => resolve(false), reject)
-        .finally(() => signal.removeEventListener("abort", cancel));
-    });
-  }
-  function returnToSaved() {
-    const control = host.current?.querySelector<HTMLElement>(
-      "[data-cross-team] .collection-step-back",
-    );
-    void workspace.messages.returnToSaved(control ?? null);
-  }
-  function endCollection(control: HTMLButtonElement) {
-    const visible = visibleResult(focusRequest?.post.id);
-    const heading = control
-      .closest(".channels-conversation, .channels-thread")
-      ?.querySelector<HTMLElement>(
-        ":is(.channels-pane-head, .context-panel-header) :is(h1, h2)",
-      );
-    collections.close(false);
-    if (savedSource) workspace.messages.endSaved();
-    (visible ?? heading)?.focus({ preventScroll: true });
-  }
-  function endTraversal(control: HTMLButtonElement) {
-    const visible = visibleResult(focusRequest?.post.id);
-    browser.stop();
-    if (browser.source?.kind === "search") search.leaveResults();
-    else {
-      collections.close(false);
-      info.discard();
-    }
-    (
-      visible ??
-      control
-        .closest(".channels-conversation, .channels-thread")
-        ?.querySelector<HTMLElement>(
-          ":is(.channels-pane-head, .context-panel-header) :is(h1, h2)",
-        )
-    )?.focus({ preventScroll: true });
-  }
-  function visibleResult(id?: string) {
-    if (!id) return;
-    const posts = host.current?.querySelectorAll<HTMLElement>(
-      `[data-post-id="${CSS.escape(id)}"]`,
-    );
-    return (
-      posts && Array.from(posts).find((row) => row.getClientRects().length)
-    );
-  }
-
   const notice = (message: string, retry?: () => void, alert = false) => (
     <Notice message={message} label={text.retry} retry={retry} alert={alert} />
   );
@@ -2935,14 +2706,7 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (directoryDenied) return;
     if (chosen && (historyDenied || timeline.status === "inaccessible")) {
-      retainedChannels.delete(chosen);
-      setRestoredChannel((current) =>
-        current?.owner === retainedChannels &&
-        current.channelId === chosen &&
-        current.place
-          ? { ...current, place: undefined, composerHeight: undefined }
-          : current,
-      );
+      forgetChannel(chosen);
     }
     if (chosen) {
       const previous = channelHistoryAccess.get(chosen);
@@ -2966,7 +2730,7 @@ export function ChannelsWorkspace({
     historyDenied,
     channelHistoryAccess,
     directoryDenied,
-    retainedChannels,
+    forgetChannel,
     timeline.firstInaccessiblePostTime,
     timeline.status,
   ]);
@@ -3244,175 +3008,33 @@ export function ChannelsWorkspace({
   const mentionPolicyChanged =
     collections.view?.kind === "mentions" &&
     collections.view.archivedChannels !== archivePolicy;
-  function openCollectionRow(
-    id: string,
-    origin: HTMLButtonElement,
-    scroll: number,
-    offset?: number,
-  ) {
-    const view = collections.view;
-    if (!view) return;
-    const ids =
-      view.kind === "mentions" || view.kind === "reactions"
-        ? ((collections.mentionState?.items ?? reactionItems)?.map(
-            (row) => row.id,
-          ) ?? [])
-        : view.kind === "all"
-          ? newestCollectionItems(collections.state?.value?.items ?? []).map(
-              (row) => row.id,
-            )
-          : [id];
-    const from = {
-      id,
-      channelId: chosen,
-      scroll,
-      offset:
-        view.kind === "all" || view.kind === "reactions" ? offset : undefined,
-      ids,
-      partial:
-        view.kind === "reactions"
-          ? Boolean(collections.reactionState?.next)
-          : view.kind === "mentions"
-            ? collections.mentionState?.nextPage != null
-            : view.kind === "all" && collections.state?.continuation !== "none",
-      reading:
-        view.kind === "pins"
-          ? null
-          : (readChannelPlace() ?? collectionReading.current),
-    };
-    collections.origin.current = from;
-    if (view.kind === "reactions") view.model.retainTraversal(ids);
-    if (view.kind === "mentions" || view.kind === "reactions") {
-      openCollectionPost(id, origin);
-      return;
-    }
-    const source = {
-      kind: view.kind === "all" ? ("saved" as const) : ("pins" as const),
-      model: view.model,
-      ...(view.kind === "pins" && { title: `# ${channelTitle}` }),
-      reading: from.reading,
-    };
-    void browser.start(source, id, chosen, scroll, (target, signal) =>
-      openTraversalResult(source, target, signal, origin),
-    );
-  }
   const visibleSearchPanel = position || browser.handoff ? null : search.panel;
-  const traversalSource = browser.source;
-  const traversal =
-    position && !position.system && !savedSource ? browser.position : null;
-  const canReturnToResults = Boolean(traversal);
-  const traversedRow = traversal?.rowId;
-  const traversedFile = position?.resultFile;
-  const traversedPost = focusRequest?.post.id;
-  const traversedMatches =
-    traversedRow &&
-    traversalSource?.kind === "search" &&
-    traversalSource.tab === "posts"
-      ? traversalSource.model.getSnapshot().posts.matches?.[traversedRow]
-      : undefined;
-  const searchHighlight = useMemo(() => {
-    if (
-      traversalSource?.kind !== "search" ||
-      !traversedPost ||
-      !traversedRow ||
-      traversedRow !==
-        (traversalSource.tab === "files" ? traversedFile : traversedPost)
-    )
-      return null;
-    const pattern = searchResultPatterns(traversalSource.query.terms).post(
-      traversedMatches,
-    );
-    return pattern ? { pattern, postId: traversedPost } : null;
-  }, [
+  const {
     traversalSource,
-    traversedRow,
-    traversedFile,
-    traversedPost,
-    traversedMatches,
-  ]);
-  const focusRevokedResult = useEffectEvent(() =>
-    visibleResult(focusRequest?.post.id)?.focus({ preventScroll: true }),
-  );
-  useEffect(() => {
-    if (!resultRevocation || feedbackDeferred) return;
-    const timer = window.setTimeout(
-      browser.dismissRevocation,
-      workspaceFeedbackDuration,
-    );
-    return () => window.clearTimeout(timer);
-  }, [resultRevocation, browser.dismissRevocation, feedbackDeferred]);
-  useLayoutEffect(() => {
-    if (resultRevocation?.focus) focusRevokedResult();
-  }, [resultRevocation]);
-  function returnToResults(control?: HTMLButtonElement) {
-    const back =
-      control ??
-      host.current?.querySelector<HTMLButtonElement>(
-        ".result-traversal .collection-step-back",
-      );
-    if (browser.attempt && !browser.attempt.failure) browser.cancelPending();
-    else if (back) void browser.back(back);
-  }
-  const returnedStepControl = useRef<number>(0);
-  function retainResultControl(event: FocusEvent) {
-    const request = focusRequest;
-    const arrow = position?.resultArrow;
-    const post = event.target;
-    if (
-      !request ||
-      !arrow ||
-      returnedStepControl.current === request.requestId ||
-      !(post instanceof HTMLElement) ||
-      post.dataset.postId !== request.post.id ||
-      !post.hasAttribute("data-navigation-target")
-    )
-      return;
-    returnedStepControl.current = request.requestId;
-    requestAnimationFrame(() => {
-      if (document.activeElement !== post || !post.isConnected) return;
-      const bar = host.current?.querySelector(".result-traversal");
-      const target = bar?.querySelector<HTMLButtonElement>(
-        `[data-result-action="${arrow}"]:enabled:not([aria-disabled="true"])`,
-      );
-      (
-        target ??
-        bar?.querySelector<HTMLButtonElement>(
-          '[data-result-action]:enabled:not([aria-disabled="true"]):not([data-result-action="end"])',
-        )
-      )?.focus({ preventScroll: true });
-    });
-  }
-  useLayoutEffect(() => {
-    const ticket = browser.handoff;
-    if (!ticket || ticket.teamId !== team.id || ticket.rid !== connection.rid)
-      return;
-    const { source, initial, rowId, scroll, channelId, index } = ticket;
-    if (source.kind === "search" && source.policy !== search.policyKey) {
-      browser.revoke();
-      return;
-    }
-    if (!browser.accept(ticket)) return;
-    if (source.kind === "search")
-      search.restoreSource(source, {
-        id: rowId,
-        scroll,
-        reveal: initial !== rowId,
-        index,
-      });
-    else collections.restoreRow(rowId, index);
-    if (channelId) {
-      setSelected({ id: channelId, focus: false });
-      restoreConversation(channelId, source.reading);
-    }
-    setPage("conversation");
+    traversal,
+    searchHighlight,
+    returnToResults,
+    returnToSaved,
+    endCollection,
+    endTraversal,
+    retainResultControl,
+  } = useWorkspaceResultReturn({
+    workspace,
+    position,
+    host,
+    search,
+    collections,
+    feedbackDeferred,
+    discardInfo: info.discard,
+    onHandoff(channelId, reading) {
+      if (channelId) {
+        setSelected({ id: channelId, focus: false });
+        restoreConversation(channelId, reading);
+      }
+      setPage("conversation");
+    },
   });
-  useLayoutEffect(() => {
-    if (
-      traversalSource?.kind === "search" &&
-      traversalSource.policy !== search.policyKey
-    )
-      browser.revoke();
-  }, [traversalSource, search.policyKey, browser.revoke]);
+  const canReturnToResults = Boolean(traversal);
   const manualThread =
     activeThread && closedRequest === position?.request.requestId;
   const visit = useWorkspaceEventVisit({
@@ -3906,6 +3528,15 @@ export function ChannelsWorkspace({
       currentRoomName ||
       (channel.kind === "D" ? text.conversation.D : text.nav)
     : text.choose;
+  const resultOpening = workspaceResultOpening({
+    workspace,
+    collections,
+    channelId: chosen,
+    channelTitle,
+    teamName,
+    readChannelPlace,
+    collectionReading,
+  });
   const labels = conversationLabels(
     channel,
     userId,
@@ -5010,6 +4641,13 @@ export function ChannelsWorkspace({
     await flushVisibleDrafts(connection);
     return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
   }
+  const resultStepBlocked =
+    !online ||
+    workspace.messages.dialogOpen ||
+    Boolean(attachments.selected) ||
+    cardViewer !== null ||
+    Boolean(reader.opening) ||
+    Boolean(actions.anchor);
   const content = (
     <div
       ref={host}
@@ -5560,7 +5198,7 @@ export function ChannelsWorkspace({
               tabs={activityTabs}
               reading={collections.reading}
               restore={collections.restore}
-              openRow={openCollectionRow}
+              openRow={resultOpening.openCollectionRow}
               close={() => collections.close()}
             />
           ) : collections.view &&
@@ -5587,7 +5225,7 @@ export function ChannelsWorkspace({
                   ? `# ${room.title}`
                   : room.title;
               }}
-              openRow={openCollectionRow}
+              openRow={resultOpening.openCollectionRow}
               restore={collections.restore}
               reading={collections.reading}
               close={() => collections.close()}
@@ -5625,7 +5263,7 @@ export function ChannelsWorkspace({
               savedIds={knownSaves.ids}
               restore={collections.restore}
               reading={collections.reading}
-              openRow={openCollectionRow}
+              openRow={resultOpening.openCollectionRow}
               back={pinsFromInfo ? backFromPins : undefined}
               close={closeCollection}
             />
@@ -5688,28 +5326,8 @@ export function ChannelsWorkspace({
                     language={language}
                     team={teamName}
                     attempt={browser.attempt}
-                    open={(delta, control, fromButton) => {
-                      cancelCollectionOpen();
-                      void browser.step(delta, (target, signal, refuse) =>
-                        openTraversalResult(
-                          traversalSource,
-                          target,
-                          signal,
-                          control,
-                          traversalSource.kind === "search"
-                            ? { refuse, arrow: fromButton ? delta : undefined }
-                            : {},
-                        ),
-                      );
-                    }}
-                    blocked={
-                      !online ||
-                      workspace.messages.dialogOpen ||
-                      Boolean(attachments.selected) ||
-                      cardViewer !== null ||
-                      Boolean(reader.opening) ||
-                      Boolean(actions.anchor)
-                    }
+                    open={resultOpening.step}
+                    blocked={resultStepBlocked}
                     back={returnToResults}
                     end={endTraversal}
                   >
@@ -5751,14 +5369,7 @@ export function ChannelsWorkspace({
                         partial: collectionOrigin.partial,
                         open: stepCollection,
                       }}
-                      blocked={
-                        !online ||
-                        workspace.messages.dialogOpen ||
-                        Boolean(attachments.selected) ||
-                        cardViewer !== null ||
-                        Boolean(reader.opening) ||
-                        Boolean(actions.anchor)
-                      }
+                      blocked={resultStepBlocked}
                       back={returnToCollection}
                       end={endCollection}
                     >
