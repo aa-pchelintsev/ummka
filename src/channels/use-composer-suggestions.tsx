@@ -431,6 +431,7 @@ export function useComposerSuggestions({
     (notice === "pending" || notice === "disconnected" || notice === "empty")
       ? channelChoiceCopy[language][notice]
       : notice && copy[language][notice];
+  const dismissClipped = useEffectEvent(dismiss);
   const popupKind =
     options.length || notice
       ? terms
@@ -485,6 +486,16 @@ export function useComposerSuggestions({
         (draft.style.overflowY === "auto" || above < minimum)
       ) {
         const input = field.current.getBoundingClientRect();
+        if (draft.style.overflowY === "auto") {
+          const visible = draft.getBoundingClientRect();
+          if (
+            input.bottom <= Math.max(top, visible.top) ||
+            input.top >= Math.min(edge, visible.bottom)
+          ) {
+            dismissClipped();
+            return;
+          }
+        }
         const before = Math.max(0, Math.min(edge, input.top - 4) - top);
         const after = Math.max(0, edge - Math.max(top, input.bottom + 4));
         const up = before > after;

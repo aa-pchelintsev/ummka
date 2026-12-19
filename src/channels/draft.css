@@ -1,6 +1,5 @@
 .draft-wrap {
   box-sizing: border-box;
-  overscroll-behavior-y: contain;
   flex: none;
   min-width: 0;
   padding: var(--drawer-composer-gap, 5px) clamp(12px, 2.1vw, 32px) 12px;

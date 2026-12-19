@@ -1850,7 +1850,8 @@ test("slash choices leave the input visible when a thread notice moves the draft
   if (!panel || !wrap || !box) throw Error("missing thread composer");
   wrap.style.overflowY = "auto";
   panel.getBoundingClientRect = () => new DOMRect(0, 97, 320, 133);
-  wrap.getBoundingClientRect = () => new DOMRect(0, 150, 320, 133);
+  let wrapTop = 97;
+  wrap.getBoundingClientRect = () => new DOMRect(0, wrapTop, 320, 133);
   box.getBoundingClientRect = () => new DOMRect(0, 83, 320, 200);
   let y = 99;
   input.getBoundingClientRect = () => new DOMRect(8, y, 304, 24);
@@ -1864,6 +1865,7 @@ test("slash choices leave the input visible when a thread notice moves the draft
   expect(property("shift")).toBe("0px");
   expect(property("space")).toBe("103px");
   // Scroll the outer pane to reveal the notice. The first result now fits above the input.
+  wrapTop = 150;
   y = 152;
   fireEvent.scroll(panel);
   expect(property("top")).toBe("148px");
@@ -1873,6 +1875,12 @@ test("slash choices leave the input visible when a thread notice moves the draft
   fireEvent.pointerDown(option, { pointerType: "touch" });
   fireEvent.click(option);
   expect(input.value).toBe("/help ");
+  typeCommand(input, "/");
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  y = 110;
+  fireEvent.scroll(wrap);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(input.value).toBe("/");
 });
 
 test("the thread editor chooses triggers and argument completions before sending", async () => {
