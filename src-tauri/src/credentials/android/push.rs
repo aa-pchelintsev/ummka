@@ -301,6 +301,29 @@ pub fn registered<'local>(
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+// Only a successful lookup proving absence can discard an existing card.
+#[jni_mangle("muxx.ummka.PushAccounts")]
+pub fn retired<'local>(
+    mut env: EnvUnowned<'local>,
+    _: JObject<'local>,
+    id: JString<'local>,
+) -> bool {
+    env.with_env(|env| {
+        let id = id.try_to_string(env)?;
+        let missing = Store::for_app()
+            .and_then(|store| store.connect())
+            .and_then(|db| {
+                Ok(db.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM sessions WHERE push_id=?1)",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            });
+        Ok::<_, jni::errors::Error>(missing == Ok(true))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 #[derive(Default)]
 struct Launches {
     app: Option<AppHandle>,

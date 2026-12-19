@@ -127,6 +127,8 @@ Before a release, check the following on a test server.
 1. With Ummka in the background, send a mention from another account. Check both Ummka and the official app. Tap the Ummka notification and verify the signed conversation and message. Repeat with a thread reply after the app process has stopped.
 2. With the UI closed on Android 9 or later, block and unblock notifications in system settings. Check the registration is removed and restored without rotating the token. On older Android versions, resume the app after changing settings.
 3. Sign out online. Verify the plugin receives an authenticated DELETE before Mattermost revokes the session. If logout is unconfirmed and you stay signed in, verify delivery resumes. Local-only sign-out drops the local binding even when the plugin is offline.
+4. Interrupt local sign-out just after the credential transaction commits. Restart Ummka and verify that the signed-out login’s previews disappear while another login’s cards remain.
+5. Keep the app closed and change notification permission while offline. Reboot and reconnect. Verify the registration matches the new permission without launching the UI. The network job uses Android’s boot permission to survive the reboot.
 
 ### Android checks
 

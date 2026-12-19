@@ -125,7 +125,7 @@ class HttpCheckInstrumentation : Instrumentation() {
             val registry = File(workspace, "installations.sqlite")
             try {
                 reportStage("push-accounts")
-                checkPushAccounts(app, requireNotNull(arguments.getString("ports")).substringBefore(','), ::checkVault)
+                checkPushAccounts(app, requireNotNull(arguments.getString("ports")).substringBefore(','), ::checkVault, ::reportStage)
                 reportStage("native-setup")
                 runChecks(requireNotNull(arguments.getString("ports")), registry.absolutePath, requireNotNull(arguments.getString("accountPort")).toInt())
             } finally {

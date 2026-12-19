@@ -156,3 +156,30 @@ it("recovers reads missed while detached without visiting a channel or clearing 
     remove: [rootId, reply],
   });
 });
+
+it.each(["D", "G", "O"])(
+  "checks team-wide receipts for shared conversations (%s)",
+  async (type) => {
+    const notice = {
+      kind: "ownReadChange",
+      scope: "teamThreads",
+      teamId: other,
+      timestamp: 100,
+    } as const;
+    await clearRemoteAndroidReads(12, notice, new AbortController().signal, {
+      ...read,
+      context: async () => ({ teamId, collapsed: true, channel: { type } }),
+    });
+    if (type === "O") {
+      expect(read.thread).not.toHaveBeenCalled();
+      expect(invoke).toHaveBeenCalledTimes(1);
+      return;
+    }
+    expect(read.thread).toHaveBeenCalledWith({ teamId, channelId, rootId });
+    expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
+      rid: 12,
+      snapshot: "snapshot",
+      remove: [reply],
+    });
+  },
+);

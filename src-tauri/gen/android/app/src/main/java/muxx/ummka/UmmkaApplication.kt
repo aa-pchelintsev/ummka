@@ -19,5 +19,6 @@ open class UmmkaApplication : Application() {
         initializeSessionVault(SessionVault(this))
         initializeDocumentResolver(DeviceDocuments(contentResolver))
         initializePdfClient(PdfClient(this))
+        PushAccounts.worker.execute { runCatching { PushAccounts.prune(this) } }
     }
 }

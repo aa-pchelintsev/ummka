@@ -47,6 +47,17 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
     let store = AndroidCredentialStore::for_app()?;
     if let Some((step, port)) = phase.split_once(':') {
         let base = format!("https://127.0.0.1:{}", port.parse::<u16>()?);
+        if step == "interrupted" {
+            // Simulate process death at the commit boundary, before retire().
+            assert_eq!(
+                store.connect()?.execute(
+                    "DELETE FROM sessions WHERE installation=?1",
+                    [format!("{base}/north")]
+                )?,
+                1
+            );
+            return Ok(());
+        }
         if step == "logout" {
             let sessions = AccountSessions::for_application(String::new());
             tauri::async_runtime::block_on(async {
@@ -86,6 +97,11 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             match step {
                 "push" => {
                     store.save(&login, &SessionToken::new(name)?)?;
+                }
+                "restore" => {
+                    if name == "north" {
+                        store.save(&login, &SessionToken::new(name)?)?;
+                    }
                 }
                 "unpush" => store.remove(&login)?,
                 _ => return Err("unknown push fixture phase".into()),

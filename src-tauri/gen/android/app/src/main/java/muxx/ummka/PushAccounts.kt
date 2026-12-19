@@ -22,6 +22,20 @@ internal object PushAccounts {
     external fun sync(token: String): Boolean
     external fun registered(registration: String): Boolean
     external fun open(registration: String, post: String)
+    private external fun retired(registration: String): Boolean
+
+    val worker = Executors.newSingleThreadExecutor()
+
+    // A previous process may have committed logout or token rotation and died
+    // before Android removed the preview. Never remove unrelated notifications.
+    fun prune(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        for (card in manager.activeNotifications) {
+            val tag = card.tag ?: continue
+            val id = card.notification.extras.getString("ummka.registration") ?: continue
+            if (card.id == 1 && retired(id)) manager.cancel(tag, card.id)
+        }
+    }
 
     private const val JOB = 40779
     private var lastEnabled: Boolean? = null
@@ -35,6 +49,7 @@ internal object PushAccounts {
         if (!force && lastEnabled == enabled && now - lastScheduled < TimeUnit.HOURS.toMillis(6)) return
         val job = JobInfo.Builder(JOB, ComponentName(context, PushSyncJob::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setPersisted(true)
             .build()
         if (context.getSystemService(JobScheduler::class.java).schedule(job) == JobScheduler.RESULT_SUCCESS) {
             lastEnabled = enabled
@@ -59,7 +74,7 @@ class PushSyncJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         current = params
-        worker.execute {
+        PushAccounts.worker.execute {
             val success = runCatching {
                 val manager = getSystemService(NotificationManager::class.java)
                 val token = if (manager.areNotificationsEnabled()) {
@@ -80,9 +95,5 @@ class PushSyncJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         current = null
         return true
-    }
-
-    private companion object {
-        val worker = Executors.newSingleThreadExecutor()
     }
 }

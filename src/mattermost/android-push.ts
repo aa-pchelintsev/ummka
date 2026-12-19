@@ -21,9 +21,11 @@ export async function matchesAndroidPush(rid: number, expected: string) {
 type Dependencies = {
   channel: (id: string) => Promise<number | undefined>;
   post: (id: string) => Promise<Post>;
-  context: (
-    channel: string,
-  ) => Promise<{ collapsed: boolean; teamId: string } | null>;
+  context: (channel: string) => Promise<{
+    collapsed: boolean;
+    teamId: string;
+    channel?: { type?: string };
+  } | null>;
   thread: (address: {
     channelId: string;
     teamId: string;
@@ -106,7 +108,9 @@ export async function clearAndroidReads(
           if (!threads) continue;
           if (
             remote?.scope === "teamThreads" &&
-            context.teamId !== remote.teamId
+            context.teamId !== remote.teamId &&
+            context.channel?.type !== "D" &&
+            context.channel?.type !== "G"
           )
             continue;
           through = (
