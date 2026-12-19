@@ -12,6 +12,22 @@ import androidx.browser.auth.AuthTabIntent
 
 /** The disposable emulator selects the test package as its default browser. */
 class BrowserCheckActivity : Activity() {
+    private var waitingForPushTap = false
+    private var tapped = false
+
+    override fun onResume() {
+        super.onResume()
+        if (!waitingForPushTap) return
+        if (!tapped) {
+            tapped = true
+            startActivity(pushOpenIntent(this))
+        } else {
+            // A tap must return to the existing tab with its result receiver intact.
+            waitingForPushTap = false
+            answer("returned")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         BrowserLifecycleProbe.install(application)
@@ -55,8 +71,10 @@ class BrowserCheckActivity : Activity() {
                 return
             }
             when (intent.dataString) {
-                "https://127.0.0.1/ummka-browser-check/return" ->
-                    setResult(RESULT_OK, Intent().setData(Uri.parse("$scheme://callback?fixture=returned")))
+                "https://127.0.0.1/ummka-browser-check/return" -> {
+                    waitingForPushTap = true
+                    return
+                }
                 "https://127.0.0.1/ummka-browser-check/recreate" -> {
                     BrowserLifecycleProbe.recreate(this)
                     return

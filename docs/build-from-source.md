@@ -114,6 +114,10 @@ Gradle downloads the pinned GitHub CLI verifier and the selected PDFium archives
 
 The APK uses Gradle's local debug signing key. Open **Ummka** from the launcher on an ARM64 device or emulator.
 
+**Optional Android push.** Before building, put the Firebase Android configuration for `muxx.ummka` in `src-tauri/gen/android/app/google-services.json`. This file is ignored. Never place service account credentials in the client. A normal source build without the file skips registration and the permission prompt. The native HTTP fixture always skips Firebase configuration.
+
+On a device with Google Play services, open a configured build from the launcher and allow notifications. Test with a data message from [Ummka Push](https://github.com/muxx/ummka-push) while the app is in the background. A tap opens the app. Registration with individual Mattermost servers and routing to a conversation are separate steps.
+
 `make check-android` builds the APK and verifies the native HTTP client on a disposable Android API 36 emulator. The network tests use the system OpenSSL CLI to generate temporary certificates. Install the emulator and its system image, replacing `arm64-v8a` with `x86_64` on an x86_64 host. The check packages all four Android ABIs in one release APK and verifies its PDFium libraries and licenses before installing it on the selected emulator.
 
 ```sh
@@ -122,7 +126,7 @@ rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-andro
 make check-android
 ```
 
-Run `make check-android-unit` for the Android editor, native harness and picker acknowledgment unit tests. Pull requests run this target with the pinned JDK and Android compile SDK. The companion JVM tests run directly from a clean checkout and do not require an emulator or a generated Tauri app.
+Run `make check-android-unit` for the Android editor, native harness, push parser and picker acknowledgment unit tests. Pull requests run this target with the pinned JDK and Android compile SDK. PRs changing `src-tauri/gen/android` also run `make check-android-package` to compile the app and run Android Lint without Firebase credentials. The companion JVM tests run directly from a clean checkout and do not require an emulator or a generated Tauri app.
 
 The target selects UI tests by path, including every `src/channels/ChannelsWorkspace.*.test.tsx` suite. When moving or splitting tests with Android-specific cases, check the paths in `Makefile`. Use `make -n check-android-unit` to see the Vitest commands. For discovery, keep `TAURI_ENV_PLATFORM=android` and the filters, and replace `vitest run` with `vitest list --staticParse=false`.
 
