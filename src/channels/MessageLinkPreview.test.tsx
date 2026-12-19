@@ -778,7 +778,7 @@ test.each([
     renderQuote(
       reader.connection,
       undefined,
-      await preparedQuote({ ...source, rootId }),
+      await preparedQuote({ ...source, rootId, createAt: source.createAt + 1 }),
     );
     await tick();
     expect(screen.getByText("Private release")).toBeTruthy();
@@ -951,6 +951,72 @@ test.each(["deletion", "thread cutoff"])(
   },
 );
 
+function connectedQuote(reader: ReturnType<typeof quoteReader>) {
+  const open = vi.fn();
+  const view = (online: boolean) => (
+    <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+      <PermalinkAccount
+        value={{
+          connection: reader.connection,
+          online,
+          nameFormat: "username",
+          team: "sever",
+        }}
+      >
+        <MessageLinkPreview
+          card={{ fields: [], linkPreview: reference }}
+          images={null}
+          language="en"
+          post={post}
+        />
+      </PermalinkAccount>
+    </PublishedLinkNavigation>
+  );
+  return { ...render(view(true)), view };
+}
+
+test("a signed body can finish its saved profile read offline without an author request", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.remote.mockRejectedValueOnce("network");
+    let finish!: () => void;
+    reader.connection.readSavedProfiles.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ profiles: {}, usernames: {} });
+      }),
+    );
+    const { view, rerender } = connectedQuote(reader);
+    await tick(1000);
+    expect(reader.connection.readSavedProfiles).toHaveBeenCalledOnce();
+    rerender(view(false));
+    await act(async () => finish());
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+    expect(reader.connection.readConversationRecipient).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("an unknown root refusal fences an earlier saved reply while the signed read is pending", async () => {
+  const reader = quoteReader();
+  const local = pendingQuote();
+  const remote = pendingQuote();
+  const rootId = "r".repeat(26);
+  reader.remote.mockReturnValue(remote.promise);
+  reader.local.mockReturnValueOnce(local.promise);
+  renderQuote(reader.connection);
+  act(() =>
+    reader.notify(undefined, [], undefined, undefined, undefined, [
+      { kind: "unavailable", postId: rootId },
+    ]),
+  );
+  await act(async () => local.resolve({ ...source, rootId }));
+  expect(screen.queryByText("Private release")).toBeNull();
+  expect(reader.local).toHaveBeenCalledTimes(2);
+});
+
 test("reconnecting a mounted quote keeps its updated body and original Retry-After deadline", async () => {
   vi.useFakeTimers();
   try {
@@ -963,27 +1029,7 @@ test("reconnecting a mounted quote keeps its updated body and original Retry-Aft
         "Busy",
       ),
     );
-    const open = vi.fn();
-    const view = (online: boolean) => (
-      <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
-        <PermalinkAccount
-          value={{
-            connection: reader.connection,
-            online,
-            nameFormat: "username",
-            team: "sever",
-          }}
-        >
-          <MessageLinkPreview
-            card={{ fields: [], linkPreview: reference }}
-            images={null}
-            language="en"
-            post={post}
-          />
-        </PermalinkAccount>
-      </PublishedLinkNavigation>
-    );
-    const { rerender } = render(view(true));
+    const { rerender, view } = connectedQuote(reader);
     await tick();
     expect(screen.getByText("Private release")).toBeTruthy();
     act(() => reader.change({ kind: "reconcile" }));

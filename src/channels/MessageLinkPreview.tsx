@@ -211,13 +211,13 @@ function Permalink({
         profile: author,
         author: author ? teammateName(author, format) : "",
       });
-      if (!signal || (author && !statusProfiles)) return;
+      if (!signal || signal.aborted || (author && !statusProfiles)) return;
       try {
         const found = await api.readConversationRecipient(
           { kind: "user-id", id: post.userId },
           signal,
         );
-        if (!current()) return;
+        if (!current() || signal.aborted) return;
         if (!found) setQuoted({ post, author: "" });
         else if (!author)
           setQuoted({
@@ -228,7 +228,8 @@ function Permalink({
       } catch (error) {
         if (error instanceof ResponseError) await releaseErrorBody(error);
         // The post was already authorized independently of its author.
-        if (!author && !temporaryHistoryFailure(error)) throw error;
+        if (!signal.aborted && !author && !temporaryHistoryFailure(error))
+          throw error;
       }
     }
     // A signed check supersedes local reads when it returns a decision,
@@ -237,10 +238,9 @@ function Permalink({
       projecting?.abort();
       projecting = controller;
       const version = ++revision;
-      return () =>
-        version === revision &&
-        !owner.signal.aborted &&
-        !controller?.signal.aborted;
+      // Connectivity can cancel the author GET without revoking a signed
+      // body still waiting for its local profile. Revocations bump revision.
+      return () => version === revision && !owner.signal.aborted;
     }
     async function saved() {
       const current = projection();
@@ -353,20 +353,24 @@ function Permalink({
           return;
         }
         if (
-          access?.some(
-            (item) =>
-              item.kind === "cutoff" &&
-              (!sourcePost ||
-                (sourcePost.createAt <= item.time &&
-                  (!item.rootId ||
-                    item.rootId === sourcePost.rootId ||
-                    item.rootId === postId))),
-          )
+          access?.some((item) => {
+            if (item.kind === "unavailable") return !sourcePost;
+            if (item.kind !== "cutoff") return false;
+            // A thread boundary applies to its root, which can be
+            // older than the quoted reply. SQLite checks both.
+            return (
+              !sourcePost ||
+              (item.rootId
+                ? item.rootId === sourcePost.rootId || item.rootId === postId
+                : sourcePost.createAt <= item.time)
+            );
+          })
         ) {
           const interrupted = !sourcePost && !!checking;
           if (sourcePost) invalidate();
           else clearProjection();
-          read(interrupted);
+          if (interrupted) read(true);
+          if (teamVisible) void saved();
           return;
         }
         if (
