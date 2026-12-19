@@ -34,8 +34,6 @@ import {
   isClosingTeamAccess,
   type TeamSettingsVerifications,
 } from "../entry/team-settings-verifications.ts";
-import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
-import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
 import { resolveAccountDisplayTimezone } from "../mattermost/account-display-timezone.ts";
 import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
@@ -183,7 +181,6 @@ import {
   type QuoteDraft,
   usePostActionScope,
 } from "./post-action-scope.ts";
-import { newestCollectionItems } from "./post-collection.ts";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
@@ -319,6 +316,7 @@ import {
   workspaceFailure,
   workspaceProfileQuery,
 } from "./workspace-data.ts";
+import { workspaceResultOpening } from "./workspace-result-opening.ts";
 import "./workspace.css";
 
 const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
@@ -1451,16 +1449,7 @@ export function ChannelsWorkspace({
         channelLink?.stop("paused");
         workspace.messages.clear();
       },
-      open: (source, id, origin, scroll) => {
-        void browser.start(
-          { ...source, reading: readChannelPlace() },
-          id,
-          chosen,
-          scroll,
-          (target, signal) =>
-            openTraversalResult(source, target, signal, origin),
-        );
-      },
+      open: (...args) => resultOpening.openSearch(...args),
       release: browser.releaseSearch,
       cancelOpening: () => {
         inbox.cancelPreparation();
@@ -2488,51 +2477,7 @@ export function ChannelsWorkspace({
     )
       return;
     cancelCollectionOpen();
-    openCollectionPost(postId, control);
-  }
-  function openCollectionPost(id: string, control: HTMLElement) {
-    void collections.activate(id, (signal) =>
-      workspace.messages.open({ kind: "post", id }, signal, control),
-    );
-  }
-  function openTraversalResult(
-    source: Pick<ResultSource, "kind" | "model">,
-    target: { kind: "post" | "file"; id: string },
-    signal: AbortSignal,
-    control: HTMLElement,
-    result: NonNullable<
-      Parameters<MessageNavigation["open"]>[0]["result"]
-    > = {},
-  ) {
-    const from = collections.origin.current;
-    const saved =
-      source.kind === "saved" && from && collections.view?.kind === "all"
-        ? {
-            teamId: team.id,
-            teamName,
-            channelId: from.channelId,
-            index: newestCollectionItems(
-              collections.view.model.getSnapshot().value?.items ?? [],
-            ).findIndex(({ id }) => id === target.id),
-            scroll: from.scroll,
-            offset: from.id === target.id ? from.offset : undefined,
-            reading: from.reading,
-          }
-        : undefined;
-    return new Promise<boolean>((resolve, reject) => {
-      if (signal.aborted) return resolve(false);
-      const cancel = () => resolve(false);
-      signal.addEventListener("abort", cancel, { once: true });
-      void workspace.messages
-        .open(
-          { ...target, result, onAccepted: () => resolve(true) },
-          signal,
-          control,
-          saved,
-        )
-        .then(() => resolve(false), reject)
-        .finally(() => signal.removeEventListener("abort", cancel));
-    });
+    resultOpening.openCollectionPost(postId, control);
   }
   function returnToSaved() {
     const control = host.current?.querySelector<HTMLElement>(
@@ -3117,58 +3062,6 @@ export function ChannelsWorkspace({
   const mentionPolicyChanged =
     collections.view?.kind === "mentions" &&
     collections.view.archivedChannels !== archivePolicy;
-  function openCollectionRow(
-    id: string,
-    origin: HTMLButtonElement,
-    scroll: number,
-    offset?: number,
-  ) {
-    const view = collections.view;
-    if (!view) return;
-    const ids =
-      view.kind === "mentions" || view.kind === "reactions"
-        ? ((collections.mentionState?.items ?? reactionItems)?.map(
-            (row) => row.id,
-          ) ?? [])
-        : view.kind === "all"
-          ? newestCollectionItems(collections.state?.value?.items ?? []).map(
-              (row) => row.id,
-            )
-          : [id];
-    const from = {
-      id,
-      channelId: chosen,
-      scroll,
-      offset:
-        view.kind === "all" || view.kind === "reactions" ? offset : undefined,
-      ids,
-      partial:
-        view.kind === "reactions"
-          ? Boolean(collections.reactionState?.next)
-          : view.kind === "mentions"
-            ? collections.mentionState?.nextPage != null
-            : view.kind === "all" && collections.state?.continuation !== "none",
-      reading:
-        view.kind === "pins"
-          ? null
-          : (readChannelPlace() ?? collectionReading.current),
-    };
-    collections.origin.current = from;
-    if (view.kind === "reactions") view.model.retainTraversal(ids);
-    if (view.kind === "mentions" || view.kind === "reactions") {
-      openCollectionPost(id, origin);
-      return;
-    }
-    const source = {
-      kind: view.kind === "all" ? ("saved" as const) : ("pins" as const),
-      model: view.model,
-      ...(view.kind === "pins" && { title: `# ${channelTitle}` }),
-      reading: from.reading,
-    };
-    void browser.start(source, id, chosen, scroll, (target, signal) =>
-      openTraversalResult(source, target, signal, origin),
-    );
-  }
   const visibleSearchPanel = position || browser.handoff ? null : search.panel;
   const traversalSource = browser.source;
   const traversal =
@@ -3779,6 +3672,15 @@ export function ChannelsWorkspace({
       currentRoomName ||
       (channel.kind === "D" ? text.conversation.D : text.nav)
     : text.choose;
+  const resultOpening = workspaceResultOpening({
+    workspace,
+    collections,
+    channelId: chosen,
+    channelTitle,
+    teamName,
+    readChannelPlace,
+    collectionReading,
+  });
   const labels = conversationLabels(
     channel,
     userId,
@@ -5433,7 +5335,7 @@ export function ChannelsWorkspace({
               tabs={activityTabs}
               reading={collections.reading}
               restore={collections.restore}
-              openRow={openCollectionRow}
+              openRow={resultOpening.openCollectionRow}
               close={() => collections.close()}
             />
           ) : collections.view &&
@@ -5460,7 +5362,7 @@ export function ChannelsWorkspace({
                   ? `# ${room.title}`
                   : room.title;
               }}
-              openRow={openCollectionRow}
+              openRow={resultOpening.openCollectionRow}
               restore={collections.restore}
               reading={collections.reading}
               close={() => collections.close()}
@@ -5498,7 +5400,7 @@ export function ChannelsWorkspace({
               savedIds={knownSaves.ids}
               restore={collections.restore}
               reading={collections.reading}
-              openRow={openCollectionRow}
+              openRow={resultOpening.openCollectionRow}
               back={pinsFromInfo ? backFromPins : undefined}
               close={closeCollection}
             />
@@ -5561,20 +5463,7 @@ export function ChannelsWorkspace({
                     language={language}
                     team={teamName}
                     attempt={browser.attempt}
-                    open={(delta, control, fromButton) => {
-                      cancelCollectionOpen();
-                      void browser.step(delta, (target, signal, refuse) =>
-                        openTraversalResult(
-                          traversalSource,
-                          target,
-                          signal,
-                          control,
-                          traversalSource.kind === "search"
-                            ? { refuse, arrow: fromButton ? delta : undefined }
-                            : {},
-                        ),
-                      );
-                    }}
+                    open={resultOpening.step}
                     blocked={
                       !online ||
                       workspace.messages.dialogOpen ||
