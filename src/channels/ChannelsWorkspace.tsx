@@ -97,6 +97,7 @@ import {
 import { CreateTeamChannelDialog } from "./CreateTeamChannelDialog.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
+import { channelAfterClose, openingChannel } from "./channel-destination.ts";
 import { channelDraftActions } from "./channel-draft-actions.ts";
 import {
   createListReadings,
@@ -310,11 +311,7 @@ import { authorsFor } from "./warm-author-profiles.ts";
 import type { WorkingDraftRow } from "./working-draft-selection.ts";
 import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
-import {
-  openingChannel,
-  workspaceFailure,
-  workspaceProfileQuery,
-} from "./workspace-data.ts";
+import { workspaceFailure, workspaceProfileQuery } from "./workspace-data.ts";
 import { workspaceResultOpening } from "./workspace-result-opening.ts";
 import "./workspace.css";
 
@@ -1854,27 +1851,15 @@ export function ChannelsWorkspace({
     sidebar = snapshot,
   ) {
     if (!sidebar) return;
-    const available = sidebar.data.channels.filter((room) => {
-      if (room.id === roomId || room.deleteAt) return false;
-      const peer = room.kind === "D" && directPartnerId(room.name, userId);
-      return !peer || !profiles.byId.get(peer)?.deleteAt;
+    const target = channelAfterClose({
+      channels: sidebar.data.channels,
+      closedId: roomId,
+      recent: recent.current,
+      userId,
+      profiles: profiles.byId,
+      canJoin: permission("team", "join_public_channels"),
+      locale: language,
     });
-    const ids = new Set(available.map((room) => room.id));
-    const previous = [...recent.current].reverse().find((id) => ids.has(id));
-    const canJoin = permission("team", "join_public_channels");
-    const target =
-      previous ??
-      (canJoin === "denied"
-        ? openingChannel(
-            {
-              selectedChannel: null,
-              data: { ...sidebar.data, channels: available },
-            },
-            language,
-          )?.id
-        : available.find(
-            (room) => room.kind === "O" && room.name === "town-square",
-          )?.id);
     if (target) choose(target);
     else setAccountOverlay({ kind: "team", opener });
   }

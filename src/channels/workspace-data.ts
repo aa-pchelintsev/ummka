@@ -105,26 +105,6 @@ export async function observeWorkspaceRead<T, Confirmation = unknown>({
   }
 }
 
-export function openingChannel(snapshot: TeamSidebar, locale: string) {
-  const { channels } = snapshot.data;
-  if (snapshot.selectedChannel) {
-    const saved = channels.find(
-      (channel) => channel.id === snapshot.selectedChannel,
-    );
-    if (saved) return saved;
-  }
-  const compare = new Intl.Collator(locale, { numeric: true }).compare;
-  let first: (typeof channels)[number] | undefined;
-  for (const channel of channels) {
-    if (channel.deleteAt || (channel.kind !== "O" && channel.kind !== "P"))
-      continue;
-    if (channel.kind === "O" && channel.name === "town-square") return channel;
-    if (!first || compare(channel.displayName, first.displayName) < 0)
-      first = channel;
-  }
-  return first ?? null;
-}
-
 export function workspaceProfileQuery(
   userId: string,
   sidebar: TeamSidebar | null,

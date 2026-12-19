@@ -6,12 +6,12 @@ import type {
 } from "../mattermost/local-history.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { workspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { channelAfterClose, openingChannel } from "./channel-destination.ts";
 import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 import { readingPosition } from "./timeline-viewport.ts";
 import {
   observeWorkspaceRead,
-  openingChannel,
   readTimelineEdge,
   type WorkspaceRead,
   workspaceFailure,
@@ -126,6 +126,66 @@ test("restores the selected joined conversation before Town Square and ordered c
   ).toBe(privateRoom);
   expect(openingChannel(snapshot([archived, direct]), "en")).toBeNull();
 });
+
+test("closing a channel returns to the last eligible visit without changing the order", () => {
+  const town = room(10, "O", { name: "town-square" });
+  const group = room(11, "G");
+  const direct = room(12, "D", { name: `${id(2)}__${user}` });
+  const inactive = room(13, "D", { name: `${user}__${id(3)}` });
+  const archived = room(14, "P", { deleteAt: 1 });
+  const closed = room(15, "O");
+  const visits = [
+    town.id,
+    group.id,
+    direct.id,
+    inactive.id,
+    archived.id,
+    id(99),
+    closed.id,
+  ];
+  const options = {
+    channels: [group, closed, inactive, archived, direct, town],
+    closedId: closed.id,
+    recent: new Set(visits),
+    userId: user,
+    profiles: new Map([[id(3), { deleteAt: 2 }]]),
+    canJoin: "allowed" as const,
+    locale: "en",
+  };
+  expect(channelAfterClose(options)).toBe(direct.id);
+  expect([...options.recent]).toEqual(visits);
+  options.profiles.set(id(2), { deleteAt: 1 });
+  expect(channelAfterClose(options)).toBe(group.id);
+});
+
+test.each(["allowed", "unknown", "denied"] as const)(
+  "without recent visits only a denied public join permits a fallback beyond Town Square (%s)",
+  (canJoin) => {
+    const town = room(10, "O", { name: "town-square" });
+    const first = room(2, "P");
+    const options = {
+      closedId: id(5),
+      recent: new Set<string>(),
+      userId: user,
+      profiles: new Map(),
+      canJoin,
+      locale: "en",
+    };
+    const others = [
+      room(5, "O", { name: "town-square" }),
+      room(1, "D"),
+      room(11, "O"),
+      first,
+    ];
+    expect(channelAfterClose({ ...options, channels: [...others, town] })).toBe(
+      town.id,
+    );
+    expect(channelAfterClose({ ...options, channels: others })).toBe(
+      canJoin === "denied" ? first.id : undefined,
+    );
+    expect(channelAfterClose({ ...options, channels: [] })).toBeUndefined();
+  },
+);
 
 test("looks up the account, visible direct partners, group names and visible authors once", () => {
   const peer = id(5),

@@ -142,6 +142,16 @@ export function directPartnerId(name: string, currentUserId: string) {
   return ids[1] === currentUserId ? ids[0] : null;
 }
 
+export function hasDeactivatedPartner(
+  channel: { kind: string; name: string },
+  userId: string,
+  profiles: ReadonlyMap<string, Pick<ChannelProfile, "deleteAt">>,
+) {
+  if (channel.kind !== "D") return false;
+  const peer = directPartnerId(channel.name, userId);
+  return Boolean(peer && profiles.get(peer)?.deleteAt);
+}
+
 export function indexChannelProfiles(
   profiles: readonly ChannelProfile[],
   matchedNames?: Readonly<Record<string, string>>,
