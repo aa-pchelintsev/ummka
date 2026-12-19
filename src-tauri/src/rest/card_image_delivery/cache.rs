@@ -25,7 +25,7 @@ struct Entry {
 }
 
 #[derive(Default)]
-pub(in crate::rest) struct CardImageCache(Mutex<VecDeque<Entry>>);
+pub(crate) struct CardImageCache(Mutex<VecDeque<Entry>>);
 
 // http-cache-semantics 3 expects lowercase directive names and measures age
 // from the supplied Age header. Normalize the policy input at receipt (RFC 9111
@@ -117,6 +117,23 @@ impl CardImageCache {
         )
     }
 
+    pub(crate) fn expires(
+        request: &Request,
+        response: &Response,
+        delay: Duration,
+    ) -> Option<SystemTime> {
+        let policy = Self::policy(request, response, delay)?;
+        let now = SystemTime::now();
+        if !policy
+            .freshness
+            .before_request(request, now)
+            .satisfies_without_revalidation()
+        {
+            return None;
+        }
+        now.checked_add(policy.freshness.time_to_live(now))
+    }
+
     pub(super) fn get(&self, request: &Request) -> Option<Arc<Vec<u8>>> {
         let mut entries = self.0.lock().unwrap();
         let index = entries
@@ -179,6 +196,28 @@ mod tests {
             .body(Vec::new())
             .unwrap()
             .into()
+    }
+
+    #[test]
+    fn emoji_expiry_honors_private_lifetime_age_and_revalidation() {
+        let request = Request::new(
+            Method::GET,
+            Url::parse("https://chat.example/api/v4/emoji/a/image").unwrap(),
+        );
+        let expiry = |control| {
+            CardImageCache::expires(&request, &response(control, "10", "origin"), Duration::ZERO)
+        };
+        let before = SystemTime::now();
+        let until = expiry("max-age=2592000, private").unwrap();
+        assert!(until >= before + Duration::from_secs(2591989));
+        assert!(until <= SystemTime::now() + Duration::from_secs(2591990));
+        for control in [
+            "no-cache, max-age=100",
+            "NO-STORE, max-age=100",
+            "max-age=10",
+        ] {
+            assert!(expiry(control).is_none());
+        }
     }
 
     #[test]

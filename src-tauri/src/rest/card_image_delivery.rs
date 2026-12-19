@@ -16,7 +16,7 @@ use std::{fmt, sync::Arc, time::Instant};
 use tokio::sync::Mutex;
 
 mod cache;
-pub(super) use cache::CardImageCache;
+pub(crate) use cache::CardImageCache;
 
 #[cfg(test)]
 mod tests;

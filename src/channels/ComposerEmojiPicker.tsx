@@ -158,7 +158,12 @@ export function ServerEmojiFace({
     target: face,
     address,
     signal,
-  } = useImageAddress(account.imageSources, source, account.lifetime);
+  } = useImageAddress(
+    account.imageSources,
+    source,
+    account.lifetime,
+    Boolean(tile),
+  );
   const [failed, setFailed] = useState<string>();
   const url = address?.url !== failed ? address?.url : undefined;
   return (
@@ -239,7 +244,6 @@ export function ComposerEmojiPicker({
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
-  const edge = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [term, setTerm] = useState("");
   const [composing, setComposing] = useState(false);
@@ -394,33 +398,6 @@ export function ComposerEmojiPicker({
     else if (!composing) void results.search(term);
     return results.cancelSearch;
   }, [results, term, composing]);
-
-  const browseNext =
-    !term && !composing && server.browse.phase === "ready"
-      ? server.browse.nextPage
-      : null;
-  useEffect(() => {
-    const marker = edge.current;
-    const scroller = list.current;
-    if (browseNext === null || !marker || !scroller) return;
-    let observing = true;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (
-          observing &&
-          results.getSnapshot().browse.nextPage === browseNext &&
-          entries.some((entry) => entry.isIntersecting)
-        )
-          void results.readNext();
-      },
-      { root: scroller, rootMargin: "0px 0px 48px" },
-    );
-    observer.observe(marker);
-    return () => {
-      observing = false;
-      observer.disconnect();
-    };
-  }, [browseNext, results]);
 
   useEffect(() => {
     if (local) return;
@@ -636,6 +613,17 @@ export function ComposerEmojiPicker({
     physicalTop.current = scroller.scrollTop;
     setTop(scroller.scrollTop);
   }, [anchored, layout, selection, term]);
+
+  useEffect(() => {
+    const section = layout.sections.find((group) => group.id === "custom");
+    if (!section) return;
+    const ids = emojiWindow(layout, section, top, view.height).flatMap((row) =>
+      section.entries
+        .slice(row * columns, (row + 1) * columns)
+        .flatMap((entry) => (entry.kind === "custom" ? [entry.id] : [])),
+    );
+    results.prioritize(ids);
+  }, [layout, columns, results, top, view.height]);
 
   const custom = term
     ? server.search.term === term && !composing
@@ -1081,13 +1069,6 @@ export function ComposerEmojiPicker({
                   ),
                 )}
               </div>
-              {section.id === "custom" && browseNext !== null && (
-                <div
-                  className="composer-emoji-edge"
-                  ref={edge}
-                  aria-hidden="true"
-                />
-              )}
               {section.tail && (
                 <div className="composer-emoji-pagination">
                   {section.id === "recent" ? (
@@ -1102,7 +1083,7 @@ export function ComposerEmojiPicker({
                         className="composer-emoji-more"
                         onClick={() => {
                           search.current?.focus({ preventScroll: true });
-                          void results.readNext({ retry: true });
+                          void results.retry();
                         }}
                       >
                         {text.retry}

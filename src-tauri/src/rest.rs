@@ -472,6 +472,14 @@ impl RestConnection {
         self.account.as_ref()?.hold_image_delivery()
     }
 
+    pub(crate) fn emoji_transfer(&self, id: &str) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        Some(
+            self.account
+                .as_ref()?
+                .representation_transfer(format!("emoji/{id}")),
+        )
+    }
+
     pub(crate) fn account(&self) -> Option<&Account> {
         self.account.as_deref().map(AccountSession::account)
     }

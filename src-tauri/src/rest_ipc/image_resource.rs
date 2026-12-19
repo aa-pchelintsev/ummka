@@ -15,6 +15,28 @@ use tauri::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod emoji;
+pub(super) use emoji::EmojiCache;
+
+#[tauri::command]
+pub(crate) async fn prefetch_emoji<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    id: String,
+) -> Result<(), ExchangeError> {
+    let owner = session(&webview, rid)?;
+    let source = ImageSource::Emoji { id: id.clone() };
+    let route = source.route().ok_or(ExchangeError::InvalidExchangeState)?;
+    let sessions = webview.state::<crate::sessions::AccountSessions>();
+    let fetch = read_image(&owner.http, &route, &source);
+    tokio::select! {
+        biased;
+        _ = owner.lifetime.cancelled() => Err(ExchangeError::Cancelled),
+        result = emoji::read(&owner, &sessions, &id, true, fetch) =>
+            result.map(|_| ()).map_err(|_| ExchangeError::Transport(crate::rest::TransportError::Network)),
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum ImageSource {
@@ -335,6 +357,19 @@ pub(crate) fn serve<R: Runtime>(
         let request = grant.lifetime.child_token();
         let work = async {
             match &grant.content {
+                Content::Remote {
+                    route,
+                    source: source @ ImageSource::Emoji { id },
+                } => emoji::read(
+                    &owner,
+                    &sessions,
+                    id,
+                    false,
+                    read_image(&owner.http, route, source),
+                )
+                .await
+                .map(|response| (response.expect("foreground emoji"), None))
+                .map_err(ImageFailure::from),
                 Content::Remote { route, source } => read_image(&owner.http, route, source)
                     .await
                     .map(|response| (response, None))
@@ -476,6 +511,8 @@ async fn read_image(
     .parse()
     .map_err(|_| StatusCode::BAD_REQUEST)?;
     let request = reqwest::Request::new(reqwest::Method::GET, url);
+    let policy_request = request.try_clone().expect("bodyless request");
+    let started = std::time::Instant::now();
     let mut raw = http
         .exchange(request, |mut raw, auth, _| {
             let safe = auth.is_some_and(|(_, token)| {
@@ -555,19 +592,7 @@ async fn read_image(
         .trim()
         .to_ascii_lowercase();
     let limit = match source {
-        ImageSource::Emoji { .. }
-            if matches!(
-                mime.as_str(),
-                "image/png"
-                    | "image/jpeg"
-                    | "image/gif"
-                    | "image/webp"
-                    | "image/bmp"
-                    | "image/tiff"
-            ) =>
-        {
-            16 * 1024 * 1024
-        }
+        ImageSource::Emoji { .. } if emoji_mime(&mime) => 16 * 1024 * 1024,
         ImageSource::Profile { .. } | ImageSource::Team { .. } if mime == "image/png" => {
             1024 * 1024
         }
@@ -584,6 +609,15 @@ async fn read_image(
     if raw.content_length().is_some_and(|n| n > limit as u64) {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
+    let expiry = matches!(source, ImageSource::Emoji { .. })
+        .then(|| {
+            crate::rest::card_image_delivery::CardImageCache::expires(
+                &policy_request,
+                &raw,
+                started.elapsed(),
+            )
+        })
+        .flatten();
     let mut response = Response::builder()
         .header("Content-Type", mime)
         .header("X-Content-Type-Options", "nosniff")
@@ -615,7 +649,17 @@ async fn read_image(
     if body.is_empty() || (!matches!(source, ImageSource::Emoji { .. }) && !valid_png(&body)) {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
+    if let Some(expiry) = expiry {
+        response = response.extension(expiry);
+    }
     Ok(response.body(body).expect("validated response headers"))
+}
+
+fn emoji_mime(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/tiff"
+    )
 }
 
 fn valid_png(body: &[u8]) -> bool {

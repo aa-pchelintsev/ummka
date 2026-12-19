@@ -11,7 +11,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 pub(crate) struct OriginalLocations {
-    cache: PathBuf,
+    pub(super) cache: PathBuf,
     locks: PathBuf,
     #[cfg(target_os = "android")]
     pub(crate) viewer_root: PathBuf,

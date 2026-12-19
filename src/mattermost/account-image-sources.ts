@@ -138,6 +138,9 @@ export function accountImageSources(
   }
   return {
     retireEmoji,
+    prefetchEmoji(id: string) {
+      return invoke<void>("prefetch_emoji", { rid, id });
+    },
     fileAccess: fileImageAccess(rid, lifetime),
     peek(source: ImageTarget) {
       return sources.get(sourceKey(source, nativeTarget(source)))?.address;
@@ -246,8 +249,11 @@ export function accountImageSources(
 
 export type ImageSources = Omit<
   ReturnType<typeof accountImageSources>,
-  "retireEmoji" | "fileAccess"
-> & { fileAccess?: ReturnType<typeof fileImageAccess> };
+  "retireEmoji" | "fileAccess" | "prefetchEmoji"
+> & {
+  prefetchEmoji?: (id: string) => Promise<void>;
+  fileAccess?: ReturnType<typeof fileImageAccess>;
+};
 
 export function prepareProfileImage(
   sources: ImageSources,

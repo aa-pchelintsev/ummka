@@ -21,7 +21,6 @@ afterEach(() => {
 });
 
 test("preserves the browse position and selection while a late page arrives during IME search", async () => {
-  const intersections = new Map<Element, () => void>();
   vi.stubGlobal(
     "matchMedia",
     vi.fn(() => ({ matches: false })),
@@ -29,26 +28,7 @@ test("preserves the browse position and selection while a late page arrives duri
   vi.stubGlobal(
     "IntersectionObserver",
     class {
-      constructor(private readonly callback: IntersectionObserverCallback) {}
-      observe(target: HTMLElement) {
-        intersections.set(target, () => {
-          const rect = target.getBoundingClientRect();
-          this.callback(
-            [
-              {
-                target,
-                isIntersecting: true,
-                boundingClientRect: rect,
-                intersectionRatio: 1,
-                intersectionRect: rect,
-                rootBounds: null,
-                time: 0,
-              },
-            ],
-            this as unknown as IntersectionObserver,
-          );
-        });
-      }
+      observe() {}
       disconnect() {}
     },
   );
@@ -95,7 +75,7 @@ test("preserves the browse position and selection while a late page arrives duri
       .fn<ComposerEmojiAccount["readCustomEmojiPage"]>()
       .mockResolvedValueOnce({
         kind: "ready",
-        emoji: Array.from({ length: 48 }, (_, i) => emoji(i)),
+        emoji: Array.from({ length: 200 }, (_, i) => emoji(i)),
       })
       .mockReturnValueOnce(secondPage),
     searchCustomEmoji: vi
@@ -130,29 +110,23 @@ test("preserves the browse position and selection while a late page arrives duri
     clientWidth: { value: 346 },
     clientHeight: { value: 230 },
   });
+  await waitFor(() =>
+    expect(account.readCustomEmojiPage).toHaveBeenCalledTimes(2),
+  );
   act(() => window.dispatchEvent(new Event("resize")));
   scroll.scrollTop = 260;
   fireEvent.scroll(scroll);
   const selection = await screen.findByRole("gridcell", {
     name: "server_emoji_40",
   });
-  const end = scroll.querySelector(
-    '[data-category="custom"] .composer-emoji-edge',
-  );
-  if (!end) throw Error("Custom catalog boundary not mounted");
-  await waitFor(() => expect(intersections.has(end)).toBe(true));
   fireEvent.pointerMove(selection, { clientX: 15, clientY: 25 });
   scroll.scrollTop = 260;
   fireEvent.scroll(scroll);
   expect(combobox.getAttribute("aria-activedescendant")).toBe(selection.id);
-  act(() => {
-    intersections.get(end)?.();
-    intersections.get(end)?.();
-  });
   expect(
     account.readCustomEmojiPage.mock.calls.map(([page]) => page.page),
   ).toEqual([0, 1]);
-  expect(account.imageSources.acquire).not.toHaveBeenCalled();
+  expect(account.imageSources.acquire).toHaveBeenCalled();
 
   fireEvent.compositionStart(combobox);
   fireEvent.change(combobox, { target: { value: "LATE" } });
@@ -172,10 +146,10 @@ test("preserves the browse position and selection while a late page arrives duri
   );
   expect(scroll.scrollTop).toBe(0);
   await act(async () =>
-    finishPage({ kind: "ready", emoji: [emoji(47), emoji(48)] }),
+    finishPage({ kind: "ready", emoji: [emoji(199), emoji(200)] }),
   );
   expect(
-    screen.queryByRole("gridcell", { name: "server_emoji_48" }),
+    screen.queryByRole("gridcell", { name: "server_emoji_200" }),
   ).toBeNull();
   expect(screen.getByRole("gridcell", { name: "late_match" })).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
@@ -191,7 +165,7 @@ test("preserves the browse position and selection while a late page arrives duri
   fireEvent.pointerMove(added, { clientX: 16, clientY: 25 });
   expect(combobox.getAttribute("aria-activedescendant")).toBe(added.id);
   expect(account.readCustomEmojiPage).toHaveBeenCalledTimes(2);
-  expect(account.imageSources.acquire).not.toHaveBeenCalled();
+  expect(account.imageSources.acquire).toHaveBeenCalled();
 });
 
 test("reads account history as recorded and applies the preferred tone without replacing explicit search matches", async () => {

@@ -5386,23 +5386,15 @@ export function webviewServers(
         rows.filter((row) => row === name).length;
       expected.push("status-emoji-catalog");
       const statusImageReads = count(visits, "status-emoji-image");
-      // The fixture's custom emoji may appear in recent items and the preview.
-      assert(
-        statusImageReads <= 2,
-        "Unexpected status picker image reads: " + statusImageReads,
+      const emojiGets = count(visits, "composer-emoji-image");
+      assert.equal(
+        statusImageReads + emojiGets,
+        1,
+        "The same custom emoji must share one signed GET across pickers",
       );
       expected.push(
-        ...Array<string>(statusImageReads).fill("status-emoji-image"),
+        statusImageReads ? "status-emoji-image" : "composer-emoji-image",
       );
-      // Android Wry allows the WebView to refetch a previously unmounted image.
-      const emojiGets = visits.filter(
-        (step) => step === "composer-emoji-image",
-      ).length;
-      assert(
-        emojiGets >= 1 && emojiGets <= (platform === "android" ? 3 : 2),
-        "Unexpected number of signed picker image reads: " + emojiGets,
-      );
-      expected.push(...Array<string>(emojiGets).fill("composer-emoji-image"));
       recipientWindow.verify();
       console.log(
         `${platform} verified native return through search, the quick switcher and the thread with both composer drafts intact.`,

@@ -6,7 +6,7 @@ export type EmojiCatalogAccount = Pick<
   WorkspaceConnection,
   "readCustomEmojiPage" | "searchCustomEmoji"
 > &
-  Partial<Pick<WorkspaceConnection, "lifetime">>;
+  Partial<Pick<WorkspaceConnection, "lifetime" | "imageSources">>;
 type Catalog = Awaited<ReturnType<EmojiCatalogAccount["readCustomEmojiPage"]>>;
 type EmojiEntry = { kind: "custom"; id: string; name: string };
 type Results = {
@@ -15,9 +15,8 @@ type Results = {
 };
 type Browse = Results & { nextPage: number | null };
 type Search = Results & { term: string };
-type PageRead = { page: number; refresh?: true };
 
-const pageSize = 48;
+const pageSize = 200;
 const empty: Results = { entries: [], phase: "idle" };
 const disabled: Results = { entries: [], phase: "disabled" };
 const initialBrowse: Browse = { ...empty, nextPage: 0 };
@@ -49,8 +48,30 @@ function createCatalog(account: EmojiCatalogAccount) {
   let revision = 0;
   let denied = account.lifetime?.aborted ?? false;
   let request: AbortController | undefined;
-  let failed: PageRead | undefined;
-  const pages: (readonly EmojiEntry[])[] = [];
+  const received = new Map<string, EmojiEntry>();
+  const pending = new Set<string>();
+  let near: string[] = [];
+  const active = new Set<string>();
+  const prefetch = account.imageSources?.prefetchEmoji;
+  // Leave two native transfers available for tiles even before the first paint.
+  function pump() {
+    if (!prefetch) return;
+    while (active.size < 4 && pending.size) {
+      const id = near.shift() ?? pending.values().next().value;
+      if (!id || !pending.has(id)) continue;
+      pending.delete(id);
+      active.add(id);
+      void prefetch(id)
+        .catch(() => {
+          // A visible tile can retry independently of the catalog.
+        })
+        .finally(() => {
+          active.delete(id);
+          pump();
+        });
+    }
+  }
+
   const listeners = new Set<() => void>();
 
   function publish(next: Browse) {
@@ -61,8 +82,8 @@ function createCatalog(account: EmojiCatalogAccount) {
   function revoke() {
     request?.abort();
     request = undefined;
-    failed = undefined;
-    pages.length = 0;
+    received.clear();
+    pending.clear();
     lastSearch = undefined;
     denied = true;
     revision++;
@@ -72,62 +93,62 @@ function createCatalog(account: EmojiCatalogAccount) {
   account.lifetime?.addEventListener("abort", revoke, { once: true });
   if (denied) browse = retiredBrowse;
 
-  async function read(input: PageRead) {
+  async function read(page: number) {
     if (request || account.lifetime?.aborted) return;
     const owner = new AbortController();
     request = owner;
-    failed = undefined;
-    publish({ ...browse, phase: "loading" });
-    const { page, refresh } = input;
+    if (page === 0) {
+      received.clear();
+      pending.clear();
+      near = [];
+    }
+    publish({ ...browse, phase: "loading", nextPage: page });
     try {
-      const answer = await account.readCustomEmojiPage(
-        { page, perPage: pageSize },
-        owner.signal,
-      );
-      if (owner.signal.aborted) return;
-      request = undefined;
-      if (answer.kind === "disabled") {
-        revoke();
-        return;
-      }
-      denied = false;
-      const incoming = entriesOf(answer);
-      const before = pages[page];
-      const unchanged =
-        before?.length === incoming.length &&
-        incoming.every(
-          ({ id, name }, index) =>
-            id === before[index].id && name === before[index].name,
+      while (!owner.signal.aborted) {
+        const answer = await account.readCustomEmojiPage(
+          { page, perPage: pageSize },
+          owner.signal,
         );
-      const last = answer.emoji.length < pageSize;
-      if (refresh && unchanged && (!last || pages.length === page + 1)) {
-        publish({ ...browse, phase: "ready" });
-        return;
+        if (owner.signal.aborted) return;
+        if (answer.kind === "disabled") {
+          revoke();
+          return;
+        }
+        denied = false;
+        const before = received.size;
+        for (const entry of entriesOf(answer)) {
+          if (prefetch && !received.has(entry.id) && !active.has(entry.id))
+            pending.add(entry.id);
+          received.set(entry.id, entry);
+        }
+        const last = answer.emoji.length < pageSize;
+        // A proxy that ignores page offsets must not start an endless request loop.
+        if (!last && before === received.size) {
+          publish({ ...browse, phase: "failed", nextPage: page });
+          return;
+        }
+        // Keep old rows until a complete pass confirms which IDs disappeared.
+        const merged = new Map<string, EmojiEntry>();
+        for (const old of browse.entries) {
+          const updated = received.get(old.id);
+          if (updated || !last) merged.set(old.id, updated ?? old);
+        }
+        for (const [id, entry] of received) merged.set(id, entry);
+        publish({
+          entries: [...merged.values()],
+          phase: last ? "ready" : "loading",
+          nextPage: last ? null : page + 1,
+        });
+        pump();
+        if (last) return;
+        page++;
       }
-      pages[page] = incoming;
-      if (last) pages.length = page + 1;
-      const byId = new Map(pages.flat().map((entry) => [entry.id, entry]));
-      // A recheck can insert names ahead of visible tiles in the server's sorted page.
-      const entries = browse.entries.flatMap(({ id }) => {
-        const entry = byId.get(id);
-        byId.delete(id);
-        return entry ? [entry] : [];
-      });
-      entries.push(...byId.values());
-      publish({
-        entries,
-        phase: "ready",
-        nextPage: last ? null : page + 1,
-      });
     } catch (error) {
       if (owner.signal.aborted) return;
-      request = undefined;
-      if (accessRefused(error)) {
-        revoke();
-        return;
-      }
-      failed = input;
-      publish({ ...browse, phase: "failed" });
+      if (accessRefused(error)) revoke();
+      else publish({ ...browse, phase: "failed", nextPage: page });
+    } finally {
+      if (request === owner) request = undefined;
     }
   }
 
@@ -145,12 +166,14 @@ function createCatalog(account: EmojiCatalogAccount) {
       return () => listeners.delete(listener);
     },
     refresh() {
-      return read({ page: 0, refresh: true });
+      return read(0);
     },
-    readNext({ retry = false } = {}) {
-      const page = browse.nextPage;
-      if (retry) return failed && read(failed);
-      if (!failed && page !== null) return read({ page });
+    retry() {
+      if (browse.phase === "failed" && browse.nextPage !== null)
+        return read(browse.nextPage);
+    },
+    prioritize(ids: string[]) {
+      near = ids.filter((id) => pending.has(id));
     },
   };
 }
@@ -253,8 +276,9 @@ export function openEmojiPaletteResults(account: EmojiCatalogAccount) {
     refresh() {
       if (!closed) return catalog.refresh();
     },
-    readNext(options?: { retry?: boolean }) {
-      if (!closed) return catalog.readNext(options);
+    prioritize: catalog.prioritize,
+    retry() {
+      if (!closed) return catalog.retry();
     },
     search,
     cancelSearch,
