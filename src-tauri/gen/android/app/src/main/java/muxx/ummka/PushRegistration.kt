@@ -12,7 +12,6 @@ import androidx.core.content.edit
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.google.firebase.FirebaseApp
-import com.google.firebase.messaging.FirebaseMessaging
 
 // MainActivity is singleTask. Match Mattermost Mobile’s resume/pause boundary without process lifecycle delay.
 internal object PushVisibility : DefaultLifecycleObserver {
@@ -59,7 +58,6 @@ internal class PushRegistration(private val activity: ComponentActivity) {
         PushAccounts.schedule(activity, force = false)
         if (!NotificationManagerCompat.from(activity).areNotificationsEnabled()) return
         // The SDK keeps the current installation token and refreshes it even after process death.
-        val messaging = FirebaseMessaging.getInstance()
-        if (!messaging.isAutoInitEnabled) messaging.isAutoInitEnabled = true
+        PushAccounts.enableMessaging()
     }
 }

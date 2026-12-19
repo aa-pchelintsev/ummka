@@ -22,6 +22,7 @@ export async function matchesAndroidPush(rid: number, expected: string) {
 type Dependencies = {
   channel: (id: string) => Promise<number | undefined>;
   post: (id: string) => Promise<Post>;
+  threadMode: () => Promise<boolean>;
   context: (channel: string) => Promise<{
     collapsed: boolean;
     teamId: string;
@@ -107,16 +108,22 @@ export async function clearAndroidReads(
       }
       let through = views === "latest" ? undefined : views?.[channelId];
       let channelReceipt = views === "latest";
-      if (rootId) {
-        if (!isMattermostId(rootId) || (!threads && through === undefined))
-          continue;
+      if (rootId && !isMattermostId(rootId)) continue;
+      // A signed channel view covers flat replies without a membership
+      // read. A collapsed reply needs its own thread receipt.
+      if (
+        rootId &&
+        !threads &&
+        (through === undefined || (await read.threadMode()))
+      )
+        continue;
+      if (rootId && threads) {
         if (!contexts.has(channelId))
           contexts.set(channelId, await read.context(channelId));
         const context = contexts.get(channelId);
         if (!context) continue;
         if (context.collapsed) {
           channelReceipt = false;
-          if (!threads) continue;
           if (
             remote?.scope === "teamThreads" &&
             context.teamId !== remote.teamId &&

@@ -38,6 +38,11 @@ internal object PushAccounts {
         }
     }
 
+    // The first grant can arrive from Settings with no activity running.
+    fun enableMessaging(): FirebaseMessaging = FirebaseMessaging.getInstance().also {
+        if (!it.isAutoInitEnabled) it.isAutoInitEnabled = true
+    }
+
     private const val JOB = 40779
     private var lastEnabled: Boolean? = null
 
@@ -83,7 +88,7 @@ class PushSyncJob : JobService() {
             val success = runCatching {
                 val manager = getSystemService(NotificationManager::class.java)
                 val token = if (manager.areNotificationsEnabled()) {
-                    Tasks.await(FirebaseMessaging.getInstance().token, 20, TimeUnit.SECONDS).also { require(it.isNotBlank()) }
+                    Tasks.await(PushAccounts.enableMessaging().token, 20, TimeUnit.SECONDS).also { require(it.isNotBlank()) }
                 } else ""
                 !run.stopped.get() && PushAccounts.sync(token, run.stopped)
             }.getOrDefault(false)

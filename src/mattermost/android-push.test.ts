@@ -19,6 +19,7 @@ const read = {
     createAt: id === newer ? 101 : 100,
     deleteAt: 0,
   }),
+  threadMode: async () => true,
   context: async () => ({ teamId, collapsed: true }),
   thread: vi.fn(async () => ({ lastViewedAt: 100 })),
 };
@@ -56,7 +57,7 @@ it("uses the thread receipt for collapsed replies and the channel receipt in fla
   });
   await clearAndroidReads(12, { [channelId]: 100 }, false, signal, {
     ...read,
-    context: async () => ({ teamId, collapsed: false }),
+    threadMode: async () => false,
   });
   expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
     rid: 12,
@@ -64,6 +65,43 @@ it("uses the thread receipt for collapsed replies and the channel receipt in fla
     remove: [rootId, reply],
   });
 });
+
+it.each(["local", "remote"])(
+  "honors a %s flat channel view even when membership is unavailable",
+  async (source) => {
+    const signal = new AbortController().signal;
+    const context = vi.fn(async () => {
+      throw Error("offline");
+    });
+    const flat = {
+      ...read,
+      context,
+      threadMode: async () => false,
+      post: async (id: string) => ({
+        ...(await read.post(id)),
+        ...(id === newer ? { rootId } : {}),
+      }),
+    };
+    const channelTimes = { [channelId]: 100 };
+    if (source === "local")
+      await clearAndroidReads(12, channelTimes, false, signal, flat);
+    else
+      await clearRemoteAndroidReads(
+        12,
+        { kind: "ownReadChange", scope: "channelViews", channelTimes },
+        signal,
+        flat,
+      );
+    expect(context).not.toHaveBeenCalled();
+    expect(read.channel).not.toHaveBeenCalled();
+    expect(read.thread).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
+      rid: 12,
+      snapshot: "snapshot",
+      remove: [rootId, reply],
+    });
+  },
+);
 
 it("keeps the card on a failed check or an earlier thread receipt", async () => {
   read.thread.mockResolvedValueOnce({ lastViewedAt: 99 });

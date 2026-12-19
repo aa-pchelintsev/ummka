@@ -978,6 +978,7 @@ export async function openAccountRestConnection(
     },
     post: (postId) =>
       posts.getPost({ postId }, { signal: accountLifetime.signal }),
+    threadMode: () => desktopUnread.threadMode(accountLifetime.signal),
     context: (id) => desktopUnread.context(id, accountLifetime.signal),
     thread: (target) =>
       followedThreads.readFollowedThreadState(target, accountLifetime.signal),

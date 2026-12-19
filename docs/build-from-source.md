@@ -141,6 +141,8 @@ Before a release, check the following on a test server.
 11. Stop the worker while it saves the first pending marker. Verify that no PUT leaves the device.
 12. Hold a refresh PUT on the server being signed out. Verify that DELETE reaches the plugin before logout and the delayed PUT fails its version check.
 13. Confirm DELETE, delay the SQLite write past the deadline and refuse logout. Verify that sync waits for cleanup and then restores the surviving login. Repeat with a failed replacement sign-in.
+14. On a clean install, decline notifications, sign in and close the activity. Grant notifications in Android Settings. Verify that Firebase automatic token refresh starts and a later token change updates the registration without opening Ummka.
+15. In flat history, read a channel locally and on another device while the membership endpoint is unavailable. Check that the signed receipt clears covered replies and leaves newer ones. In collapsed mode, check that an unread thread stays visible.
 
 ### Android checks
 
