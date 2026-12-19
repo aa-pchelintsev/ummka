@@ -62,8 +62,23 @@ pub(crate) async fn connect_installation<R: Runtime>(
 pub(crate) async fn select_installation<R: Runtime>(
     app: AppHandle<R>,
     server_url: String,
+    push: Option<(String, String)>,
 ) -> Result<(), RegistryError> {
-    with_registry(app, move |registry| registry.select(&server_url)).await
+    with_registry(app, move |registry| {
+        if let Some((_user, _snapshot)) = push {
+            #[cfg(target_os = "android")]
+            return crate::credentials::android::push::select(
+                registry,
+                &server_url,
+                &_user,
+                &_snapshot,
+            );
+            #[cfg(not(target_os = "android"))]
+            return Err(RegistryError::UnknownInstallation);
+        }
+        registry.select(&server_url)
+    })
+    .await
 }
 
 #[tauri::command]

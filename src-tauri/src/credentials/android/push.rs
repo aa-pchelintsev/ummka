@@ -2,6 +2,7 @@ use super::{AndroidCredentialStore as Store, CredentialError, CredentialStore, k
 use crate::{
     mobile_push,
     native_http::NativeHttp,
+    registry::{InstallationRegistry, RegistryError},
     sessions::{Account, SessionToken},
 };
 use jni::{
@@ -100,6 +101,29 @@ fn revision(sealed: &[u8], id: &str) -> String {
         write!(revision, "{byte:02x}").expect("writing to a string is infallible");
     }
     revision
+}
+
+// A queued tap must not switch workspaces after a new login. Keep the
+// credential stable across selection, then recheck on the signed connection.
+pub(crate) fn select(
+    registry: &InstallationRegistry,
+    base: &str,
+    user: &str,
+    expected: &str,
+) -> Result<(), RegistryError> {
+    let mut db = Store::for_app()
+        .and_then(|store| store.connect())
+        .map_err(|_| RegistryError::Storage)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let matches = tx.query_row(
+        "SELECT sealed,push_id FROM sessions WHERE installation=?1 AND user_id=?2 AND push_id IS NOT NULL",
+        [base, user],
+        |row| Ok(revision(&row.get::<_, Vec<u8>>(0)?, &row.get::<_, String>(1)?) == expected),
+    ).optional()?;
+    if matches != Some(true) {
+        return Err(RegistryError::UnknownInstallation);
+    }
+    registry.select(base)
 }
 
 pub(crate) fn cards(

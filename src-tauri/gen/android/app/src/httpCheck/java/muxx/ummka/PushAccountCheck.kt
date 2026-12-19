@@ -22,6 +22,9 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(manager.activeNotifications.size == count)
     }
     vault("push:$port")
+    check(PushAccounts.sync("stop"))
+    check(!PushAccounts.registered(north) && !PushAccounts.registered(south))
+    vault("enable:$port")
     for (mode in listOf("stop", "late", "timeout")) {
         stage("push-$mode")
         val stopped = AtomicBoolean()

@@ -7248,6 +7248,43 @@ test("an Android push opens the reply through the signed thread on cold start", 
   );
 });
 
+test("a queued Android tap for a replaced login preserves the active server and draft", async () => {
+  const { account } = boot();
+  const draft = await screen.findByRole("textbox", { name: "Message #Home…" });
+  fireEvent.change(draft, { target: { value: "Keep my draft" } });
+  draft.focus();
+  const native = vi.mocked(invoke);
+  const original = native.getMockImplementation();
+  if (!original) throw Error("missing inbox fixture");
+  native.mockImplementation(async (command, args) => {
+    if (
+      command === "select_installation" &&
+      (args as { push?: string[] }).push?.[1] === "old"
+    )
+      throw "unknown_installation";
+    return original(command, args);
+  });
+  act(() => {
+    queue.push({
+      id: "superseded-peer",
+      href: nested + "/_redirect/pl/" + root.id,
+      recipient: { serverUrl: nested, userId: otherUser, pushSnapshot: "old" },
+    });
+    wake?.();
+  });
+  await screen.findByText("This message is unavailable.");
+  expect(native).toHaveBeenCalledWith("select_installation", {
+    serverUrl: nested,
+    push: [otherUser, "old"],
+  });
+  expect(device.selected).toBe(base);
+  expect(draft.isConnected && (draft as HTMLTextAreaElement).value).toBe(
+    "Keep my draft",
+  );
+  expect(document.activeElement).toBe(draft);
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+});
+
 test("a system banner received in another open account fetches the post only for its recipient", async () => {
   const { account } = boot();
   const readAnchor = account.readPostAnchor.getMockImplementation();

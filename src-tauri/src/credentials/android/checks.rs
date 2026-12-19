@@ -75,7 +75,7 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
         }
         if matches!(
             step,
-            "held" | "release" | "deleted" | "reject-probe" | "allow-probe" | "bound"
+            "held" | "release" | "deleted" | "reject-probe" | "allow-probe" | "bound" | "enable"
         ) {
             return control(step);
         }
@@ -161,6 +161,21 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             let login = Account::new(&format!("{base}/north"), FIRST)?;
             let previous = SessionToken::new("north")?;
             let (snapshot, _) = super::push::cards(&login, &previous, None, &[])?;
+            use crate::registry::{InstallationRegistry, RegistryError};
+            let path = store.path.with_extension("push-selection");
+            let registry = InstallationRegistry::open(&path)?;
+            let south = format!("{base}/south");
+            registry.connect(&south)?;
+            registry.remember(login.installation())?;
+            let select = || super::push::select(&registry, login.installation(), FIRST, &snapshot);
+            select()?;
+            assert_eq!(
+                InstallationRegistry::read_selection(&path)?
+                    .selected
+                    .as_deref(),
+                Some(login.installation())
+            );
+            registry.select(&south)?;
             let replacement = SessionToken::new("next-login")?;
             store.save(&login, &replacement)?;
             // The new login has not registered. Only the first session can retire its row.
@@ -169,6 +184,13 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
                 "UPDATE sessions SET push_id=?1 WHERE installation=?2",
                 [&"f".repeat(64), login.installation()],
             )?;
+            assert_eq!(select(), Err(RegistryError::UnknownInstallation));
+            assert_eq!(
+                InstallationRegistry::read_selection(&path)?.selected,
+                Some(south)
+            );
+            drop(registry);
+            std::fs::remove_file(path)?;
             let remove = ["p".repeat(26)];
             assert!(super::push::cards(&login, &previous, Some(&snapshot), &remove).is_err());
             assert!(super::push::cards(&login, &replacement, Some(&snapshot), &remove).is_err());

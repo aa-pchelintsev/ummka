@@ -552,11 +552,25 @@ export function useSystemPermalink(
           setState({ kind: "switching", serverUrl: target.serverUrl });
           const selection = enqueueSelection(() => {
             signal.throwIfAborted();
-            return selectInstallation(target.serverUrl);
+            return recipient?.pushSnapshot !== undefined
+              ? selectInstallation(target.serverUrl, [
+                  recipient.userId,
+                  recipient.pushSnapshot,
+                ])
+              : selectInstallation(target.serverUrl);
           });
           gate.selecting = selection;
           try {
             await selection;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (
+              recipient?.pushSnapshot === undefined ||
+              error !== "unknown_installation"
+            )
+              throw error;
+            setState({ kind: "unavailable" });
+            return;
           } finally {
             if (gate.selecting === selection) gate.selecting = undefined;
           }

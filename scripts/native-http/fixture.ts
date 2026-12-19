@@ -195,6 +195,7 @@ export async function startFixture(
   let conflict = true;
   let refuseRemoval = true;
   let rejectProbe = false;
+  let missingPlugin = true;
   let refuseLogout = true;
   const versions = new Map<string, number>();
   const lostReplies = new Set<string>();
@@ -217,6 +218,11 @@ export async function startFixture(
       path === "/push-check/allow-probe"
     ) {
       rejectProbe = path.endsWith("reject-probe");
+      response.writeHead(204).end();
+      return;
+    }
+    if (path === "/push-check/enable") {
+      missingPlugin = false;
       response.writeHead(204).end();
       return;
     }
@@ -269,7 +275,8 @@ export async function startFixture(
       const version = versions.get(account) ?? 0;
       const tag = (v: number) => `"${v.toString(16).padStart(64, "0")}"`;
       if (request.method === "GET") {
-        if (rejectProbe) response.writeHead(405).end();
+        if (missingPlugin) response.writeHead(404).end();
+        else if (rejectProbe) response.writeHead(405).end();
         else response.writeHead(204, { ETag: tag(version) }).end();
         return;
       }

@@ -40,21 +40,21 @@ internal object PushAccounts {
 
     private const val JOB = 40779
     private var lastEnabled: Boolean? = null
-    private var lastScheduled = 0L
 
     @Synchronized
     fun schedule(context: Context, force: Boolean = true) {
         if (FirebaseApp.getApps(context).isEmpty()) return
         val enabled = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (!force && lastEnabled == enabled && now - lastScheduled < TimeUnit.HOURS.toMillis(6)) return
+        // A completed probe may have found no plugin. Probe again on the
+        // next foreground entry, coalescing only work still owned by Android.
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        if (!force && lastEnabled == enabled && scheduler.getPendingJob(JOB) != null) return
         val job = JobInfo.Builder(JOB, ComponentName(context, PushSyncJob::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPersisted(true)
             .build()
-        if (context.getSystemService(JobScheduler::class.java).schedule(job) == JobScheduler.RESULT_SUCCESS) {
+        if (scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) {
             lastEnabled = enabled
-            lastScheduled = now
         }
     }
 }
