@@ -54,20 +54,34 @@ fn return_page_actions() {
     until(|| web.title().as_deref() == Some("fixture"));
 
     let menu = Rc::new(Cell::new(false));
-    web.connect_context_menu(gtk::glib::clone!(@strong menu => move |_, _, _, _| {
-        menu.set(true);
-        true
-    }));
+    web.connect_context_menu(gtk::glib::clone!(
+        #[strong]
+        menu,
+        move |_, _, _, _| {
+            menu.set(true);
+            true
+        }
+    ));
     let drag = Rc::new(Cell::new(false));
-    web.connect_drag_begin(gtk::glib::clone!(@strong drag => move |_, _| drag.set(true)));
+    web.connect_drag_begin(gtk::glib::clone!(
+        #[strong]
+        drag,
+        move |_, _| drag.set(true)
+    ));
     let selected = Rc::new(std::cell::RefCell::new(None));
-    web.connect_decide_policy(
-        gtk::glib::clone!(@strong selected => move |_, decision, kind| {
+    web.connect_decide_policy(gtk::glib::clone!(
+        #[strong]
+        selected,
+        move |_, decision, kind| {
             if kind != PolicyDecisionType::NavigationAction {
                 return false;
             }
-            let Some(action) = decision.downcast_ref::<NavigationPolicyDecision>()
-                .and_then(|policy| policy.navigation_action()) else { return false; };
+            let Some(action) = decision
+                .downcast_ref::<NavigationPolicyDecision>()
+                .and_then(|policy| policy.navigation_action())
+            else {
+                return false;
+            };
             if !action.is_user_gesture()
                 || action.navigation_type() != webkit2gtk::NavigationType::LinkClicked
             {
@@ -76,8 +90,8 @@ fn return_page_actions() {
             selected.replace(action.request().and_then(|request| request.uri()));
             decision.ignore();
             true
-        }),
-    );
+        }
+    ));
     let expect_target = |target: &str| {
         until(|| selected.borrow().is_some());
         assert_eq!(selected.take().as_deref(), Some(target));

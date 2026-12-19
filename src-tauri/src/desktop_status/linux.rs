@@ -51,7 +51,7 @@ pub(super) fn present_from_tray(window: &gtk::ApplicationWindow) {
     {
         // The panel click arrives over D-Bus. GTK's last input time can
         // predate activity in another app. Refresh it for both map and focus.
-        let time = gdkx11::functions::x11_get_server_time(&x11);
+        let time = gdkx11::x11_get_server_time(&x11);
         x11.set_user_time(time);
         window.present_with_time(time);
     } else {
@@ -229,28 +229,28 @@ pub(crate) fn watch_panel(app: &AppHandle, bus: &gio::DBusConnection) {
     const HOST: &str = "IsStatusNotifierHostRegistered";
     // A watcher such as Sway can announce a new host without a property change.
     let registered = app.clone();
-    bus.signal_subscribe(
+    let registration = bus.subscribe_to_signal(
         Some(WATCHER),
         Some(WATCHER),
         Some("StatusNotifierHostRegistered"),
         Some("/StatusNotifierWatcher"),
         None,
         gio::DBusSignalFlags::NONE,
-        move |_, _, _, _, _, _| set_host(&registered, true),
+        move |_| set_host(&registered, true),
     );
     // Mint keeps the watcher name during a panel restart.
     let changed = app.clone();
-    bus.signal_subscribe(
+    let properties = bus.subscribe_to_signal(
         Some(WATCHER),
         Some("org.freedesktop.DBus.Properties"),
         Some("PropertiesChanged"),
         Some("/StatusNotifierWatcher"),
         Some(WATCHER),
         gio::DBusSignalFlags::NONE,
-        move |_, _, _, _, _, params| {
+        move |signal| {
             type Properties = std::collections::HashMap<String, glib::Variant>;
             if let Some((_, values, invalidated)) =
-                params.get::<(String, Properties, Vec<String>)>()
+                signal.parameters.get::<(String, Properties, Vec<String>)>()
             {
                 if let Some(host) = values.get(HOST).and_then(|v| v.get::<bool>()) {
                     set_host(&changed, host);
@@ -261,6 +261,15 @@ pub(crate) fn watch_panel(app: &AppHandle, bus: &gio::DBusConnection) {
             }
         },
     );
+    // Dropping either subscription would stop panel updates after startup.
+    struct PanelSignals {
+        _registration: gio::SignalSubscription,
+        _properties: gio::SignalSubscription,
+    }
+    app.manage(PanelSignals {
+        _registration: registration,
+        _properties: properties,
+    });
     let appeared = app.clone();
     let vanished = app.clone();
     gio::bus_watch_name_on_connection(

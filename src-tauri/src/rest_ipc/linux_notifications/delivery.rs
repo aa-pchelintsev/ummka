@@ -21,18 +21,22 @@ impl Deliveries {
     ) {
         // Request broadcast signals too. The filter below also receives actions
         // addressed directly to the client by the notification service.
-        bus.signal_subscribe(
-            Some(SERVICE),
-            Some(SERVICE),
-            None,
-            Some(PATH),
-            None,
-            gio::DBusSignalFlags::NONE,
-            |_, _, _, _, _, _| {},
-        );
+        let broadcast = bus
+            .subscribe_to_signal(
+                Some(SERVICE),
+                Some(SERVICE),
+                None,
+                Some(PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                |_| {},
+            )
+            .downgrade();
         let deliveries = self.clone();
         let pending = AtomicU32::new(0);
         bus.add_filter(move |_, message, incoming| {
+            // Keep the subscription for the filter lifetime without retaining the bus.
+            let _subscription = &broadcast;
             let at_service = || {
                 message.path().as_deref() == Some(PATH)
                     && message.interface().as_deref() == Some(SERVICE)

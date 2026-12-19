@@ -526,15 +526,15 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
         },
     );
     let changes = send.clone();
-    bus.signal_subscribe(
+    let owner_changes = bus.subscribe_to_signal(
         Some("org.freedesktop.DBus"),
         Some("org.freedesktop.DBus"),
         Some("NameOwnerChanged"),
         Some("/org/freedesktop/DBus"),
         Some(SERVICE),
         gio::DBusSignalFlags::NONE,
-        move |_, _, _, _, _, params| {
-            if let Some((_, old, _)) = params.get::<(String, String, String)>()
+        move |signal| {
+            if let Some((_, old, _)) = signal.parameters.get::<(String, String, String)>()
                 && !old.is_empty()
             {
                 let _ = changes.send(Box::new(move |center| {
@@ -563,6 +563,7 @@ pub(crate) fn install(app: &AppHandle, bus: gio::DBusConnection) {
     };
     let worker_service = service.clone();
     let worker = std::thread::spawn(move || {
+        let _owner_changes = owner_changes;
         let receipts = crate::linux_profile::LinuxProfile::open(&application)
             .map_err(|_| "notification_profile_unavailable")
             .and_then(|profile| Receipts::open(&profile.root, bus_id(&worker_service.bus)?));
