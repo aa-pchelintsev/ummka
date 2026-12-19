@@ -405,16 +405,21 @@ export function TimelinePost({
     (isMobile || userIcon !== "desktop") ? (
       <svg
         aria-hidden="true"
-        width="20"
-        height="20"
+        width="22"
+        height="22"
         viewBox="0 0 24 24"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="1.9"
         strokeLinecap="round"
         strokeLinejoin="round"
       >
-        <path d="M12 5 6 16a4 4 0 1 0 4 4M6 16h12a4 4 0 1 0-3.5-6M18 16 12 5a4 4 0 1 0-5 5" />
+        <path d="M6 17 9.75 10.5A4.5 4.5 0 1 1 16.43 7.38M12 6.6l3.75 6.5a4.5 4.5 0 1 1-.64 7.35M18 17h-7.5a4.5 4.5 0 1 1-6.04-4.23" />
+        <g fill="currentColor" stroke="none">
+          <circle cx="12" cy="6.6" r="1.9" />
+          <circle cx="6" cy="17" r="1.9" />
+          <circle cx="18" cy="17" r="1.9" />
+        </g>
       </svg>
     ) : (
       (person?.avatar ?? (
