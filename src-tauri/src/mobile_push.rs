@@ -91,13 +91,12 @@ fn mutation(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) async fn update(
+pub(crate) async fn remove(
     http: &NativeHttp,
     account: &Account,
     session: &SessionToken,
-    token: Option<&str>,
 ) -> Result<Option<String>, ()> {
-    update_if(http, account, session, token, || false).await
+    update_if(http, account, session, None, None::<fn() -> bool>, || false).await
 }
 
 // The installation lock covers the probe and mutation. A stopped job must not
@@ -108,6 +107,7 @@ pub(crate) async fn update_if(
     account: &Account,
     session: &SessionToken,
     token: Option<&str>,
+    first_put: Option<impl Fn() -> bool>,
     mut stopped: impl FnMut() -> bool,
 ) -> Result<Option<String>, ()> {
     tokio::time::timeout(Duration::from_secs(8), async {
@@ -117,10 +117,10 @@ pub(crate) async fn update_if(
             }
             let current = http.send(probe(account, session)?).await.map_err(|_| ())?;
             if current.status() != StatusCode::NO_CONTENT {
-                return discovery(current.status(), token.is_some());
+                return discovery(current.status(), first_put.is_some());
             }
             let change = mutation(probe(account, session)?, token, current.headers())?;
-            if stopped() {
+            if stopped() || first_put.as_ref().is_some_and(|begin| !begin()) {
                 return Err(());
             }
             let response = http.send(change).await.map_err(|_| ())?;
@@ -139,13 +139,13 @@ pub(crate) async fn update_if(
 
 // An unsupported plugin ends discovery for a fresh registration. It is not
 // evidence that an existing binding has been removed.
-fn discovery(status: StatusCode, registering: bool) -> Result<Option<String>, ()> {
+fn discovery(status: StatusCode, first_put: bool) -> Result<Option<String>, ()> {
     match status {
         StatusCode::NOT_FOUND
         | StatusCode::UNAUTHORIZED
         | StatusCode::FORBIDDEN
         | StatusCode::METHOD_NOT_ALLOWED
-            if registering =>
+            if first_put =>
         {
             Ok(None)
         }

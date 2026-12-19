@@ -119,6 +119,41 @@ impl AndroidCredentialStore {
         Ok(Removal::Removed)
     }
 
+    fn save_login(
+        &self,
+        db: &mut Connection,
+        account: &Account,
+        token: &SessionToken,
+        same_session: bool,
+    ) -> Result<(), CredentialError> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ids = Self::stored_ids(&tx, account.installation())?;
+        super::allow_account(account, &ids)?;
+        super::files::prepare_login(self.private_root()?, &self.cache, account, !ids.is_empty())?;
+        let empty = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sessions)", [], |r| {
+            r.get(0)
+        })?;
+        let previous = push::registration(&tx, account)?;
+        let sealed = keystore::seal(&associated_data(account), token.secret(), empty)?;
+        tx.execute(
+            "INSERT INTO sessions (installation, user_id, sealed) VALUES (?1, ?2, ?3)
+                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed,
+                    push_id=CASE WHEN ?4 THEN sessions.push_id END,
+                    push_pending=CASE WHEN ?4 THEN sessions.push_pending ELSE 0 END",
+            params![
+                account.installation(),
+                account.user_id(),
+                sealed,
+                same_session
+            ],
+        )?;
+        tx.commit()?;
+        if !same_session {
+            push::retire(previous.id, None);
+        }
+        Ok(())
+    }
+
     fn connect(&self) -> Result<Connection, CredentialError> {
         let mut db = Connection::open(&self.path)?;
         db.pragma_update(None, "foreign_keys", true)?;
@@ -186,34 +221,12 @@ impl CredentialStore for AndroidCredentialStore {
                 push::remove_previous(account, &old);
             }
         }
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let ids = Self::stored_ids(&tx, account.installation())?;
-        super::allow_account(account, &ids)?;
-        super::files::prepare_login(self.private_root()?, &self.cache, account, !ids.is_empty())?;
-        let empty = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sessions)", [], |r| {
-            r.get(0)
-        })?;
-        let previous = push::registration(&tx, account)?;
-        let sealed = keystore::seal(&associated_data(account), token.secret(), empty)?;
-        tx.execute(
-            "INSERT INTO sessions (installation, user_id, sealed) VALUES (?1, ?2, ?3)
-                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed,
-                    push_id=CASE WHEN ?4 THEN sessions.push_id END,
-                    push_pending=CASE WHEN ?4 THEN sessions.push_pending ELSE 0 END",
-            params![
-                account.installation(),
-                account.user_id(),
-                sealed,
-                same_session
-            ],
-        )?;
-        tx.commit()?;
-        if !same_session {
-            push::retire(previous.id, None);
-        }
+        let saved = self.save_login(&mut db, account, token, same_session);
         drop(guard);
-        let _ = keystore::login_changed();
-        Ok(None)
+        // A failed transaction can leave the original login signed in after
+        // its remote registration was removed. Reconcile whichever row won.
+        push::retry();
+        saved.map(|()| None)
     }
 
     fn open_history(

@@ -58,7 +58,25 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
             Ok(())
         };
-        if matches!(step, "held" | "release" | "deleted") {
+        if step == "rollback" {
+            let login = Account::new(&format!("{base}/north"), FIRST)?;
+            let db = store.connect()?;
+            reject_commits(&db)?;
+            let result = store.save(&login, &SessionToken::new("next-login")?);
+            allow_commits(&db)?;
+            assert!(result.is_err());
+            control("deleted")?;
+            assert!(
+                store
+                    .read(&login)?
+                    .is_some_and(|token| token.secret() == b"north")
+            );
+            return Ok(());
+        }
+        if matches!(
+            step,
+            "held" | "release" | "deleted" | "reject-probe" | "allow-probe" | "bound"
+        ) {
             return control(step);
         }
         if matches!(step, "replace" | "original") {

@@ -173,10 +173,7 @@ pub(crate) async fn before_logout(
         else {
             return Some(guard);
         };
-        if mobile_push::update(http, account, login, None)
-            .await
-            .is_ok()
-        {
+        if mobile_push::remove(http, account, login).await.is_ok() {
             let a = account.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
                 if let Ok(db) = Store::for_app().and_then(|store| store.connect())
@@ -204,7 +201,7 @@ pub(super) fn remove_previous(account: &Account, login: &SessionToken) {
         tauri::async_runtime::block_on(async {
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(3),
-                mobile_push::update(&http, account, login, None),
+                mobile_push::remove(&http, account, login),
             )
             .await;
         });
@@ -227,7 +224,7 @@ pub(super) fn retire(id: Option<String>, login: Option<(Account, SessionToken)>)
                 && login.is_none_or(|active| active.secret() != token.secret())
                 && let Ok(http) = NativeHttp::new()
             {
-                let _ = mobile_push::update(&http, &a, &token, None).await;
+                let _ = mobile_push::remove(&http, &a, &token).await;
             }
         });
     }
@@ -282,13 +279,11 @@ fn synchronize(
         else {
             continue;
         };
-        if !state.needs_delete() && !mobile_push::begin(&db, &account, &sealed)? {
-            continue;
-        }
-        if stopped() {
-            return Ok(false);
-        }
-        let send = mobile_push::update_if(&http, &account, &login, token, &mut stopped);
+        // A failed probe on a fresh login has no side effects. Mark uncertainty
+        // only after discovery succeeds, before sending the first PUT.
+        let first_put = (!state.needs_delete())
+            .then_some(|| mobile_push::begin(&db, &account, &sealed).unwrap_or(false));
+        let send = mobile_push::update_if(&http, &account, &login, token, first_put, &mut stopped);
         let Ok(next) = tauri::async_runtime::block_on(send) else {
             success = false;
             continue;

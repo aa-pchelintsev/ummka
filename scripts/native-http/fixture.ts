@@ -194,6 +194,7 @@ export async function startFixture(
   let timedOut = false;
   let conflict = true;
   let refuseRemoval = true;
+  let rejectProbe = false;
   const versions = new Map<string, number>();
   const lostReplies = new Set<string>();
   const boundDevices = new Set<string>();
@@ -208,6 +209,18 @@ export async function startFixture(
       const done = () => response.writeHead(204).end();
       if (ready) done();
       else events.once(path, done);
+      return;
+    }
+    if (
+      path === "/push-check/reject-probe" ||
+      path === "/push-check/allow-probe"
+    ) {
+      rejectProbe = path.endsWith("reject-probe");
+      response.writeHead(204).end();
+      return;
+    }
+    if (path === "/push-check/bound") {
+      response.writeHead(boundDevices.has("north") ? 204 : 409).end();
       return;
     }
     if (path === "/push-check/release") {
@@ -250,7 +263,8 @@ export async function startFixture(
       const version = versions.get(account) ?? 0;
       const tag = (v: number) => `"${v.toString(16).padStart(64, "0")}"`;
       if (request.method === "GET") {
-        response.writeHead(204, { ETag: tag(version) }).end();
+        if (rejectProbe) response.writeHead(405).end();
+        else response.writeHead(204, { ETag: tag(version) }).end();
         return;
       }
       assert.equal(request.headers["if-match"], tag(version));
