@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use tokio::sync::Semaphore;
 
 pub(super) const BACKGROUND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const MEMORY_BYTES: usize = 12 * 1024 * 1024;
 
 pub(in crate::rest_ipc) struct EmojiCache {
@@ -136,8 +137,12 @@ async fn read_shared(
         cache.remember(id, Arc::new(image));
         return Ok(Some(response));
     }
-    let _permit = cache.transfers.acquire().await.expect("open semaphore");
-    let mut response = fetch.await?;
+    let permit = cache.transfers.acquire().await.expect("open semaphore");
+    // A queued tile gets its own deadline once a network slot is available.
+    let mut response = tokio::time::timeout(TRANSFER_TIMEOUT, fetch)
+        .await
+        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
+    drop(permit);
     if let Some(expires) = response
         .extensions_mut()
         .remove::<std::time::SystemTime>()
@@ -252,29 +257,121 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn non_storable_prefetch_drops_a_stalled_body_before_display() {
+    async fn prefetch_and_omission_checks_skip_unneeded_bodies() {
         let request = reqwest::Request::new(
             reqwest::Method::GET,
             "https://chat.example/api/v4/emoji/a/image".parse().unwrap(),
         );
         let source = ImageSource::Emoji { id: "a".repeat(26) };
+        for (mode, policy) in [
+            (ImageRead::Prefetch, "no-store"),
+            (ImageRead::CheckMissing, "no-store"),
+            (ImageRead::CheckMissing, "private, max-age=600"),
+        ] {
+            let reply = tokio::time::timeout(
+                Duration::from_secs(1),
+                image_response(
+                    &source,
+                    &request,
+                    stalled_body(policy),
+                    Duration::ZERO,
+                    mode,
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(reply.body().is_empty());
+        }
+        let missing = Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(reqwest::Body::from(
+                r#"{"id":"app.emoji.get.no_result","status_code":404}"#,
+            ))
+            .unwrap()
+            .into();
+        assert_eq!(
+            image_response(
+                &source,
+                &request,
+                missing,
+                Duration::ZERO,
+                ImageRead::CheckMissing
+            )
+            .await
+            .unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    fn stalled_body(policy: &str) -> reqwest::Response {
         let body = reqwest::Body::wrap_stream(futures_util::stream::pending::<
             Result<Vec<u8>, std::io::Error>,
         >());
-        let raw = Response::builder()
-            .header("Cache-Control", "no-store")
+        Response::builder()
+            .header("Cache-Control", policy)
             .header("content-type", "image/png")
             .body(body)
             .unwrap()
-            .into();
-        let reply = tokio::time::timeout(
-            Duration::from_secs(1),
-            image_response(&source, &request, raw, Duration::ZERO, true),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+            .into()
+    }
+
+    #[tokio::test]
+    async fn stalled_visible_images_release_all_slots_for_the_next_tile() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
+        let site = "https://stall.example.test";
+        let user = "a".repeat(26);
+        sessions.activate(site, &user, "test").await.unwrap();
+        let owner = Session::new(
+            RestConnection::new(site)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap(),
+        );
+        let full = tokio::sync::Barrier::new(7);
+        let stalled = futures_util::future::join_all((0..6).map(async |n| {
+            let id = format!("{n:026}");
+            let source = ImageSource::Emoji { id: id.clone() };
+            let request = reqwest::Request::new(
+                reqwest::Method::GET,
+                "https://stall.example.test/api/v4/emoji/a/image"
+                    .parse()
+                    .unwrap(),
+            );
+            read(&owner, &sessions, &id, false, async {
+                full.wait().await;
+                image_response(
+                    &source,
+                    &request,
+                    stalled_body("no-store"),
+                    Duration::ZERO,
+                    ImageRead::Display,
+                )
+                .await
+            })
+            .await
+        }));
+        let healthy = async {
+            full.wait().await;
+            assert_eq!(owner.emoji.transfers.available_permits(), 0);
+            read(&owner, &sessions, &"b".repeat(26), false, async {
+                Ok(Response::new(vec![1]))
+            })
+            .await
+        };
+        let (errors, tile) =
+            tokio::time::timeout(TRANSFER_TIMEOUT + Duration::from_secs(5), async {
+                tokio::join!(stalled, healthy)
+            })
+            .await
+            .unwrap();
+        for error in errors {
+            assert_eq!(error.unwrap_err(), StatusCode::GATEWAY_TIMEOUT);
+        }
+        assert_eq!(tile.unwrap().unwrap().body(), &[1]);
+        assert_eq!(owner.emoji.transfers.available_permits(), 6);
     }
 
     #[tokio::test]
@@ -299,16 +396,8 @@ mod tests {
         );
         let id = "b".repeat(26);
         let source = ImageSource::Emoji { id: id.clone() };
-        let body = reqwest::Body::wrap_stream(futures_util::stream::pending::<
-            Result<Vec<u8>, std::io::Error>,
-        >());
-        let raw = Response::builder()
-            .header("Cache-Control", "private, max-age=600")
-            .header("content-type", "image/png")
-            .body(body)
-            .unwrap()
-            .into();
-        let stalled = image_response(&source, &request, raw, Duration::ZERO, true);
+        let raw = stalled_body("private, max-age=600");
+        let stalled = image_response(&source, &request, raw, Duration::ZERO, ImageRead::Prefetch);
         let (warm, tile) = tokio::join!(biased;
             read(&owner,&sessions,&id,true,stalled),
             read(&owner,&sessions,&id,false,async{Ok(Response::new(vec![1]))})

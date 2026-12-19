@@ -38,7 +38,7 @@ pub(crate) async fn confirm_missing_emoji<R: Runtime>(
             .await
             .expect("open semaphore");
         matches!(
-            read_image(&owner.http, &route, &source).await,
+            request_image(&owner.http, &route, &source, ImageRead::CheckMissing).await,
             Err(StatusCode::NOT_FOUND)
         )
     };
@@ -62,7 +62,7 @@ pub(crate) async fn prefetch_emoji<R: Runtime>(
     let source = ImageSource::Emoji { id: id.clone() };
     let route = source.route().ok_or(ExchangeError::InvalidExchangeState)?;
     let sessions = webview.state::<crate::sessions::AccountSessions>();
-    let fetch = request_image(&owner.http, &route, &source, true);
+    let fetch = request_image(&owner.http, &route, &source, ImageRead::Prefetch);
     tokio::select! {
         biased;
         _ = owner.lifetime.cancelled() => Err(ExchangeError::Cancelled),
@@ -536,14 +536,21 @@ async fn read_image(
     route: &str,
     source: &ImageSource,
 ) -> Result<Response<Vec<u8>>, StatusCode> {
-    request_image(http, route, source, false).await
+    request_image(http, route, source, ImageRead::Display).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImageRead {
+    Display,
+    Prefetch,
+    CheckMissing,
 }
 
 async fn request_image(
     http: &crate::rest::RestConnection,
     route: &str,
     source: &ImageSource,
-    background: bool,
+    mode: ImageRead,
 ) -> Result<Response<Vec<u8>>, StatusCode> {
     let account = http.account().ok_or(StatusCode::FORBIDDEN)?;
     let url = format!(
@@ -590,7 +597,7 @@ async fn request_image(
         })
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)??;
-    image_response(source, &policy_request, raw, started.elapsed(), background).await
+    image_response(source, &policy_request, raw, started.elapsed(), mode).await
 }
 
 async fn image_response(
@@ -598,14 +605,18 @@ async fn image_response(
     policy_request: &reqwest::Request,
     mut raw: reqwest::Response,
     delay: std::time::Duration,
-    background: bool,
+    mode: ImageRead,
 ) -> Result<Response<Vec<u8>>, StatusCode> {
+    // Only the signed Mattermost 404 below can retire an omitted ID.
+    if mode == ImageRead::CheckMissing && raw.status() != StatusCode::NOT_FOUND {
+        return Ok(Response::new(Vec::new()));
+    }
     let expiry = matches!(source, ImageSource::Emoji { .. })
         .then(|| {
             crate::rest::card_image_delivery::CardImageCache::expires(policy_request, &raw, delay)
         })
         .flatten();
-    if background && expiry.is_none() {
+    if mode == ImageRead::Prefetch && expiry.is_none() {
         // Drop the transport at headers. A visible reader must not wait for an unusable body.
         return Ok(Response::builder()
             .status(StatusCode::NO_CONTENT)
@@ -657,7 +668,7 @@ async fn image_response(
         .trim()
         .to_ascii_lowercase();
     let limit = match source {
-        ImageSource::Emoji { .. } if background && emoji_mime(&mime) => {
+        ImageSource::Emoji { .. } if mode == ImageRead::Prefetch && emoji_mime(&mime) => {
             crate::history::emoji_cache::PREFETCH_LIMIT
         }
         ImageSource::Emoji { .. } if emoji_mime(&mime) => 16 * 1024 * 1024,
