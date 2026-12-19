@@ -345,6 +345,21 @@ test("validates UTF-16, preserves a refused name, and waits for the signed catal
   expect(feed.scrollTop).toBe(137);
 });
 
+test("switching channels keeps unrelated sidebar rows mounted without rendering them", async () => {
+  const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
+  onTestFinished(() => renderRow.mockRestore());
+  start();
+  await draft();
+  const third = screen.getByRole("button", { name: "Third channel" });
+  renderRow.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  expect(screen.getByRole("button", { name: "Third channel" })).toBe(third);
+  const rendered = renderRow.mock.calls.map(([props]) => props.row.title);
+  expect(rendered).toContain("Design");
+  expect(rendered).not.toContain("Third channel");
+});
+
 test("unchanged sidebar rows skip selection renders and still use the latest selection", async () => {
   const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
   onTestFinished(() => renderRow.mockRestore());
