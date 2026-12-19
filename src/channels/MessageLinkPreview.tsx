@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -126,6 +127,10 @@ function Permalink({
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
   const initialReference = useRef(reference);
+  const connection = account?.connection;
+  const nameFormat = account?.nameFormat;
+  const isOnline = useEffectEvent(() => Boolean(account?.online));
+  const connectivity = useRef<((online: boolean) => void) | null>(null);
   const [quoted, setQuoted] = useState<
     | {
         post: LocalPost;
@@ -143,12 +148,15 @@ function Permalink({
   useLayoutEffect(() => {
     const seed =
       initialReference.current &&
-      openingQuote(initialReference.current, account?.nameFormat);
+      openingQuote(initialReference.current, nameFormat);
     setQuoted(seed);
-    if (!account) return;
-    const { connection, online, nameFormat } = account;
+    if (!connection || !nameFormat) return;
+    const api = connection;
+    const format = nameFormat;
+    let online = isOnline();
     const owner = new AbortController();
     let revision = 0;
+    let projecting: AbortController | undefined;
     let teamVisible = true;
     let checking:
       | { controller: AbortController; localChanged: boolean }
@@ -168,7 +176,7 @@ function Permalink({
     }
     let sourcePost = seed?.post;
     function getPost(remote: boolean, signal = owner.signal) {
-      return connection.readPermalinkPost(
+      return api.readPermalinkPost(
         channelId,
         postId,
         remote,
@@ -178,8 +186,8 @@ function Permalink({
     }
     async function project(
       post: LocalPost | null,
-      remote: boolean,
       current: () => boolean,
+      signal?: AbortSignal,
     ) {
       if (!current()) return;
       if (!post) {
@@ -188,7 +196,7 @@ function Permalink({
       }
       sourcePost = post;
       const query = { ids: [post.userId], usernames: [] };
-      const saved = await connection.readSavedProfiles(query);
+      const saved = await api.readSavedProfiles(query);
       if (!current()) return;
       const author = saved.profiles[post.userId];
       const marker = placeholder.current;
@@ -201,13 +209,13 @@ function Permalink({
       setQuoted({
         post,
         profile: author,
-        author: author ? teammateName(author, nameFormat) : "",
+        author: author ? teammateName(author, format) : "",
       });
-      if (!remote || (author && !statusProfiles)) return;
+      if (!signal || (author && !statusProfiles)) return;
       try {
-        const found = await connection.readConversationRecipient(
+        const found = await api.readConversationRecipient(
           { kind: "user-id", id: post.userId },
-          owner.signal,
+          signal,
         );
         if (!current()) return;
         if (!found) setQuoted({ post, author: "" });
@@ -215,7 +223,7 @@ function Permalink({
           setQuoted({
             post,
             profile: found,
-            author: teammateName(found, nameFormat),
+            author: teammateName(found, format),
           });
       } catch (error) {
         if (error instanceof ResponseError) await releaseErrorBody(error);
@@ -225,14 +233,19 @@ function Permalink({
     }
     // A signed check supersedes local reads when it returns a decision,
     // not when it starts. A slow SQLite opening can outlive a network retry.
-    function projection() {
+    function projection(controller?: AbortController) {
+      projecting?.abort();
+      projecting = controller;
       const version = ++revision;
-      return () => version === revision && !owner.signal.aborted;
+      return () =>
+        version === revision &&
+        !owner.signal.aborted &&
+        !controller?.signal.aborted;
     }
     async function saved() {
       const current = projection();
       try {
-        await project(await getPost(false), false, current);
+        await project(await getPost(false), current);
       } catch {
         if (current()) setQuoted(undefined);
       }
@@ -269,9 +282,9 @@ function Permalink({
       if (checking !== attempt || owner.signal.aborted) return;
       checking = undefined;
       backoff.current.delay = 1000;
-      const current = projection();
+      const current = projection(attempt.controller);
       try {
-        await project(post, true, current);
+        await project(post, current, attempt.controller.signal);
       } catch {
         if (current()) setQuoted(undefined);
       }
@@ -282,9 +295,13 @@ function Permalink({
       else if (checking) checking.localChanged = true;
       else void saved();
     }
-    function clearProjection() {
+    function abortRead() {
+      projecting?.abort();
       checking?.controller.abort();
       checking = undefined;
+    }
+    function clearProjection() {
+      abortRead();
       revision++;
       setQuoted(undefined);
     }
@@ -380,15 +397,41 @@ function Permalink({
         }
       },
     );
+    // Connectivity only affects remote work. Keep the mounted quote and
+    // its source subscription, including any revocations received offline.
+    connectivity.current = (available) => {
+      if (online === available) return;
+      online = available;
+      if (online) read(true);
+      else {
+        cancelRetry?.();
+        cancelRetry = undefined;
+        const changed = checking?.localChanged;
+        abortRead();
+        if (changed) read(false);
+      }
+    };
     if (online) read(true);
     if (!seed && teamVisible) void saved();
     return () => {
+      connectivity.current = null;
       cancelRetry?.();
-      checking?.controller.abort();
+      abortRead();
       unsubscribe();
       owner.abort();
     };
-  }, [account, channelId, postId, channelType, team, statusProfiles]);
+  }, [
+    connection,
+    nameFormat,
+    channelId,
+    postId,
+    channelType,
+    team,
+    statusProfiles,
+  ]);
+  useLayoutEffect(() => {
+    connectivity.current?.(Boolean(account?.online));
+  }, [account?.online]);
   if (!navigation) return null;
   if (!quoted)
     return (

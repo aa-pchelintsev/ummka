@@ -951,10 +951,12 @@ test.each(["deletion", "thread cutoff"])(
   },
 );
 
-test("reconnecting a mounted quote keeps the original Retry-After deadline", async () => {
+test("reconnecting a mounted quote keeps its updated body and original Retry-After deadline", async () => {
   vi.useFakeTimers();
   try {
     const reader = quoteReader();
+    reader.local.mockReturnValue(pendingQuote().promise);
+    reader.remote.mockResolvedValueOnce(source);
     reader.remote.mockRejectedValueOnce(
       new ResponseError(
         new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
@@ -982,15 +984,20 @@ test("reconnecting a mounted quote keeps the original Retry-After deadline", asy
       </PublishedLinkNavigation>
     );
     const { rerender } = render(view(true));
+    await tick();
+    expect(screen.getByText("Private release")).toBeTruthy();
+    act(() => reader.change({ kind: "reconcile" }));
     await tick(1000);
     rerender(view(false));
     await tick(1000);
+    expect(screen.getByText("Private release")).toBeTruthy();
     rerender(view(true));
     await tick(2999);
-    expect(reader.remote).toHaveBeenCalledOnce();
+    expect(screen.getByText("Private release")).toBeTruthy();
+    expect(reader.remote).toHaveBeenCalledTimes(2);
     await tick(1);
     expect(screen.getByText("Updated quote")).toBeTruthy();
-    expect(reader.remote).toHaveBeenCalledTimes(2);
+    expect(reader.remote).toHaveBeenCalledTimes(3);
   } finally {
     cleanup();
     vi.useRealTimers();
@@ -1028,3 +1035,26 @@ test.each(["prepared", "missing"])(
     }
   },
 );
+
+test("leaving the source aborts a pending author lookup after the retry obtained its body", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.remote.mockRejectedValueOnce("network");
+    reader.connection.readConversationRecipient.mockReturnValueOnce(
+      new Promise(() => {}),
+    );
+    renderQuote(reader.connection);
+    await tick(1000);
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+    const signal = reader.connection.readConversationRecipient.mock
+      .calls[0][1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    act(() => reader.change({ kind: "left" }));
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByText("Updated quote")).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
