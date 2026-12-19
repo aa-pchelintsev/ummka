@@ -1248,3 +1248,41 @@ test("successive thread cutoffs retain the interrupted check until the latest sa
   expect(reader.remote).toHaveBeenCalledTimes(2);
   expect(screen.getByText("Updated quote")).toBeTruthy();
 });
+
+test("a newer saved read still cancels a restricted quote retry after a cutoff", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    const rootId = "r".repeat(26);
+    const held = pendingQuote();
+    reader.local.mockReturnValueOnce(held.promise);
+    reader.remote.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+        "Busy",
+      ),
+    );
+    renderQuote(
+      reader.connection,
+      undefined,
+      await preparedQuote({ ...source, rootId }),
+    );
+    await tick();
+    act(() => {
+      reader.notify(undefined, [], undefined, undefined, undefined, [
+        { kind: "cutoff", rootId, time: 1 },
+      ]);
+      reader.notify(undefined, undefined, undefined, undefined, undefined, [
+        { kind: "unavailable", postId: "x".repeat(26) },
+      ]);
+    });
+    expect(reader.local).toHaveBeenCalledTimes(2);
+    await act(async () => held.resolve({ ...source, rootId }));
+    await tick(5000);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Private release")).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});

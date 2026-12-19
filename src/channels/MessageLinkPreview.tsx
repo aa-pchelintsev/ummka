@@ -248,14 +248,14 @@ function Permalink({
       // body still waiting for its local profile. Revocations bump revision.
       return () => version === revision && !owner.signal.aborted;
     }
-    async function saved(recheck = false) {
+    async function saved() {
       const current = projection();
       try {
         const post = await getPost(false);
         if (!current()) return;
-        // A missing opening body can still arrive. Losing a previously
-        // readable body after a cutoff is a confirmed restriction.
-        if (recheck && !post) {
+        // A newer history notice can supersede a cutoff read. Every saved
+        // read must respect loss of a previously available body.
+        if (sourcePost && !post) {
           invalidate();
           return;
         }
@@ -337,7 +337,7 @@ function Permalink({
       // Fence any captured snapshot, but preserve Retry-After. A new
       // membership-checked read can restore the body during backoff.
       if (!sourcePost && interrupted) read(true);
-      void saved(!!sourcePost);
+      void saved();
     }
     function removed(ids: string[]) {
       if (

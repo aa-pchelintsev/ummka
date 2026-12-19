@@ -1523,7 +1523,7 @@ export async function openAccountRestConnection(
     await historyChanges.publishAfterCommit(async () => {
       const result = await invoke<
         | { kind: "archived"; channelId: string | null }
-        | { kind: "superseded" }
+        | { kind: "superseded" | "uncached" }
         | null
       >("finish_cached_post_observation", {
         rid,
@@ -1533,6 +1533,16 @@ export async function openAccountRestConnection(
       });
       if ((denial || destination) && result?.kind === "superseded")
         throw new PostObservationSuperseded();
+      if (destination) {
+        const { channelId } = destination;
+        // Publish the accepted membership transition in commit order.
+        if (denial) historyChanges.sourceChanged(channelId, { kind: "left" });
+        else if (
+          result?.kind === "uncached" &&
+          historyChanges.hasLeft(channelId)
+        )
+          historyChanges.sourceChanged(channelId, { kind: "joined" });
+      }
       if (denial && result?.kind === "archived" && result.channelId)
         historyChanges.notifyAccess(result.channelId, signal, {
           kind: denial,
@@ -3792,18 +3802,15 @@ export async function openAccountRestConnection(
             ...(team && { team: [team.id, team.joined] as [string, boolean] }),
           },
         );
-        if (left) {
-          historyChanges.sourceChanged(channel.id, { kind: "left" });
-          if (team && !team.joined) {
-            historyChanges.teamLeft(team.id);
-            discovery.depart(team.id);
-            const roster = await readJoinedTeams();
-            if (roster)
-              historyChanges.reconcileSources({
-                kind: "roster",
-                teams: new Set(roster.teams.map((t) => t.name)),
-              });
-          }
+        if (team && !team.joined) {
+          historyChanges.teamLeft(team.id);
+          discovery.depart(team.id);
+          const roster = await readJoinedTeams();
+          if (roster)
+            historyChanges.reconcileSources({
+              kind: "roster",
+              teams: new Set(roster.teams.map((t) => t.name)),
+            });
         }
         return destination;
       }, signal);

@@ -6296,6 +6296,65 @@ test("bookmark preflight prevents calling the SDK after abort or with invalid ar
   }
 });
 
+test("only a committed destination rejoin restores the departed quote source", async () => {
+  const channelId = "c".repeat(26);
+  const postId = "p".repeat(26);
+  let superseded = false;
+  ipc.mockImplementation(async (command, input) => {
+    if (command === "open_rest_connection") return 42;
+    if (command === "begin_cached_post_observation") return 7;
+    if (command === "finish_cached_post_observation") {
+      const { destination } = input as {
+        destination: { channelJoined: boolean };
+      };
+      if (superseded) return { kind: "superseded" };
+      return destination.channelJoined
+        ? { kind: "uncached" }
+        : { kind: "archived", channelId };
+    }
+  });
+  const account = await openAccountRestConnection(
+    "https://destination.test",
+    "u".repeat(26),
+  );
+  const notice = vi.fn();
+  const other = vi.fn();
+  account.subscribeToChannelHistory(channelId, vi.fn(), undefined, notice);
+  account.subscribeToChannelHistory("a".repeat(26), vi.fn(), undefined, other);
+  const group: PostInfo = {
+    channelId,
+    channelType: "G",
+    channelDisplayName: "",
+    hasJoinedChannel: true,
+    teamId: "",
+    teamType: "",
+    teamDisplayName: "",
+    hasJoinedTeam: false,
+  };
+  const call = vi
+    .spyOn(PostsApi.prototype, "getPostInfo")
+    .mockResolvedValueOnce({ ...group, hasJoinedChannel: false })
+    .mockResolvedValue(group);
+  try {
+    await account.readPostDestination(postId);
+    expect(notice).toHaveBeenLastCalledWith({ kind: "left" });
+    superseded = true;
+    await expect(account.readPostDestination(postId)).rejects.toThrow();
+    expect(notice).toHaveBeenCalledOnce();
+    superseded = false;
+    await account.readPostDestination(postId);
+    await account.readPostDestination(postId);
+    expect(notice.mock.calls).toEqual([
+      [{ kind: "left" }],
+      [{ kind: "joined" }],
+    ]);
+    expect(other).not.toHaveBeenCalled();
+  } finally {
+    call.mockRestore();
+    await account.close();
+  }
+});
+
 test("a post destination from a retired account cannot open in the replacement window", async () => {
   ipc.mockResolvedValueOnce(42);
   const account = await openAccountRestConnection(
