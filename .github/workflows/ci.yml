@@ -363,6 +363,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Select native Android checks
+        id: native
+        shell: bash
+        run: |
+          # The first parent of a pull request merge is its base. Build and lint
+          # the real app when the Android project changes, without publishing it.
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          elif [[ "${{ matrix.task }}" == check-android-package ]] && ! git diff --quiet HEAD^1 HEAD -- src-tauri/gen/android; then
+            echo 'build=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
@@ -378,7 +390,7 @@ jobs:
             exit 1
           fi
       - name: Install Android SDK packages
-        if: github.event_name != 'pull_request'
+        if: steps.native.outputs.build == 'true'
         run: |
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           packages=('platforms;android-37.0' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'platform-tools')
@@ -407,9 +419,9 @@ jobs:
           echo "JAVA_HOME=$RUNNER_TEMP/ummka-jdk" >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/ummka-jdk/bin" >> "$GITHUB_PATH"
       - run: rustup target add ${{ matrix.task == 'check-android-http' && 'x86_64-linux-android' || 'aarch64-linux-android' }}
-        if: github.event_name != 'pull_request'
+        if: steps.native.outputs.build == 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: github.event_name != 'pull_request'
+        if: steps.native.outputs.build == 'true'
         with:
           workspaces: src-tauri
           env-vars: NDK_HOME
@@ -419,7 +431,7 @@ jobs:
       # Cargo watches the files its Android build scripts generate. Restore them
       # before Tauri's first Cargo pass so Gradle can reuse the resulting library.
       - name: Cache generated Tauri Android build inputs
-        if: github.event_name != 'pull_request'
+        if: steps.native.outputs.build == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -429,7 +441,7 @@ jobs:
             src-tauri/gen/android/app/proguard-tauri.pro
           key: android-tauri-inputs-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/tauri.conf.json', 'src-tauri/tauri.android.conf.json', 'package-lock.json') }}
       - name: Cache Android Maven dependencies
-        if: github.event_name != 'pull_request' || matrix.task == 'check-android-http'
+        if: steps.native.outputs.build == 'true' || matrix.task == 'check-android-http'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -451,7 +463,7 @@ jobs:
       - run: make check-android-unit
         if: github.event_name == 'pull_request' && matrix.task == 'check-android-http'
       - run: make ${{ matrix.task }}
-        if: github.event_name != 'pull_request'
+        if: steps.native.outputs.build == 'true'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: github.event_name != 'pull_request' && matrix.task == 'check-android-package'
         with:

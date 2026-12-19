@@ -126,7 +126,7 @@ rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-andro
 make check-android
 ```
 
-Run `make check-android-unit` for the Android editor, native harness and picker acknowledgment unit tests. Pull requests run this target with the pinned JDK and Android compile SDK. The companion JVM tests run directly from a clean checkout and do not require an emulator or a generated Tauri app.
+Run `make check-android-unit` for the Android editor, native harness, push parser and picker acknowledgment unit tests. Pull requests run this target with the pinned JDK and Android compile SDK. PRs changing `src-tauri/gen/android` also run `make check-android-package` to compile the app and run Android Lint without Firebase credentials. The companion JVM tests run directly from a clean checkout and do not require an emulator or a generated Tauri app.
 
 The target selects UI tests by path, including every `src/channels/ChannelsWorkspace.*.test.tsx` suite. When moving or splitting tests with Android-specific cases, check the paths in `Makefile`. Use `make -n check-android-unit` to see the Vitest commands. For discovery, keep `TAURI_ENV_PLATFORM=android` and the filters, and replace `vitest run` with `vitest list --staticParse=false`.
 
