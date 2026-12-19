@@ -803,10 +803,8 @@ pub(super) fn post_permitted(
     member_channel: Option<&str>,
     source_team: Option<&str>,
 ) -> rusqlite::Result<bool> {
-    Ok(
-        post_address_permitted(tx, id, member_channel, source_team, None)?
-            && super::read_access::visible(tx, id)?,
-    )
+    Ok(post_address_permitted(tx, id, member_channel, source_team)?
+        && super::read_access::visible(tx, id)?)
 }
 
 fn post_address_permitted(
@@ -814,7 +812,6 @@ fn post_address_permitted(
     id: &str,
     member_channel: Option<&str>,
     source_team: Option<&str>,
-    signed_root: Option<&str>,
 ) -> rusqlite::Result<bool> {
     if let Some(name) = source_team {
         let Some(team) = super::departure::joined_permalink_team(tx, member_channel, name)? else {
@@ -831,7 +828,7 @@ fn post_address_permitted(
         }
     }
     if let Some(channel) = member_channel
-        && channel_post_revoked(tx, channel, id, signed_root)?
+        && channel_post_revoked(tx, channel, id, None)?
     {
         return Ok(false);
     }
@@ -930,6 +927,13 @@ fn last_channel_invalidation(tx: &Transaction<'_>, channel: &str) -> rusqlite::R
         .optional()
         .map(Option::flatten)
 }
+
+pub(super) const QUOTE_PARENT_REVOKED: &str = "SELECT 1 FROM channel_team_observation c
+     LEFT JOIN joined_team t USING(team_id)
+     LEFT JOIN permalink_team_departure d USING(team_id)
+     WHERE c.channel_id=?1 AND c.team_id IS NOT NULL AND
+       (t.team_id IS NULL OR d.observation >=
+         coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0))";
 
 pub(super) const QUOTE_DELETED: &str =
     "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id IN (?2,?3)";
@@ -1828,6 +1832,19 @@ impl AccountHistory {
             };
             let id = &target.post_id;
             let source = &target.channel_id;
+            if tx
+                .prepare_cached(QUOTE_PARENT_REVOKED)?
+                .exists(params![channel, post])?
+            {
+                return Ok(None);
+            }
+            // Only the parent has a cached body to confirm after rejoining.
+            // For an unseen source, check current membership and any specific denial.
+            if let Some(name) = target.source_team.as_deref()
+                && super::departure::joined_permalink_team(tx, Some(source), name)?.is_none()
+            {
+                return Ok(None);
+            }
             let known = known_post_channel(tx, id)?;
             // A signed anchor can establish a reply's root before we have
             // either body. A deletion of that root also covers this reply.
@@ -1837,13 +1854,7 @@ impl AccountHistory {
                     .as_ref()
                     .is_some_and(|row| row.stored || row.id != *source)
                 || super::read_access::known_hidden(tx, id)?
-                || !post_address_permitted(
-                    tx,
-                    id,
-                    Some(source),
-                    target.source_team.as_deref(),
-                    root,
-                )?
+                || channel_post_revoked(tx, source, id, root)?
                 || tx
                     .prepare_cached(QUOTE_DELETED)?
                     .exists(params![source, id, root])?

@@ -3752,6 +3752,40 @@ test("committed channel and thread quotes wait for membership and never block hi
   lifetime.abort();
 });
 
+test("leaving another channel preserves pending originals through a catalog refresh", async () => {
+  const { sync, owner, channelId, rootId, teamId, lifetime, store } =
+    fixture(200);
+  const other = "o".repeat(26);
+  const state = await owner.catalog();
+  state.channels.set(other, teamId);
+  owner.catalog.mockResolvedValue(state);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+  const held = pending<"requested">();
+  owner.quote.mockReturnValueOnce(held.promise);
+  sync.observeQuotes([
+    linkedPost(channelId, rootId, channelId, "z".repeat(26)),
+    linkedPost(channelId, "j".repeat(26), other, "t".repeat(26)),
+  ]);
+  const [target, signal] = owner.quote.mock.calls[0];
+  const next = pending<typeof state>();
+  owner.catalog.mockReturnValueOnce(next.promise);
+  await sync.notice({
+    kind: "ownChannelMembership",
+    channelId: other,
+    change: "left",
+  });
+  expect(signal.aborted).toBe(true);
+  held.resolve("requested");
+  await held.promise;
+  expect(owner.quote).toHaveBeenCalledOnce();
+  state.channels.delete(other);
+  next.resolve(state);
+  await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledTimes(2));
+  expect(owner.quote.mock.calls[1][0]).toEqual(target);
+  lifetime.abort();
+});
+
 test.each(["disconnect", "archive", "logout"])(
   "a %s cancels active and queued original reads",
   async (reason) => {

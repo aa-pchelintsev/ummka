@@ -5,7 +5,7 @@ use super::{
 use crate::history::{
     AccountHistory, CachedPostRead, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite,
     PostChange, PostObservation,
-    posts::{QUOTE_DELETED, READ, VISIBLE_CHANGE},
+    posts::{QUOTE_DELETED, QUOTE_PARENT_REVOKED, READ, VISIBLE_CHANGE},
     schema::{MIGRATIONS, Migration},
     windows::read::LATEST,
 };
@@ -416,6 +416,11 @@ fn migrates_v30_without_adding_cards_and_preserves_the_indexed_timeline() -> Res
         for (sql, values, index) in [
             (READ, vec![ROOT], "USING PRIMARY KEY"),
             (
+                QUOTE_PARENT_REVOKED,
+                vec![CHANNEL, ROOT],
+                "USING PRIMARY KEY",
+            ),
+            (
                 QUOTE_DELETED,
                 vec![CHANNEL, REPLY, ROOT],
                 "USING PRIMARY KEY",
@@ -502,6 +507,50 @@ fn source_team() -> super::super::DirectoryTeam {
         group_constrained: None,
         last_team_icon_update: None,
     }
+}
+
+#[test]
+fn cross_team_quote_requires_a_current_parent_but_can_fetch_an_unseen_source_after_rejoin()
+-> Result<(), HistoryError> {
+    const OTHER: &str = "oooooooooooooooooooooooooo";
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let parent = super::super::DirectoryTeam {
+        id: "m".repeat(26),
+        name: "parent".into(),
+        ..source_team()
+    };
+    let teams = [source_team(), parent];
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &teams, None)?);
+    view.write(|tx| {
+        tx.execute(
+            "INSERT INTO channel_team_observation(channel_id,team_id,observation)
+             VALUES(?1,?2,1),(?3,?4,1)",
+            params![CHANNEL, teams[1].id, OTHER, TEAM],
+        )
+    })?;
+    let link = json!([{"fields":[], "linkPreview":{"kind":"permalink","postId":REPLY,"channelId":OTHER,"team":"source","channelName":"releases","channelType":"P"}}]);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_events(page, vec![root(12, link.clone())], vec![], &[])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    view.remove_departed_team(&teams[1].id)?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &teams, None)?);
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_events(page, vec![root(13, link.clone())], vec![], &[])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    view.remove_departed_team(TEAM)?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &teams, None)?);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_events(page, vec![root(14, link)], vec![], &[])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    Ok(())
 }
 
 #[test]

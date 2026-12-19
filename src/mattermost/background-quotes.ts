@@ -90,7 +90,8 @@ export function backgroundQuotes(load: QuoteLoad) {
       }
       if (!paused && waiting.size) void drain();
     },
-    retain(joined: ReadonlyMap<string, string>) {
+    retain(joined = channels) {
+      if (!joined) return;
       channels = joined;
       if (active && !eligible(active.target)) active.controller.abort();
       for (const [key, parents] of waiting) {
@@ -99,9 +100,11 @@ export function backgroundQuotes(load: QuoteLoad) {
         if (!parents.size) waiting.delete(key);
       }
     },
-    clear() {
+    invalidateCatalog() {
       channels = undefined;
       active?.controller.abort();
+    },
+    clear() {
       waiting.clear();
     },
   };

@@ -1426,7 +1426,7 @@ export function accountHistorySync(
       });
   }
   function stopDrain() {
-    quotes.clear();
+    quotes.invalidateCatalog();
     sharedReaction = undefined;
     clearTimeout(reactionRetry);
     deferredReactions.clear();
@@ -1441,10 +1441,14 @@ export function accountHistorySync(
     channelChecks.clear();
     connection = undefined;
   }
-  function disconnect() {
+  function interruptRecovery() {
     stopDrain();
     for (const address of owner.cancel(() => true))
       interruptedVisits.set(address.rootId, address);
+  }
+  function disconnect() {
+    interruptRecovery();
+    quotes.clear();
   }
   lifetime.addEventListener("abort", disconnect, { once: true });
   return {
@@ -1503,7 +1507,7 @@ export function accountHistorySync(
     freshQueue(generation: number) {
       if (queueGeneration === generation || lifetime.aborted) return;
       queueGeneration = generation;
-      quotes.clear();
+      quotes.invalidateCatalog();
       for (const id of channelChecks.keys()) cancelChannelChecks(id);
       recover = true;
       wake();
@@ -1592,7 +1596,7 @@ export function accountHistorySync(
             await store.forget(notice.channelId);
           }
         } else {
-          disconnect();
+          interruptRecovery();
         }
         recover = true;
         if (online && !lifetime.aborted) connection = new AbortController();
@@ -1624,7 +1628,7 @@ export function accountHistorySync(
           for (const task of [activeChannel, journalHead])
             if (task?.id === notice.channelId) task.controller.abort();
           catalog?.channels.delete(notice.channelId);
-          if (catalog) quotes.retain(catalog.channels);
+          quotes.retain();
           if (catalog)
             for (const [id, address] of catalog.threads)
               if (address.channelId === notice.channelId)
