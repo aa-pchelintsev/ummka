@@ -59,6 +59,7 @@ export function historyRetryAfter(error: unknown) {
 }
 
 const backgroundPages = new Map<string, Promise<void>>();
+const quoteReads = new Map<string, Promise<void>>();
 const rateLimits = new Map<string, Promise<void>>();
 
 // The workspace and account observer can own different REST connections to
@@ -91,21 +92,37 @@ export function accountBackgroundPages(server: string, user: string) {
       throw error;
     }
   }
-  function pageRead<T>(
+  function enqueue<T>(
+    queue: Map<string, Promise<void>>,
     signal: AbortSignal,
     read: () => Promise<T>,
-  ): Promise<T> {
-    const previous = backgroundPages.get(account) ?? Promise.resolve();
-    const page = previous.then(() => concurrent(signal, read));
+  ) {
+    const previous = queue.get(account) ?? Promise.resolve();
+    const page = previous.then(read);
     const release = () => {
-      if (backgroundPages.get(account) === tail)
-        backgroundPages.delete(account);
+      if (queue.get(account) === tail) queue.delete(account);
     };
     const tail: Promise<void> = page.then(release, release);
-    backgroundPages.set(account, tail);
+    queue.set(account, tail);
     return waitForActiveRead(signal, page);
   }
-  return Object.assign(pageRead, { concurrent });
+  function pageRead<T>(signal: AbortSignal, read: () => Promise<T>) {
+    return enqueue(backgroundPages, signal, () => concurrent(signal, read));
+  }
+  // A single optional GET may overlap the next mandatory page. Wait for
+  // queued pages first, but never make a thread continuation wait for a quote.
+  function quote<T>(signal: AbortSignal, read: () => Promise<T>) {
+    return enqueue(quoteReads, signal, async () => {
+      for (
+        let pending = backgroundPages.get(account);
+        pending;
+        pending = backgroundPages.get(account)
+      )
+        await waitForActiveRead(signal, pending);
+      return concurrent(signal, read);
+    });
+  }
+  return Object.assign(pageRead, { concurrent, quote });
 }
 
 // Each turn commits at most one REST page. Jobs rotate between turns; navigation

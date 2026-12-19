@@ -3796,7 +3796,7 @@ test.each([true, false])(
       );
       const turns: string[] = [];
       owner.quote.mockImplementation((_target, signal) =>
-        page(signal, async () => {
+        page.quote(signal, async () => {
           turns.push("original");
           await waitForActiveRead(signal, held.promise);
         }),

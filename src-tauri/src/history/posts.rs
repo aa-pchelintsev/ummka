@@ -936,14 +936,15 @@ pub(super) const QUOTE_DELETED: &str =
 
 struct KnownPostChannel {
     id: String,
+    point: Option<(i64, i64)>,
     root_id: Option<String>,
     stored: bool,
 }
 
 // A point read can establish the channel without inserting a timeline row.
 pub(super) const KNOWN_POST_CHANNEL: &str =
-    "SELECT channel_id,1,root_id FROM history_post WHERE id=?1
-     UNION ALL SELECT channel_id,0,point_root_id FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
+    "SELECT channel_id,1,root_id,NULL,NULL FROM history_post WHERE id=?1
+     UNION ALL SELECT channel_id,0,point_root_id,point_created,point_at FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
      LIMIT 1";
 
 fn known_post_channel(
@@ -954,6 +955,7 @@ fn known_post_channel(
         .query_row([post_id], |row| {
             Ok(KnownPostChannel {
                 id: row.get(0)?,
+                point: row.get::<_, Option<i64>>(3)?.zip(row.get(4)?),
                 stored: row.get(1)?,
                 root_id: row.get(2)?,
             })
@@ -1845,6 +1847,11 @@ impl AccountHistory {
                 || tx
                     .prepare_cached(QUOTE_DELETED)?
                     .exists(params![source, id, root])?
+            {
+                return Ok(None);
+            }
+            if let Some((created, observed)) = known.as_ref().and_then(|row| row.point)
+                && super::read_access::document_cutoff(tx, source, id, root, created, observed)?
             {
                 return Ok(None);
             }

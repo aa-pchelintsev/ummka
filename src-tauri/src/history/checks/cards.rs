@@ -542,6 +542,15 @@ fn only_a_current_visible_link_to_a_missing_original_can_start_a_read() -> Resul
 
 #[test]
 fn deleted_root_blocks_a_quote_of_a_point_only_reply() -> Result<(), HistoryError> {
+    point_only_reply(false)
+}
+
+#[test]
+fn signed_thread_cutoff_blocks_a_quote_of_a_point_only_reply() -> Result<(), HistoryError> {
+    point_only_reply(true)
+}
+
+fn point_only_reply(cutoff: bool) -> Result<(), HistoryError> {
     let temp = tempfile::tempdir().unwrap();
     let identity = account(BASE, ALICE);
     let mut view = AccountHistory::open(temp.path(), &identity)?;
@@ -560,7 +569,19 @@ fn deleted_root_blocks_a_quote_of_a_point_only_reply() -> Result<(), HistoryErro
     let page = view.begin_channel_load(CHANNEL)?;
     view.apply_channel_page(page, &[root(12, link.clone())])?;
     assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
-    view.revoke_deleted_bodies(&[(CHANNEL.into(), parent.into(), true)])?;
+    if cutoff {
+        let denial = serde_json::from_value(json!({
+            "source":{"kind":"thread","rootId":parent}, "channelId":CHANNEL,
+            "collapsedThreads":false,"order":[], "changes":[], "firstInaccessiblePostTime":11,
+        }))
+        .unwrap();
+        view.write(|tx| {
+            let order = crate::history::posts::reserve_observation(tx)?;
+            crate::history::read_access::observe(tx, &denial, order)
+        })?;
+    } else {
+        view.revoke_deleted_bodies(&[(CHANNEL.into(), parent.into(), true)])?;
+    }
     let page = view.begin_channel_load(CHANNEL)?;
     view.apply_channel_page(page, &[root(13, link)])?;
     assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());

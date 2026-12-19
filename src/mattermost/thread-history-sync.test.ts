@@ -5,7 +5,10 @@ import type {
   LocalThreadWindow,
   ThreadWindowQuery,
 } from "./local-history.ts";
-import { accountThreadHistorySync } from "./thread-history-sync.ts";
+import {
+  accountBackgroundPages,
+  accountThreadHistorySync,
+} from "./thread-history-sync.ts";
 import type { ThreadPageRequest } from "./thread-page.ts";
 
 const address = {
@@ -674,4 +677,59 @@ test("opening a shared conversation under another team takes over its queued sum
     expect.objectContaining(opening),
     expect.any(AbortSignal),
   );
+});
+
+test("a held original yields to a followed thread continuation and serializes only other quotes", async () => {
+  const owner = new AbortController();
+  const page = accountBackgroundPages("https://quotes.test", "user");
+  const other = accountBackgroundPages("https://quotes.test", "user");
+  const calls: string[] = [];
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let oldest = 3;
+  const thread = accountThreadHistorySync(
+    owner.signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(oldest)],
+      up:
+        oldest === 1
+          ? { kind: "end" }
+          : { kind: "remote", cursor: cursor(oldest) },
+      down: { kind: "end" },
+    }),
+    (_query, signal) =>
+      page(signal, async () => {
+        calls.push(`page ${oldest}`);
+        if (oldest === 3) {
+          void other.quote(owner.signal, async () => {
+            calls.push("original");
+            await held;
+          });
+          void page.quote(owner.signal, async () => {
+            calls.push("next original");
+          });
+        }
+        oldest--;
+        return {
+          kind: "page" as const,
+          next: oldest === 1 ? null : cursor(oldest),
+        };
+      }),
+  );
+  try {
+    const done = thread.ensure(address, false);
+    await vi.waitFor(() =>
+      expect(calls).toEqual(["page 3", "original", "page 2"]),
+    );
+    await done;
+    release();
+    await vi.waitFor(() => expect(calls.at(-1)).toBe("next original"));
+  } finally {
+    release();
+    owner.abort();
+  }
 });

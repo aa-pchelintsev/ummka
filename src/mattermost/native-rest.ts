@@ -4778,7 +4778,7 @@ export async function openAccountRestConnection(
     },
     {
       quote(target, signal) {
-        return backgroundPage(signal, async () => {
+        return backgroundPage.quote(signal, async () => {
           const { channelId, postId, sourceChannelId, sourcePostId } = target;
           const source = await syncState<{
             channelId: string;
