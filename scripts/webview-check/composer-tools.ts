@@ -18,6 +18,40 @@ export async function checkComposerTools({
   const ui = within(editor);
   const start = reply.value;
   const neighbor = channel.value;
+  const initialHeight = reply.clientHeight;
+  const long = "One line of the reply\n".repeat(60);
+  flushSync(() => fireEvent.input(reply, { target: { value: long } }));
+  await waitFor(() => {
+    if (
+      reply.clientHeight <= initialHeight ||
+      reply.scrollHeight <= reply.clientHeight ||
+      reply.scrollHeight - reply.scrollTop - reply.clientHeight > 2
+    )
+      throw Error("The reply must grow and keep the last line visible");
+  });
+  flushSync(() => fireEvent.click(ui.getByRole("button", { name: "Preview" })));
+  const longPreview = ui.getByRole("region", { name: "Message preview" });
+  await waitFor(() => {
+    const limit = parseFloat(
+      editor.style.getPropertyValue("--draft-text-limit"),
+    );
+    if (
+      !(longPreview.offsetHeight <= limit && longPreview.scrollHeight > limit)
+    )
+      throw Error("The preview including padding must fit the draft limit");
+  });
+  const line = Math.ceil(parseFloat(getComputedStyle(reply).lineHeight));
+  longPreview.style.setProperty("--draft-text-limit", `${line}px`);
+  if (longPreview.offsetHeight > line)
+    throw Error("The minimum preview height exceeds one line");
+  flushSync(() => fireEvent.keyDown(longPreview, { key: "Escape" }));
+  flushSync(() => fireEvent.input(reply, { target: { value: start } }));
+  await waitFor(() => {
+    if (reply.clientHeight !== initialHeight || channel.value !== neighbor)
+      throw Error(
+        "Shrinking the reply changed its layout or the channel draft",
+      );
+  });
   const selected = start.slice(0, 6);
   const marked = `**${selected}**${start.slice(6)}`;
   reply.focus({ preventScroll: true });

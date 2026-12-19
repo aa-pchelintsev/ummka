@@ -86,6 +86,22 @@
   padding: 6px 8px 2px;
   list-style: none;
 }
+.draft-box .draft-attachments {
+  box-sizing: border-box;
+  max-height: 20vh;
+  overflow-y: auto;
+}
+@supports (max-height: min(20vh, 12rem)) {
+  .draft-box .draft-attachments {
+    max-height: min(20vh, 12rem);
+  }
+}
+@media (max-height: 360px) {
+  .draft-box .draft-attachments {
+    max-height: 58px;
+    padding-block: 2px;
+  }
+}
 .draft-attachment {
   position: relative;
   box-sizing: border-box;
@@ -357,5 +373,17 @@ button.draft-attachment__name:hover span,
   .draft-box:has(.draft-attach, .draft-attachments, .draft-attachment-hold)
     .draft-send-row {
     padding-block-start: 2px;
+  }
+}
+@media (max-height: 255px) {
+  .draft-wrap:has(.draft-attachments) {
+    padding-bottom: 0;
+  }
+  .draft-box:has(.draft-attachments) textarea {
+    margin-block: 0;
+    min-height: 24px;
+  }
+  .draft-box:has(.draft-attachments) .draft-send-row {
+    padding-block: 0;
   }
 }

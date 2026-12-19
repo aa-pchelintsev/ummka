@@ -1802,6 +1802,66 @@ const slashOptions = () =>
     screen.getByRole("listbox", { name: "Подсказки редактора" }),
   ).getAllByRole("option");
 
+test("slash choices leave the input visible when a thread notice moves the draft", async () => {
+  const { connection } = storage();
+  render(
+    <div className="channels-pane-body">
+      <div className="thread-view-status">Checking…</div>
+      <DraftComposer
+        {...inputs(connection)}
+        rootId="root"
+        online
+        commands={{
+          teamId: "team",
+          catalog: commandCatalog,
+          read: commandRead(),
+        }}
+      />
+    </div>,
+  );
+  const input = await field();
+  const panel = input.closest<HTMLElement>(".channels-pane-body");
+  const wrap = input.closest<HTMLElement>(".draft-wrap");
+  const box = input.closest<HTMLElement>(".draft-box");
+  if (!panel || !wrap || !box) throw Error("missing thread composer");
+  wrap.style.overflowY = "auto";
+  panel.getBoundingClientRect = () => new DOMRect(0, 97, 320, 133);
+  let wrapTop = 97;
+  wrap.getBoundingClientRect = () => new DOMRect(0, wrapTop, 320, 133);
+  box.getBoundingClientRect = () => new DOMRect(0, 83, 320, 200);
+  let y = 99;
+  input.getBoundingClientRect = () => new DOMRect(8, y, 304, 24);
+  input.focus();
+  typeCommand(input, "/");
+  const popup = screen.getByRole("listbox");
+  expect(popup.dataset.placement).toBe("field");
+  const property = (name: string) =>
+    popup.style.getPropertyValue(`--draft-command-${name}`);
+  // Leave the file removal and send buttons outside the popup.
+  expect(property("width")).toBe("256px");
+  expect(property("top")).toBe("127px");
+  expect(property("shift")).toBe("0px");
+  expect(property("space")).toBe("103px");
+  // Scroll the outer pane to reveal the notice. The first result now fits above the input.
+  wrapTop = 150;
+  y = 152;
+  fireEvent.scroll(panel);
+  expect(property("top")).toBe("148px");
+  expect(property("shift")).toBe("-100%");
+  expect(property("space")).toBe("51px");
+  const option = slashOptions()[0];
+  fireEvent.pointerDown(option, { pointerType: "touch" });
+  fireEvent.click(option);
+  expect(input.value).toBe("/help ");
+  typeCommand(input, "/");
+  expect(screen.getByRole("listbox")).toBeTruthy();
+  // The upward swipe leaves part of the input visible.
+  y = 142;
+  fireEvent.scroll(wrap);
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(input.value).toBe("/");
+});
+
 test("the thread editor chooses triggers and argument completions before sending", async () => {
   const { connection } = storage();
   const read = commandRead();

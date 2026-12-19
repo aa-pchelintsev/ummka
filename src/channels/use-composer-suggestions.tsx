@@ -431,6 +431,7 @@ export function useComposerSuggestions({
     (notice === "pending" || notice === "disconnected" || notice === "empty")
       ? channelChoiceCopy[language][notice]
       : notice && copy[language][notice];
+  const dismissClipped = useEffectEvent(dismiss);
   const popupKind =
     options.length || notice
       ? terms
@@ -454,6 +455,7 @@ export function useComposerSuggestions({
       ":scope > .channels-conversation-body",
     );
     const scroll = editor.closest(".timeline-scroll");
+    const draft = editor.closest<HTMLElement>(".draft-wrap");
     const update = () => {
       const area = viewport.getBoundingClientRect();
       const bounds = scroll?.getBoundingClientRect() ?? area;
@@ -476,6 +478,46 @@ export function useComposerSuggestions({
       const above = anchor - top;
       const below = Math.max(0, edge - box.bottom - 4);
       const minimum = Math.min(60, Math.max(0, edge - top));
+      // In a short pane the box may start above the visible area. Escape
+      // its scroll clip and leave the typing surface free on either side.
+      if (
+        draft &&
+        field.current &&
+        (draft.style.overflowY === "auto" || above < minimum)
+      ) {
+        const input = field.current.getBoundingClientRect();
+        if (draft.style.overflowY === "auto") {
+          const visible = draft.getBoundingClientRect();
+          if (
+            input.top < Math.max(top, visible.top) - 1 ||
+            input.bottom > Math.min(edge, visible.bottom) + 1
+          ) {
+            dismissClipped();
+            return;
+          }
+        }
+        const before = Math.max(0, Math.min(edge, input.top - 4) - top);
+        const after = Math.max(0, edge - Math.max(top, input.bottom + 4));
+        const up = before > after;
+        panel.dataset.placement = "field";
+        panel.style.setProperty("--draft-command-left", `${box.left}px`);
+        // Leave the remove and send buttons available for taps and swipes.
+        const actions = !up && draft.style.overflowY === "auto" ? 64 : 0;
+        panel.style.setProperty(
+          "--draft-command-width",
+          `${Math.max(0, box.width - actions)}px`,
+        );
+        panel.style.setProperty(
+          "--draft-command-top",
+          `${up ? top + before : edge - after}px`,
+        );
+        panel.style.setProperty(
+          "--draft-command-space",
+          `${Math.min(270, Math.max(before, after))}px`,
+        );
+        panel.style.setProperty("--draft-command-shift", up ? "-100%" : "0px");
+        return;
+      }
       // An editor inside history can sit near the top. The list then opens
       // below it when there is more room there. Reserve space for results
       // from the start so the loading notice and the rows share one side.
@@ -496,6 +538,8 @@ export function useComposerSuggestions({
     const observer = new ResizeObserver(update);
     observer.observe(viewport);
     if (scroll) observer.observe(scroll);
+    if (draft) observer.observe(draft);
+    if (field.current) observer.observe(field.current);
     if (panes) observer.observe(panes);
     observer.observe(editor);
     const onScroll = (event: Event) => {
