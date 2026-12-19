@@ -55,6 +55,8 @@ function createCatalog(account: EmojiCatalogAccount) {
   const pending = new Set<string>();
   let near: string[] = [];
   const active = new Set<string>();
+  let resume: ReturnType<typeof setTimeout> | undefined;
+  let resumeAt = 0;
   const prefetch = account.imageSources?.prefetchEmoji;
   const verify = account.imageSources?.confirmMissingEmoji;
   const checks = new Set<string>();
@@ -86,6 +88,7 @@ function createCatalog(account: EmojiCatalogAccount) {
 
   // Leave two native transfers available for tiles even before the first paint.
   function pump() {
+    if (resume !== undefined) return;
     while (active.size < 4 && (pending.size || checks.size)) {
       const id =
         checks.values().next().value ??
@@ -99,9 +102,28 @@ function createCatalog(account: EmojiCatalogAccount) {
         break;
       }
       active.add(id);
+      const started = revision;
       void load(id, verifyAbsence)
-        .catch(() => {
-          // Network errors neither remove an emoji nor block a visible retry.
+        .catch((error: unknown) => {
+          if (
+            started !== revision ||
+            !error ||
+            typeof error !== "object" ||
+            !("emoji_retry_after" in error) ||
+            typeof error.emoji_retry_after !== "number"
+          )
+            return;
+          const delay = error.emoji_retry_after;
+          (verifyAbsence ? checks : pending).add(id);
+          const until = Date.now() + delay;
+          if (until <= resumeAt) return;
+          clearTimeout(resume);
+          resumeAt = until;
+          resume = setTimeout(() => {
+            resume = undefined;
+            resumeAt = 0;
+            pump();
+          }, delay);
         })
         .finally(() => {
           active.delete(id);
@@ -118,6 +140,9 @@ function createCatalog(account: EmojiCatalogAccount) {
   }
 
   function revoke() {
+    clearTimeout(resume);
+    resume = undefined;
+    resumeAt = 0;
     request?.abort();
     request = undefined;
     received.clear();

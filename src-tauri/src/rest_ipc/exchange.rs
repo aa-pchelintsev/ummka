@@ -27,6 +27,7 @@ pub(crate) enum ExchangeError {
     EventStreamFailed,
     Cancelled,
     SupersededPreference,
+    EmojiRetryAfter(u64),
     #[serde(untagged)]
     Transport(TransportError),
 }

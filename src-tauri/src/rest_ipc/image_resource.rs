@@ -37,6 +37,14 @@ pub(crate) async fn confirm_missing_emoji<R: Runtime>(
             .acquire()
             .await
             .expect("open semaphore");
+        if owner
+            .http
+            .emoji_state()
+            .and_then(|state| state.retry_ms())
+            .is_some()
+        {
+            return false;
+        }
         matches!(
             request_image(&owner.http, &route, &source, ImageRead::CheckMissing).await,
             Err(StatusCode::NOT_FOUND)
@@ -48,6 +56,8 @@ pub(crate) async fn confirm_missing_emoji<R: Runtime>(
     };
     if missing {
         emoji::discard(&owner, &sessions, id).await?;
+    } else if let Some(ms) = owner.http.emoji_state().and_then(|state| state.retry_ms()) {
+        return Err(ExchangeError::EmojiRetryAfter(ms));
     }
     Ok(missing)
 }
@@ -66,8 +76,12 @@ pub(crate) async fn prefetch_emoji<R: Runtime>(
     tokio::select! {
         biased;
         _ = owner.lifetime.cancelled() => Err(ExchangeError::Cancelled),
-        result = emoji::read(&owner, &sessions, &id, true, fetch) =>
-            result.map(|_| ()).map_err(|_| ExchangeError::Transport(crate::rest::TransportError::Network)),
+        result = emoji::read(&owner, &sessions, &id, true, fetch) => {
+            if let Some(ms) = owner.http.emoji_state().and_then(|state| state.retry_ms()) {
+                return Err(ExchangeError::EmojiRetryAfter(ms));
+            }
+            result.map(|_| ()).map_err(|_| ExchangeError::Transport(crate::rest::TransportError::Network))
+        },
     }
 }
 

@@ -27,8 +27,12 @@ const SPACE_USED: &str = "SELECT coalesce(sum(length(body)),0) FROM emoji INDEXE
 pub(crate) const PREFETCH_LIMIT: usize = 512 * 1024;
 
 impl AccountHistory {
+    pub(crate) fn emoji_cache_path(&self) -> std::path::PathBuf {
+        self.originals.cache.join("emoji-v1.sqlite")
+    }
+
     pub(crate) fn can_warm_emoji(&mut self, id: &str) -> Result<bool, HistoryError> {
-        let path = self.originals.cache.join("emoji-v1.sqlite");
+        let path = self.emoji_cache_path();
         self.read(|_| {
             if !path.is_file() {
                 return Ok(true);
@@ -53,19 +57,24 @@ impl AccountHistory {
     }
 
     pub(crate) fn discard_emoji(&mut self, id: &str) -> Result<(), HistoryError> {
-        let path = self.originals.cache.join("emoji-v1.sqlite");
+        let path = self.emoji_cache_path();
+        // This runs only after a signed missing-ID response. The disposable
+        // cache can be read-only independently of the selection history.
+        self.write(|tx| {
+            tx.execute("DELETE FROM recent_emoji WHERE emoji_id=?", [id])?;
+            Ok(())
+        })?;
         self.write(|_| {
             if path.is_file() {
                 let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
                 db.execute("DELETE FROM emoji WHERE id=?", [id])?;
             }
-            // A paginated catalog can shift during a read. Never erase selection history here.
             Ok(())
         })
     }
 
     pub(crate) fn cached_emoji(&mut self, id: &str) -> Result<Option<EmojiImage>, HistoryError> {
-        let path = self.originals.cache.join("emoji-v1.sqlite");
+        let path = self.emoji_cache_path();
         self.read(|_| {
             if !path.is_file() {
                 return Ok(None);
@@ -94,10 +103,11 @@ impl AccountHistory {
         background: bool,
     ) -> Result<(), HistoryError> {
         let root = self.originals.cache.clone();
+        let path = self.emoji_cache_path();
         // Serialize directory creation with retirement of this history generation.
         self.write(|_| {
             directory(&root).map_err(|_| rusqlite::Error::InvalidPath(root.clone()))?;
-            let mut db = Connection::open(root.join("emoji-v1.sqlite"))?;
+            let mut db = Connection::open(path)?;
             let tx = db.transaction()?;
             tx.execute_batch(
                 "CREATE TABLE IF NOT EXISTS emoji (

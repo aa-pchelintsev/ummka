@@ -79,14 +79,24 @@ pub(super) async fn discard(
         .ok_or(ExchangeError::UnknownConnection)?;
     let _guard = transfer.lock().await;
     owner
+        .http
+        .emoji_state()
+        .ok_or(ExchangeError::UnknownConnection)?
+        .missing
+        .lock()
+        .unwrap()
+        .insert(id.clone());
+    owner
         .emoji
         .memory
         .lock()
         .unwrap()
         .retain(|(key, _)| key != &id);
-    owner
+    // Physical eviction is best effort. A failed write cannot undo a signed 404.
+    let _ = owner
         .with_history(sessions, move |history| history.discard_emoji(&id))
-        .await
+        .await;
+    Ok(())
 }
 
 pub(super) async fn read(
@@ -115,6 +125,10 @@ async fn read_shared(
 ) -> Result<Option<Response<Vec<u8>>>, StatusCode> {
     let transfer = owner.http.emoji_transfer(id).ok_or(StatusCode::FORBIDDEN)?;
     let _guard = transfer.lock().await;
+    let state = owner.http.emoji_state().ok_or(StatusCode::FORBIDDEN)?;
+    if state.missing.lock().unwrap().contains(id) {
+        return Err(StatusCode::NOT_FOUND);
+    }
     let cache = &owner.emoji;
     if let Some(image) = cache.get(id) {
         return Ok((!background).then(|| cached_response(&image)));
@@ -138,6 +152,9 @@ async fn read_shared(
         return Ok(Some(response));
     }
     let permit = cache.transfers.acquire().await.expect("open semaphore");
+    if background && state.retry_ms().is_some() {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     // A queued tile gets its own deadline once a network slot is available.
     let mut response = tokio::time::timeout(TRANSFER_TIMEOUT, fetch)
         .await
@@ -229,19 +246,54 @@ mod tests {
             .unwrap();
         assert_eq!(tile.body(), &[1, 2, 3]);
         assert_eq!(tile.headers()["content-type"], "image/gif");
+        let mut history = reopened.http.open_history(&sessions).await.unwrap();
+        use crate::history::RecentEmoji;
+        history
+            .remember_recent_emoji(&RecentEmoji::Custom {
+                id: id.clone(),
+                name: "from_history".into(),
+            })
+            .unwrap();
+        history
+            .remember_recent_emoji(&RecentEmoji::Standard {
+                name: "thumbsup".into(),
+            })
+            .unwrap();
+        let db = history.emoji_cache_path();
+        // Keep the rejection deterministic even on runners with privileged file access.
+        rusqlite::Connection::open(&db).unwrap().execute_batch(
+            "CREATE TRIGGER readonly BEFORE DELETE ON emoji BEGIN SELECT RAISE(ABORT,'readonly'); END;"
+        ).unwrap();
+        let mut permissions = db.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&db, permissions).unwrap();
         discard(&reopened, &sessions, id.clone()).await.unwrap();
+        assert!(history.cached_emoji(&id).unwrap().is_some());
         assert_eq!(
             read(&reopened, &sessions, &id, false, offline())
                 .await
                 .unwrap_err(),
-            StatusCode::BAD_GATEWAY
+            StatusCode::NOT_FOUND
         );
         let fresh = open().await;
+        // A new connection can render Recent before any successful catalog read.
+        assert_eq!(
+            fresh
+                .http
+                .open_history(&sessions)
+                .await
+                .unwrap()
+                .read_recent_emoji()
+                .unwrap(),
+            vec![RecentEmoji::Standard {
+                name: "thumbsup".into()
+            }]
+        );
         assert_eq!(
             read(&fresh, &sessions, &id, false, offline())
                 .await
                 .unwrap_err(),
-            StatusCode::BAD_GATEWAY
+            StatusCode::NOT_FOUND
         );
         let other = "c".repeat(26);
         let transient = async { Ok(Response::new(vec![4, 5, 6])) };
@@ -254,6 +306,26 @@ mod tests {
                 .unwrap_err(),
             StatusCode::BAD_GATEWAY
         );
+        reopened
+            .http
+            .emoji_state()
+            .unwrap()
+            .defer_prefetch(Some("45"));
+        let state = fresh.http.emoji_state().unwrap();
+        assert!(state.retry_ms().unwrap() > 40000);
+        assert_eq!(
+            read(&fresh, &sessions, &other, true, offline())
+                .await
+                .unwrap_err(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        let tile = read(&fresh, &sessions, &other, false, async {
+            Ok(Response::new(vec![8]))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(tile.body(), &[8]);
     }
 
     #[tokio::test]

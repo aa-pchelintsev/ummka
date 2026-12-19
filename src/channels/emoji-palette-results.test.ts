@@ -77,6 +77,42 @@ test("warms the whole catalog, promotes nearby IDs and continues after closing t
   lifetime.abort();
 });
 
+test("a signed 429 pauses the queue across close and leaves search available", async () => {
+  vi.useFakeTimers();
+  try {
+    const api = account();
+    api.readCustomEmojiPage.mockResolvedValue(response(0, 80));
+    api.searchCustomEmoji.mockResolvedValue(response(0, 1));
+    const gate = pending();
+    let limited = true;
+    const prefetchEmoji = vi.fn(async () => {
+      if (limited) {
+        await gate.promise;
+        throw { emoji_retry_after: 30000 };
+      }
+    });
+    const connection = {
+      ...api,
+      imageSources: { prefetchEmoji, peek: () => undefined, acquire: vi.fn() },
+    };
+    const model = openEmojiPaletteResults(connection);
+    await model.refresh();
+    model.close();
+    gate.resolve(response(0, 0));
+    await vi.advanceTimersByTimeAsync(29999);
+    const reopened = openEmojiPaletteResults(connection);
+    await reopened.search("emoji");
+    expect(reopened.getSnapshot().search.entries).toHaveLength(1);
+    expect(prefetchEmoji).toHaveBeenCalledTimes(4);
+    limited = false;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(prefetchEmoji).toHaveBeenCalledTimes(84);
+    reopened.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("logout stops the remaining background work", async () => {
   const api = account();
   api.readCustomEmojiPage.mockResolvedValue(response(0, 10));
