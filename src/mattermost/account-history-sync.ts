@@ -4,6 +4,7 @@ import {
   directoryErrorCause,
   releaseErrorBody,
 } from "./account-directory-error.ts";
+import { backgroundQuotes, type QuoteLoad } from "./background-quotes.ts";
 import { accountPostReceipts } from "./channel-event-receipts.ts";
 import { historyPageSize } from "./channel-history-page.ts";
 import type {
@@ -15,6 +16,7 @@ import type {
   HistoryPostAddress,
   PostEventWrite,
 } from "./channel-post-event-history.ts";
+import type { ChannelPostChange } from "./channel-post-records.ts";
 import { temporaryHistoryFailure } from "./history-read-failure.ts";
 import { PostObservationSuperseded } from "./message-anchors.ts";
 import { waitForActiveRead } from "./read-reconciliation.ts";
@@ -96,6 +98,7 @@ type Store = {
 };
 type SavedBody = { id: string; reply: boolean };
 type Owner = {
+  quote: QuoteLoad;
   probeReaction(
     row: ReactionWork,
     signal: AbortSignal,
@@ -154,6 +157,7 @@ export function accountHistorySync(
   lifetime: AbortSignal,
 ) {
   const receipts = accountPostReceipts();
+  const quotes = backgroundQuotes(owner.quote);
   let registration: Promise<void> = Promise.resolve();
   let catalog: Catalog | undefined;
   let catalogRevision = 0;
@@ -178,6 +182,8 @@ export function accountHistorySync(
     }
   >();
   let notifyCatalogWait: (() => void) | undefined;
+  // The account stays online while a membership refresh replaces its worker.
+  let connected = false;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -899,6 +905,7 @@ export function accountHistorySync(
         viewsDuringCatalog = undefined;
         catalogThrough = unknownThrough;
         catalog = state;
+        quotes.retain(state.channels);
         for (const [rootId, address] of interruptedVisits) {
           interruptedVisits.delete(rootId);
           if (
@@ -1388,6 +1395,7 @@ export function accountHistorySync(
     requested = true;
     if (running || !connection || retry) return;
     const signal = connection.signal;
+    quotes.pause();
     running = drain(signal)
       .then(
         () => {
@@ -1416,9 +1424,11 @@ export function accountHistorySync(
         viewsDuringCatalog = undefined;
         running = undefined;
         if (requested && connection && !retry) wake();
+        else if (connection && !rateLimited) quotes.resume();
       });
   }
   function stopDrain() {
+    quotes.invalidateCatalog();
     sharedReaction = undefined;
     clearTimeout(reactionRetry);
     deferredReactions.clear();
@@ -1433,13 +1443,21 @@ export function accountHistorySync(
     channelChecks.clear();
     connection = undefined;
   }
-  function disconnect() {
+  function interruptRecovery() {
     stopDrain();
     for (const address of owner.cancel(() => true))
       interruptedVisits.set(address.rootId, address);
   }
+  function disconnect() {
+    connected = false;
+    interruptRecovery();
+    quotes.clear();
+  }
   lifetime.addEventListener("abort", disconnect, { once: true });
   return {
+    observeQuotes(changes: readonly ChannelPostChange[]) {
+      if (connected) quotes.observe(changes);
+    },
     historyChanged(channelId?: string) {
       if (!channelId || !connection) return;
       historyRevision++;
@@ -1492,6 +1510,7 @@ export function accountHistorySync(
     freshQueue(generation: number) {
       if (queueGeneration === generation || lifetime.aborted) return;
       queueGeneration = generation;
+      quotes.invalidateCatalog();
       for (const id of channelChecks.keys()) cancelChannelChecks(id);
       recover = true;
       wake();
@@ -1501,7 +1520,8 @@ export function accountHistorySync(
         disconnect();
         return;
       }
-      if (connection || lifetime.aborted) return;
+      if (connected || lifetime.aborted) return;
+      connected = true;
       connection = new AbortController();
       recover = true;
       wake();
@@ -1568,7 +1588,6 @@ export function accountHistorySync(
         notice.kind === "threadModeChanged" ||
         notice.kind === "reconcile"
       ) {
-        const online = Boolean(connection);
         if (notice.kind === "ownChannelMembership") {
           stopDrain();
           if (notice.change === "left") {
@@ -1580,10 +1599,10 @@ export function accountHistorySync(
             await store.forget(notice.channelId);
           }
         } else {
-          disconnect();
+          interruptRecovery();
         }
         recover = true;
-        if (online && !lifetime.aborted) connection = new AbortController();
+        if (connected && !connection) connection = new AbortController();
       } else if (
         notice.kind === "ownReadChange" &&
         notice.scope === "channelViews"
@@ -1612,6 +1631,7 @@ export function accountHistorySync(
           for (const task of [activeChannel, journalHead])
             if (task?.id === notice.channelId) task.controller.abort();
           catalog?.channels.delete(notice.channelId);
+          quotes.retain();
           if (catalog)
             for (const [id, address] of catalog.threads)
               if (address.channelId === notice.channelId)

@@ -90,6 +90,10 @@ pub(crate) struct Boundary {
     deny_unknown_fields
 )]
 pub(crate) enum Operation {
+    MissingQuote {
+        channel_id: String,
+        post_id: String,
+    },
     Queue {
         changes: Vec<Address>,
     },
@@ -147,6 +151,7 @@ pub(crate) enum Operation {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(crate) enum State {
+    MissingQuote(Option<super::QuoteReference>),
     Reactions(Vec<ReactionWork>),
     Work(Vec<Work>),
     Members(Vec<SavedBody>),
@@ -231,6 +236,16 @@ impl Operation {
             }
         };
         match self {
+            Self::MissingQuote {
+                channel_id,
+                post_id,
+            } => {
+                validate(&channel_id)?;
+                validate(&post_id)?;
+                Ok(State::MissingQuote(
+                    history.missing_quote(&channel_id, &post_id)?,
+                ))
+            }
             Self::Queue { changes } => {
                 if changes.len() > 32 {
                     return Err(HistoryError::InvalidPost);

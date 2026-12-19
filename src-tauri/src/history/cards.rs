@@ -142,6 +142,26 @@ struct ImageMetadata {
     frame_count: Option<u64>,
 }
 
+impl IntegrationCard {
+    pub(super) fn quote(&self) -> Option<super::QuoteReference> {
+        let LinkPreview::Permalink {
+            post_id,
+            channel_id,
+            team,
+            channel_type,
+            ..
+        } = self.link_preview.as_ref()?
+        else {
+            return None;
+        };
+        Some(super::QuoteReference {
+            post_id: post_id.clone(),
+            channel_id: channel_id.clone(),
+            source_team: matches!(channel_type.as_str(), "O" | "P").then(|| team.clone()),
+        })
+    }
+}
+
 fn valid_cards(cards: &[IntegrationCard]) -> bool {
     cards.iter().all(|card| {
         let valid = match &card.link_preview {

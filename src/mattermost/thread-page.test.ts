@@ -238,8 +238,26 @@ test("validates the query before requesting the root", async () => {
   expect(api.getPostThread).not.toHaveBeenCalled();
 });
 test.each(["applied", "cancelled", "superseded"] as const)(
-  "a signed thread publishes committed reaction lists when its page is %s",
+  "a signed thread publishes committed reactions and queues eligible quotes when its page is %s",
   async (outcome) => {
+    const factory = vi.spyOn(history, "accountHistorySync");
+    const snapshot = {
+      updateAt: 1002,
+      dispatch: 2,
+      cards: [
+        {
+          fields: [],
+          linkPreview: {
+            kind: "permalink",
+            postId: "p".repeat(26),
+            channelId,
+            team: "team",
+            channelType: "O",
+            channelName: "releases",
+          },
+        },
+      ],
+    };
     const reactor = "u".repeat(26);
     const baseRow = {
       userId: reactor,
@@ -294,7 +312,12 @@ test.each(["applied", "cancelled", "superseded"] as const)(
       .mockImplementationOnce(async () => {
         if (outcome === "cancelled") controller.abort(reason);
         if (outcome === "superseded")
-          return { kind: "superseded", confirmed: [idB], reactionUpdates };
+          return {
+            kind: "superseded",
+            confirmed: [idB],
+            cardSnapshots: { [idB]: snapshot },
+            reactionUpdates,
+          };
         return {
           kind: "thread",
           confirmed: [rootId, idA, idB],
@@ -309,7 +332,7 @@ test.each(["applied", "cancelled", "superseded"] as const)(
             },
           },
           reactionUpdates,
-          cards: [null, null, null],
+          cards: [null, null, snapshot],
           reactions: [
             { reactions: [], observation: "26" },
             null,
@@ -326,6 +349,7 @@ test.each(["applied", "cancelled", "superseded"] as const)(
       "https://fixture.test",
       reactor,
     );
+    const observe = vi.spyOn(factory.mock.results[0].value, "observeQuotes");
     const notify = vi.fn();
     account.subscribeToChannelHistory(channelId, notify);
     const committed = account.readThreadPage(request, controller.signal);
@@ -352,6 +376,15 @@ test.each(["applied", "cancelled", "superseded"] as const)(
           },
         ],
       });
+    if (outcome === "cancelled") expect(observe).not.toHaveBeenCalled();
+    else {
+      expect(observe).toHaveBeenCalledOnce();
+      const [confirmed] = observe.mock.calls[0];
+      expect(confirmed).toContainEqual(
+        expect.objectContaining({ id: idB, cards: snapshot.cards }),
+      );
+      expect(confirmed).toHaveLength(outcome === "superseded" ? 1 : 3);
+    }
     if (outcome !== "superseded")
       expect(
         notify.mock.calls.find((call) => Array.isArray(call[1]))?.[1],

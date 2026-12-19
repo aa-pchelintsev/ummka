@@ -59,6 +59,7 @@ export function historyRetryAfter(error: unknown) {
 }
 
 const backgroundPages = new Map<string, Promise<void>>();
+const quoteReads = new Map<string, Promise<void>>();
 const rateLimits = new Map<string, Promise<void>>();
 
 // The workspace and account observer can own different REST connections to
@@ -91,21 +92,57 @@ export function accountBackgroundPages(server: string, user: string) {
       throw error;
     }
   }
-  function pageRead<T>(
+  function enqueue<T>(
+    queue: Map<string, Promise<void>>,
     signal: AbortSignal,
     read: () => Promise<T>,
-  ): Promise<T> {
-    const previous = backgroundPages.get(account) ?? Promise.resolve();
-    const page = previous.then(() => concurrent(signal, read));
+  ) {
+    const previous = queue.get(account) ?? Promise.resolve();
+    const page = previous.then(read);
     const release = () => {
-      if (backgroundPages.get(account) === tail)
-        backgroundPages.delete(account);
+      if (queue.get(account) === tail) queue.delete(account);
     };
     const tail: Promise<void> = page.then(release, release);
-    backgroundPages.set(account, tail);
+    queue.set(account, tail);
     return waitForActiveRead(signal, page);
   }
-  return Object.assign(pageRead, { concurrent });
+  function pageRead<T>(signal: AbortSignal, read: () => Promise<T>) {
+    return enqueue(backgroundPages, signal, () => concurrent(signal, read));
+  }
+  // A single optional GET may overlap the next mandatory page. Wait for
+  // queued pages first, but never make a thread continuation wait for a quote.
+  function quote<T>(
+    signal: AbortSignal,
+    read: (beforeDispatch: () => void) => Promise<T>,
+  ) {
+    return enqueue(quoteReads, signal, async () => {
+      // A concurrent page can install a deadline while SQLite is reading
+      // the parent or reserving the history ticket. Repeat both after waiting.
+      // The generated client wraps dispatch failures. Track deferral on
+      // this attempt independently of the transport's error representation.
+      let deferred = false;
+      function beforeDispatch() {
+        if (!rateLimits.has(account)) return;
+        deferred = true;
+        throw new Error("Quote deferred by the account rate limit");
+      }
+      for (;;) {
+        // Pages can queue during Retry-After and supply the original.
+        const pending = backgroundPages.get(account) ?? rateLimits.get(account);
+        if (pending) {
+          await waitForActiveRead(signal, pending);
+          continue;
+        }
+        try {
+          deferred = false;
+          return await concurrent(signal, () => read(beforeDispatch));
+        } catch (error) {
+          if (!deferred) throw error;
+        }
+      }
+    });
+  }
+  return Object.assign(pageRead, { concurrent, quote });
 }
 
 // Each turn commits at most one REST page. Jobs rotate between turns; navigation

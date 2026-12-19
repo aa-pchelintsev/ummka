@@ -6,11 +6,13 @@ import {
   type QueuedHistory,
   type ReactionWork,
 } from "./account-history-sync.ts";
+import type { QuoteLoad } from "./background-quotes.ts";
 import type {
   ChannelRefreshRequest,
   HistoryPageReceipt,
 } from "./channel-history-refresh.ts";
 import type { HistoryPostAddress } from "./channel-post-event-history.ts";
+import { channelPostChange } from "./channel-post-records.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import { waitForActiveRead } from "./read-reconciliation.ts";
 import {
@@ -107,6 +109,7 @@ function fixture(initial: number | null = null) {
     ),
   };
   const owner = {
+    quote: vi.fn<QuoteLoad>().mockResolvedValue("requested"),
     probeReaction: vi.fn(async (): Promise<boolean | "ownershipOnly"> => false),
     reaction: vi.fn(async () => {}),
     captureActivity: vi.fn(async () => ({
@@ -2704,6 +2707,9 @@ test.each([502, 403])(
     owner.page.mockImplementation(async (q, signal) => {
       if (q.channelId === channelId)
         throw new ResponseError(new Response(null, { status }));
+      sync.observeQuotes([
+        linkedPost(channel, rootId, channel, "p".repeat(26)),
+      ]);
       return fetch(q, signal);
     });
     const healthy: ReactionWork = {
@@ -2722,6 +2728,7 @@ test.each([502, 403])(
           expect.anything(),
         ),
       );
+      expect(owner.quote).toHaveBeenCalledOnce();
       expect(store.finishReaction).toHaveBeenCalledExactlyOnceWith(healthy);
       expect(owner.initializeActivity).not.toHaveBeenCalledWith(
         teamId,
@@ -3666,5 +3673,303 @@ test("an uncapped batch commits once while another channel repeatedly retries it
   } finally {
     lifetime.abort();
     vi.useRealTimers();
+  }
+});
+
+function linkedPost(
+  channelId: string,
+  id: string,
+  source: string,
+  original: string,
+  rootId = "",
+) {
+  return channelPostChange(channelId, id, {
+    id,
+    channelId,
+    rootId,
+    userId: "u".repeat(26),
+    createAt: 1,
+    updateAt: 1,
+    editAt: 0,
+    deleteAt: 0,
+    type: "",
+    message: `https://chat.test/team/pl/${original}`,
+    hashtags: "",
+    isPinned: false,
+    metadata: {
+      embeds: [
+        {
+          type: "permalink",
+          data: {
+            post_id: original,
+            channel_id: source,
+            team_name: "source",
+            channel_type: "P",
+            post: { message: "incomplete" },
+          },
+        },
+      ],
+    },
+  });
+}
+
+test("committed channel and thread quotes wait for membership and never block history recovery", async () => {
+  const { sync, owner, channelId, rootId, teamId, lifetime, store } = fixture();
+  const source = "s".repeat(26),
+    original = "p".repeat(26),
+    reply = "q".repeat(26);
+  const channel = linkedPost(channelId, rootId, source, original);
+  const thread = linkedPost(channelId, reply, source, "t".repeat(26), rootId);
+  const state = await owner.catalog();
+  state.channels.set(source, teamId);
+  owner.catalog.mockResolvedValue(state);
+  const gate = pending<void>();
+  owner.quote.mockReturnValueOnce(
+    gate.promise.then(() => "requested" as const),
+  );
+  sync.online(true);
+  sync.observeQuotes([
+    channel,
+    thread,
+    channel,
+    linkedPost(channelId, "b".repeat(26), "x".repeat(26), original),
+  ]);
+  expect(owner.quote).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+  sync.observeQuotes([channel]);
+  expect(owner.quote).toHaveBeenCalledExactlyOnceWith(
+    {
+      channelId,
+      postId: rootId,
+      sourceChannelId: source,
+      sourcePostId: original,
+    },
+    expect.any(AbortSignal),
+  );
+  gate.resolve();
+  await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledTimes(2));
+  expect(owner.quote.mock.calls[1][0].postId).toBe(reply);
+  lifetime.abort();
+});
+
+test("leaving another channel preserves pending originals through a catalog refresh", async () => {
+  const { sync, owner, channelId, rootId, teamId, lifetime, store } =
+    fixture(200);
+  const other = "o".repeat(26);
+  const state = await owner.catalog();
+  state.channels.set(other, teamId);
+  owner.catalog.mockResolvedValue(state);
+  sync.online(true);
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+  const held = pending<"requested">();
+  owner.quote.mockReturnValueOnce(held.promise);
+  sync.observeQuotes([
+    linkedPost(channelId, rootId, channelId, "z".repeat(26)),
+    linkedPost(channelId, "j".repeat(26), other, "t".repeat(26)),
+  ]);
+  const [target, signal] = owner.quote.mock.calls[0];
+  const next = pending<typeof state>();
+  owner.catalog.mockReturnValueOnce(next.promise);
+  await sync.notice({
+    kind: "ownChannelMembership",
+    channelId: other,
+    change: "left",
+  });
+  expect(signal.aborted).toBe(true);
+  held.resolve("requested");
+  await held.promise;
+  expect(owner.quote).toHaveBeenCalledOnce();
+  state.channels.delete(other);
+  next.resolve(state);
+  await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledTimes(2));
+  expect(owner.quote.mock.calls[1][0]).toEqual(target);
+  lifetime.abort();
+});
+
+test.each([true, false])(
+  "collects committed quotes during membership cleanup only while connected (disconnect: %s)",
+  async (disconnect) => {
+    const { sync, owner, store, lifetime, channelId, rootId } = fixture(200);
+    const other = "o".repeat(26);
+    const held = pending<void>();
+    store.forget.mockReturnValueOnce(held.promise);
+    sync.online(true);
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    owner.catalog.mockClear();
+    store.pending.mockClear();
+    const cleanup = sync.notice({
+      kind: "ownChannelMembership",
+      channelId: other,
+      change: "left",
+    });
+    expect(store.forget).toHaveBeenCalledWith(other);
+    sync.observeQuotes([
+      linkedPost(channelId, rootId, channelId, "z".repeat(26)),
+      linkedPost(other, "j".repeat(26), channelId, "t".repeat(26)),
+    ]);
+    if (disconnect) sync.online(false);
+    expect(owner.quote).not.toHaveBeenCalled();
+    held.resolve();
+    await cleanup;
+    if (disconnect) {
+      expect(owner.catalog).not.toHaveBeenCalled();
+      sync.online(true);
+    }
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    if (disconnect) expect(owner.quote).not.toHaveBeenCalled();
+    else {
+      await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledOnce());
+      expect(owner.quote.mock.calls[0][0].postId).toBe(rootId);
+    }
+    lifetime.abort();
+  },
+);
+
+test.each(["disconnect", "archive", "logout"])(
+  "a %s cancels active and queued original reads",
+  async (reason) => {
+    const { sync, owner, channelId, rootId, lifetime, store } = fixture();
+    const gate = pending<void>();
+    owner.quote.mockReturnValueOnce(
+      gate.promise.then(() => "requested" as const),
+    );
+    sync.online(true);
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    sync.observeQuotes([
+      linkedPost(channelId, rootId, channelId, "p".repeat(26)),
+      linkedPost(channelId, "j".repeat(26), channelId, "t".repeat(26)),
+    ]);
+    const signal = owner.quote.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+    if (reason === "archive")
+      await sync.notice({
+        kind: "channelStateChanged",
+        channelId,
+        archived: true,
+      });
+    else if (reason === "disconnect") sync.online(false);
+    else lifetime.abort();
+    expect(signal.aborted).toBe(true);
+    gate.resolve();
+    await gate.promise;
+    expect(owner.quote).toHaveBeenCalledOnce();
+    lifetime.abort();
+  },
+);
+
+test.each([true, false])(
+  "a live channel head and receipt precede a held original on the shared page queue (already running: %s)",
+  async (running) => {
+    const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+    const { readEventReceipt } = await import("./channel-event-receipts.ts");
+    const { sync, owner, created, lifetime, channelId, store } = fixture(100);
+    const page = accountBackgroundPages("https://quotes.test", "a".repeat(26));
+    const held = pending<void>();
+    try {
+      sync.online(true);
+      await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+      const event = { ...created("7"), rootId: null };
+      const original = linkedPost(
+        channelId,
+        event.postId,
+        channelId,
+        "z".repeat(26),
+      );
+      const turns: string[] = [];
+      owner.quote.mockImplementation((_target, signal) =>
+        page.quote(signal, async () => {
+          turns.push("original");
+          await waitForActiveRead(signal, held.promise);
+          return "requested" as const;
+        }),
+      );
+      if (running) {
+        sync.observeQuotes([original]);
+        await vi.waitFor(() => expect(turns).toEqual(["original"]));
+        turns.length = 0;
+      }
+      owner.post.mockImplementationOnce(async () => {
+        if (!running) sync.observeQuotes([original]);
+        return { result: { kind: "applied" as const }, changes: [] };
+      });
+      owner.page.mockImplementationOnce((query, signal) =>
+        page(signal, async () => {
+          turns.push(query.kind);
+          return {
+            order: [],
+            changes: [],
+            oldest: 100,
+            updated: 100,
+            limited: false,
+          };
+        }),
+      );
+      await sync.notice({ kind: "posts", changes: [event] });
+      const receipt = readEventReceipt([event], lifetime.signal);
+      await vi.waitFor(() => expect(turns).toContain("original"));
+      expect(turns).toEqual(["latest", "original"]);
+      await expect(receipt).resolves.toMatchObject({
+        result: { kind: "applied" },
+      });
+      expect(store.finish).toHaveBeenCalledOnce();
+    } finally {
+      held.resolve();
+      lifetime.abort();
+    }
+  },
+);
+
+test("coalesce a failed original after checking alternate parents, then allow a later page to retry", async () => {
+  const { sync, owner, channelId, store, lifetime } = fixture(200);
+  const target = "t".repeat(26);
+  const rows = ["a", "b", "c", "d"].map((id) =>
+    linkedPost(
+      channelId,
+      id.repeat(26),
+      channelId,
+      id === "d" ? "z".repeat(26) : target,
+    ),
+  );
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    owner.quote
+      .mockResolvedValueOnce("stale")
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 503 })),
+      );
+    sync.observeQuotes(rows);
+    await vi.waitFor(() =>
+      expect(owner.quote.mock.calls.map(([r]) => r.postId[0])).toEqual([
+        "a",
+        "b",
+        "d",
+      ]),
+    );
+    sync.observeQuotes([rows[2]]);
+    await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledTimes(4));
+    expect(owner.quote.mock.calls[3][0].sourcePostId).toBe(target);
+  } finally {
+    lifetime.abort();
+  }
+});
+
+test("a stale snapshot cannot discard a restored link on the same parent", async () => {
+  const { sync, owner, channelId, rootId, store, lifetime } = fixture(200);
+  const first = pending<"stale">();
+  const link = linkedPost(channelId, rootId, channelId, "z".repeat(26));
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    owner.quote.mockReturnValueOnce(first.promise);
+    sync.observeQuotes([link]);
+    expect(owner.quote).toHaveBeenCalledOnce();
+    sync.observeQuotes([link]);
+    first.resolve("stale");
+    await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledTimes(2));
+    expect(owner.quote.mock.calls[1][0]).toEqual(owner.quote.mock.calls[0][0]);
+    await expect(owner.quote.mock.results[1].value).resolves.toBe("requested");
+  } finally {
+    lifetime.abort();
   }
 });

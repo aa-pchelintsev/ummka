@@ -5,7 +5,7 @@ use super::{
 use crate::history::{
     AccountHistory, CachedPostRead, ChannelHistoryPage, HistoryDatabase, HistoryError, PageWrite,
     PostChange, PostObservation,
-    posts::{READ, VISIBLE_CHANGE},
+    posts::{QUOTE_DELETED, QUOTE_PARENT_REVOKED, READ, VISIBLE_CHANGE},
     schema::{MIGRATIONS, Migration},
     windows::read::LATEST,
 };
@@ -415,6 +415,16 @@ fn migrates_v30_without_adding_cards_and_preserves_the_indexed_timeline() -> Res
     upgraded.read(|tx| {
         for (sql, values, index) in [
             (READ, vec![ROOT], "USING PRIMARY KEY"),
+            (
+                QUOTE_PARENT_REVOKED,
+                vec![CHANNEL, ROOT],
+                "USING PRIMARY KEY",
+            ),
+            (
+                QUOTE_DELETED,
+                vec![CHANNEL, REPLY, ROOT],
+                "USING PRIMARY KEY",
+            ),
             (LATEST, vec!["1", "60"], "history_window_order"),
         ] {
             let plan = tx
@@ -487,12 +497,8 @@ fn permalink_source_requires_its_own_channel_and_is_hidden_after_departure()
     Ok(())
 }
 
-#[test]
-fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), HistoryError> {
-    let temp = tempfile::tempdir().unwrap();
-    let identity = account(BASE, ALICE);
-    let mut view = AccountHistory::open(temp.path(), &identity)?;
-    let team = super::super::DirectoryTeam {
+fn source_team() -> super::super::DirectoryTeam {
+    super::super::DirectoryTeam {
         id: TEAM.into(),
         name: "source".into(),
         display_name: "Source".into(),
@@ -500,8 +506,171 @@ fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), H
         roles: None,
         group_constrained: None,
         last_team_icon_update: None,
+    }
+}
+
+#[test]
+fn cross_team_quote_requires_a_current_parent_but_can_fetch_an_unseen_source_after_rejoin()
+-> Result<(), HistoryError> {
+    const OTHER: &str = "oooooooooooooooooooooooooo";
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let parent = super::super::DirectoryTeam {
+        id: "m".repeat(26),
+        name: "parent".into(),
+        ..source_team()
     };
-    let teams = [team];
+    let teams = [source_team(), parent];
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &teams, None)?);
+    view.write(|tx| {
+        tx.execute(
+            "INSERT INTO channel_team_observation(channel_id,team_id,observation)
+             VALUES(?1,?2,1),(?3,?4,1)",
+            params![CHANNEL, teams[1].id, OTHER, TEAM],
+        )
+    })?;
+    let link = json!([{"fields":[], "linkPreview":{"kind":"permalink","postId":REPLY,"channelId":OTHER,"team":"source","channelName":"releases","channelType":"P"}}]);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_events(page, vec![root(12, link.clone())], vec![], &[])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    view.remove_departed_team(&teams[1].id)?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &teams, None)?);
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_events(page, vec![root(13, link.clone())], vec![], &[])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    view.remove_departed_team(TEAM)?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &teams, None)?);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_events(page, vec![root(14, link)], vec![], &[])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    Ok(())
+}
+
+#[test]
+fn only_a_current_visible_link_to_a_missing_original_can_start_a_read() -> Result<(), HistoryError>
+{
+    const OTHER: &str = "oooooooooooooooooooooooooo";
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let link = json!([{"fields":[], "linkPreview":{"kind":"permalink","postId":REPLY,"channelId":OTHER,"team":"source","channelName":"releases","channelType":"P"}}]);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(12, link.clone())])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &[source_team()], None)?);
+    let operation = crate::history::sync::Operation::MissingQuote {
+        channel_id: CHANNEL.into(),
+        post_id: ROOT.into(),
+    };
+    assert_eq!(
+        serde_json::to_value(operation.apply(&mut view)?).unwrap(),
+        json!({"channelId":OTHER, "postId":REPLY, "sourceTeam":"source"})
+    );
+    assert!(view.missing_quote(OTHER, ROOT)?.is_none());
+    view.set_permalink_membership(OTHER, false)?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    view.set_permalink_membership(OTHER, true)?;
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(13, json!([]))])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(14, link)])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    view.revoke_deleted_bodies(&[(OTHER.into(), REPLY.into(), true)])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn deleted_root_blocks_a_quote_of_a_point_only_reply() -> Result<(), HistoryError> {
+    point_only_reply(false)
+}
+
+#[test]
+fn signed_thread_cutoff_blocks_a_quote_of_a_point_only_reply() -> Result<(), HistoryError> {
+    point_only_reply(true)
+}
+
+fn point_only_reply(cutoff: bool) -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let parent = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let ticket = view.begin_cached_post_observation(REPLY.into())?;
+    let mut reply = point(11, json!([]));
+    reply.root_id = Some(parent.into());
+    reply.user_id = Some(ALICE.into());
+    assert_eq!(
+        view.observe_cached_post(ticket, reply)?,
+        CachedPostRead::Uncached
+    );
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &[source_team()], None)?);
+    let link = json!([{"fields":[], "linkPreview":{"kind":"permalink","postId":REPLY,"channelId":CHANNEL,"team":"source","channelName":"releases","channelType":"P"}}]);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(12, link.clone())])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    if cutoff {
+        let denial = serde_json::from_value(json!({
+            "source":{"kind":"thread","rootId":parent}, "channelId":CHANNEL,
+            "collapsedThreads":false,"order":[], "changes":[], "firstInaccessiblePostTime":11,
+        }))
+        .unwrap();
+        view.write(|tx| {
+            let order = crate::history::posts::reserve_observation(tx)?;
+            crate::history::read_access::observe(tx, &denial, order)
+        })?;
+    } else {
+        view.revoke_deleted_bodies(&[(CHANNEL.into(), parent.into(), true)])?;
+    }
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(13, link)])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn saved_original_is_available_offline_without_another_background_read() -> Result<(), HistoryError>
+{
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let link = json!([{"fields":[], "linkPreview":{"kind":"permalink","postId":REPLY,"channelId":CHANNEL,"team":"source","channelName":"releases","channelType":"O"}}]);
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &[source_team()], None)?);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(12, link)])?;
+    let reference = view.missing_quote(CHANNEL, ROOT)?.unwrap();
+    // A denied GET must not be repeated by another parent or page.
+    let denied = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_events(denied, vec![], vec![REPLY.into()], &[])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    // A later signed read can make the original available again.
+    let page = view.begin_channel_load(CHANNEL)?;
+    let original = serde_json::from_value(post(REPLY, None, 11, card("full metadata"))).unwrap();
+    view.apply_channel_events(page, vec![original], vec![], &[])?;
+    drop(view);
+    let mut reopened = AccountHistory::open(temp.path(), &identity)?;
+    assert!(reopened.missing_quote(CHANNEL, ROOT)?.is_none());
+    assert!(reopened.read_saved_quotes(&[reference])?[0].is_some());
+    assert_eq!(get(&mut reopened, REPLY), Some(card("full metadata")));
+    Ok(())
+}
+
+#[test]
+fn team_departure_revokes_cached_quotes_before_acknowledgement() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let teams = [source_team()];
     let load = view.begin_team_directory_load()?;
     assert!(view.store_team_directory(load, &teams, None)?);
     let page = view.begin_channel_load(CHANNEL)?;

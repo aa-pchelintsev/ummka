@@ -800,12 +800,12 @@ fn record_deletion_revision(
     Ok(observation)
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct QuoteReference {
-    post_id: String,
-    channel_id: String,
-    source_team: Option<String>,
+    pub(super) post_id: String,
+    pub(super) channel_id: String,
+    pub(super) source_team: Option<String>,
 }
 
 pub(super) fn post_permitted(
@@ -939,16 +939,27 @@ fn last_channel_invalidation(tx: &Transaction<'_>, channel: &str) -> rusqlite::R
         .map(Option::flatten)
 }
 
+pub(super) const QUOTE_PARENT_REVOKED: &str = "SELECT 1 FROM channel_team_observation c
+     LEFT JOIN joined_team t USING(team_id)
+     LEFT JOIN permalink_team_departure d USING(team_id)
+     WHERE c.channel_id=?1 AND c.team_id IS NOT NULL AND
+       (t.team_id IS NULL OR d.observation >=
+         coalesce((SELECT confirmed_at FROM history_body_access WHERE post_id=?2),0))";
+
+pub(super) const QUOTE_DELETED: &str =
+    "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id IN (?2,?3)";
+
 struct KnownPostChannel {
     id: String,
+    point: Option<(i64, i64)>,
     root_id: Option<String>,
     stored: bool,
 }
 
 // A point read can establish the channel without inserting a timeline row.
 pub(super) const KNOWN_POST_CHANNEL: &str =
-    "SELECT channel_id,1,root_id FROM history_post WHERE id=?1
-     UNION ALL SELECT channel_id,0,point_root_id FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
+    "SELECT channel_id,1,root_id,NULL,NULL FROM history_post WHERE id=?1
+     UNION ALL SELECT channel_id,0,point_root_id,point_created,point_at FROM history_body_access WHERE post_id=?1 AND channel_id IS NOT NULL
      LIMIT 1";
 
 fn known_post_channel(
@@ -959,6 +970,7 @@ fn known_post_channel(
         .query_row([post_id], |row| {
             Ok(KnownPostChannel {
                 id: row.get(0)?,
+                point: row.get::<_, Option<i64>>(3)?.zip(row.get(4)?),
                 stored: row.get(1)?,
                 root_id: row.get(2)?,
             })
@@ -1810,6 +1822,59 @@ impl AccountHistory {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| read_permitted_post(tx, id, member_channel, source_team))
+    }
+
+    // A null entry in read_saved_quotes is ambiguous: an absent body can be fetched,
+    // a hidden body cannot. Recheck the referring post in the same snapshot.
+    pub(super) fn missing_quote(
+        &mut self,
+        channel: &str,
+        post: &str,
+    ) -> Result<Option<QuoteReference>, HistoryError> {
+        self.read(|tx| {
+            let Some(target) = read_permitted_post(tx, post, Some(channel), None)?
+                .and_then(|row| row.cards?.iter().find_map(IntegrationCard::quote))
+            else {
+                return Ok(None);
+            };
+            let id = &target.post_id;
+            let source = &target.channel_id;
+            if tx
+                .prepare_cached(QUOTE_PARENT_REVOKED)?
+                .exists(params![channel, post])?
+            {
+                return Ok(None);
+            }
+            // Only the parent has a cached body to confirm after rejoining.
+            // For an unseen source, check current membership and any specific denial.
+            if let Some(name) = target.source_team.as_deref()
+                && super::departure::joined_permalink_team(tx, Some(source), name)?.is_none()
+            {
+                return Ok(None);
+            }
+            let known = known_post_channel(tx, id)?;
+            // A signed anchor can establish a reply's root before we have
+            // either body. A deletion of that root also covers this reply.
+            let root = known.as_ref().and_then(|row| row.root_id.as_deref());
+            if id == post
+                || known
+                    .as_ref()
+                    .is_some_and(|row| row.stored || row.id != *source)
+                || super::read_access::known_hidden(tx, id)?
+                || channel_post_revoked(tx, source, id, root)?
+                || tx
+                    .prepare_cached(QUOTE_DELETED)?
+                    .exists(params![source, id, root])?
+            {
+                return Ok(None);
+            }
+            if let Some((created, observed)) = known.as_ref().and_then(|row| row.point)
+                && super::read_access::document_cutoff(tx, source, id, root, created, observed)?
+            {
+                return Ok(None);
+            }
+            Ok(Some(target))
+        })
     }
 
     pub(crate) fn read_saved_quotes(
