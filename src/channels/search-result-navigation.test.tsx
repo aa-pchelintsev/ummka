@@ -1,4 +1,16 @@
 import {
+  findChannelShortcut,
+  holdNextPostRead,
+  nativeBack,
+  openPins,
+  pendingResult,
+  provideCachedPdf,
+  resizeWorkspace,
+} from "./navigation.test-utils.ts";
+
+// Install the native mocks before importing the application.
+
+import {
   act,
   fireEvent,
   render,
@@ -62,36 +74,6 @@ import {
 } from "./workspace-dom.test-utils.ts";
 import { inboxItem } from "./workspace-thread.test-utils.ts";
 
-vi.mock("../mattermost/device-launch.ts", () => ({
-  getDeviceLaunchContext: vi.fn(),
-}));
-vi.mock("../mattermost/installation-registry.ts", () => ({
-  listInstallations: vi.fn(),
-  readInstallationSelection: vi.fn(),
-}));
-vi.mock("../mattermost/native-rest.ts", () => ({
-  getCurrentAccountId: vi.fn(),
-  openAccountRestConnection: vi.fn(),
-}));
-vi.mock("../mattermost/system-channels-links.ts", () => ({
-  watchSystemChannelsLinks: vi.fn<typeof watchSystemChannelsLinks>(
-    async (_start, _error, _signal, observers) => {
-      observers?.onEmpty?.();
-      return { retry: vi.fn(), dismiss: vi.fn() };
-    },
-  ),
-}));
-let nativeBack: (() => void) | undefined;
-vi.mock("@tauri-apps/api/app", () => ({
-  onBackButtonPress: vi.fn(async (pressed: () => void) => {
-    nativeBack = pressed;
-    return {
-      unregister() {
-        if (nativeBack === pressed) nativeBack = undefined;
-      },
-    };
-  }),
-}));
 test("an edit to the exact reply opened from search keeps the current draft and the result to return to", async () => {
   const { account } = fixture({ collapsed: true });
   const results = await search();
@@ -529,14 +511,6 @@ test("distinguishes identically named team rooms and resolves each unknown room 
     account.readChannelIdentity.mock.calls.filter(([id]) => id === foreign),
   ).toHaveLength(1);
 });
-
-function provideCachedPdf(account: ReturnType<typeof fixture>["account"]) {
-  Object.assign(account, {
-    observeOriginal: createOriginalObservations(async () => true, vi.fn())
-      .observe,
-    openCachedPdf: vi.fn().mockResolvedValue(pdfViewportFixture()),
-  });
-}
 
 test("opens a standalone file from search and returns to its name without fetching the page again", async () => {
   const { account } = fixture();
@@ -1553,21 +1527,6 @@ test.each([
     ]);
   },
 );
-
-function holdNextPostRead(account: ReturnType<typeof fixture>["account"]) {
-  const read = account.readPostAnchor.getMockImplementation();
-  if (!read) throw Error("Missing signed post fixture");
-  let release!: () => void;
-  let interrupted: AbortSignal | undefined;
-  account.readPostAnchor.mockImplementationOnce(async (id, signal) => {
-    interrupted = signal;
-    await new Promise<void>((done) => {
-      release = done;
-    });
-    return read(id, signal);
-  });
-  return { signal: () => interrupted, release: () => release() };
-}
 
 test.each(["keyboard", "header"])(
   "%s Back cancels a pending search step before it returns to the confirmed result",
@@ -2652,24 +2611,6 @@ test("pins identify their source during first read and after a channel switch", 
   ]);
   expect(account.readChannelIdentity).not.toHaveBeenCalled();
 });
-
-async function openPins(room: string) {
-  fireEvent.click(
-    await screen.findByRole("button", { name: `Channel menu, ${room}` }),
-  );
-  fireEvent.click(screen.getByRole("menuitem", { name: "Pinned messages" }));
-  return within(screen.getByRole("complementary", { name: "Pinned messages" }));
-}
-
-function pendingResult<T>() {
-  let resolve!: (result: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((accept, refuse) => {
-    resolve = accept;
-    reject = refuse;
-  });
-  return { promise, resolve, reject };
-}
 
 test("reopens pins with the same rows and reading place while revisiting the channel", async () => {
   const { account } = fixture();
@@ -6441,36 +6382,6 @@ test("leaving a channel aborts the pending file read before a late row can appea
   expect(screen.queryByText("old-file.txt")).toBeNull();
 });
 
-function resizeWorkspace(initialWidth: number, target = ".workspace-window") {
-  let width = initialWidth;
-  const observers = new Set<() => void>();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private readonly callback: () => void) {}
-      observe(node: HTMLElement) {
-        if (!node.matches(target)) return;
-        Object.defineProperty(node, "clientWidth", {
-          configurable: true,
-          get: () => width,
-        });
-        observers.add(this.callback);
-        this.callback();
-      }
-      unobserve() {}
-      disconnect() {
-        observers.delete(this.callback);
-      }
-    },
-  );
-  return (nextWidth: number) => {
-    width = nextWidth;
-    act(() => {
-      for (const resize of [...observers]) resize();
-    });
-  };
-}
-
 test.each([
   [947, 976],
   [976, 975],
@@ -8432,12 +8343,6 @@ test.each([true, false])(
     );
   },
 );
-
-const findChannelShortcut = {
-  code: "KeyK",
-  key: "k",
-  ...workspaceCommandModifier(),
-};
 
 test("refused pasted post returns to the source and its original draft", async () => {
   const { account } = fixture();
