@@ -2119,3 +2119,98 @@ test.each(["inbox", "channel"] as const)(
     );
   },
 );
+
+test.each([
+  { first: "up", scroll: false },
+  { first: "down", scroll: false },
+  { first: "up", scroll: true },
+] as const)(
+  "a notification anchors the linked reply until manual scrolling ($first first, scroll=$scroll)",
+  async ({ first, scroll }) => {
+    const account = mount(true, true, { writable: true });
+    const incoming = { ...reply, userId: foreign };
+    const earlier = {
+      ...reply,
+      id: "k".repeat(26),
+      message: "Earlier reply",
+      createAt: 150,
+      updateAt: 150,
+    };
+    const post = localRoot();
+    const { state } = notificationMembership(
+      account,
+      post,
+      incoming,
+      "notification",
+    );
+    state.unreadReplies = 1;
+    account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
+    const gates = { up: deferred<void>(), down: deferred<void>() };
+    let up = false;
+    let down = false;
+    account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
+    const remote = {
+      kind: "remote" as const,
+      cursor: { id: incoming.id, createAt: incoming.createAt },
+    };
+    account.readThreadWindow.mockImplementation(async () => ({
+      kind: "ready",
+      root: post,
+      replies: (up ? [earlier, incoming] : [incoming]).map((r) => ({
+        ...r,
+        messageSource: null,
+      })),
+      up: up ? { kind: "end" } : remote,
+      down: down ? { kind: "end" } : remote,
+    }));
+    account.readThreadPage.mockImplementation(async ({ direction }) => {
+      await gates[direction].promise;
+      if (direction === "up") up = true;
+      else down = true;
+      return {
+        ...page,
+        root: { ...root, isFollowing: true },
+        replies: direction === "up" ? [earlier] : [],
+      };
+    });
+    await screen.findByText(root.message);
+    account.setPosition(replyNotification(account.rid, incoming));
+    const feed = await screen.findByRole("region", { name: "Replies" });
+    const row = (await within(feed).findByText(incoming.message)).closest(
+      "article",
+    );
+    if (!row) throw Error("Missing linked reply");
+    const editor = await screen.findByRole("textbox", {
+      name: "Reply in thread…",
+    });
+    const expanded = () => feed.querySelectorAll(".thread-reply").length > 1;
+    Object.defineProperties(feed, {
+      clientHeight: { value: 300 },
+      scrollHeight: { get: () => (expanded() ? 1200 : 300) },
+    });
+    feed.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300);
+    row.getBoundingClientRect = () =>
+      new DOMRect(0, (expanded() ? 1090 : 120) - feed.scrollTop, 400, 60);
+    const start = feed.querySelector<HTMLElement>(
+      ".thread-root [data-post-id]",
+    );
+    if (start)
+      start.getBoundingClientRect = () =>
+        new DOMRect(0, -feed.scrollTop, 400, 70);
+    act(() => editor.focus());
+    if (scroll) fireEvent.wheel(feed, { deltaY: 30 });
+    for (const edge of [first, first === "up" ? "down" : "up"] as const) {
+      await act(async () => gates[edge].resolve());
+      expect(document.activeElement).toBe(editor);
+      if (!up) expect(feed.contains(start)).toBe(true);
+      if (scroll) expect(feed.scrollTop).toBe(0);
+      else {
+        expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+        expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+          feed.clientHeight,
+        );
+      }
+    }
+    expect(within(feed).getByText(earlier.message)).toBeTruthy();
+  },
+);

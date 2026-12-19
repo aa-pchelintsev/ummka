@@ -1482,7 +1482,10 @@ function ThreadContent({
       !state.replies.length ||
       state.up.status === "end" ||
       state.up.status === "restricted" ||
-      (!reader.hasStoredWindow && !reader.hasReadPage()));
+      (!reader.hasStoredWindow &&
+        (!reader.hasReadPage() ||
+          (state.up.status === "loading" &&
+            state.replies[0]?.id === post.id))));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =
@@ -2417,12 +2420,39 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       focused instanceof HTMLElement && pane?.contains(focused)
         ? focused.closest<HTMLElement>("[data-thread-edge]")?.dataset.threadEdge
         : undefined;
-    const place = this.currentPlace(
+    let place = this.currentPlace(
       Boolean(edge) ||
         previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
     );
     if (!place || !pane) return null;
+    // A short opening window can show both the root and the linked reply.
+    // Keep the reply on screen even when the editor already owns focus.
+    if (
+      this.positionOpeningReply &&
+      previous.focusedId &&
+      previous.focusedId === this.props.focusedId &&
+      (previous.state.up.status === "loading" ||
+        previous.state.down.status === "loading") &&
+      isReadingVisible(pane)
+    ) {
+      const row = pane.querySelector<HTMLElement>(
+        `.thread-reply [data-post-id="${previous.focusedId}"]`,
+      );
+      if (row && (!pane.contains(focused) || focused === row)) {
+        const bounds = pane.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        const offset = box.top - threadReplyEntranceY(row) - bounds.top;
+        if (offset < bounds.height && offset + box.height > 0) {
+          place = {
+            id: previous.focusedId,
+            offset,
+            top: pane.scrollTop,
+            atEnd: false,
+          };
+        }
+      }
+    }
     const append =
       previous.state.down.status === "end" &&
       this.props.state.down.status === "end"
