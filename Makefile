@@ -8,7 +8,7 @@ check-js:
 	npm run unused
 	node --test scripts/release-app-links.test.ts
 	npm test
-	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx -t "macOS update menu keeps the workspace draft"
+	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.desktop.test.tsx -t "macOS update menu keeps the workspace draft"
 	TAURI_ENV_PLATFORM=linux npm exec -- vitest run --environment jsdom src
 
 build-linux check-linux package-linux-preview package-linux-preview-with-links package-linux-candidate: override export CARGO_BUILD_TARGET = $(shell rustc --print host-tuple)
@@ -79,7 +79,7 @@ check-macos: check-scripts check-macos-fullscreen-pointer .check-tools/macos-not
 	.check-tools/macos-notification-presentation
 	.check-tools/macos-notification-filter
 	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/desktop src/App.routing.test.tsx src/channels/search-result-navigation.test.tsx
-	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.thread.test.tsx -t "the reading address follows a parked Threads view"
+	TAURI_ENV_PLATFORM=darwin npm exec -- vitest run --environment jsdom src/channels/ChannelsWorkspace.drafts.test.tsx -t "the reading address follows a parked Threads view"
 	npm run tauri -- build --bundles app -- --locked
 	codesign --verify --deep --strict src-tauri/target/release/bundle/macos/Ummka.app
 	$(if $(filter github-hosted,$(RUNNER_ENVIRONMENT)),bash scripts/check-macos-window-state.sh src-tauri/target/release/bundle/macos/Ummka.app)
