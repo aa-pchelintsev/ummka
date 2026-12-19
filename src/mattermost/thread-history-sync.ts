@@ -111,15 +111,30 @@ export function accountBackgroundPages(server: string, user: string) {
   }
   // A single optional GET may overlap the next mandatory page. Wait for
   // queued pages first, but never make a thread continuation wait for a quote.
-  function quote<T>(signal: AbortSignal, read: () => Promise<T>) {
+  function quote<T>(
+    signal: AbortSignal,
+    read: (beforeDispatch: () => void) => Promise<T>,
+  ) {
     return enqueue(quoteReads, signal, async () => {
-      for (
-        let pending = backgroundPages.get(account);
-        pending;
-        pending = backgroundPages.get(account)
-      )
-        await waitForActiveRead(signal, pending);
-      return concurrent(signal, read);
+      // A concurrent page can install a deadline while SQLite is reading
+      // the parent or reserving the history ticket. Repeat both after waiting.
+      const deferred = new Error("Quote deferred by the account rate limit");
+      function beforeDispatch() {
+        if (rateLimits.has(account)) throw deferred;
+      }
+      for (;;) {
+        for (
+          let pending = backgroundPages.get(account);
+          pending;
+          pending = backgroundPages.get(account)
+        )
+          await waitForActiveRead(signal, pending);
+        try {
+          return await concurrent(signal, () => read(beforeDispatch));
+        } catch (error) {
+          if (error !== deferred) throw error;
+        }
+      }
     });
   }
   return Object.assign(pageRead, { concurrent, quote });

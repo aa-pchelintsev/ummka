@@ -1327,9 +1327,9 @@ export async function openAccountRestConnection(
     if (
       !postId ||
       !isMattermostId(channel) ||
-      !(await refreshStoredPost(channel, postId, active, fileId).catch(
-        rethrowWithoutBody,
-      ))
+      !(await refreshStoredPost(channel, postId, active, {
+        requestedFile: fileId,
+      }).catch(rethrowWithoutBody))
     )
       throw "unavailable";
   }
@@ -1425,14 +1425,22 @@ export async function openAccountRestConnection(
     channelId: string,
     postId: string,
     active: AbortSignal,
-    requestedFile?: string,
-    reactionProbe?: "ownership" | "snapshot",
+    {
+      requestedFile,
+      reactionProbe,
+      beforeDispatch,
+    }: {
+      requestedFile?: string;
+      reactionProbe?: "ownership" | "snapshot";
+      beforeDispatch?: () => void;
+    } = {},
   ) {
     const load = await historyWriter.begin(channelId);
     const changes: ReturnType<typeof channelPostChange>[] = [];
     let denied = false;
     try {
       active.throwIfAborted();
+      beforeDispatch?.();
       const post = await posts.getPost({ postId }, { signal: active });
       if (
         reactionProbe === "ownership" &&
@@ -4778,7 +4786,7 @@ export async function openAccountRestConnection(
     },
     {
       quote(target, signal) {
-        return backgroundPage.quote(signal, async () => {
+        return backgroundPage.quote(signal, async (beforeDispatch) => {
           const { channelId, postId, sourceChannelId, sourcePostId } = target;
           const source = await syncState<{
             channelId: string;
@@ -4794,7 +4802,10 @@ export async function openAccountRestConnection(
             source.postId !== sourcePostId
           )
             return "stale" as const;
-          await refreshStoredPost(sourceChannelId, sourcePostId, signal);
+          beforeDispatch();
+          await refreshStoredPost(sourceChannelId, sourcePostId, signal, {
+            beforeDispatch,
+          });
           return "requested" as const;
         });
       },
@@ -4934,13 +4945,9 @@ export async function openAccountRestConnection(
       },
       probeReaction({ channelId, postId, action }, signal) {
         return backgroundPage(signal, () =>
-          refreshStoredPost(
-            channelId,
-            postId,
-            signal,
-            undefined,
-            action === "body" ? "ownership" : "snapshot",
-          ),
+          refreshStoredPost(channelId, postId, signal, {
+            reactionProbe: action === "body" ? "ownership" : "snapshot",
+          }),
         );
       },
       reaction({ channelId, postId, action }, signal) {
