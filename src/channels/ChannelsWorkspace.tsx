@@ -243,6 +243,7 @@ import {
   useChannelInfoNavigation,
 } from "./use-channel-info-navigation.ts";
 import { useChannelRestoration } from "./use-channel-restoration.ts";
+import { useChannelSelection } from "./use-channel-selection.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
@@ -665,50 +666,35 @@ export function ChannelsWorkspace({
     ? quickActionsButton
     : channelMenuButton;
 
-  // Keep the visible page and its opener while a retained channel awaits SQLite.
-  type ContentPage = "navigation" | "conversation";
-  type MobilePage =
-    | ContentPage
-    | { opener: HTMLButtonElement; covering: ContentPage };
-  type PageSelection =
-    | MobilePage
-    | { from: MobilePage; choice?: { editKey?: number; requestId: number } };
-  const [mobilePage, renderPage] = useState<PageSelection>("conversation");
-  // A later navigation can claim the page before React commits the pending selection.
-  const latestPage = useRef<PageSelection>(mobilePage);
-  const choicePreparation = useRef<AbortController | null>(null);
-  const setPage = useCallback((page: PageSelection) => {
-    const current = latestPage.current;
-    if (
-      current !== page &&
-      typeof current !== "string" &&
-      "from" in current &&
-      current.choice
-    )
-      choicePreparation.current?.abort();
-    latestPage.current = page;
-    renderPage(page);
-  }, []);
+  const {
+    page,
+    contentPage,
+    setPage,
+    drawerOpener,
+    dismissDrawer,
+    switchingChannel,
+    claimPage,
+    keepSourceForDialog,
+    selected,
+    setSelected,
+    explicitList,
+    setExplicitList,
+    choiceFailed,
+    setChoiceFailed,
+    active,
+    choice,
+    invalidateChoice,
+    chooseChannel,
+  } = useChannelSelection(workspace, compact, () => ({
+    channelId: chosen,
+    editKey: ownPublished.form?.key,
+    retry: directory.retry,
+  }));
   function claimVisibleSource() {
     collections.cancelPreparation();
     inbox.cancelPreparation();
-    const current = latestPage.current;
-    if (typeof current !== "string" && "from" in current && current.choice)
-      setPage(current.from);
+    claimPage();
   }
-  const switchingChannel =
-    typeof mobilePage !== "string" && "from" in mobilePage;
-  const visibleMobilePage = switchingChannel ? mobilePage.from : mobilePage;
-  const drawerOpener =
-    compact && typeof visibleMobilePage !== "string"
-      ? visibleMobilePage.opener
-      : null;
-  const contentPage =
-    typeof visibleMobilePage === "string"
-      ? visibleMobilePage
-      : visibleMobilePage.covering;
-  const page =
-    typeof visibleMobilePage === "string" ? visibleMobilePage : "navigation";
   const returnOpener =
     recipientDialog?.opener ??
     (accountOverlay && "opener" in accountOverlay
@@ -716,27 +702,10 @@ export function ChannelsWorkspace({
       : null);
   const sidebarReturn =
     sidebarMenuOpen || Boolean(returnOpener?.closest(".channels-sidebar"));
-  const restoreDrawerFocus = useRef<HTMLButtonElement | null>(null);
-  useLayoutEffect(() => {
-    const opener = restoreDrawerFocus.current;
-    restoreDrawerFocus.current = null;
-    if (!drawerOpener && opener?.isConnected)
-      opener.focus({ preventScroll: true });
-  }, [drawerOpener]);
   function openChannelDrawer(opener: HTMLButtonElement) {
     rememberChannelReading();
     setPage({ opener, covering: contentPage });
   }
-  function dismissDrawer() {
-    restoreDrawerFocus.current = drawerOpener;
-    setPage(contentPage);
-  }
-  const [selected, setSelected] = useState<{
-    id: string;
-    focus: boolean | "heading";
-    switchRequest?: number;
-  } | null>(null);
-  const [explicitList, setExplicitList] = useState<string | null>(null);
   const [emptyConversationVisible, setEmptyConversationVisible] = useState<
     string | null
   >(null);
@@ -824,27 +793,8 @@ export function ChannelsWorkspace({
     post: LocalPost;
     removedRoot?: RemovedThreadRoot;
   } | null>(null);
-  const [choiceFailed, setChoiceFailed] = useState<{
-    exclude?: string;
-  } | null>(null);
   const suppressLatest = useRef(Boolean(workspace.systemPost));
   if (!workspace.systemPost || position?.system) suppressLatest.current = false;
-  const choice = useRef(0);
-  const invalidateChoice = useCallback(() => {
-    choicePreparation.current?.abort();
-    choicePreparation.current = null;
-    return ++choice.current;
-  }, []);
-  const active = useRef<{ connection: typeof connection; teamId: string }>(
-    null,
-  );
-  useLayoutEffect(() => {
-    active.current = { connection, teamId: team.id };
-    return () => {
-      active.current = null;
-      invalidateChoice();
-    };
-  }, [connection, team.id, invalidateChoice]);
   useLayoutEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -1172,6 +1122,8 @@ export function ChannelsWorkspace({
     language,
     positionRequest,
     selectedChannelId,
+    setExplicitList,
+    setSelected,
     snapshot,
     storedSnapshot,
     workspace.messages,
@@ -1876,119 +1828,6 @@ export function ChannelsWorkspace({
     if (document.activeElement === draftField.current)
       createdComposer.current = null;
   });
-  function chooseChannel(
-    id: string,
-    outcome?: (accepted: boolean) => void,
-    {
-      focusOnCommit = () => true,
-      afterSaved,
-      leaveSource,
-      prepareRetained,
-    }: {
-      focusOnCommit?: () => boolean;
-      afterSaved?: () => void;
-      leaveSource?: () => void;
-      prepareRetained?: (signal: AbortSignal) => Promise<void>;
-    } = {},
-  ) {
-    const version = invalidateChoice();
-    const owner = active.current;
-    const deferredSwitch =
-      isAndroid && compact && outcome && chosen !== id
-        ? {
-            from: visibleMobilePage,
-            choice: leaveSource
-              ? {
-                  editKey: ownPublished.form?.key,
-                  requestId: workspace.messages.requestId,
-                }
-              : undefined,
-          }
-        : null;
-    const switchRequest = leaveSource && chosen !== id ? version : undefined;
-    if (!deferredSwitch) {
-      setExplicitList(null);
-      leaveSource?.();
-    }
-    if (!outcome) setSelected({ id, focus: true, switchRequest });
-    setPage(deferredSwitch ?? "conversation");
-    setChoiceFailed(null);
-    function lostSource() {
-      if (!deferredSwitch?.choice) return false;
-      if (latestPage.current !== deferredSwitch) return true;
-      if (workspace.messages.requestId === deferredSwitch.choice.requestId)
-        return false;
-      setPage(deferredSwitch.from);
-      return true;
-    }
-    void workspace.messages.enqueue(async () => {
-      if (
-        !owner ||
-        active.current !== owner ||
-        version !== choice.current ||
-        lostSource()
-      )
-        return false;
-      let receipt: Awaited<ReturnType<typeof connection.selectSidebarChannel>> =
-        null;
-      const controller = prepareRetained ? new AbortController() : null;
-      try {
-        if (controller && prepareRetained) {
-          choicePreparation.current = controller;
-          await prepareRetained(controller.signal);
-        }
-        if (
-          controller?.signal.aborted ||
-          active.current !== owner ||
-          version !== choice.current ||
-          lostSource()
-        )
-          return false;
-        receipt = await connection.selectSidebarChannel(team.id, id);
-      } catch {
-        if (controller?.signal.aborted) return false;
-        /* The local choice is acknowledged only by SQLite. */
-      } finally {
-        if (choicePreparation.current === controller)
-          choicePreparation.current = null;
-      }
-      const accepted = receipt !== null;
-      if (lostSource()) {
-        if (!receipt) return false;
-        // Only undo this write. A subsequent choice, even of the same channel,
-        // has a different SQLite version and must survive the old acknowledgement.
-        try {
-          await connection.replaceSidebarSelection(
-            team.id,
-            receipt.version,
-            receipt.previous,
-            "restorePrevious",
-          );
-        } catch {
-          if (active.current === owner && version === choice.current)
-            setChoiceFailed({});
-        }
-        return false;
-      }
-      if (accepted && active.current === owner) afterSaved?.();
-      if (active.current === owner && version === choice.current) {
-        const ownsPage =
-          deferredSwitch && latestPage.current === deferredSwitch;
-        if (!accepted) {
-          if (!deferredSwitch) setSelected(null);
-          setChoiceFailed(outcome ? { exclude: id } : {});
-          if (outcome) directory.retry();
-        } else if (outcome) {
-          setExplicitList(null);
-          if (ownsPage) leaveSource?.();
-          setSelected({ id, focus: focusOnCommit(), switchRequest });
-        }
-        if (ownsPage) setPage(accepted ? "conversation" : deferredSwitch.from);
-        outcome?.(accepted);
-      }
-      return accepted;
-    });
-  }
   function dismissDrafts() {
     if (draftViewport.current)
       draftPlace.current = collectionReadingPlace(draftViewport.current);
@@ -4016,16 +3855,7 @@ export function ChannelsWorkspace({
   useLayoutEffect(() => {
     if (workspace.systemPost || dialogOpen) cancelCollectionOpen();
   }, [workspace.systemPost, dialogOpen, cancelCollectionOpen]);
-  // A new message request or dialog keeps its source while a prior channel write finishes.
-  if (
-    switchingChannel &&
-    ((mobilePage.choice &&
-      mobilePage.choice.requestId !== workspace.messages.requestId) ||
-      dialogOpen ||
-      (ownPublished.form?.kind === "edit" &&
-        ownPublished.form.key !== mobilePage.choice?.editKey))
-  )
-    setPage(visibleMobilePage);
+  keepSourceForDialog(dialogOpen, ownPublished.form);
   const readingBlocked = overlayOpen || Boolean(workspace.systemPost);
   function backToReading() {
     if (settings && !readingBlocked)
