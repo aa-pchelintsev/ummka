@@ -16,7 +16,8 @@ val tauriProperties = Properties().apply {
 
 val httpCheck = providers.gradleProperty("ummkaNativeHttpCheck").orNull == "true"
 // Source builds and the isolated HTTP fixture need no Firebase project.
-if (!httpCheck && file("google-services.json").isFile) {
+val pushEnabled = !httpCheck && file("google-services.json").isFile
+if (pushEnabled) {
     apply(plugin = "com.google.gms.google-services")
 }
 if (httpCheck) {
@@ -29,6 +30,7 @@ android {
     namespace = "muxx.ummka"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
+        manifestPlaceholders["pushEnabled"] = pushEnabled.toString()
         applicationId = "muxx.ummka"
         minSdk = 24
         targetSdk = 37
