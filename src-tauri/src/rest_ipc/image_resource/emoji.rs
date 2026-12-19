@@ -106,36 +106,33 @@ pub(super) async fn discard(
         .lock()
         .unwrap()
         .retain(|(key, _)| key != &id);
-    let key = id.clone();
-    let write = owner.with_history(sessions, move |history| history.discard_emoji(&key));
-    if !matches!(
-        tokio::time::timeout(std::time::Duration::from_secs(2), write).await,
-        Ok(Ok(()))
-    ) && let Some(login) = owner.http.for_login_work()
-    {
-        // A busy history writer can outlive this window. Retry on the same
-        // login, releasing the history mutex between attempts.
-        let sessions = sessions.clone();
-        tauri::async_runtime::spawn(async move {
-            let retry = Session::new(login);
-            let mut delay = std::time::Duration::from_millis(100);
-            loop {
-                tokio::select! {
-                    _ = retry.lifetime.cancelled() => return,
-                    _ = tokio::time::sleep(delay) => {}
-                }
-                let key = id.clone();
-                if retry
-                    .with_history(&sessions, move |history| history.discard_emoji(&key))
-                    .await
-                    .is_ok()
-                {
-                    break;
-                }
-                delay = (delay * 2).min(std::time::Duration::from_secs(30));
+    // Hand off before yielding. Closing a grant or its window cannot cancel
+    // persistence after the server has already confirmed a deletion.
+    let login = owner
+        .http
+        .for_login_work()
+        .ok_or(ExchangeError::UnknownConnection)?;
+    let sessions = sessions.clone();
+    let write = tauri::async_runtime::spawn(async move {
+        let retry = Session::new(login);
+        let mut delay = std::time::Duration::from_millis(100);
+        loop {
+            let key = id.clone();
+            if retry
+                .with_history(&sessions, move |history| history.discard_emoji(&key))
+                .await
+                .is_ok()
+            {
+                break;
             }
-        });
-    }
+            tokio::select! {
+                _ = retry.lifetime.cancelled() => return,
+                _ = tokio::time::sleep(delay) => {}
+            }
+            delay = (delay * 2).min(std::time::Duration::from_secs(30));
+        }
+    });
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), write).await;
     Ok(())
 }
 
@@ -148,12 +145,26 @@ pub(super) async fn read(
 ) -> Result<Option<Response<Vec<u8>>>, StatusCode> {
     let transfer = owner.http.emoji_transfer(id).ok_or(StatusCode::FORBIDDEN)?;
     let admission = Admission::new();
-    let _guard = admission.wait(transfer.lock()).await?;
+    // A speculative request must never queue for a network slot with the
+    // per-ID lock held. Yield to a tile already fetching that same ID.
+    let cache = &owner.emoji;
+    let reserved = if background {
+        Some(cache.transfers.acquire().await.expect("open semaphore"))
+    } else {
+        None
+    };
+    let _guard = if background {
+        let Ok(guard) = transfer.try_lock() else {
+            return Ok(None);
+        };
+        guard
+    } else {
+        admission.wait(transfer.lock()).await?
+    };
     let state = owner.http.emoji_state().ok_or(StatusCode::FORBIDDEN)?;
     if state.missing.lock().unwrap().contains(id) {
         return Err(StatusCode::NOT_FOUND);
     }
-    let cache = &owner.emoji;
     if let Some(image) = cache.get(id) {
         return Ok((!background).then(|| cached_response(&image)));
     }
@@ -175,10 +186,13 @@ pub(super) async fn read(
         cache.remember(id, Arc::new(image));
         return Ok(Some(response));
     }
-    let permit = admission
-        .wait(cache.transfers.acquire())
-        .await?
-        .expect("open semaphore");
+    let permit = match reserved {
+        Some(permit) => permit,
+        None => admission
+            .wait(cache.transfers.acquire())
+            .await?
+            .expect("open semaphore"),
+    };
     if background && state.retry_ms().is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -425,12 +439,19 @@ mod tests {
             "CREATE TRIGGER blocked BEFORE INSERT ON deleted_emoji BEGIN SELECT RAISE(ABORT,'busy'); END;"
         )).unwrap();
         let fetch = async { Err(StatusCode::NOT_FOUND) };
-        assert_eq!(
-            read(&owner, &sessions, &id, false, fetch)
-                .await
-                .unwrap_err(),
-            StatusCode::NOT_FOUND
-        );
+        {
+            let result = read(&owner, &sessions, &id, false, fetch);
+            tokio::pin!(result);
+            // Drop the grant as soon as the miss becomes visible, before persistence finishes.
+            tokio::select! {
+                _ = &mut result => panic!("write should still be blocked"),
+                _ = async {
+                    while !owner.http.emoji_state().unwrap().missing.lock().unwrap().contains(&id) {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+        }
         assert!(
             owner
                 .http
@@ -493,25 +514,25 @@ mod tests {
             .unwrap();
             assert!(reply.body().is_empty());
         }
-        let missing = Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(reqwest::Body::from(
-                r#"{"id":"app.emoji.get.no_result","status_code":404}"#,
-            ))
-            .unwrap()
-            .into();
-        assert_eq!(
-            image_response(
-                &source,
-                &request,
-                missing,
-                Duration::ZERO,
-                ImageRead::CheckMissing
-            )
-            .await
-            .unwrap_err(),
-            StatusCode::NOT_FOUND
-        );
+        for mode in [
+            ImageRead::CheckMissing,
+            ImageRead::Prefetch,
+            ImageRead::Display,
+        ] {
+            let missing = Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(reqwest::Body::from(
+                    r#"{"id":"app.emoji.get.no_result","status_code":404}"#,
+                ))
+                .unwrap()
+                .into();
+            assert_eq!(
+                image_response(&source, &request, missing, Duration::ZERO, mode)
+                    .await
+                    .unwrap_err(),
+                StatusCode::NOT_FOUND
+            );
+        }
     }
 
     fn stalled_body(policy: &str) -> reqwest::Response {
@@ -627,6 +648,35 @@ mod tests {
         };
         tokio::join!(biased; background,wave(),wave(),wave(),tile);
         assert_eq!(gets, 1);
+    }
+
+    #[tokio::test]
+    async fn queued_prefetch_yields_to_the_same_visible_emoji() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
+        let site = "https://queue.example.test";
+        let user = "a".repeat(26);
+        sessions.activate(site, &user, "test").await.unwrap();
+        let owner = Session::new(
+            RestConnection::new(site)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap(),
+        );
+        let id = "b".repeat(26);
+        let held = owner.emoji.transfers.acquire_many(6).await.unwrap();
+        let warm = read(&owner, &sessions, &id, true, std::future::pending());
+        let tile = read(&owner, &sessions, &id, false, async {
+            Ok(Response::new(vec![8]))
+        });
+        let release = async {
+            tokio::task::yield_now().await;
+            drop(held);
+        };
+        let (warm, tile, ()) = tokio::join!(biased; warm,tile,release);
+        assert!(warm.unwrap().is_none());
+        assert_eq!(tile.unwrap().unwrap().body(), &[8]);
     }
 
     #[tokio::test]

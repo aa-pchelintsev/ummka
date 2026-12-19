@@ -152,8 +152,9 @@ export function accountImageSources(
       if (missing && !lifetime.aborted) retireEmoji(id);
       return missing;
     },
-    prefetchEmoji(id: string) {
-      return invoke<void>("prefetch_emoji", { rid, id });
+    async prefetchEmoji(id: string) {
+      const missing = await invoke<boolean>("prefetch_emoji", { rid, id });
+      if (missing && !lifetime.aborted) retireEmoji(id);
     },
     fileAccess: fileImageAccess(rid, lifetime),
     peek(source: ImageTarget) {

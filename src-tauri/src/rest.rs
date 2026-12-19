@@ -35,6 +35,17 @@ pub(crate) struct EmojiState {
 }
 
 impl EmojiState {
+    fn observe_limit(&self, response: &Response, token: &SessionToken) {
+        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let retry = response
+                .headers()
+                .get("retry-after")
+                .filter(|value| !token.appears_in(value.as_bytes()))
+                .and_then(|value| value.to_str().ok());
+            self.defer_prefetch(retry);
+        }
+    }
+
     pub(crate) fn defer_prefetch(&self, retry: Option<&str>) {
         use std::time::{Duration, Instant, SystemTime};
         let delay = retry
@@ -643,14 +654,7 @@ impl RestConnection {
             .dispatch(|token| async move {
                 token.authorize(&mut request);
                 let response = self.http.send(request).await?;
-                if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
-                    let retry = response
-                        .headers()
-                        .get("retry-after")
-                        .filter(|value| !token.appears_in(value.as_bytes()))
-                        .and_then(|value| value.to_str().ok());
-                    account.emoji.defer_prefetch(retry);
-                }
+                account.emoji.observe_limit(&response, &token);
                 Ok(receive(response, Some((account, &token)), policy))
             })
             .await
@@ -674,12 +678,15 @@ impl RestConnection {
         let account = account.clone();
         tokio::spawn(async move {
             let _guard = guard;
+            let state = &account.emoji;
             account
                 .dispatch(|token| async move {
                     token.authorize(&mut request);
-                    tokio::time::timeout(PROFILE_WRITE_DEADLINE, http.send(request))
+                    let response = tokio::time::timeout(PROFILE_WRITE_DEADLINE, http.send(request))
                         .await
-                        .map_err(|_| TransportError::Network)?
+                        .map_err(|_| TransportError::Network)??;
+                    state.observe_limit(&response, &token);
+                    Ok(response)
                 })
                 .await
         })

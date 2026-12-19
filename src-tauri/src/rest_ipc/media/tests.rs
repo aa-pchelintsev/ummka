@@ -1603,3 +1603,60 @@ async fn check_stalled_video_open(stall_policy: bool) {
         ));
     }
 }
+
+#[tokio::test]
+async fn emoji_prefetch_observes_signed_deletions_and_other_windows_profile_cooldown() {
+    use crate::rest_ipc::{exchange::ExchangeError, image_resource::prefetch_emoji};
+    let (f, server) = network_fixture().await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let other = f
+        .view()
+        .resources_table()
+        .add(Session::new(owner.http.for_login_work().unwrap()));
+    let missing = async {
+        let mut socket = server.request(&format!("emoji/{POST}/image")).await;
+        let body = r#"{"id":"app.emoji.get.no_result","status_code":404}"#;
+        socket.write_all(format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()
+        ).as_bytes()).await.unwrap();
+        socket.shutdown().await.unwrap();
+    };
+    let (result, ()) = tokio::join!(prefetch_emoji(f.view(), other, POST.into()), missing);
+    assert!(result.unwrap());
+    assert!(
+        owner
+            .http
+            .emoji_state()
+            .unwrap()
+            .missing
+            .lock()
+            .unwrap()
+            .contains(POST)
+    );
+    let url = format!(
+        "https://{}/api/v4/users/me/patch",
+        server.listener.local_addr().unwrap()
+    );
+    let mut patch = reqwest::Request::new(reqwest::Method::PUT, url.parse().unwrap());
+    patch
+        .headers_mut()
+        .insert("content-type", "application/json".parse().unwrap());
+    *patch.body_mut() = Some(r#"{"position":"Engineer"}"#.into());
+    let limit = async {
+        let (socket, _) = server.listener.accept().await.unwrap();
+        let mut input = BufReader::new(server.tls.accept(socket).await.unwrap());
+        let mut request = String::new();
+        while !request.ends_with("\r\n\r\n") {
+            assert!(input.read_line(&mut request).await.unwrap() > 0);
+        }
+        assert!(request.starts_with("PUT /api/v4/users/me/patch "));
+        input.get_mut().write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        input.get_mut().shutdown().await.unwrap();
+    };
+    let (result, ()) = tokio::join!(owner.http.send(patch), limit);
+    assert_eq!(result.unwrap().status(), 429);
+    assert!(matches!(
+        prefetch_emoji(f.view(), other, FILE.into()).await,
+        Err(ExchangeError::EmojiRetryAfter(60000..=120000))
+    ));
+}

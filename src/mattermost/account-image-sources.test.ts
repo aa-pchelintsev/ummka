@@ -335,3 +335,19 @@ test("a confirmed emoji miss detaches readers that still have live signals", asy
     remove.mockRestore();
   }
 });
+
+test("a background-only signed 404 retires the offscreen catalog entry", async () => {
+  const life = new AbortController();
+  const sources = accountImageSources(1, life.signal);
+  const notify = vi.fn();
+  sources.onMissingEmoji(notify);
+  const id = "b".repeat(26);
+  vi.mocked(invoke).mockResolvedValueOnce(true);
+  await sources.prefetchEmoji(id);
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("prefetch_emoji", {
+    rid: 1,
+    id,
+  });
+  expect(notify).toHaveBeenCalledExactlyOnceWith(id);
+  life.abort();
+});

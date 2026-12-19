@@ -67,7 +67,7 @@ pub(crate) async fn prefetch_emoji<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     id: String,
-) -> Result<(), ExchangeError> {
+) -> Result<bool, ExchangeError> {
     let owner = session(&webview, rid)?;
     let source = ImageSource::Emoji { id: id.clone() };
     let route = source.route().ok_or(ExchangeError::InvalidExchangeState)?;
@@ -77,10 +77,11 @@ pub(crate) async fn prefetch_emoji<R: Runtime>(
         biased;
         _ = owner.lifetime.cancelled() => Err(ExchangeError::Cancelled),
         result = emoji::read(&owner, &sessions, &id, true, fetch) => {
+            if matches!(result, Err(StatusCode::NOT_FOUND)) {return Ok(true);}
             if let Some(ms) = owner.http.emoji_state().and_then(|state| state.retry_ms()) {
                 return Err(ExchangeError::EmojiRetryAfter(ms));
             }
-            result.map(|_| ()).map_err(|_| ExchangeError::Transport(crate::rest::TransportError::Network))
+            result.map(|_| false).map_err(|_| ExchangeError::Transport(crate::rest::TransportError::Network))
         },
     }
 }
@@ -630,7 +631,7 @@ async fn image_response(
             crate::rest::card_image_delivery::CardImageCache::expires(policy_request, &raw, delay)
         })
         .flatten();
-    if mode == ImageRead::Prefetch && expiry.is_none() {
+    if mode == ImageRead::Prefetch && expiry.is_none() && raw.status() != StatusCode::NOT_FOUND {
         // Drop the transport at headers. A visible reader must not wait for an unusable body.
         return Ok(Response::builder()
             .status(StatusCode::NO_CONTENT)
