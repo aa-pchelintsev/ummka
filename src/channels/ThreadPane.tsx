@@ -83,6 +83,7 @@ import {
   type ThreadVisitPlace,
 } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
+import { firstVisibleThreadReply } from "./thread-reading-place.ts";
 import {
   compareReplies,
   isLatestThreadWindow,
@@ -2597,27 +2598,16 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       !preserveFirstReply
     )
       return place;
-    const items = pane.querySelectorAll<HTMLElement>(
-      ".thread-reply [data-post-id]",
-    );
-    for (const row of items) {
-      const box = row.getBoundingClientRect();
-      const shift = threadReplyEntranceY(row);
-      const top = box.top - shift;
-      if (top >= bounds.bottom) break;
-      if (box.bottom - shift > bounds.top) {
-        return {
-          ...place,
-          id: row.dataset.postId,
-          fragment:
-            top <= bounds.top
-              ? captureCardFragment(pane, row, shift)
-              : undefined,
-          offset: top - bounds.top,
-        };
-      }
-    }
-    return place;
+    const first = firstVisibleThreadReply(pane, bounds);
+    if (!first) return place;
+    const { row, top, shift } = first;
+    return {
+      ...place,
+      id: row.dataset.postId,
+      fragment:
+        top <= bounds.top ? captureCardFragment(pane, row, shift) : undefined,
+      offset: top - bounds.top,
+    };
   }
   isReadingAtEnd() {
     const pane = this.pane.current;
