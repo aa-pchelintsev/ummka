@@ -19,21 +19,37 @@ mod emoji;
 pub(super) use emoji::EmojiCache;
 
 #[tauri::command]
-pub(crate) async fn discard_emoji<R: Runtime>(
+pub(crate) async fn confirm_missing_emoji<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
     id: String,
-) -> Result<(), ExchangeError> {
-    if !is_mattermost_id(&id) {
-        return Err(ExchangeError::InvalidExchangeState);
-    }
+) -> Result<bool, ExchangeError> {
     let owner = session(&webview, rid)?;
-    emoji::discard(
-        &owner,
-        &webview.state::<crate::sessions::AccountSessions>(),
-        id,
-    )
-    .await
+    let source = ImageSource::Emoji { id: id.clone() };
+    let route = source.route().ok_or(ExchangeError::InvalidExchangeState)?;
+    let sessions = webview.state::<crate::sessions::AccountSessions>();
+    // Only the signed missing-image error identifies a deleted ID. A name can
+    // change and page offsets can shift while the picker reads the catalog.
+    let verify = async {
+        let _permit = owner
+            .emoji
+            .transfers
+            .acquire()
+            .await
+            .expect("open semaphore");
+        matches!(
+            read_image(&owner.http, &route, &source).await,
+            Err(StatusCode::NOT_FOUND)
+        )
+    };
+    let missing = tokio::select! {
+        _ = owner.lifetime.cancelled() => return Err(ExchangeError::Cancelled),
+        result = tokio::time::timeout(emoji::BACKGROUND_TIMEOUT,verify) => result.unwrap_or(false),
+    };
+    if missing {
+        emoji::discard(&owner, &sessions, id).await?;
+    }
+    Ok(missing)
 }
 
 #[tauri::command]

@@ -224,6 +224,29 @@ test("closing the picker cancels only its search, while retiring its account can
   ]);
 });
 
+test("an offset shift keeps the omitted live ID until signed confirmation", async () => {
+  const api = account();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 200))
+    .mockResolvedValueOnce(response(200, 1))
+    .mockResolvedValueOnce(response(0, 200))
+    .mockResolvedValueOnce(response(201, 0));
+  const confirmMissingEmoji = vi.fn().mockResolvedValue(false);
+  const model = openEmojiPaletteResults({
+    ...api,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi.fn(),
+      confirmMissingEmoji,
+    },
+  });
+  await model.refresh();
+  await model.refresh();
+  expect(confirmMissingEmoji).toHaveBeenCalledExactlyOnceWith(row(200).id);
+  expect(model.getSnapshot().browse.entries.at(-1)?.name).toBe("emoji_200");
+  expect(model.getSnapshot().browse.missing).toBeUndefined();
+});
+
 test("reopens with confirmed pages, shares the held refresh and retains the same order", async () => {
   const api = account();
   const refresh = pending();
@@ -232,18 +255,26 @@ test("reopens with confirmed pages, shares the held refresh and retains the same
     .mockResolvedValueOnce(response(200, 2))
     .mockReturnValueOnce(refresh.promise)
     .mockResolvedValueOnce(response(202, 1));
-  const original = openEmojiPaletteResults(api);
+  const signed = {
+    ...api,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi.fn(),
+      confirmMissingEmoji: vi.fn().mockResolvedValue(true),
+    },
+  };
+  const original = openEmojiPaletteResults(signed);
   await original.refresh();
 
   const confirmed = original.getSnapshot().browse;
   original.close();
 
-  const second = openEmojiPaletteResults(api);
+  const second = openEmojiPaletteResults(signed);
   expect(second.getSnapshot().browse).toBe(confirmed);
   const started = second.refresh();
   expect(second.getSnapshot().browse.entries).toBe(confirmed.entries);
   second.close();
-  const third = openEmojiPaletteResults(api);
+  const third = openEmojiPaletteResults(signed);
   await third.refresh();
   expect(third.getSnapshot().browse.entries).toBe(confirmed.entries);
   expect(

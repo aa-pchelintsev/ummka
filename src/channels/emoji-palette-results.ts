@@ -13,7 +13,10 @@ type Results = {
   entries: readonly EmojiEntry[];
   phase: "idle" | "loading" | "ready" | "failed" | "disabled";
 };
-type Browse = Results & { nextPage: number | null; hasCompletePass?: boolean };
+type Browse = Results & {
+  nextPage: number | null;
+  missing?: ReadonlySet<string>;
+};
 type Search = Results & { term: string };
 
 const pageSize = 200;
@@ -53,17 +56,52 @@ function createCatalog(account: EmojiCatalogAccount) {
   let near: string[] = [];
   const active = new Set<string>();
   const prefetch = account.imageSources?.prefetchEmoji;
+  const verify = account.imageSources?.confirmMissingEmoji;
+  const checks = new Set<string>();
+  const checked = new Set<string>();
+  function checkOmissions(ids: Iterable<string>) {
+    if (!verify || browse.phase !== "ready") return;
+    for (const id of ids) {
+      if (received.has(id) || checked.has(id) || browse.missing?.has(id))
+        continue;
+      checked.add(id);
+      checks.add(id);
+    }
+    pump();
+  }
+
+  async function load(id: string, verifyAbsence: boolean) {
+    if (!verifyAbsence) return prefetch?.(id);
+    const started = revision;
+    if ((await verify?.(id)) && started === revision) {
+      received.delete(id);
+      pending.delete(id);
+      publish({
+        ...browse,
+        entries: browse.entries.filter((entry) => entry.id !== id),
+        missing: new Set(browse.missing).add(id),
+      });
+    }
+  }
+
   // Leave two native transfers available for tiles even before the first paint.
   function pump() {
-    if (!prefetch) return;
-    while (active.size < 4 && pending.size) {
-      const id = near.shift() ?? pending.values().next().value;
-      if (!id || !pending.has(id)) continue;
-      pending.delete(id);
+    while (active.size < 4 && (pending.size || checks.size)) {
+      const id =
+        checks.values().next().value ??
+        near.shift() ??
+        pending.values().next().value;
+      if (!id) break;
+      const verifyAbsence = checks.delete(id);
+      if (!verifyAbsence && !pending.delete(id)) continue;
+      if (active.has(id)) {
+        if (verifyAbsence) checks.add(id);
+        break;
+      }
       active.add(id);
-      void prefetch(id)
+      void load(id, verifyAbsence)
         .catch(() => {
-          // A visible tile can retry independently of the catalog.
+          // Network errors neither remove an emoji nor block a visible retry.
         })
         .finally(() => {
           active.delete(id);
@@ -84,6 +122,8 @@ function createCatalog(account: EmojiCatalogAccount) {
     request = undefined;
     received.clear();
     pending.clear();
+    checks.clear();
+    checked.clear();
     lastSearch = undefined;
     denied = true;
     revision++;
@@ -100,6 +140,8 @@ function createCatalog(account: EmojiCatalogAccount) {
     if (page === 0) {
       received.clear();
       pending.clear();
+      checks.clear();
+      checked.clear();
       near = [];
     }
     publish({ ...browse, phase: "loading", nextPage: page });
@@ -117,6 +159,7 @@ function createCatalog(account: EmojiCatalogAccount) {
         denied = false;
         const before = received.size;
         for (const entry of entriesOf(answer)) {
+          if (browse.missing?.has(entry.id)) continue;
           if (prefetch && !received.has(entry.id) && !active.has(entry.id))
             pending.add(entry.id);
           received.set(entry.id, entry);
@@ -127,20 +170,20 @@ function createCatalog(account: EmojiCatalogAccount) {
           publish({ ...browse, phase: "failed", nextPage: page });
           return;
         }
-        // Keep old rows until a complete pass confirms which IDs disappeared.
+        // Keep omitted rows until a signed ID lookup confirms deletion.
         const merged = new Map<string, EmojiEntry>();
         for (const old of browse.entries) {
           const updated = received.get(old.id);
-          if (updated || !last) merged.set(old.id, updated ?? old);
-          else account.imageSources?.discardEmoji?.(old.id);
+          merged.set(old.id, updated ?? old);
         }
         for (const [id, entry] of received) merged.set(id, entry);
         publish({
           entries: [...merged.values()],
           phase: last ? "ready" : "loading",
           nextPage: last ? null : page + 1,
-          hasCompletePass: last || browse.hasCompletePass,
+          missing: browse.missing,
         });
+        if (last) checkOmissions(merged.keys());
         pump();
         if (last) return;
         page++;
@@ -156,6 +199,7 @@ function createCatalog(account: EmojiCatalogAccount) {
 
   return {
     browse: () => browse,
+    checkOmissions,
     access: () => ({ denied, revision }),
     cachedSearch: (term: string) =>
       lastSearch?.term === term ? lastSearch.entries : empty.entries,
@@ -278,6 +322,7 @@ export function openEmojiPaletteResults(account: EmojiCatalogAccount) {
     refresh() {
       if (!closed) return catalog.refresh();
     },
+    checkOmissions: catalog.checkOmissions,
     prioritize: catalog.prioritize,
     retry() {
       if (!closed) return catalog.retry();

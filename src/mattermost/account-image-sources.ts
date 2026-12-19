@@ -138,9 +138,13 @@ export function accountImageSources(
   }
   return {
     retireEmoji,
-    discardEmoji(id: string) {
-      retireEmoji(id);
-      void invoke("discard_emoji", { rid, id }).catch(() => {});
+    async confirmMissingEmoji(id: string) {
+      const missing = await invoke<boolean>("confirm_missing_emoji", {
+        rid,
+        id,
+      });
+      if (missing && !lifetime.aborted) retireEmoji(id);
+      return missing;
     },
     prefetchEmoji(id: string) {
       return invoke<void>("prefetch_emoji", { rid, id });
@@ -253,9 +257,9 @@ export function accountImageSources(
 
 export type ImageSources = Omit<
   ReturnType<typeof accountImageSources>,
-  "retireEmoji" | "fileAccess" | "prefetchEmoji" | "discardEmoji"
+  "retireEmoji" | "fileAccess" | "prefetchEmoji" | "confirmMissingEmoji"
 > & {
-  discardEmoji?: (id: string) => void;
+  confirmMissingEmoji?: (id: string) => Promise<boolean>;
   prefetchEmoji?: (id: string) => Promise<void>;
   fileAccess?: ReturnType<typeof fileImageAccess>;
 };

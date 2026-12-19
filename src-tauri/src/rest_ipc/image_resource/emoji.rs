@@ -6,10 +6,11 @@ use crate::{
 use std::collections::VecDeque;
 use tokio::sync::Semaphore;
 
+pub(super) const BACKGROUND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 const MEMORY_BYTES: usize = 12 * 1024 * 1024;
 
 pub(in crate::rest_ipc) struct EmojiCache {
-    transfers: Semaphore,
+    pub(super) transfers: Semaphore,
     memory: Mutex<VecDeque<(String, Arc<EmojiImage>)>>,
 }
 
@@ -88,6 +89,23 @@ pub(super) async fn discard(
 }
 
 pub(super) async fn read(
+    owner: &Session,
+    sessions: &AccountSessions,
+    id: &str,
+    background: bool,
+    fetch: impl Future<Output = Result<Response<Vec<u8>>, StatusCode>>,
+) -> Result<Option<Response<Vec<u8>>>, StatusCode> {
+    let work = read_shared(owner, sessions, id, background, fetch);
+    if background {
+        tokio::time::timeout(BACKGROUND_TIMEOUT, work)
+            .await
+            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    } else {
+        work.await
+    }
+}
+
+async fn read_shared(
     owner: &Session,
     sessions: &AccountSessions,
     id: &str,
@@ -257,6 +275,46 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn stalled_cacheable_prefetch_releases_the_visible_reader() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
+        let site = "https://stall.example.test";
+        let user = "a".repeat(26);
+        sessions.activate(site, &user, "test").await.unwrap();
+        let owner = Session::new(
+            RestConnection::new(site)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap(),
+        );
+        let request = reqwest::Request::new(
+            reqwest::Method::GET,
+            "https://stall.example.test/api/v4/emoji/a/image"
+                .parse()
+                .unwrap(),
+        );
+        let id = "b".repeat(26);
+        let source = ImageSource::Emoji { id: id.clone() };
+        let body = reqwest::Body::wrap_stream(futures_util::stream::pending::<
+            Result<Vec<u8>, std::io::Error>,
+        >());
+        let raw = Response::builder()
+            .header("Cache-Control", "private, max-age=600")
+            .header("content-type", "image/png")
+            .body(body)
+            .unwrap()
+            .into();
+        let stalled = image_response(&source, &request, raw, Duration::ZERO, true);
+        let (warm, tile) = tokio::join!(biased;
+            read(&owner,&sessions,&id,true,stalled),
+            read(&owner,&sessions,&id,false,async{Ok(Response::new(vec![1]))})
+        );
+        assert_eq!(warm.unwrap_err(), StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(tile.unwrap().unwrap().body(), &[1]);
     }
 
     #[tokio::test]

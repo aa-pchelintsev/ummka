@@ -199,7 +199,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::image_resource::unwatch_file_image,
             rest_ipc::image_resource::grant_image_source,
             rest_ipc::image_resource::prefetch_emoji,
-            rest_ipc::image_resource::discard_emoji,
+            rest_ipc::image_resource::confirm_missing_emoji,
             rest_ipc::image_resource::image_source_result,
             rest_ipc::image_resource::revoke_image_source,
             #[cfg(target_os = "android")]

@@ -213,7 +213,7 @@ test("reads account history as recorded and applies the preferred tone without r
       .mockResolvedValue({ kind: "ready", emoji: [] }),
     lifetime: new AbortController().signal,
     imageSources: {
-      discardEmoji: vi.fn(),
+      confirmMissingEmoji: vi.fn().mockResolvedValue(true),
       peek: () => undefined,
       acquire: vi
         .fn<ComposerEmojiAccount["imageSources"]["acquire"]>()
@@ -238,7 +238,7 @@ test("reads account history as recorded and applies the preferred tone without r
     (await history.findByRole("gridcell", { name: "+1" })).textContent,
   ).toBe("👍");
   expect(history.queryByRole("gridcell", { name: "from_history" })).toBeNull();
-  expect(account.imageSources.discardEmoji).toHaveBeenCalledWith(
+  expect(account.imageSources.confirmMissingEmoji).toHaveBeenCalledWith(
     "c".repeat(26),
   );
   expect(history.queryByText("Emoji you use will appear here.")).toBeNull();
