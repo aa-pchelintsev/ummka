@@ -3786,6 +3786,45 @@ test("leaving another channel preserves pending originals through a catalog refr
   lifetime.abort();
 });
 
+test.each([true, false])(
+  "collects committed quotes during membership cleanup only while connected (disconnect: %s)",
+  async (disconnect) => {
+    const { sync, owner, store, lifetime, channelId, rootId } = fixture(200);
+    const other = "o".repeat(26);
+    const held = pending<void>();
+    store.forget.mockReturnValueOnce(held.promise);
+    sync.online(true);
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    owner.catalog.mockClear();
+    store.pending.mockClear();
+    const cleanup = sync.notice({
+      kind: "ownChannelMembership",
+      channelId: other,
+      change: "left",
+    });
+    expect(store.forget).toHaveBeenCalledWith(other);
+    sync.observeQuotes([
+      linkedPost(channelId, rootId, channelId, "z".repeat(26)),
+      linkedPost(other, "j".repeat(26), channelId, "t".repeat(26)),
+    ]);
+    if (disconnect) sync.online(false);
+    expect(owner.quote).not.toHaveBeenCalled();
+    held.resolve();
+    await cleanup;
+    if (disconnect) {
+      expect(owner.catalog).not.toHaveBeenCalled();
+      sync.online(true);
+    }
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    if (disconnect) expect(owner.quote).not.toHaveBeenCalled();
+    else {
+      await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledOnce());
+      expect(owner.quote.mock.calls[0][0].postId).toBe(rootId);
+    }
+    lifetime.abort();
+  },
+);
+
 test.each(["disconnect", "archive", "logout"])(
   "a %s cancels active and queued original reads",
   async (reason) => {

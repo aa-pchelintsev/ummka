@@ -182,6 +182,8 @@ export function accountHistorySync(
     }
   >();
   let notifyCatalogWait: (() => void) | undefined;
+  // The account stays online while a membership refresh replaces its worker.
+  let connected = false;
   let connection: AbortController | undefined;
   let running: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -1447,13 +1449,14 @@ export function accountHistorySync(
       interruptedVisits.set(address.rootId, address);
   }
   function disconnect() {
+    connected = false;
     interruptRecovery();
     quotes.clear();
   }
   lifetime.addEventListener("abort", disconnect, { once: true });
   return {
     observeQuotes(changes: readonly ChannelPostChange[]) {
-      if (connection) quotes.observe(changes);
+      if (connected) quotes.observe(changes);
     },
     historyChanged(channelId?: string) {
       if (!channelId || !connection) return;
@@ -1517,7 +1520,8 @@ export function accountHistorySync(
         disconnect();
         return;
       }
-      if (connection || lifetime.aborted) return;
+      if (connected || lifetime.aborted) return;
+      connected = true;
       connection = new AbortController();
       recover = true;
       wake();
@@ -1584,7 +1588,6 @@ export function accountHistorySync(
         notice.kind === "threadModeChanged" ||
         notice.kind === "reconcile"
       ) {
-        const online = Boolean(connection);
         if (notice.kind === "ownChannelMembership") {
           stopDrain();
           if (notice.change === "left") {
@@ -1599,7 +1602,7 @@ export function accountHistorySync(
           interruptRecovery();
         }
         recover = true;
-        if (online && !lifetime.aborted) connection = new AbortController();
+        if (connected && !connection) connection = new AbortController();
       } else if (
         notice.kind === "ownReadChange" &&
         notice.scope === "channelViews"
