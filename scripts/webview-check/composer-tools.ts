@@ -18,6 +18,24 @@ export async function checkComposerTools({
   const ui = within(editor);
   const start = reply.value;
   const neighbor = channel.value;
+  const initialHeight = reply.clientHeight;
+  const long = "One line of the reply\n".repeat(60);
+  flushSync(() => fireEvent.input(reply, { target: { value: long } }));
+  await waitFor(() => {
+    if (
+      reply.clientHeight <= initialHeight ||
+      reply.scrollHeight <= reply.clientHeight ||
+      reply.scrollHeight - reply.scrollTop - reply.clientHeight > 2
+    )
+      throw Error("The reply must grow and keep the last line visible");
+  });
+  flushSync(() => fireEvent.input(reply, { target: { value: start } }));
+  await waitFor(() => {
+    if (reply.clientHeight !== initialHeight || channel.value !== neighbor)
+      throw Error(
+        "Shrinking the reply changed its layout or the channel draft",
+      );
+  });
   const selected = start.slice(0, 6);
   const marked = `**${selected}**${start.slice(6)}`;
   reply.focus({ preventScroll: true });

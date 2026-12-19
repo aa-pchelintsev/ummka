@@ -62,7 +62,7 @@
   padding: 8px 7px;
   border-radius: 5px;
   min-block-size: 38px;
-  max-block-size: min(31dvh, 240px);
+  max-block-size: var(--draft-text-limit, min(31dvh, 240px));
   overflow: auto;
   overflow-wrap: anywhere;
   overscroll-behavior: contain;

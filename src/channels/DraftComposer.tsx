@@ -64,6 +64,7 @@ import type { QuoteDraft } from "./post-action-scope.ts";
 import { quietMentionNotice } from "./quiet-mention-notice.ts";
 import { SelectionReply } from "./SelectionReply.tsx";
 import { useComposerFileDrop } from "./use-composer-file-drop.ts";
+import { useComposerHeight } from "./use-composer-height.ts";
 import {
   type ComposerCommandSource,
   type ComposerMentionSource,
@@ -554,6 +555,7 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
+  useComposerHeight(fieldRef, state.message, tools.preview);
   const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
   const checkingFiles = blockedByFiles === "checking";
   const sendActivation = useSendActivation(
