@@ -151,7 +151,15 @@ async fn read_shared(
         cache.remember(id, Arc::new(image));
         return Ok(Some(response));
     }
-    let permit = cache.transfers.acquire().await.expect("open semaphore");
+    // Reserve room for the GET within Android's 25-second protocol window.
+    // 503 here means no request was sent. The mounted picker can rejoin the queue.
+    let permit = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        cache.transfers.acquire(),
+    )
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .expect("open semaphore");
     if background && state.retry_ms().is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -205,7 +213,8 @@ mod tests {
     #[tokio::test]
     async fn concurrent_prefetch_and_tile_then_reopen_use_one_fetch() {
         let root = tempfile::tempdir().unwrap();
-        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
+        let vault = Arc::new(TestVault::with_history(root.path().to_owned()));
+        let sessions = using(vault.clone());
         let site = "https://emoji.example.test";
         let user = "a".repeat(26);
         sessions
@@ -268,7 +277,35 @@ mod tests {
         permissions.set_readonly(true);
         std::fs::set_permissions(&db, permissions).unwrap();
         discard(&reopened, &sessions, id.clone()).await.unwrap();
-        assert!(history.cached_emoji(&id).unwrap().is_some());
+        // The rejected physical deletion left fresh bytes in the file.
+        let raw = rusqlite::Connection::open_with_flags(
+            history.emoji_cache_path(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        assert_eq!(
+            raw.query_row("SELECT body FROM emoji WHERE id=?", [&id], |row| row
+                .get::<_, Vec<u8>>(0))
+                .unwrap(),
+            vec![1, 2, 3]
+        );
+        let restarted = using(vault);
+        let login = Session::new(
+            RestConnection::new(site)
+                .unwrap()
+                .for_account(&restarted, &user)
+                .await
+                .unwrap(),
+        );
+        let mut restored = login.http.open_history(&restarted).await.unwrap();
+        assert!(restored.cached_emoji(&id).unwrap().is_none());
+        assert!(!restored.can_warm_emoji(&id).unwrap());
+        assert_eq!(
+            read(&login, &restarted, &id, false, offline())
+                .await
+                .unwrap_err(),
+            StatusCode::BAD_GATEWAY
+        );
         assert_eq!(
             read(&reopened, &sessions, &id, false, offline())
                 .await
@@ -444,6 +481,51 @@ mod tests {
         }
         assert_eq!(tile.unwrap().unwrap().body(), &[1]);
         assert_eq!(owner.emoji.transfers.available_permits(), 6);
+    }
+
+    #[tokio::test]
+    async fn android_protocol_retries_waiting_tiles_behind_three_waves() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
+        let site = "https://queue.example.test";
+        let user = "a".repeat(26);
+        sessions.activate(site, &user, "test").await.unwrap();
+        let owner = Session::new(
+            RestConnection::new(site)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap(),
+        );
+        let slots = &owner.emoji.transfers;
+        let wave = || async {
+            let _all = slots.acquire_many(6).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(9)).await;
+        };
+        let mut gets = 0;
+        let tile = async {
+            for attempt in 0..3 {
+                let cancel = CancellationToken::new();
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+                let id = "b".repeat(26);
+                let read = read(&owner, &sessions, &id, false, async {
+                    gets += 1;
+                    Ok(Response::new(vec![8]))
+                });
+                match before_deadline(deadline, &cancel, read).await {
+                    Err(StatusCode::SERVICE_UNAVAILABLE) => assert!(!cancel.is_cancelled()),
+                    Ok(Some(response)) => {
+                        assert_eq!(attempt, 2);
+                        assert_eq!(response.body(), &[8]);
+                        return;
+                    }
+                    result => panic!("unexpected tile result: {result:?}"),
+                }
+            }
+            panic!("healthy tile failed to load");
+        };
+        tokio::join!(biased; wave(),wave(),wave(),tile);
+        assert_eq!(gets, 1);
     }
 
     #[tokio::test]

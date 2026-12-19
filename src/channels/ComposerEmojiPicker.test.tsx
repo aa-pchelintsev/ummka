@@ -12,12 +12,39 @@ import { ResponseError } from "../../vendor/mattermost/index.js";
 import {
   type ComposerEmojiAccount,
   ComposerEmojiPicker,
+  ServerEmojiFace,
 } from "./ComposerEmojiPicker.tsx";
 import "./workspace-dom.test-utils.ts";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test("only retries a mounted face when the native queue timed out before transfer", async () => {
+  const result = vi
+    .fn()
+    .mockResolvedValueOnce({ status: 503 })
+    .mockResolvedValueOnce({ status: 503 })
+    .mockResolvedValue({ status: 404 });
+  const address = { url: "ummka-image://localhost/tile", result };
+  const account = {
+    lifetime: new AbortController().signal,
+    imageSources: { peek: () => address, acquire: async () => address },
+  };
+  const { container } = render(
+    <ServerEmojiFace account={account} id={"a".repeat(26)} tile />,
+  );
+  for (const status of [503, 503, 404]) {
+    const current = container.querySelector("img");
+    if (!current) throw Error("missing emoji tile");
+    await act(async () => {
+      fireEvent.error(current);
+    });
+    expect(container.querySelector("img")).not.toBe(current);
+    expect(Boolean(container.querySelector("img"))).toBe(status === 503);
+  }
+  expect(result).toHaveBeenCalledTimes(3);
 });
 
 test("preserves the browse position and selection while a late page arrives during IME search", async () => {

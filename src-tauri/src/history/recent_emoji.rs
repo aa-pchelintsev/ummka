@@ -51,7 +51,8 @@ impl AccountHistory {
         self.write(|tx| {
             // A new rowid orders concurrent selections by the serialized SQLite transaction.
             tx.prepare_cached(
-                "INSERT OR REPLACE INTO recent_emoji(emoji_id, name) VALUES (?1, ?2)",
+                "INSERT OR REPLACE INTO recent_emoji(emoji_id, name)
+                 SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM deleted_emoji WHERE emoji_id=?1)",
             )?
             .execute(params![id, name])?;
             tx.prepare_cached(TRIM)?.execute([LIMIT])?;

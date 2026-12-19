@@ -26,6 +26,11 @@ const SPACE_USED: &str = "SELECT coalesce(sum(length(body)),0) FROM emoji INDEXE
 // MaxEmojiFileSize in server/channels/app/emoji.go in Mattermost 10.10.1 and 12.1.0.
 pub(crate) const PREFETCH_LIMIT: usize = 512 * 1024;
 
+fn deleted(tx: &rusqlite::Transaction<'_>, id: &str) -> rusqlite::Result<bool> {
+    tx.prepare_cached("SELECT EXISTS(SELECT 1 FROM deleted_emoji WHERE emoji_id=?)")?
+        .query_row([id], |row| row.get(0))
+}
+
 impl AccountHistory {
     pub(crate) fn emoji_cache_path(&self) -> std::path::PathBuf {
         self.originals.cache.join("emoji-v1.sqlite")
@@ -33,7 +38,10 @@ impl AccountHistory {
 
     pub(crate) fn can_warm_emoji(&mut self, id: &str) -> Result<bool, HistoryError> {
         let path = self.emoji_cache_path();
-        self.read(|_| {
+        self.read(|tx| {
+            if deleted(tx, id)? {
+                return Ok(false);
+            }
             if !path.is_file() {
                 return Ok(true);
             }
@@ -61,6 +69,10 @@ impl AccountHistory {
         // This runs only after a signed missing-ID response. The disposable
         // cache can be read-only independently of the selection history.
         self.write(|tx| {
+            tx.execute(
+                "INSERT OR IGNORE INTO deleted_emoji(emoji_id) VALUES (?)",
+                [id],
+            )?;
             tx.execute("DELETE FROM recent_emoji WHERE emoji_id=?", [id])?;
             Ok(())
         })?;
@@ -75,8 +87,8 @@ impl AccountHistory {
 
     pub(crate) fn cached_emoji(&mut self, id: &str) -> Result<Option<EmojiImage>, HistoryError> {
         let path = self.emoji_cache_path();
-        self.read(|_| {
-            if !path.is_file() {
+        self.read(|tx| {
+            if deleted(tx, id)? || !path.is_file() {
                 return Ok(None);
             }
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -105,7 +117,10 @@ impl AccountHistory {
         let root = self.originals.cache.clone();
         let path = self.emoji_cache_path();
         // Serialize directory creation with retirement of this history generation.
-        self.write(|_| {
+        self.write(|tx| {
+            if deleted(tx, id)? {
+                return Ok(());
+            }
             directory(&root).map_err(|_| rusqlite::Error::InvalidPath(root.clone()))?;
             let mut db = Connection::open(path)?;
             let tx = db.transaction()?;

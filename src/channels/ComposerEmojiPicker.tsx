@@ -149,7 +149,7 @@ export function ServerEmojiFace({
   id,
   tile,
 }: {
-  account: ComposerEmojiAccount;
+  account: Pick<ComposerEmojiAccount, "imageSources" | "lifetime">;
   id: string;
   tile?: boolean;
 }) {
@@ -165,17 +165,22 @@ export function ServerEmojiFace({
     Boolean(tile),
   );
   const [failed, setFailed] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const url = address?.url !== failed ? address?.url : undefined;
   return (
     <span className="composer-emoji-image" ref={face}>
       {url && (
         <img
           alt=""
-          key={url}
+          key={`${url}:${attempt}`}
           src={url}
-          onError={() => {
-            if (signal) void address?.result(signal).catch(() => {});
-            setFailed(url);
+          onError={async () => {
+            const result =
+              signal && (await address?.result(signal).catch(() => undefined));
+            if (signal?.aborted) return;
+            // Native 503 means the protocol queue filled before this GET started.
+            if (result?.status === 503) setAttempt((value) => value + 1);
+            else setFailed(url);
           }}
           ref={tile ? sizeEmojiTile : undefined}
           onLoad={
