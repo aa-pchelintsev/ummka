@@ -15,6 +15,7 @@
       "scripts/check-linux-panel.js",
       "scripts/check-linux-entry-form.js",
       "scripts/check-linux-notification-stall.js",
+      "src-tauri/src/registry_ipc/linux_parallel_reads.js",
       "src-tauri/src/rest_ipc/tests/linux_draft_picker.js",
       "scripts/webview-check/check.ts",
       "scripts/webview-check/linux-brand/check.js",
