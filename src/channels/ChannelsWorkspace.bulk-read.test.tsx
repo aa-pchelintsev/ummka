@@ -102,6 +102,25 @@ test("bulk thread reading names its scope, handles a lost receipt and only check
   ).toBeNull();
 });
 
+test("going offline dismisses the team read prompt without queuing a write", async () => {
+  const account = mount(true);
+  unreadInbox(account);
+  fireEvent.click(await screen.findByRole("button", { name: /^Threads/ }));
+  await screen.findByRole("button", { name: /Review this build/ });
+  const action = { name: "Mark all discussions as read" };
+  fireEvent.click(await screen.findByRole("button", action));
+  const prompt = { name: "Mark all discussions as read?" };
+  await screen.findByRole("dialog", prompt);
+  account.setOnline(false);
+  expect(screen.queryByRole("dialog", prompt)).toBeNull();
+  expect(screen.getByRole("button", action).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+  account.setOnline(true);
+  expect(screen.queryByRole("dialog", prompt)).toBeNull();
+  expect(account.markTeamThreadsRead).not.toHaveBeenCalled();
+});
+
 test("a confirmed team read keeps its account lifetime after switching teams", async () => {
   const account = mount(true);
   unreadInbox(account);
