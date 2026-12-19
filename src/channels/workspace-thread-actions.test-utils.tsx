@@ -48,6 +48,7 @@ export function liveWorkspace(
   collapsed = true,
   second = false,
   viewer?: string,
+  options: { directoryPermissions?: string[]; rootMessage?: string } = {},
 ) {
   const slot: { current: OpenEventTarget | null } = { current: null };
   const deletedRoots = new Map<string, string>();
@@ -55,6 +56,10 @@ export function liveWorkspace(
     eventSlot: slot,
     second,
     viewer,
+    directoryPermissions: options.directoryPermissions,
+    contents: options.rootMessage
+      ? { message: options.rootMessage }
+      : undefined,
     deletedRoots,
   });
   const target = () => {

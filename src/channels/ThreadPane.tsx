@@ -51,6 +51,7 @@ import {
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
+import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import {
@@ -123,6 +124,7 @@ import {
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
+import { PublishedReactions } from "./use-published-reactions.ts";
 import { useThreadPaneRead } from "./use-thread-pane-read.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -1230,6 +1232,12 @@ function ThreadContent({
       ? localFailure
       : undefined;
   const own = useContext(OwnPublishedPost);
+  const menu = useContext(PostActionScope);
+  const reactions = useContext(PublishedReactions);
+  const readerOpener = useContext(PublishedReaderWindow)?.opener;
+  const formOrigin = own?.form?.kind === "edit" ? undefined : own?.form?.origin;
+  const dialogOrigin =
+    readerOpener ?? formOrigin ?? menu?.anchor ?? reactions?.overlay?.anchor;
   const ownRoot = own?.readings.get(reader.rootId);
   const hidePublished = ownRoot?.kind === "unavailable";
   const inaccessible =
@@ -1482,7 +1490,10 @@ function ThreadContent({
       !state.replies.length ||
       state.up.status === "end" ||
       state.up.status === "restricted" ||
-      (!reader.hasStoredWindow && !reader.hasReadPage()));
+      (!reader.hasStoredWindow &&
+        (!reader.hasReadPage() ||
+          // A forward page can already project older rows from SQLite.
+          (post.rootId && state.up.status === "loading" && state.up.initial))));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =
@@ -1576,6 +1587,7 @@ function ThreadContent({
             outgoingState === "sending" || outgoingState === "delivered"
           }
           timeZone={time.timeZone}
+          dialogOrigin={dialogOrigin}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
           firstUnread={firstUnread}
@@ -2050,6 +2062,7 @@ type FeedProps = {
   timeZone?: string;
   state: WindowState;
   focusedId?: string;
+  dialogOrigin?: HTMLElement;
   arrivalRequest?: number;
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
@@ -2065,6 +2078,9 @@ type FeedProps = {
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
   jumpFocused: boolean;
+  rootFocused: boolean;
+  followsReply: boolean;
+  openingAnchor?: { id: string; offset: number };
   place: FeedPlace;
   edge?: Direction;
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
@@ -2385,12 +2401,16 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.clearArrival?.();
   }
 
+  private postRow(pane: HTMLElement, id: string) {
+    return pane.querySelector<HTMLElement>(
+      `[data-post-id="${CSS.escape(id)}"]`,
+    );
+  }
+
   private centerOpeningReply(focus: boolean) {
     const pane = this.pane.current;
     if (!pane || !this.props.focusedId) return;
-    const row = pane.querySelector<HTMLElement>(
-      `[data-post-id="${this.props.focusedId}"]`,
-    );
+    const row = this.postRow(pane, this.props.focusedId);
     if (row && (focus || document.activeElement === row)) {
       if (focus) {
         this.clearArrival?.();
@@ -2410,6 +2430,16 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       }
     }
   }
+  private pageSettled(previous: FeedProps) {
+    const { state } = this.props;
+    return (
+      (previous.state.up.status === "loading" &&
+        state.up.status !== "loading") ||
+      (previous.state.down.status === "loading" &&
+        state.down.status !== "loading")
+    );
+  }
+
   getSnapshotBeforeUpdate(previous: FeedProps): FeedSnapshot | null {
     const pane = this.pane.current;
     const focused = document.activeElement;
@@ -2434,9 +2464,61 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
             targetPlatform === "darwin" ? this.followOnReturn : undefined,
           )
         : undefined;
+    const reading = append ? { ...place, atEnd: append === "end" } : place;
+    // A page can include an already committed tail before its live event.
+    const arrival = this.props.state.newReply;
+    const followsReply =
+      append === "end" ||
+      Boolean(
+        arrival && arrival.id !== previous.state.newReply?.id && reading.atEnd,
+      );
+    // Keep an explicitly focused post in view before following the tail.
+    // With focus in the editor or on the feed, only anchor a page arrival
+    // that does not append at the verified end.
+    const { focusedId } = previous;
+    const opening =
+      this.positionOpeningReply &&
+      focusedId &&
+      focusedId === this.props.focusedId &&
+      (previous.state.up.status === "loading" ||
+        previous.state.down.status === "loading") &&
+      isReadingVisible(pane);
+    // Portaled dialogs restore focus to their opener without scrolling.
+    const focusOwner =
+      opening && previous.dialogOrigin && focused?.closest("dialog[open]")
+        ? previous.dialogOrigin
+        : focused;
+    let openingAnchor: FeedSnapshot["openingAnchor"];
+    if (opening) {
+      // The linked article receives focus automatically on entry.
+      const explicitFocus =
+        focusOwner &&
+        focusOwner !== pane &&
+        pane.contains(focusOwner) &&
+        focusOwner.getAttribute("data-post-id") !== focusedId;
+      const row = explicitFocus
+        ? focusOwner.closest<HTMLElement>("[data-post-id]")
+        : !followsReply && this.pageSettled(previous)
+          ? this.postRow(pane, focusedId)
+          : null;
+      if (row?.dataset.postId) {
+        const bounds = pane.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        const offset = box.top - threadReplyEntranceY(row) - bounds.top;
+        if (offset < bounds.height && offset + box.height > 0)
+          openingAnchor = { id: row.dataset.postId, offset };
+      }
+    }
     return {
       jumpFocused: focused === this.jumpButton.current,
-      place: append ? { ...place, atEnd: append === "end" } : place,
+      rootFocused: Boolean(
+        focusOwner &&
+          pane.contains(focusOwner) &&
+          focusOwner.closest(".thread-root"),
+      ),
+      openingAnchor,
+      followsReply,
+      place: reading,
       edge: edge === "up" || edge === "down" ? edge : undefined,
       postFocus:
         focused instanceof HTMLElement && pane.contains(focused)
@@ -2644,12 +2726,22 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       place.atEnd &&
       previous.state.down.status === "end" &&
       state.down.status === "end";
-    const followsReply =
-      state.newReply &&
-      state.newReply.id !== previous.state.newReply?.id &&
-      place.atEnd;
+    const { openingAnchor, followsReply } = snapshot;
+    // A live append can precede the older page. Only cancel this frame:
+    // keyboard focus can still move before the opening finishes.
+    if (followsReply && this.props.focusedId) this.centering.cancel();
     if (isReadingVisible(pane)) {
-      this.restorePlace(pane, place, liveEnd || followsReply);
+      const row = openingAnchor && this.postRow(pane, openingAnchor.id);
+      if (openingAnchor && row) {
+        restoreTimelineAnchor(pane, row, {
+          top: place.top,
+          offset: openingAnchor.offset + threadReplyEntranceY(row),
+        });
+        // Remeasure the actual viewport, including the verified end.
+        this.lastCorrection = undefined;
+      } else {
+        this.restorePlace(pane, place, liveEnd || followsReply);
+      }
     } else if (targetPlatform === "darwin") {
       // WebKit can suspend layout in a covered window. Apply the saved intent on return.
       if (previous.state.down.status !== "end" || state.down.status !== "end")
@@ -2685,12 +2777,8 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.placeOpeningEnd();
     this.placeUnread();
     this.placeAcceptedReply();
-    if (
-      this.positionOpeningReply &&
-      (previous.state.up.status === "loading" ||
-        previous.state.down.status === "loading")
-    ) {
-      this.centerOpeningReply(false);
+    if (this.positionOpeningReply && this.pageSettled(previous)) {
+      if (!followsReply) this.centerOpeningReply(false);
       if (
         this.props.focusedId &&
         state.up.status !== "loading" &&
@@ -2701,8 +2789,15 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.rememberPlace();
     this.observeUnread();
     if (document.activeElement === document.body) {
-      // A confirmed empty discussion unmounts the focused jump button.
-      if (snapshot.jumpFocused && !this.jumpButton.current)
+      // A page can remove a focused root or supersede a failed edge.
+      if (
+        (snapshot.jumpFocused && !this.jumpButton.current) ||
+        (snapshot.rootFocused && !pane.querySelector(".thread-root")) ||
+        (edge &&
+          previous.state[edge].status === "error" &&
+          state[edge].status !== "error" &&
+          state[edge].status !== "loading")
+      )
         pane.focus({ preventScroll: true });
       else postFocus?.(pane);
     }

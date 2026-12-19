@@ -76,6 +76,7 @@ export type PostOpening = {
   origin: HTMLElement;
   field?: HTMLTextAreaElement;
   row?: HTMLElement | null;
+  feed?: HTMLElement | null;
 };
 type Action = "edit" | "delete" | "history";
 type Focus = "field" | "cancel" | "confirm" | "check";
@@ -172,7 +173,12 @@ function focusReturn(opening: PostOpening, row = false) {
     target.focus({ preventScroll: true });
   } else if (opening.origin.isConnected)
     opening.origin.focus({ preventScroll: true });
-  else postMenu(opening)?.focus({ preventScroll: true });
+  else {
+    const menu = postMenu(opening);
+    if (menu?.isConnected) menu.focus({ preventScroll: true });
+    else if (opening.feed?.isConnected)
+      opening.feed.focus({ preventScroll: true });
+  }
 }
 
 export function useOwnPublishedPost(settings: Settings) {
@@ -377,6 +383,7 @@ export function useOwnPublishedPost(settings: Settings) {
       ...opening,
       post,
       row: postElement(opening.origin),
+      feed: opening.origin.closest<HTMLElement>(".timeline-scroll"),
       kind,
       key: ++step.current,
       route: current.current.route,
