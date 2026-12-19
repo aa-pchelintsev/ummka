@@ -132,6 +132,7 @@ function createCatalog(account: EmojiCatalogAccount) {
         for (const old of browse.entries) {
           const updated = received.get(old.id);
           if (updated || !last) merged.set(old.id, updated ?? old);
+          else account.imageSources?.discardEmoji?.(old.id);
         }
         for (const [id, entry] of received) merged.set(id, entry);
         publish({

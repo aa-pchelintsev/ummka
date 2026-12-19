@@ -447,6 +447,20 @@ export function ComposerEmojiPicker({
   useEffect(() => () => clearTimeout(touch.current?.timer), []);
 
   const browsingEntries = server.browse.entries;
+  // Recent choices can outlive a server emoji across restarts. Only a complete
+  // catalog can establish absence, never a partial page or a failed refresh.
+  const missingRecent = useMemo(() => {
+    const missing = new Set<string>();
+    if (server.browse.phase === "ready") {
+      for (const entry of recent)
+        if (entry.kind === "custom") missing.add(entry.id);
+      for (const entry of browsingEntries) missing.delete(entry.id);
+    }
+    return missing;
+  }, [recent, browsingEntries, server.browse.phase]);
+  useEffect(() => {
+    for (const id of missingRecent) account.imageSources.discardEmoji?.(id);
+  }, [account, missingRecent]);
   const customEmpty =
     server.browse.phase === "ready" && !browsingEntries.length;
   const browseTail = server.browse.phase === "failed" || customEmpty;
@@ -456,7 +470,8 @@ export function ComposerEmojiPicker({
       : emptyEntries;
   const groups = useMemo<readonly EmojiGridGroup[]>(() => {
     const history = recent.flatMap<EmojiGridEntry>((entry) => {
-      if (entry.kind === "custom") return server.denied ? [] : [entry];
+      if (entry.kind === "custom")
+        return server.denied || missingRecent.has(entry.id) ? [] : [entry];
       const resolved =
         local && local !== "failed"
           ? local.findStandardEmoji(entry.name)
@@ -519,6 +534,7 @@ export function ComposerEmojiPicker({
     customEmpty,
     local,
     recent,
+    missingRecent,
     server.denied,
     text,
     tone,

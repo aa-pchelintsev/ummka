@@ -925,6 +925,18 @@ test("picker artwork fits the loaded image area without resizing its preview", a
   const { connection } = storage();
   const wide = { kind: "custom" as const, name: "wide", id: "e".repeat(26) };
   connection.readRecentEmoji.mockResolvedValue([wide]);
+  connection.readCustomEmojiPage.mockResolvedValue({
+    kind: "ready",
+    emoji: [
+      {
+        ...wide,
+        creatorId: "u".repeat(26),
+        createAt: 1,
+        updateAt: 1,
+        deleteAt: 0,
+      },
+    ],
+  });
   connection.imageSources.acquire.mockResolvedValue({
     url: "ummka-image://localhost/wide",
     result: async () => null,
@@ -932,7 +944,9 @@ test("picker artwork fits the loaded image area without resizing its preview", a
   render(<DraftComposer {...inputs(connection)} />);
   await field();
   fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
-  const tile = await screen.findByRole("gridcell", { name: wide.name });
+  const tile = await within(
+    screen.getByRole("rowgroup", { name: "Недавние" }),
+  ).findByRole("gridcell", { name: wide.name });
   const preview = screen
     .getByText(`:${wide.name}:`)
     .closest(".composer-emoji-preview");

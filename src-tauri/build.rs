@@ -107,6 +107,7 @@ fn main() {
         "unwatch_file_image",
         "grant_image_source",
         "prefetch_emoji",
+        "discard_emoji",
         "image_source_result",
         "revoke_image_source",
         "prepare_original_viewer",

@@ -66,6 +66,27 @@ fn cached_response(image: &EmojiImage) -> Response<Vec<u8>> {
         .expect("validated emoji type")
 }
 
+pub(super) async fn discard(
+    owner: &Session,
+    sessions: &AccountSessions,
+    id: String,
+) -> Result<(), ExchangeError> {
+    let transfer = owner
+        .http
+        .emoji_transfer(&id)
+        .ok_or(ExchangeError::UnknownConnection)?;
+    let _guard = transfer.lock().await;
+    owner
+        .emoji
+        .memory
+        .lock()
+        .unwrap()
+        .retain(|(key, _)| key != &id);
+    owner
+        .with_history(sessions, move |history| history.discard_emoji(&id))
+        .await
+}
+
 pub(super) async fn read(
     owner: &Session,
     sessions: &AccountSessions,
@@ -80,18 +101,22 @@ pub(super) async fn read(
         return Ok((!background).then(|| cached_response(&image)));
     }
     let key = id.to_owned();
-    if let Ok(Some(image)) = owner
-        .with_history(sessions, move |history| {
-            history.cached_emoji(&key, !background)
-        })
+    if background {
+        if !owner
+            .with_history(sessions, move |history| history.can_warm_emoji(&key))
+            .await
+            .unwrap_or(false)
+        {
+            return Ok(None);
+        }
+    } else if let Ok(Some(image)) = owner
+        .with_history(sessions, move |history| history.cached_emoji(&key))
         .await
         && super::emoji_mime(&image.mime)
     {
-        let response = (!background).then(|| cached_response(&image));
-        if !background {
-            cache.remember(id, Arc::new(image));
-        }
-        return Ok(response);
+        let response = cached_response(&image);
+        cache.remember(id, Arc::new(image));
+        return Ok(Some(response));
     }
     let _permit = cache.transfers.acquire().await.expect("open semaphore");
     let mut response = fetch.await?;
@@ -117,9 +142,13 @@ pub(super) async fn read(
         let saved = image.clone();
         let key = id.to_owned();
         let _ = owner
-            .with_history(sessions, move |history| history.cache_emoji(&key, &saved))
+            .with_history(sessions, move |history| {
+                history.cache_emoji(&key, &saved, background)
+            })
             .await;
-        cache.remember(id, image);
+        if !background {
+            cache.remember(id, image);
+        }
     }
     Ok((!background).then_some(response))
 }
@@ -177,6 +206,20 @@ mod tests {
             .unwrap();
         assert_eq!(tile.body(), &[1, 2, 3]);
         assert_eq!(tile.headers()["content-type"], "image/gif");
+        discard(&reopened, &sessions, id.clone()).await.unwrap();
+        assert_eq!(
+            read(&reopened, &sessions, &id, false, offline())
+                .await
+                .unwrap_err(),
+            StatusCode::BAD_GATEWAY
+        );
+        let fresh = open().await;
+        assert_eq!(
+            read(&fresh, &sessions, &id, false, offline())
+                .await
+                .unwrap_err(),
+            StatusCode::BAD_GATEWAY
+        );
         let other = "c".repeat(26);
         let transient = async { Ok(Response::new(vec![4, 5, 6])) };
         read(&reopened, &sessions, &other, true, transient)
@@ -188,5 +231,67 @@ mod tests {
                 .unwrap_err(),
             StatusCode::BAD_GATEWAY
         );
+    }
+
+    #[tokio::test]
+    async fn non_storable_prefetch_drops_a_stalled_body_before_display() {
+        let request = reqwest::Request::new(
+            reqwest::Method::GET,
+            "https://chat.example/api/v4/emoji/a/image".parse().unwrap(),
+        );
+        let source = ImageSource::Emoji { id: "a".repeat(26) };
+        let body = reqwest::Body::wrap_stream(futures_util::stream::pending::<
+            Result<Vec<u8>, std::io::Error>,
+        >());
+        let raw = Response::builder()
+            .header("Cache-Control", "no-store")
+            .header("content-type", "image/png")
+            .body(body)
+            .unwrap()
+            .into();
+        let reply = tokio::time::timeout(
+            Duration::from_secs(1),
+            image_response(&source, &request, raw, Duration::ZERO, true),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn reopening_an_oversized_catalog_does_not_evict_the_fresh_prefix() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
+        let site = "https://large.example.test";
+        let user = "a".repeat(26);
+        sessions
+            .activate(site, &user, "emoji-fixture")
+            .await
+            .unwrap();
+        let mut gets = 0;
+        for _ in 0..2 {
+            let owner = Session::new(
+                RestConnection::new(site)
+                    .unwrap()
+                    .for_account(&sessions, &user)
+                    .await
+                    .unwrap(),
+            );
+            for n in 0..600 {
+                let fetch = async {
+                    gets += 1;
+                    Ok(Response::builder()
+                        .header("Content-Type", "image/png")
+                        .extension(SystemTime::now() + Duration::from_secs(300))
+                        .body(vec![1; 256 * 1024])
+                        .unwrap())
+                };
+                read(&owner, &sessions, &format!("{n:026}"), true, fetch)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(gets, 512);
+        }
     }
 }

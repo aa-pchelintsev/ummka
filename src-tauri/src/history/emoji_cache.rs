@@ -22,23 +22,58 @@ pub(crate) fn now() -> i64 {
     .unwrap_or(i64::MAX)
 }
 
+const SPACE_USED: &str = "SELECT coalesce(sum(length(body)),0) FROM emoji INDEXED BY emoji_bytes";
+const RESERVE: i64 = 256 * 1024;
+
 impl AccountHistory {
-    pub(crate) fn cached_emoji(
-        &mut self,
-        id: &str,
-        load_body: bool,
-    ) -> Result<Option<EmojiImage>, HistoryError> {
+    pub(crate) fn can_warm_emoji(&mut self, id: &str) -> Result<bool, HistoryError> {
+        let path = self.originals.cache.join("emoji-v1.sqlite");
+        self.read(|_| {
+            if !path.is_file() {
+                return Ok(true);
+            }
+            let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let fresh: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM emoji WHERE id=? AND expires>?)",
+                (id, now()),
+                |row| row.get(0),
+            )?;
+            if fresh {
+                return Ok(false);
+            }
+            // Leave room for a maximum-size Mattermost upload. Expired entries are reclaimable.
+            let used: i64 = db.query_row(
+                "SELECT coalesce(sum(length(body)),0) FROM emoji INDEXED BY emoji_bytes WHERE expires>?",
+                [now()],
+                |row| row.get(0),
+            )?;
+            Ok(used <= DISK_BYTES - RESERVE)
+        })
+    }
+
+    pub(crate) fn discard_emoji(&mut self, id: &str) -> Result<(), HistoryError> {
+        let path = self.originals.cache.join("emoji-v1.sqlite");
+        self.write(|_| {
+            if path.is_file() {
+                let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+                db.execute("DELETE FROM emoji WHERE id=?", [id])?;
+            }
+            // A paginated catalog can shift during a read. Never erase selection history here.
+            Ok(())
+        })
+    }
+
+    pub(crate) fn cached_emoji(&mut self, id: &str) -> Result<Option<EmojiImage>, HistoryError> {
         let path = self.originals.cache.join("emoji-v1.sqlite");
         self.read(|_| {
             if !path.is_file() {
                 return Ok(None);
             }
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            // Reopening the picker checks freshness without rereading every image.
             db.query_row(
-                "SELECT mime, CASE WHEN ?3 THEN body ELSE X'' END, expires
+                "SELECT mime, body, expires
                  FROM emoji WHERE id=?1 AND expires>?2 AND length(body) BETWEEN 1 AND 16777216",
-                (id, now(), load_body),
+                (id, now()),
                 |row| {
                     Ok(EmojiImage {
                         mime: row.get(0)?,
@@ -51,7 +86,12 @@ impl AccountHistory {
         })
     }
 
-    pub(crate) fn cache_emoji(&mut self, id: &str, image: &EmojiImage) -> Result<(), HistoryError> {
+    pub(crate) fn cache_emoji(
+        &mut self,
+        id: &str,
+        image: &EmojiImage,
+        background: bool,
+    ) -> Result<(), HistoryError> {
         let root = self.originals.cache.clone();
         // Serialize directory creation with retirement of this history generation.
         self.write(|_| {
@@ -62,17 +102,21 @@ impl AccountHistory {
                 "CREATE TABLE IF NOT EXISTS emoji (
                     id TEXT UNIQUE NOT NULL, mime TEXT NOT NULL, expires INTEGER NOT NULL, body BLOB NOT NULL
                  ) STRICT;
-                 CREATE INDEX IF NOT EXISTS emoji_bytes ON emoji(length(body))"
+                 CREATE INDEX IF NOT EXISTS emoji_bytes ON emoji(length(body), expires);
+                 CREATE INDEX IF NOT EXISTS emoji_expiry ON emoji(expires)"
             )?;
+            tx.execute("DELETE FROM emoji WHERE expires<=?",[now()])?;
             tx.execute(
                 "INSERT OR REPLACE INTO emoji(id,mime,expires,body) VALUES(?,?,?,?)",
                 params![id, image.mime, image.expires, image.bytes],
             )?;
             // Sum the compact expression index, without scanning BLOB pages.
             let mut excess = tx.query_row(
-                "SELECT sum(length(body)) FROM emoji INDEXED BY emoji_bytes",
+                SPACE_USED,
                 [], |row| row.get::<_, i64>(0),
             )? - DISK_BYTES;
+            // Another download may have consumed the space since admission.
+            if background && excess > 0 {return tx.rollback();}
             while excess > 0 {
                 let removed = tx.query_row(
                     "DELETE FROM emoji WHERE rowid=(SELECT min(rowid) FROM emoji) RETURNING length(body)",
@@ -99,17 +143,17 @@ mod tests {
             bytes: vec![1, 2, 3],
             expires: now() + 60,
         };
-        open().cache_emoji("a", &image).unwrap();
+        open().cache_emoji("a", &image, false).unwrap();
         let mut history = open();
         assert_eq!(
-            history.cached_emoji("a", true).unwrap().unwrap().bytes,
+            history.cached_emoji("a").unwrap().unwrap().bytes,
             image.bytes
         );
-        assert!(history.cached_emoji("b", true).unwrap().is_none());
+        assert!(history.cached_emoji("b").unwrap().is_none());
         image.expires = now();
-        history.cache_emoji("b", &image).unwrap();
-        assert!(history.cached_emoji("b", true).unwrap().is_none());
+        history.cache_emoji("b", &image, false).unwrap();
+        assert!(history.cached_emoji("b").unwrap().is_none());
         history.originals.purge().unwrap();
-        assert!(history.cached_emoji("a", true).unwrap().is_none());
+        assert!(history.cached_emoji("a").unwrap().is_none());
     }
 }

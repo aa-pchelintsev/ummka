@@ -19,6 +19,24 @@ mod emoji;
 pub(super) use emoji::EmojiCache;
 
 #[tauri::command]
+pub(crate) async fn discard_emoji<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    id: String,
+) -> Result<(), ExchangeError> {
+    if !is_mattermost_id(&id) {
+        return Err(ExchangeError::InvalidExchangeState);
+    }
+    let owner = session(&webview, rid)?;
+    emoji::discard(
+        &owner,
+        &webview.state::<crate::sessions::AccountSessions>(),
+        id,
+    )
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn prefetch_emoji<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
@@ -28,7 +46,7 @@ pub(crate) async fn prefetch_emoji<R: Runtime>(
     let source = ImageSource::Emoji { id: id.clone() };
     let route = source.route().ok_or(ExchangeError::InvalidExchangeState)?;
     let sessions = webview.state::<crate::sessions::AccountSessions>();
-    let fetch = read_image(&owner.http, &route, &source);
+    let fetch = request_image(&owner.http, &route, &source, true);
     tokio::select! {
         biased;
         _ = owner.lifetime.cancelled() => Err(ExchangeError::Cancelled),
@@ -502,6 +520,15 @@ async fn read_image(
     route: &str,
     source: &ImageSource,
 ) -> Result<Response<Vec<u8>>, StatusCode> {
+    request_image(http, route, source, false).await
+}
+
+async fn request_image(
+    http: &crate::rest::RestConnection,
+    route: &str,
+    source: &ImageSource,
+    background: bool,
+) -> Result<Response<Vec<u8>>, StatusCode> {
     let account = http.account().ok_or(StatusCode::FORBIDDEN)?;
     let url = format!(
         "{}/api/v4/{}",
@@ -513,7 +540,7 @@ async fn read_image(
     let request = reqwest::Request::new(reqwest::Method::GET, url);
     let policy_request = request.try_clone().expect("bodyless request");
     let started = std::time::Instant::now();
-    let mut raw = http
+    let raw = http
         .exchange(request, |mut raw, auth, _| {
             let safe = auth.is_some_and(|(_, token)| {
                 [
@@ -547,6 +574,28 @@ async fn read_image(
         })
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)??;
+    image_response(source, &policy_request, raw, started.elapsed(), background).await
+}
+
+async fn image_response(
+    source: &ImageSource,
+    policy_request: &reqwest::Request,
+    mut raw: reqwest::Response,
+    delay: std::time::Duration,
+    background: bool,
+) -> Result<Response<Vec<u8>>, StatusCode> {
+    let expiry = matches!(source, ImageSource::Emoji { .. })
+        .then(|| {
+            crate::rest::card_image_delivery::CardImageCache::expires(policy_request, &raw, delay)
+        })
+        .flatten();
+    if background && expiry.is_none() {
+        // Drop the transport at headers. A visible reader must not wait for an unusable body.
+        return Ok(Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(Vec::new())
+            .unwrap());
+    }
     if matches!(source, ImageSource::Emoji { .. })
         && matches!(
             raw.status(),
@@ -609,15 +658,6 @@ async fn read_image(
     if raw.content_length().is_some_and(|n| n > limit as u64) {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
-    let expiry = matches!(source, ImageSource::Emoji { .. })
-        .then(|| {
-            crate::rest::card_image_delivery::CardImageCache::expires(
-                &policy_request,
-                &raw,
-                started.elapsed(),
-            )
-        })
-        .flatten();
     let mut response = Response::builder()
         .header("Content-Type", mime)
         .header("X-Content-Type-Options", "nosniff")
