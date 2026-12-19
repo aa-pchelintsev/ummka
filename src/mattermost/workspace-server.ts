@@ -98,7 +98,6 @@ export function loadWorkspaceConfiguration(
           "LockTeammateNameDisplay",
         ] as const);
         return {
-          allowPostUsernameOverride: data.EnablePostUsernameOverride === "true",
           siteName:
             typeof data.SiteName === "string" ? data.SiteName.trim() : "",
           ownProfileConfig: response.raw.status === 200 ? data : undefined,
@@ -112,6 +111,8 @@ export function loadWorkspaceConfiguration(
           policy: {
             ...policy,
             Version: data.Version,
+            EnablePostUsernameOverride: data.EnablePostUsernameOverride,
+            EnablePostIconOverride: data.EnablePostIconOverride,
             ScheduledPosts: data.ScheduledPosts,
             FeatureFlagRecurringScheduledPosts:
               data.FeatureFlagRecurringScheduledPosts,
@@ -156,12 +157,13 @@ export function loadWorkspaceConfiguration(
       }),
     ]);
     const teamIconMaxBytes = fileSizeLimit(settings.policy.MaxFileSize);
+    const server = workspaceServerPolicy(settings.policy, license, platform);
     return {
-      server: workspaceServerPolicy(settings.policy, license, platform),
+      server,
       ...(teamIconMaxBytes !== undefined && { teamIconMaxBytes }),
-      ...((settings.allowPostUsernameOverride || settings.siteName) && {
+      ...((server.allowPostUsernameOverride || settings.siteName) && {
         desktopPresentation: {
-          allowPostUsernameOverride: settings.allowPostUsernameOverride,
+          allowPostUsernameOverride: server.allowPostUsernameOverride === true,
           siteName: settings.siteName,
         },
       }),

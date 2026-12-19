@@ -3536,6 +3536,8 @@ export function webviewServers(
             ? {
                 CollapsedThreads: "always_on",
                 DelayChannelAutocomplete: index === 1 ? "false" : "true",
+                EnablePostUsernameOverride: index === 0 ? "true" : "false",
+                EnablePostIconOverride: index === 1 ? "true" : "false",
                 RestrictDirectMessage: "team",
                 FeatureFlagEnableSharedChannelsDMs: "true",
                 EnableConfirmNotificationsToChannel: "false",

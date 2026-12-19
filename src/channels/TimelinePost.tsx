@@ -45,6 +45,7 @@ import {
   PostActionScope,
 } from "./post-action-scope.ts";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
+import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { initials } from "./profile-initials.ts";
 import { formatReplyCount } from "./reply-count.ts";
 import {
@@ -345,8 +346,17 @@ export function TimelinePost({
   const eventMembers = eventGroup?.members;
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const person = author(post.userId);
+  const { workspace } = useContext(ProfileCardSettings);
+  const webhook = !post.outgoing && post.fromWebhook === true;
+  const policy = webhook ? workspace?.policy.server.value : undefined;
+  const bot = webhook || person?.isBot;
+  const authorName =
+    (webhook &&
+      policy?.allowPostUsernameOverride &&
+      post.webhookAuthor?.username) ||
+    person?.name;
   const customStatus = useCustomUserStatus(
-    !system && !continuation && !person?.isBot ? person?.profile : undefined,
+    !system && !continuation && !bot ? person?.profile : undefined,
     locale,
   );
   const workspaceProfiles = useContext(PublishedMentionProfiles);
@@ -385,12 +395,34 @@ export function TimelinePost({
     );
   }
   const showHistory = !post.outgoing && own?.controls(post).history;
-  const name = person?.name || (post.outgoing && ownName) || text.unknown;
-  const avatar = person?.avatar ?? (
-    <ProfileAvatar profile={person?.profile}>
-      {person?.name || (post.outgoing && ownName) ? initials(name) : "•"}
-    </ProfileAvatar>
-  );
+  const accountName = person?.name || (post.outgoing && ownName);
+  const name = authorName || accountName || text.unknown;
+  const userIcon = webhook ? post.webhookAuthor?.userIcon : undefined;
+  const avatar =
+    webhook &&
+    policy?.allowPostIconOverride &&
+    userIcon !== "always" &&
+    (isMobile || userIcon !== "desktop") ? (
+      <svg
+        aria-hidden="true"
+        width="20"
+        height="20"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M12 5 6 16a4 4 0 1 0 4 4M6 16h12a4 4 0 1 0-3.5-6M18 16 12 5a4 4 0 1 0-5 5" />
+      </svg>
+    ) : (
+      (person?.avatar ?? (
+        <ProfileAvatar profile={person?.profile}>
+          {accountName ? initials(accountName) : "•"}
+        </ProfileAvatar>
+      ))
+    );
   const when = new Date(post.createAt);
   const stamp = Number.isFinite(when.getTime()) && {
     dateTime: when.toISOString(),
@@ -528,7 +560,7 @@ export function TimelinePost({
         </strong>
       )}
       {authorCard}
-      {!system && person?.isBot && !continuation && (
+      {!system && bot && !continuation && (
         <span className="timeline-bot">{text.bot}</span>
       )}
       {!continuation && !eventPost && timestamp}
@@ -676,7 +708,7 @@ export function TimelinePost({
                   post={post}
                   reactionPost={stored.outgoing ? undefined : stored}
                   author={name}
-                  knownAuthor={person?.name}
+                  knownAuthor={authorName}
                   avatar={avatar}
                   language={locale}
                   surface={surface}
