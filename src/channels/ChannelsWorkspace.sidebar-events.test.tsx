@@ -38,6 +38,22 @@ import {
 } from "./workspace-thread.test-utils.ts";
 import { liveWorkspace } from "./workspace-thread-actions.test-utils.tsx";
 
+test("the open event target survives connectivity changes and retires on unmount", async () => {
+  const slot: { current: OpenEventTarget | null } = { current: null };
+  const account = mount(true, true, { eventSlot: slot });
+  await screen.findByText(root.message);
+  const target = slot.current;
+  if (!target) throw Error("Missing open channel target");
+  account.setOnline(false);
+  expect(slot.current).toBe(target);
+  account.setOnline(true);
+  expect(slot.current).toBe(target);
+  expect(target.signal.aborted).toBe(false);
+  account.unmount();
+  expect(target.signal.aborted).toBe(true);
+  expect(slot.current).toBeNull();
+});
+
 test("a full catalog from a lagging replica cannot clear a group conversation manual unread", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const account = mount(true, true, { accountEvents: true, direct: "G" });

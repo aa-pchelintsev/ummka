@@ -37,10 +37,6 @@ import {
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
-import type {
-  ChannelHistoryNotice,
-  ChannelReactionNotice,
-} from "../mattermost/account-channel-events.ts";
 import { resolveAccountDisplayTimezone } from "../mattermost/account-display-timezone.ts";
 import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
@@ -60,7 +56,6 @@ import type {
 import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import type { DraftLocation } from "../mattermost/native-rest.ts";
-import { reconcileReadScopes } from "../mattermost/read-reconciliation.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { hasOpeningQuotes } from "../mattermost/saved-permalink-quotes.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
@@ -152,11 +147,7 @@ import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
-import {
-  createLiveUnread,
-  signedChannelPage,
-  unreadViewportPosition,
-} from "./live-unread.ts";
+import { signedChannelPage, unreadViewportPosition } from "./live-unread.ts";
 import { MediaDownloads } from "./MediaViewer.tsx";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { PermalinkAccount } from "./MessageLinkPreview.tsx";
@@ -208,10 +199,6 @@ import {
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
-import {
-  visibleReactionPostIds,
-  watchReactionViewport,
-} from "./reaction-viewport.ts";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
 import { restoreReadingLink } from "./restore-reading-link.ts";
 import { SearchMark } from "./SearchMark.tsx";
@@ -264,10 +251,7 @@ import {
 } from "./timeline-reader.ts";
 import { measureTimeline, type TimelinePlace } from "./timeline-viewport.ts";
 import { restrictedPage } from "./timeline-window-span.ts";
-import {
-  ChannelEventTargetContext,
-  type OpenEventTarget,
-} from "./use-account-post-observer.ts";
+import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import { useChannelArchiveDialog } from "./use-channel-archive-dialog.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
 import {
@@ -314,6 +298,10 @@ import {
 } from "./use-working-draft-list.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import { useWorkspaceCollections } from "./use-workspace-collections.ts";
+import {
+  useWorkspaceEventTarget,
+  useWorkspaceEventVisit,
+} from "./use-workspace-event-target.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { useTeamRoles, useWorkspaceRead } from "./use-workspace-read.ts";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
@@ -342,7 +330,6 @@ import {
   workspaceFailure,
   workspaceProfileQuery,
 } from "./workspace-data.ts";
-import { deliverWorkspaceHistory } from "./workspace-history-delivery.ts";
 import "./workspace.css";
 
 const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
@@ -456,7 +443,6 @@ export function ChannelsWorkspace({
   const text = workspaceCopy[language];
   const events = useContext(ChannelEventTargetContext);
   const workingDrafts = events?.workingDrafts;
-  const eventSlot = events?.active;
   const catalogSlot = events?.catalog;
   const retryEvents = events?.retry;
   const eventThread = useRef<OpenThreadSession | null>(null);
@@ -3478,41 +3464,31 @@ export function ChannelsWorkspace({
   }, [traversalSource, search.policyKey, browser.revoke]);
   const manualThread =
     activeThread && closedRequest === position?.request.requestId;
-  const currentMode = settings?.collapsedThreads;
-  const eventChannel = inbox.visible
-    ? panePost?.channelId
-    : !directoryOpen && !historyDenied && (!isMobile || page === "conversation")
-      ? chosen
-      : null;
-  const eventRoot = panePost?.rootId ?? panePost?.id;
-  const eventLocation =
-    eventChannel && currentMode !== undefined
-      ? JSON.stringify([
-          connection.rid,
-          team.id,
-          eventChannel,
-          currentMode,
-          paneId,
-          inbox.visible,
-        ])
-      : settings &&
-          (published ||
-            inbox.visible ||
-            directoryOpen ||
-            (isMobile && page !== "conversation"))
-        ? team.id
-        : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A new timeline reader or sidebar surface starts a different reading visit.
-  const channelUnread = useMemo(createLiveUnread, [
-    timeline.viewport,
+  const visit = useWorkspaceEventVisit({
+    workspace,
+    timeline,
+    inbox,
+    channelId:
+      !directoryOpen && !historyDenied && (!isMobile || page === "conversation")
+        ? chosen
+        : null,
+    panePost,
+    paneId,
+    collapsedThreads: settings?.collapsedThreads,
+    teamActive: Boolean(
+      published ||
+        inbox.visible ||
+        directoryOpen ||
+        (isMobile && page !== "conversation"),
+    ),
+  });
+  const {
+    eventLocation,
     eventChannel,
-    inbox.visible,
-  ]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Unread replies belong to this open thread visit.
-  const threadUnread = useMemo(
-    () => createLiveUnread(eventRoot),
-    [connection, team.id, paneId, eventRoot, currentMode, inbox.visible],
-  );
+    eventRoot,
+    channelUnread,
+    threadUnread,
+  } = visit;
   const reserveSignedChannelPage = useEffectEvent(
     (rows: readonly ChannelPostChange[], order?: readonly string[]) => {
       channelVisit.confirmPosts(rows, userId);
@@ -3722,153 +3698,6 @@ export function ChannelsWorkspace({
     channelHistoryAccess,
     retainedChannels,
   ]);
-  const visibleReactionPosts = useEffectEvent(() =>
-    eventChannel
-      ? visibleReactionPostIds(
-          inbox.visible ? null : timeline.viewport.current,
-          eventThread.current?.reader.channelId === eventChannel
-            ? host.current?.querySelector<HTMLElement>(".thread-feed")
-            : null,
-        )
-      : new Set<string>(),
-  );
-  const reactionViewportChanged =
-    useRef<(recheckVisible?: boolean) => void>(undefined);
-  useLayoutEffect(() => {
-    if (timeline.page) reactionViewportChanged.current?.();
-  }, [timeline.page]);
-  const receiveHistory = useEffectEvent(
-    async (
-      notice: ChannelHistoryNotice | ChannelReactionNotice,
-      signal: AbortSignal,
-    ) => {
-      if (!eventChannel || !settings) return;
-      const thread = eventThread.current?.reader;
-      const activeReader =
-        thread?.channelId === eventChannel && thread.rootId === eventRoot
-          ? thread
-          : null;
-      if (inbox.visible && !activeReader) return;
-      if (notice.kind === "reactions") {
-        const visible = visibleReactionPosts();
-        connection.refreshLivePostReactions(
-          notice.addresses.filter(
-            ({ channelId, postId }) =>
-              channelId === eventChannel && visible.has(postId),
-          ),
-          signal,
-        );
-        return;
-      }
-
-      return deliverWorkspaceHistory(
-        connection,
-        {
-          channelId: eventChannel,
-          collapsedThreads: settings.collapsedThreads,
-          userId,
-          timeline,
-          thread: activeReader,
-          threadOnly: inbox.visible,
-          replies: host.current?.querySelector<HTMLElement>(".thread-feed"),
-          channelUnread,
-          threadUnread,
-          onThreadDeleted: (rootId) => showDeletedRoot(eventChannel, rootId),
-          onHistoryAccess(access) {
-            signal.throwIfAborted();
-            inbox.windows?.restrictWindows(eventChannel, access);
-            restrictOpenHistory(eventChannel, access);
-          },
-          onReconciled: () => reactionViewportChanged.current?.(true),
-          onForbidden() {
-            privateReplies?.discardPersonal(eventChannel);
-            channelUnread.denyAccess();
-            threadUnread.denyAccess();
-            if (inbox.visible) {
-              const previous = channelHistoryAccess.get(eventChannel);
-              channelHistoryAccess.set(eventChannel, {
-                ...previous,
-                cutoff: previous?.cutoff ?? 0,
-                revoked: true,
-              });
-              activeReader?.unavailable("forbidden");
-              invalidateChannel(eventChannel);
-              setChannelDenied(eventChannel, true);
-            }
-            if (eventChannel === chosen) timeline.denyAccess();
-          },
-        },
-        notice,
-        signal,
-      );
-    },
-  );
-  const receive = useEffectEvent<OpenEventTarget["apply"]>(
-    async (notice, signal, accountSignal) => {
-      if (
-        notice.kind === "followedThreadsChanged" ||
-        notice.kind === "postActivity"
-      ) {
-        if (
-          notice.kind === "followedThreadsChanged" &&
-          notice.change === "following"
-        )
-          eventThread.current?.following?.confirmMembership(
-            notice.threadId,
-            notice.following,
-          );
-        if (
-          notice.kind === "postActivity" &&
-          notice.post &&
-          !inbox.visible &&
-          settings
-        ) {
-          const post = notice.post;
-          if (post.kind === "deleted")
-            channelVisit.cancelPost(post.channelId, post.postId);
-          else
-            channelVisit.awaitPost(
-              post.channelId,
-              post.postId,
-              post.rootId,
-              post.visit,
-            );
-        }
-        if (notice.kind === "followedThreadsChanged" || notice.deletedReply)
-          inbox.refreshAfterActivity();
-        return;
-      }
-      if (notice.kind === "channelReadIntent") {
-        if (notice.scope === "channelUnread")
-          channelVisit.remoteUnread(notice.channelId, notice.lastViewedAt);
-        else channelVisit.remoteViews(notice.channelTimes);
-        return;
-      }
-      if (notice.kind === "ownReadChange") {
-        if (
-          notice.scope !== "channelViews" &&
-          notice.scope !== "channelUnread"
-        ) {
-          // A shared D/G thread can be marked from any team. Read this team's
-          // signed list and totals even when the event names another team.
-          await inbox.model?.refreshReadState(signal, accountSignal);
-        }
-        return;
-      }
-      const history = receiveHistory(notice, signal);
-      if (notice.kind === "reconcile") {
-        eventThread.current?.following?.reconcile();
-        await reconcileReadScopes(signal, [
-          history,
-          inbox.model?.refreshReadState(signal, accountSignal),
-        ]);
-      } else await history;
-    },
-  );
-  const recheckRemoteUnread = useEffectEvent(() =>
-    channelVisit.recheckRemoteUnread(),
-  );
-  const beginMemberRead = useEffectEvent(() => channelVisit.beginMemberRead());
   const recheckOnReturn = useEffectEvent((signal: AbortSignal) => {
     void reconcileTeamCatalog(
       connection,
@@ -3936,94 +3765,33 @@ export function ChannelsWorkspace({
       if (catalogSlot.current === target) catalogSlot.current = null;
     };
   }, [catalogSlot, team.id]);
-  const suppressDesktopNotification = useEffectEvent<
-    OpenEventTarget["suppressDesktopNotification"]
-  >(({ account, teamId, channelId, rootId, force }) => {
-    if (
-      force ||
-      isMobile ||
-      account !== connection ||
-      account.lifetime.aborted ||
-      (teamId !== "" && teamId !== team.id) ||
-      draftVisible ||
-      directoryOpen ||
-      document.visibilityState !== "visible" ||
-      document.querySelector("dialog[open]") ||
-      !document.hasFocus()
-    )
-      return false;
-    const scene = host.current;
-    if (!scene) return false;
-    const thread = rootId !== null && settings?.collapsedThreads !== false;
-    if (
-      thread &&
-      (settings?.collapsedThreads !== true ||
-        panePost?.channelId !== channelId ||
-        (panePost.rootId ?? panePost.id) !== rootId)
-    )
-      return false;
-    const feeds = scene.querySelectorAll<HTMLElement>(
-      thread
-        ? ".channels-thread .thread-feed"
-        : ".channels-conversation .timeline-scroll[data-channel-id]",
-    );
-    return Array.from(feeds).some((feed) => {
-      if (
-        (!thread && feed.dataset.channelId !== channelId) ||
-        feed.closest("[hidden], [inert]")
-      )
-        return false;
-      const bounds = feed.getBoundingClientRect();
-      return (
-        Math.min(window.innerWidth, bounds.right) > Math.max(0, bounds.left) &&
-        Math.min(window.innerHeight, bounds.bottom) > Math.max(0, bounds.top)
-      );
-    });
+  useWorkspaceEventTarget({
+    visit,
+    host,
+    eventThread,
+    readingBlocked: draftVisible || directoryOpen,
+    channelVisit,
+    onThreadDeleted: (channelId, rootId) => showDeletedRoot(channelId, rootId),
+    onHistoryAccess: (channelId, access) =>
+      restrictOpenHistory(channelId, access),
+    onForbidden(eventChannel, activeReader) {
+      privateReplies?.discardPersonal(eventChannel);
+      channelUnread.denyAccess();
+      threadUnread.denyAccess();
+      if (inbox.visible) {
+        const previous = channelHistoryAccess.get(eventChannel);
+        channelHistoryAccess.set(eventChannel, {
+          ...previous,
+          cutoff: previous?.cutoff ?? 0,
+          revoked: true,
+        });
+        activeReader?.unavailable("forbidden");
+        invalidateChannel(eventChannel);
+        setChannelDenied(eventChannel, true);
+      }
+      if (eventChannel === chosen) timeline.denyAccess();
+    },
   });
-  useLayoutEffect(() => {
-    if (!eventSlot || !eventLocation) return;
-    const owner = new AbortController();
-    const target: OpenEventTarget = {
-      channelId: eventChannel,
-      beginMemberRead: () => beginMemberRead(),
-      recheckRemoteUnread: () => recheckRemoteUnread(),
-      signal: owner.signal,
-      apply: (...args: Parameters<OpenEventTarget["apply"]>) =>
-        receive(...args),
-      suppressDesktopNotification: (address) =>
-        !owner.signal.aborted && suppressDesktopNotification(address),
-    };
-    eventSlot.current = target;
-    retryEvents?.();
-    const reactions = watchReactionViewport({
-      host: host.current,
-      timeline: timeline.viewport,
-      reader: eventThread.current?.reader,
-      visible: () => visibleReactionPosts(),
-      refresh(postIds) {
-        if (eventChannel)
-          connection.refreshLivePostReactions(
-            postIds.map((postId) => ({ channelId: eventChannel, postId })),
-            owner.signal,
-          );
-      },
-    });
-    reactionViewportChanged.current = reactions.check;
-    return () => {
-      reactions.stop();
-      if (reactionViewportChanged.current === reactions.check)
-        reactionViewportChanged.current = undefined;
-      if (eventSlot.current === target) eventSlot.current = null;
-      owner.abort();
-    };
-  }, [
-    eventSlot,
-    eventLocation,
-    eventChannel,
-    retryEvents,
-    connection,
-    timeline.viewport,
-  ]);
 
   const readingBackVisible =
     page === "conversation" &&
