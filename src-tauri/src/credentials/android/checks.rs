@@ -47,6 +47,36 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
     let store = AndroidCredentialStore::for_app()?;
     if let Some((step, port)) = phase.split_once(':') {
         let base = format!("https://127.0.0.1:{}", port.parse::<u16>()?);
+        if step == "logout" {
+            let sessions = AccountSessions::for_application(String::new());
+            tauri::async_runtime::block_on(async {
+                let connection = crate::rest::RestConnection::new(&format!("{base}/north"))?
+                    .for_account(&sessions, FIRST)
+                    .await?;
+                assert_eq!(
+                    connection.sign_out(&sessions).await?,
+                    crate::authentication::SignOut::SignedOut
+                );
+                Ok::<(), TransportError>(())
+            })?;
+            return Ok(());
+        }
+        if step == "stale" {
+            let login = Account::new(&format!("{base}/north"), FIRST)?;
+            let previous = SessionToken::new("north")?;
+            let (snapshot, _) = super::push::cards(&login, &previous, None, &[])?;
+            let replacement = SessionToken::new("next-login")?;
+            store.save(&login, &replacement)?;
+            store.connect()?.execute(
+                "UPDATE sessions SET push_id=?1 WHERE installation=?2",
+                [&"f".repeat(64), login.installation()],
+            )?;
+            let remove = ["p".repeat(26)];
+            assert!(super::push::cards(&login, &previous, Some(&snapshot), &remove).is_err());
+            assert!(super::push::cards(&login, &replacement, Some(&snapshot), &remove).is_err());
+            store.save(&login, &previous)?;
+            return Ok(());
+        }
         for name in ["north", "south"] {
             let login = Account::new(&format!("{base}/{name}"), FIRST)?;
             match step {

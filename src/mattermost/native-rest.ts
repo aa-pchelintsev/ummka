@@ -98,7 +98,7 @@ import { accountSyncedDrafts } from "./account-synced-drafts.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
 import { readTeamImage, type TeamImageIdentity } from "./account-team-image.ts";
 import { openAndroidOriginal } from "./android-original-viewer.ts";
-import { clearAndroidReads } from "./android-push.ts";
+import { clearAndroidReads, clearRemoteAndroidReads } from "./android-push.ts";
 import {
   type AttachmentImageRequest,
   readAttachmentImage,
@@ -962,16 +962,23 @@ export async function openAccountRestConnection(
     viewed?: Record<string, number>,
   ) => void;
   const readListeners = new Set<LocalReadChanged>();
+  const androidReads: Parameters<typeof clearAndroidReads>[4] = {
+    post: (postId) =>
+      posts.getPost({ postId }, { signal: accountLifetime.signal }),
+    context: (id) => desktopUnread.context(id, accountLifetime.signal),
+    thread: (target) =>
+      followedThreads.readFollowedThreadState(target, accountLifetime.signal),
+  };
   const notifyLocalReads: LocalReadChanged = (channels, threads, viewed) => {
     for (const listener of readListeners) listener(channels, threads, viewed);
     if (isAndroid && (threads || viewed)) {
-      const signal = accountLifetime.signal;
-      void clearAndroidReads(rid, viewed, threads, signal, {
-        post: (postId) => posts.getPost({ postId }, { signal }),
-        context: (id) => desktopUnread.context(id, signal),
-        thread: (target) =>
-          followedThreads.readFollowedThreadState(target, signal),
-      }).catch(() => {
+      void clearAndroidReads(
+        rid,
+        viewed,
+        threads,
+        accountLifetime.signal,
+        androidReads,
+      ).catch(() => {
         // Notification cleanup must not fail the confirmed read.
       });
     }
@@ -2453,6 +2460,16 @@ export async function openAccountRestConnection(
         withAbortSignals([signal, accountLifetime.signal], (active) =>
           channelEvents.observeChannelEvents(
             async (notice, delivery) => {
+              if (isAndroid && notice.kind === "ownReadChange") {
+                void clearRemoteAndroidReads(
+                  rid,
+                  notice,
+                  accountLifetime.signal,
+                  androidReads,
+                )?.catch(() => {
+                  // Keep the account event stream independent of the system tray.
+                });
+              }
               if (
                 notice.kind === "personalPost" &&
                 notice.change !== "deleted" &&

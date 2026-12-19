@@ -190,16 +190,36 @@ export async function startFixture(
   const originals = originalCacheFixture();
   const uploads = fileUploadFixture();
   const draftUploads = draftFileUploadFixture();
+  const boundDevices = new Set<string>();
+  const revokedDevices = new Set<string>();
   const tls = https.createServer(certs.trusted, (request, response) => {
     const path = request.url;
     observe("https", path);
+    if (path === "/north/api/v4/users/logout") {
+      assert.equal(request.method, "POST");
+      assert.equal(request.headers.authorization, "Bearer north");
+      assert(
+        !boundDevices.has("north"),
+        "Push must be unregistered before logout",
+      );
+      revokedDevices.add("north");
+      response
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ status: "OK" }));
+      return;
+    }
     const device = path?.match(
       /^\/(north|south)\/plugins\/app\.ummka\.push\/v1\/device$/u,
     );
     if (device) {
       const account = device[1];
       assert.equal(request.headers.authorization, `Bearer ${account}`);
+      if (revokedDevices.has(account)) {
+        response.writeHead(401).end();
+        return;
+      }
       if (request.method === "DELETE") {
+        boundDevices.delete(account);
         response.writeHead(204).end();
         return;
       }
@@ -213,6 +233,7 @@ export async function startFixture(
         const { platform, token } = JSON.parse(body);
         assert.equal(platform, "android");
         assert(token === "initial" || token === "renewed");
+        boundDevices.add(account);
         const id = account === "north" ? "a" : "b";
         response
           .writeHead(204, {

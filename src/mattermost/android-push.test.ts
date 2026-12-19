@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { clearAndroidReads } from "./android-push.ts";
+import { clearAndroidReads, clearRemoteAndroidReads } from "./android-push.ts";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -22,7 +22,9 @@ const read = {
   thread: vi.fn(async () => ({ lastViewedAt: 100 })),
 };
 beforeEach(() => {
-  invoke.mockReset().mockResolvedValue([rootId, reply, other, newer]);
+  invoke
+    .mockReset()
+    .mockResolvedValue(["snapshot", [rootId, reply, other, newer]]);
   read.thread.mockClear();
 });
 
@@ -36,7 +38,7 @@ it("clears only confirmed posts of this login through the channel view", async (
   );
   expect(invoke.mock.calls).toEqual([
     ["android_push_cards", { rid: 12, remove: [] }],
-    ["android_push_cards", { rid: 12, remove: [rootId] }],
+    ["android_push_cards", { rid: 12, snapshot: "snapshot", remove: [rootId] }],
   ]);
   expect(read.thread).not.toHaveBeenCalled();
 });
@@ -47,6 +49,7 @@ it("uses the thread receipt for collapsed replies and the channel receipt in fla
   expect(read.thread).toHaveBeenCalledWith({ teamId, channelId, rootId });
   expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
     rid: 12,
+    snapshot: "snapshot",
     remove: [reply],
   });
   await clearAndroidReads(12, { [channelId]: 100 }, false, signal, {
@@ -55,6 +58,7 @@ it("uses the thread receipt for collapsed replies and the channel receipt in fla
   });
   expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
     rid: 12,
+    snapshot: "snapshot",
     remove: [rootId, reply],
   });
 });
@@ -73,7 +77,7 @@ it("keeps the card on a failed check or an earlier thread receipt", async () => 
 
 it("does not apply an old receipt after sign out", async () => {
   const controller = new AbortController();
-  invoke.mockResolvedValueOnce([rootId]);
+  invoke.mockResolvedValueOnce(["snapshot", [rootId]]);
   await expect(
     clearAndroidReads(12, { [channelId]: 100 }, false, controller.signal, {
       ...read,
@@ -84,4 +88,52 @@ it("does not apply an old receipt after sign out", async () => {
     }),
   ).rejects.toThrow();
   expect(invoke).toHaveBeenCalledTimes(1);
+});
+
+it("removes a card on a signed view from another client, leaving newer posts and replies", async () => {
+  await clearRemoteAndroidReads(
+    12,
+    {
+      kind: "ownReadChange",
+      scope: "channelViews",
+      channelTimes: { [channelId]: 100 },
+    },
+    new AbortController().signal,
+    read,
+  );
+  expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
+    rid: 12,
+    snapshot: "snapshot",
+    remove: [rootId],
+  });
+});
+
+it("bounds a cross-device thread receipt by its timestamp and root", async () => {
+  const notice = {
+    kind: "ownReadChange",
+    scope: "thread",
+    channelId,
+    teamId,
+    threadId: rootId,
+    timestamp: 100,
+    unreadReplies: 0,
+    unreadMentions: 0,
+    previousUnreadReplies: 1,
+    previousUnreadMentions: 1,
+  } as const;
+  const signal = new AbortController().signal;
+  await clearRemoteAndroidReads(12, { ...notice, timestamp: 99 }, signal, read);
+  await clearRemoteAndroidReads(
+    12,
+    { ...notice, threadId: other },
+    signal,
+    read,
+  );
+  expect(invoke).toHaveBeenCalledTimes(2);
+  await clearRemoteAndroidReads(12, notice, signal, read);
+  expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
+    rid: 12,
+    snapshot: "snapshot",
+    remove: [reply],
+  });
 });

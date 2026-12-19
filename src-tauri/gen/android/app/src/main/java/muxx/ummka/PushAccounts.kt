@@ -5,7 +5,10 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Intent
+import android.os.Build
 import android.content.Context
 import androidx.annotation.Keep
 import com.google.android.gms.tasks.Tasks
@@ -36,6 +39,16 @@ internal object PushAccounts {
         if (context.getSystemService(JobScheduler::class.java).schedule(job) == JobScheduler.RESULT_SUCCESS) {
             lastEnabled = enabled
             lastScheduled = now
+        }
+    }
+}
+
+// Android 9+ sends this package-specific broadcast even without an activity.
+// The job rechecks the current setting instead of trusting an old broadcast.
+class PushBlockReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (Build.VERSION.SDK_INT >= 28 && intent.action == NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED) {
+            PushAccounts.schedule(context)
         }
     }
 }

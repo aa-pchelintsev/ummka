@@ -39,6 +39,10 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     check(PushAccounts.sync(""))
     check(!PushAccounts.registered("c".repeat(64)))
     check(PushAccounts.sync("initial"))
+    vault("stale:$port")
+    check(PushAccounts.sync("initial"))
+    vault("logout:$port")
+    check(!PushAccounts.registered(north) && PushAccounts.registered(south))
     vault("unpush:$port")
     check(!PushAccounts.registered(north) && !PushAccounts.registered(south))
 }

@@ -43,20 +43,102 @@ pub(super) fn registration(
         .flatten())
 }
 
-pub(crate) fn cards(a: &Account, remove: &[String]) -> Result<Vec<String>, CredentialError> {
+// Carry the login through the blocking lookup. A later receipt must also match
+// the exact encrypted session and registration observed when listing cards.
+fn binding(
+    account: &Account,
+    expected: &SessionToken,
+) -> Result<Option<(String, Vec<u8>)>, CredentialError> {
+    let mut db = Store::for_app()?.connect()?;
+    let tx = db.transaction()?;
+    let Some(id) = registration(&tx, account)? else {
+        return Ok(None);
+    };
+    if Store::read_token(&tx, account)?.is_none_or(|t| t.secret() != expected.secret()) {
+        return Ok(None);
+    }
+    let sealed = tx.query_row(
+        "SELECT sealed FROM sessions WHERE installation=?1 AND user_id=?2",
+        [account.installation(), account.user_id()],
+        |r| r.get(0),
+    )?;
+    Ok(Some((id, sealed)))
+}
+
+pub(crate) fn cards(
+    account: &Account,
+    expected: &SessionToken,
+    snapshot: Option<&str>,
+    remove: &[String],
+) -> Result<(String, Vec<String>), CredentialError> {
+    use sha2::{Digest, Sha256};
+    let (id, sealed) = binding(account, expected)?.ok_or(CredentialError::SessionUnavailable)?;
+    use std::fmt::Write;
+    let mut revision = String::with_capacity(64);
+    for byte in Sha256::new()
+        .chain_update(sealed)
+        .chain_update(id.as_bytes())
+        .finalize()
+    {
+        write!(revision, "{byte:02x}").expect("writing to a string is infallible");
+    }
+    if !remove.is_empty() && snapshot != Some(revision.as_str()) {
+        return Err(CredentialError::SessionUnavailable);
+    }
     if !remove.iter().all(|id| crate::rest::is_mattermost_id(id)) {
         return Err(CredentialError::InvalidEntry);
     }
-    let db = Store::for_app()?.connect()?;
-    let Some(id) = registration(&db, a)? else {
-        return Ok(Vec::new());
-    };
     let posts = keystore::cards(&id, &remove.join(","))?;
-    Ok(posts
-        .split(',')
-        .filter(|post| crate::rest::is_mattermost_id(post))
-        .map(str::to_owned)
-        .collect())
+    Ok((
+        revision,
+        posts
+            .split(',')
+            .filter(|post| crate::rest::is_mattermost_id(post))
+            .map(str::to_owned)
+            .collect(),
+    ))
+}
+
+static SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+// The plugin requires a live session. Limit cleanup so an unavailable plugin
+// cannot prevent logout. Serialize against token rotation through revocation.
+pub(crate) async fn before_logout(
+    http: &NativeHttp,
+    account: &Account,
+    login: &SessionToken,
+) -> Option<tokio::sync::MutexGuard<'static, ()>> {
+    let a = account.clone();
+    let t = login.clone();
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        let guard = SYNC.lock().await;
+        let (id, sealed) = tauri::async_runtime::spawn_blocking(move || binding(&a, &t))
+            .await
+            .ok()?
+            .ok()??;
+        if mobile_push::update(http, account, login, None)
+            .await
+            .is_ok()
+        {
+            let a = account.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                if let Ok(db) = Store::for_app().and_then(|store| store.connect())
+                    && mobile_push::record(&db, &a, &sealed, None) == Ok(true)
+                {
+                    retire(id, None)
+                }
+            })
+            .await;
+        }
+        Some(guard)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+pub(crate) fn retry() {
+    let _ = keystore::login_changed();
 }
 
 pub(super) fn retire(id: String, login: Option<(Account, SessionToken)>) {
@@ -72,6 +154,7 @@ pub(super) fn retire(id: String, login: Option<(Account, SessionToken)>) {
 
 // One worker owns all token changes. Never hold a SQLite transaction across the network.
 fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
+    let _guard = SYNC.blocking_lock();
     let db = Store::for_app()?.connect()?;
     let rows = db
         .prepare("SELECT installation,user_id,sealed,push_id FROM sessions")?
