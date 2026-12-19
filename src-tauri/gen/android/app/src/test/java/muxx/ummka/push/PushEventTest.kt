@@ -1,4 +1,4 @@
-package muxx.ummka
+package muxx.ummka.push
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

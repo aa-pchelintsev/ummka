@@ -17,6 +17,11 @@ android {
     }
 }
 kotlin {
+    // PRs run this companion without generated Tauri sources or Firebase configuration.
+    sourceSets.getByName("test").kotlin.srcDirs(
+        "../app/src/main/java/muxx/ummka/push",
+        "../app/src/test/java/muxx/ummka/push",
+    )
     compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 }
 

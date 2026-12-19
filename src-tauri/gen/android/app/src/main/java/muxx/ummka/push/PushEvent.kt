@@ -1,4 +1,4 @@
-package muxx.ummka
+package muxx.ummka.push
 
 private val eventId = Regex("[a-zA-Z0-9_-]{16,128}")
 

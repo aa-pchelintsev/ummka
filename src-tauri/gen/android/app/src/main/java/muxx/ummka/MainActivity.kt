@@ -32,6 +32,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onNewIntent(intent: Intent) {
+    push.enter(intent)
     browserOnlyLink(intent)?.let {
       super.onNewIntent(Intent(Intent.ACTION_MAIN))
       openBrowserLink(it)
@@ -118,11 +119,13 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    push.enter(intent)
     DocumentPicker.startSession(cacheDir)
     val browserLink = browserOnlyLink(intent)
     if (browserLink != null) setIntent(Intent(Intent.ACTION_MAIN))
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    lifecycle.addObserver(PushVisibility)
     WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
     handleKeyboardInsetsAndBack()
     documents.restore(savedInstanceState)
