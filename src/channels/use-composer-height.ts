@@ -40,6 +40,7 @@ export function useComposerHeight(
     let width = 0;
     let text: string | undefined;
     let line = 0;
+    let lastOverflow = 0;
     const fit = () => {
       if (!pane.clientHeight || !body.clientWidth) return;
       const nextLine = parseFloat(getComputedStyle(field).lineHeight);
@@ -67,36 +68,10 @@ export function useComposerHeight(
               feed.getBoundingClientRect().bottom,
           )
         : 0;
-      const space = height - top - notices;
-      const files = box.querySelector<HTMLElement>(".draft-attachments");
-      if (files) {
-        const minimum = Math.max(
-          line,
-          parseFloat(getComputedStyle(field).minHeight),
-        );
-        const controls =
-          wrap.offsetHeight - body.offsetHeight - files.offsetHeight;
-        // Older Android WebViews cannot combine these caps with CSS min().
-        const preferred =
-          window.innerHeight <= 360
-            ? 58
-            : Math.min(
-                window.innerHeight / 5,
-                12 *
-                  parseFloat(
-                    getComputedStyle(document.documentElement).fontSize,
-                  ),
-              );
-        // The outer thread pane can scroll past a tall notice. Keep at
-        // least one line of the file list visible next to the draft.
-        const cap = Math.max(
-          thread && content && notices ? Math.ceil(line) : 0,
-          Math.floor(Math.min(preferred, space - controls - minimum)),
-        );
-        files.style.maxHeight = `${cap}px`;
-      }
+      const panelHeight = Math.max(0, Math.floor(height - top));
+      const space = panelHeight - notices;
       const room = height / 2 - (box.offsetHeight - body.offsetHeight);
-      const available = space - (wrap.offsetHeight - body.offsetHeight);
+      const available = space - (wrap.scrollHeight - body.offsetHeight);
       const lines = Math.min(
         Math.max(2, Math.round(room / line)),
         Math.max(1, Math.floor(available / line)),
@@ -105,8 +80,14 @@ export function useComposerHeight(
       const resized =
         box.style.getPropertyValue("--draft-text-limit") !== limit;
       if (resized) box.style.setProperty("--draft-text-limit", limit);
-      // The toolbar can wrap on narrow phones. If even one line no longer
-      // fits below the notice, reveal Send in the outer pane, not the feed.
+      // Keep a full file tile and its touch target. When the toolbar wraps,
+      // scroll the whole composer rather than clipping the remove button.
+      const overflow = Math.max(0, wrap.scrollHeight - panelHeight);
+      wrap.style.maxHeight = overflow ? `${panelHeight}px` : "";
+      wrap.style.overflowY = overflow ? "auto" : "";
+      if (overflow && overflow !== lastOverflow) wrap.scrollTop = overflow;
+      lastOverflow = overflow;
+      // A tall notice can also require scrolling the outer thread pane.
       if (thread && content && wrap.offsetHeight > space)
         content.scrollTop = content.scrollHeight;
       if (

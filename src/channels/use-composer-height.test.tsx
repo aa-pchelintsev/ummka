@@ -71,6 +71,7 @@ test("a restored draft grows and shrinks without field-sizing or ResizeObserver"
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(
     function (this: HTMLTextAreaElement) {
+      if (!(this instanceof HTMLTextAreaElement)) return 0;
       return this.value.split("\n").length * 20;
     },
   );
@@ -90,18 +91,22 @@ function shortViewport(height: number) {
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(
     height - 97,
   );
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(
+    function (this: HTMLElement) {
+      return this.offsetHeight;
+    },
+  );
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
     function (this: HTMLElement): number {
       if (this.matches("textarea")) return 27;
-      if (this.matches(".composer-format-row")) return 35;
+      if (this.matches(".composer-format-row")) return 63;
       if (this.matches(".draft-send")) return 34;
       if (this.matches("li")) return 54;
       const children = Array.from(this.children).reduce(
         (sum, child) => sum + (child as HTMLElement).offsetHeight,
         0,
       );
-      if (this.matches(".draft-attachments"))
-        return Math.min(children, parseFloat(this.style.maxHeight) || 58);
+      if (this.matches(".draft-attachments")) return Math.min(children, 58);
       // Borders, margins, toolbar padding and the typing indicator.
       return children + (this.matches(".draft-wrap") ? 49 : 0);
     },
@@ -109,24 +114,32 @@ function shortViewport(height: number) {
 }
 
 const long = "Line\n".repeat(60);
-test("without ResizeObserver, adding files and opening formatting refits the same short draft", async () => {
-  vi.stubGlobal("ResizeObserver", undefined);
-  shortViewport(260);
-  const { container, rerender } = render(<Composer text={long} />);
-  rerender(<Composer files text={long} />);
-  const files = container.querySelector<HTMLElement>(".draft-attachments");
-  await waitFor(() => expect(files?.style.maxHeight).toBe("53px"));
-  rerender(<Composer files format text={long} />);
-  await waitFor(() => expect(files?.style.maxHeight).toBe("18px"));
-  expect(
-    files?.parentElement?.style.getPropertyValue("--draft-text-limit"),
-  ).toBe("20px");
-  rerender(<Composer files text={long} />);
-  await waitFor(() => expect(files?.style.maxHeight).toBe("53px"));
-});
+test.each([false, true])(
+  "a wrapped toolbar and five files scroll to Send without ResizeObserver (thread %s)",
+  async (thread) => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    shortViewport(230);
+    const { container, rerender } = render(
+      <Composer thread={thread} text={long} />,
+    );
+    const wrap = container.querySelector<HTMLElement>(".draft-wrap");
+    expect(wrap?.style.maxHeight).toBe("");
+    rerender(<Composer thread={thread} files text={long} />);
+    await waitFor(() => expect(wrap?.scrollTop).toBe(35));
+    rerender(<Composer thread={thread} files format text={long} />);
+    await waitFor(() => expect(wrap?.scrollTop).toBe(98));
+    expect(wrap?.style.maxHeight).toBe("133px");
+    expect(wrap?.style.overflowY).toBe("auto");
+    expect(
+      container.querySelector<HTMLElement>(".draft-attachments")?.offsetHeight,
+    ).toBe(58);
+    rerender(<Composer thread={thread} text={long} />);
+    await waitFor(() => expect(wrap?.style.maxHeight).toBe(""));
+  },
+);
 
-test("a thread read notice takes space from files even when the feed has collapsed", async () => {
-  shortViewport(348);
+test("a growing thread notice reveals Send even after the feed has collapsed", async () => {
+  shortViewport(390);
   const observed = new Map<Element, () => void>();
   vi.stubGlobal(
     "ResizeObserver",
@@ -141,8 +154,7 @@ test("a thread read notice takes space from files even when the feed has collaps
     },
   );
   const { container } = render(<Composer thread files format text={long} />);
-  const files = container.querySelector<HTMLElement>(".draft-attachments");
-  expect(files?.style.maxHeight).toBe("58px");
+
   const wrap = container.querySelector(".draft-wrap");
   if (!wrap) throw Error("missing composer");
   const pane = wrap.closest<HTMLElement>(".channels-pane-body");
@@ -156,15 +168,15 @@ test("a thread read notice takes space from files even when the feed has collaps
     () => new DOMRect(0, notice.isConnected ? height : 0, 390, 140),
   );
   wrap.before(notice);
-  await waitFor(() => expect(files?.style.maxHeight).toBe("54px"));
+  await waitFor(() => expect(observed.has(notice)).toBe(true));
+  expect(pane.scrollTop).toBe(0);
   notice.textContent =
     "Checked. An earlier request may still mark the thread as read.";
   height = 98;
   const refit = observed.get(notice);
   if (!refit) throw Error("The composer must observe the mounted notice");
   refit();
-  await waitFor(() => expect(files?.style.maxHeight).toBe("20px"));
-  expect(pane.scrollTop).toBeGreaterThan(0);
+  await waitFor(() => expect(pane.scrollTop).toBeGreaterThan(0));
   notice.remove();
-  await waitFor(() => expect(files?.style.maxHeight).toBe("58px"));
+  await waitFor(() => expect(observed.has(notice)).toBe(false));
 });
