@@ -489,8 +489,8 @@ export function useComposerSuggestions({
         if (draft.style.overflowY === "auto") {
           const visible = draft.getBoundingClientRect();
           if (
-            input.bottom <= Math.max(top, visible.top) ||
-            input.top >= Math.min(edge, visible.bottom)
+            input.top < Math.max(top, visible.top) - 1 ||
+            input.bottom > Math.min(edge, visible.bottom) + 1
           ) {
             dismissClipped();
             return;
@@ -501,7 +501,12 @@ export function useComposerSuggestions({
         const up = before > after;
         panel.dataset.placement = "field";
         panel.style.setProperty("--draft-command-left", `${box.left}px`);
-        panel.style.setProperty("--draft-command-width", `${box.width}px`);
+        // Leave the remove and send buttons available for taps and swipes.
+        const actions = !up && draft.style.overflowY === "auto" ? 64 : 0;
+        panel.style.setProperty(
+          "--draft-command-width",
+          `${Math.max(0, box.width - actions)}px`,
+        );
         panel.style.setProperty(
           "--draft-command-top",
           `${up ? top + before : edge - after}px`,

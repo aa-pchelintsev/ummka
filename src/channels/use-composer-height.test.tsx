@@ -214,10 +214,24 @@ test("a growing thread notice reveals Send even after the feed has collapsed", a
   refit();
   await waitFor(() => expect(pane.scrollTop).toBeGreaterThan(0));
   // Scroll back to Check and continue typing without changing the layout.
-  container.querySelector("textarea")?.focus();
+  const input = container.querySelector("textarea");
+  if (!input) throw Error("missing field");
+  input.focus();
   pane.scrollTop = 0;
+  let inputTop = 150;
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 320, 200),
+  );
+  vi.spyOn(input, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, inputTop, 320, 24),
+  );
   rerender(<Composer thread files format text={long + "a"} />);
   expect(pane.scrollTop).toBe(0);
+  // Bold restores focus without native scrolling. The wrapper still
+  // contains the caret, but the outer pane clips it below the keyboard.
+  inputTop = 219;
+  rerender(<Composer thread files format text={long + "a****"} />);
+  expect(pane.scrollTop).toBeGreaterThan(0);
   notice.remove();
   await waitFor(() => expect(observed.has(notice)).toBe(false));
 });

@@ -1861,6 +1861,8 @@ test("slash choices leave the input visible when a thread notice moves the draft
   expect(popup.dataset.placement).toBe("field");
   const property = (name: string) =>
     popup.style.getPropertyValue(`--draft-command-${name}`);
+  // Leave the file removal and send buttons outside the popup.
+  expect(property("width")).toBe("256px");
   expect(property("top")).toBe("127px");
   expect(property("shift")).toBe("0px");
   expect(property("space")).toBe("103px");
@@ -1877,7 +1879,8 @@ test("slash choices leave the input visible when a thread notice moves the draft
   expect(input.value).toBe("/help ");
   typeCommand(input, "/");
   expect(screen.getByRole("listbox")).toBeTruthy();
-  y = 110;
+  // The upward swipe leaves part of the input visible.
+  y = 142;
   fireEvent.scroll(wrap);
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(input.value).toBe("/");

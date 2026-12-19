@@ -107,7 +107,16 @@ export function useComposerHeight(
       // back to the notice while typing if the layout stays the same.
       if (thread && content) {
         const threadOverflow = Math.max(0, wrap.offsetHeight - space);
-        if (threadOverflow > lastThreadOverflow)
+        // Formatting restores focus without native scrolling. The wrapper
+        // can contain the field while the outer pane still clips it.
+        if (
+          threadOverflow > lastThreadOverflow ||
+          (threadOverflow &&
+            changed &&
+            body === document.activeElement &&
+            body.getBoundingClientRect().bottom >
+              content.getBoundingClientRect().bottom)
+        )
           content.scrollTop = content.scrollHeight;
         lastThreadOverflow = threadOverflow;
       }
