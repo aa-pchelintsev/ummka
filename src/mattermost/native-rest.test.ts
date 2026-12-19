@@ -9012,6 +9012,62 @@ test.each(["permalink", "drafts", "schedule", "preference"])(
   },
 );
 
+test.each([false, true])(
+  "a permalink membership receipt belongs to its remaining readers (shared: %s)",
+  async (shared) => {
+    const channelId = "c".repeat(26);
+    const postId = "p".repeat(26);
+    ipc.mockResolvedValueOnce(9);
+    const account = await openAccountRestConnection(
+      "https://chat.example.test",
+      "u".repeat(26),
+    );
+    let finish!: () => void;
+    const receipt = new Promise<number>((resolve) => {
+      finish = () => resolve(42);
+    });
+    const get = vi
+      .spyOn(ChannelsApi.prototype, "getChannelMember")
+      .mockResolvedValue({ channelId, userId: "x".repeat(26) });
+    ipc.mockImplementation(async (command) => {
+      if (command === "begin_channel_membership_change") return receipt;
+    });
+    const reader = new AbortController();
+    const read = (signal: AbortSignal) =>
+      account.readPermalinkPost(channelId, postId, true, signal, "sever");
+    try {
+      const first = read(reader.signal);
+      const second = shared ? read(account.lifetime) : undefined;
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith(
+          "begin_channel_membership_change",
+          expect.anything(),
+        ),
+      );
+      reader.abort("closed");
+      finish();
+      await expect(first).rejects.toBe("closed");
+      if (second) await expect(second).resolves.toBeNull();
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("release_channel_membership_change", {
+          rid: 9,
+          receipt: 42,
+        }),
+      );
+      expect(get).toHaveBeenCalledTimes(shared ? 1 : 0);
+      expect(
+        ipc.mock.calls.filter(
+          ([cmd]) => cmd === "begin_channel_membership_change",
+        ),
+      ).toHaveLength(1);
+    } finally {
+      finish();
+      get.mockRestore();
+      await account.close();
+    }
+  },
+);
+
 test.each(["preview", "account"])(
   "a permalink read discards a cached post after closing the %s",
   async (scope) => {
