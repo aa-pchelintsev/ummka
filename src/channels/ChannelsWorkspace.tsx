@@ -37,6 +37,10 @@ import {
 import type { MessageNavigation } from "../entry/use-message-navigation.tsx";
 import type { ResultSource } from "../entry/use-result-browser.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
+import type {
+  ChannelHistoryNotice,
+  ChannelReactionNotice,
+} from "../mattermost/account-channel-events.ts";
 import { resolveAccountDisplayTimezone } from "../mattermost/account-display-timezone.ts";
 import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
@@ -150,7 +154,6 @@ import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import {
   createLiveUnread,
-  createUnreadDelivery,
   signedChannelPage,
   unreadViewportPosition,
 } from "./live-unread.ts";
@@ -158,7 +161,6 @@ import { MediaDownloads } from "./MediaViewer.tsx";
 import { MentionMark, MentionsPane, mentionCopy } from "./MentionsPane.tsx";
 import { PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { OwnPostDeleteUpdates, OwnPostDialogs } from "./OwnPublishedPost.tsx";
-import { applyOpenChannelEvents } from "./open-channel-events.ts";
 import { flushVisibleDrafts } from "./open-visible-draft.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { ReadingPaneLoading } from "./PanelState.tsx";
@@ -340,6 +342,7 @@ import {
   workspaceFailure,
   workspaceProfileQuery,
 } from "./workspace-data.ts";
+import { deliverWorkspaceHistory } from "./workspace-history-delivery.ts";
 import "./workspace.css";
 
 const WorkspaceSettings = lazy(() => import("./WorkspaceSettings.tsx"));
@@ -3736,16 +3739,7 @@ export function ChannelsWorkspace({
   }, [timeline.page]);
   const receiveHistory = useEffectEvent(
     async (
-      notice: Exclude<
-        Parameters<OpenEventTarget["apply"]>[0],
-        {
-          kind:
-            | "ownReadChange"
-            | "followedThreadsChanged"
-            | "postActivity"
-            | "channelReadIntent";
-        }
-      >,
+      notice: ChannelHistoryNotice | ChannelReactionNotice,
       signal: AbortSignal,
     ) => {
       if (!eventChannel || !settings) return;
@@ -3767,137 +3761,46 @@ export function ChannelsWorkspace({
         return;
       }
 
-      const pane = inbox.visible ? null : timeline.viewport.current;
-      const place = pane ? measureTimeline(pane) : undefined;
-      const visibleIds =
-        place?.anchors.filter((row) => row.published).map((row) => row.id) ??
-        [];
-      const replies = host.current?.querySelector<HTMLElement>(".thread-feed");
-      const replyAnchors = replies?.clientHeight
-        ? measureTimeline(replies).anchors
-        : [];
-      const firstVisibleReply = replyAnchors.find(
-        (row) => row.published && row.id !== activeReader?.rootId,
-      )?.id;
-      const channelBefore = inbox.visible ? null : timeline.getSnapshot().page;
-      let channelBaseline = channelBefore;
-      const threadBefore = activeReader?.getSnapshot();
-      const reconcile = notice.kind === "reconcile";
-      const recovered =
-        reconcile && notice.recoverUnreadChannel === eventChannel;
-      const addresses = notice.kind === "posts" ? notice.changes : [];
-      const channelChanges = addresses.filter(
-        (row) =>
-          row.channelId === eventChannel &&
-          (!settings.collapsedThreads || !row.rootId),
-      );
-      const threadChanges = addresses.filter(
-        (row) =>
-          activeReader &&
-          row.channelId === eventChannel &&
-          (row.rootId === activeReader.rootId ||
-            (row.kind === "deleted" && row.postId === activeReader.rootId)),
-      );
-      const threadAtEnd = threadBefore?.down.status === "end";
-      const delivery = createUnreadDelivery();
-      let threadPageCommitted = false;
-      // The same history read that refreshes the open timeline provides the
-      // author and timestamp. Only use commits from this delivery attempt.
-      const unwatch = !inbox.visible
-        ? connection.subscribeToChannelHistory(
-            eventChannel,
-            (source, rows, order) => {
-              if (source !== signal || signal.aborted || !rows) return;
-              delivery.add(rows, order);
-              // A saved window can appear while the signed delivery is held.
-              channelBaseline ??= timeline.getSnapshot().page;
-            },
-          )
-        : undefined;
-      let outcome: Awaited<ReturnType<typeof applyOpenChannelEvents>>;
-      try {
-        outcome = await applyOpenChannelEvents(
-          connection,
-          {
-            channelId: eventChannel,
-            collapsedThreads: settings.collapsedThreads,
-            page: channelBefore,
-            visibleIds,
-            firstVisibleReply,
-            thread: activeReader,
-            threadOnly: inbox.visible,
-            onThreadPage(before, received, extendsKnownTail, removed) {
-              threadPageCommitted = true;
-              threadUnread.record(
-                reconcile
-                  ? {
-                      kind: recovered ? "recovered-page" : "signed-page",
-                      removed,
-                    }
-                  : threadChanges,
-                received,
-                before,
-                userId,
-                unreadViewportPosition(replies, "thread"),
-                extendsKnownTail,
-              );
-            },
-            onThreadDeleted: (rootId) => showDeletedRoot(eventChannel, rootId),
-            onHistoryAccess(access) {
-              signal.throwIfAborted();
-              inbox.windows?.restrictWindows(eventChannel, access);
-              restrictOpenHistory(eventChannel, access);
-            },
+      return deliverWorkspaceHistory(
+        connection,
+        {
+          channelId: eventChannel,
+          collapsedThreads: settings.collapsedThreads,
+          userId,
+          timeline,
+          thread: activeReader,
+          threadOnly: inbox.visible,
+          replies: host.current?.querySelector<HTMLElement>(".thread-feed"),
+          channelUnread,
+          threadUnread,
+          onThreadDeleted: (rootId) => showDeletedRoot(eventChannel, rootId),
+          onHistoryAccess(access) {
+            signal.throwIfAborted();
+            inbox.windows?.restrictWindows(eventChannel, access);
+            restrictOpenHistory(eventChannel, access);
           },
-          notice,
-          signal,
-        );
-      } finally {
-        unwatch?.();
-      }
-      signal.throwIfAborted();
-      if (reconcile && !outcome) reactionViewportChanged.current?.(true);
-      if (!outcome && channelBaseline && (channelChanges.length || recovered))
-        channelUnread.record(
-          recovered ? { kind: "recovered-page" } : channelChanges,
-          delivery.posts(settings.collapsedThreads),
-          channelBaseline.posts,
-          userId,
-          unreadViewportPosition(timeline.viewport.current, "channel"),
-          delivery.hasPosts(),
-        );
-      if (
-        !outcome &&
-        !threadPageCommitted &&
-        threadBefore &&
-        activeReader &&
-        threadChanges.length
-      )
-        threadUnread.record(
-          threadChanges,
-          activeReader.getSnapshot().replies,
-          threadBefore.replies,
-          userId,
-          unreadViewportPosition(replies, "thread"),
-          threadAtEnd && threadBefore.savedAuthorsPrepared === true,
-        );
-      if (outcome === "forbidden") {
-        privateReplies?.discardPersonal(eventChannel);
-        channelUnread.denyAccess();
-        threadUnread.denyAccess();
-        if (inbox.visible) {
-          const previous = channelHistoryAccess.get(eventChannel);
-          channelHistoryAccess.set(eventChannel, {
-            ...previous,
-            cutoff: previous?.cutoff ?? 0,
-            revoked: true,
-          });
-          activeReader?.unavailable("forbidden");
-          invalidateChannel(eventChannel);
-          setChannelDenied(eventChannel, true);
-        }
-        if (eventChannel === chosen) timeline.denyAccess();
-      }
+          onReconciled: () => reactionViewportChanged.current?.(true),
+          onForbidden() {
+            privateReplies?.discardPersonal(eventChannel);
+            channelUnread.denyAccess();
+            threadUnread.denyAccess();
+            if (inbox.visible) {
+              const previous = channelHistoryAccess.get(eventChannel);
+              channelHistoryAccess.set(eventChannel, {
+                ...previous,
+                cutoff: previous?.cutoff ?? 0,
+                revoked: true,
+              });
+              activeReader?.unavailable("forbidden");
+              invalidateChannel(eventChannel);
+              setChannelDenied(eventChannel, true);
+            }
+            if (eventChannel === chosen) timeline.denyAccess();
+          },
+        },
+        notice,
+        signal,
+      );
     },
   );
   const receive = useEffectEvent<OpenEventTarget["apply"]>(
