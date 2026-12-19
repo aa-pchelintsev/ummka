@@ -435,9 +435,7 @@ test.each([false, true])(
       >
         <TimelinePost
           post={post}
-          author={() =>
-            owner ? { name: "Vera", avatar: <span>Photo</span> } : undefined
-          }
+          author={() => (owner ? { name: "Vera" } : undefined)}
           inThread={inThread}
           locale="en"
           time={time}
@@ -452,15 +450,16 @@ test.each([false, true])(
       webhookAuthor: { username: "kustomize-controller" },
     };
     const ui = render(view(hook));
-    const check = (name: string, photo: boolean, bot = true) => {
+    const check = (name: string, accountIcon: boolean, bot = true) => {
       expect(ui.container.querySelector("header strong")?.textContent).toBe(
         name,
       );
       expect(ui.container.querySelectorAll(".timeline-bot")).toHaveLength(
         bot ? 1 : 0,
       );
-      expect(!!ui.queryByText("Photo")).toBe(photo);
-      expect(!!ui.container.querySelector(".timeline-avatar svg")).toBe(!photo);
+      const avatar = ui.container.querySelector(".timeline-avatar");
+      expect(avatar?.textContent).toBe(accountIcon ? "V" : "");
+      expect(!!avatar?.querySelector("svg")).toBe(!accountIcon);
     };
     check("kustomize-controller", false);
     ui.rerender(view(hook, true, true, false));

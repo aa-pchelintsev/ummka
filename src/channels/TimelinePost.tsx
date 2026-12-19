@@ -395,7 +395,8 @@ export function TimelinePost({
     );
   }
   const showHistory = !post.outgoing && own?.controls(post).history;
-  const name = authorName || (post.outgoing && ownName) || text.unknown;
+  const accountName = person?.name || (post.outgoing && ownName);
+  const name = authorName || accountName || text.unknown;
   const userIcon = webhook ? post.webhookAuthor?.userIcon : undefined;
   const avatar =
     webhook &&
@@ -418,7 +419,7 @@ export function TimelinePost({
     ) : (
       (person?.avatar ?? (
         <ProfileAvatar profile={person?.profile}>
-          {person?.name || (post.outgoing && ownName) ? initials(name) : "•"}
+          {accountName ? initials(accountName) : "•"}
         </ProfileAvatar>
       ))
     );
