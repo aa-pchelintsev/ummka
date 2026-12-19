@@ -344,6 +344,32 @@ test("validates UTF-16, preserves a refused name, and waits for the signed catal
   expect(feed.scrollTop).toBe(137);
 });
 
+test("unchanged sidebar rows skip selection renders and still use the latest selection", async () => {
+  const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
+  onTestFinished(() => renderRow.mockRestore());
+  start();
+  await draft();
+  const homeRow = within(
+    screen.getByRole("region", { name: "Studio" }),
+  ).getByRole("button", { name: "Home" });
+  const designRow = screen.getByRole("button", { name: "Design" });
+  const third = within(
+    screen.getByRole("region", { name: "Favorites" }),
+  ).getByRole("button", { name: "Third channel" });
+  const toggle = { key: "Enter", ctrlKey: true, metaKey: true };
+  renderRow.mockClear();
+  fireEvent.keyDown(designRow, toggle);
+  expect(homeRow.getAttribute("aria-pressed")).toBe("true");
+  expect(designRow.getAttribute("aria-pressed")).toBe("true");
+  expect(renderRow.mock.calls.map(([props]) => props.row.title)).not.toContain(
+    "Third channel",
+  );
+  fireEvent.keyDown(third, toggle);
+  expect(third.getAttribute("aria-pressed")).toBe("true");
+  expect(designRow.getAttribute("aria-pressed")).toBe("true");
+  expect(homeRow.getAttribute("aria-pressed")).toBe("true");
+});
+
 test("selected channels are sent in panel order, and only the accepted selection leaves its section", async () => {
   const { account } = start({ partial: true });
   await draft();
