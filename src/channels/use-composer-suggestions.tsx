@@ -457,10 +457,7 @@ export function useComposerSuggestions({
     const draft = editor.closest<HTMLElement>(".draft-wrap");
     const update = () => {
       const area = viewport.getBoundingClientRect();
-      const bounds =
-        draft?.style.overflowY === "auto"
-          ? draft.getBoundingClientRect()
-          : (scroll?.getBoundingClientRect() ?? area);
+      const bounds = scroll?.getBoundingClientRect() ?? area;
       const clip = panes?.getBoundingClientRect() ?? area;
       const top = Math.max(
         0,
@@ -480,6 +477,31 @@ export function useComposerSuggestions({
       const above = anchor - top;
       const below = Math.max(0, edge - box.bottom - 4);
       const minimum = Math.min(60, Math.max(0, edge - top));
+      // In a short pane the box may start above the visible area. Escape
+      // its scroll clip and leave the typing surface free on either side.
+      if (
+        draft &&
+        field.current &&
+        (draft.style.overflowY === "auto" || above < minimum)
+      ) {
+        const input = field.current.getBoundingClientRect();
+        const before = Math.max(0, Math.min(edge, input.top - 4) - top);
+        const after = Math.max(0, edge - Math.max(top, input.bottom + 4));
+        const up = before > after;
+        panel.dataset.placement = "field";
+        panel.style.setProperty("--draft-command-left", `${box.left}px`);
+        panel.style.setProperty("--draft-command-width", `${box.width}px`);
+        panel.style.setProperty(
+          "--draft-command-top",
+          `${up ? top + before : edge - after}px`,
+        );
+        panel.style.setProperty(
+          "--draft-command-space",
+          `${Math.min(270, Math.max(before, after))}px`,
+        );
+        panel.style.setProperty("--draft-command-shift", up ? "-100%" : "0px");
+        return;
+      }
       // An editor inside history can sit near the top. The list then opens
       // below it when there is more room there. Reserve space for results
       // from the start so the loading notice and the rows share one side.
@@ -501,6 +523,7 @@ export function useComposerSuggestions({
     observer.observe(viewport);
     if (scroll) observer.observe(scroll);
     if (draft) observer.observe(draft);
+    if (field.current) observer.observe(field.current);
     if (panes) observer.observe(panes);
     observer.observe(editor);
     const onScroll = (event: Event) => {

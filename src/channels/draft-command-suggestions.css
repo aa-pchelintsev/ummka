@@ -19,6 +19,14 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.draft-command-popup[data-placement="field"] {
+  position: fixed;
+  inset: auto;
+  top: var(--draft-command-top);
+  left: var(--draft-command-left);
+  width: var(--draft-command-width);
+  max-height: var(--draft-command-space);
+}
 .draft-command-list {
   padding: 4px;
 }

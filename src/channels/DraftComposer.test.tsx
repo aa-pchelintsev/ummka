@@ -1826,7 +1826,7 @@ const slashOptions = () =>
     screen.getByRole("listbox", { name: "Подсказки редактора" }),
   ).getAllByRole("option");
 
-test("slash choices stay within the scrolling draft below a thread notice", async () => {
+test("slash choices leave the input visible when a thread notice moves the draft", async () => {
   const { connection } = storage();
   render(
     <div className="channels-pane-body">
@@ -1852,15 +1852,23 @@ test("slash choices stay within the scrolling draft below a thread notice", asyn
   panel.getBoundingClientRect = () => new DOMRect(0, 97, 320, 133);
   wrap.getBoundingClientRect = () => new DOMRect(0, 150, 320, 133);
   box.getBoundingClientRect = () => new DOMRect(0, 83, 320, 200);
+  let y = 99;
+  input.getBoundingClientRect = () => new DOMRect(8, y, 304, 24);
   input.focus();
   typeCommand(input, "/");
   const popup = screen.getByRole("listbox");
-  const bottom =
-    83 - 4 + parseFloat(popup.style.getPropertyValue("--draft-command-shift"));
-  expect(
-    bottom - parseFloat(popup.style.getPropertyValue("--draft-command-space")),
-  ).toBe(150);
-  expect(bottom).toBeLessThanOrEqual(230);
+  expect(popup.dataset.placement).toBe("field");
+  const property = (name: string) =>
+    popup.style.getPropertyValue(`--draft-command-${name}`);
+  expect(property("top")).toBe("127px");
+  expect(property("shift")).toBe("0px");
+  expect(property("space")).toBe("103px");
+  // Scroll the outer pane to reveal the notice. The first result now fits above the input.
+  y = 152;
+  fireEvent.scroll(panel);
+  expect(property("top")).toBe("148px");
+  expect(property("shift")).toBe("-100%");
+  expect(property("space")).toBe("51px");
   const option = slashOptions()[0];
   fireEvent.pointerDown(option, { pointerType: "touch" });
   fireEvent.click(option);
