@@ -41,6 +41,7 @@ import {
 } from "./navigation-app.test-utils.tsx";
 import * as conversationRows from "./SidebarConversationRow.tsx";
 import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
+import * as sidebar from "./WorkspaceSidebar.tsx";
 
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
@@ -1446,14 +1447,15 @@ test.each([
 test.runIf(!isMobile)(
   "a category follows the pointer inside one slot and drops at the latest line",
   async () => {
-    const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
-    onTestFinished(() => renderRow.mockRestore());
+    const renderSidebar = vi.spyOn(sidebar, "WorkspaceSidebar");
+    onTestFinished(() => renderSidebar.mockRestore());
     const { move } = categoryOrderFixture();
     const source = await screen.findByRole("button", {
       name: "Collapse category · Studio",
     });
     source.scrollIntoView = vi.fn();
     const scroll = categoryDragBounds(source);
+    renderSidebar.mockClear();
     dragPointer(source, "pointerdown", 170);
     dragPointer(scroll, "pointermove", 32);
     const ghost = document.querySelector<HTMLElement>(".sidebar-drag-ghost");
@@ -1461,10 +1463,10 @@ test.runIf(!isMobile)(
       document.querySelector<HTMLElement>(".sidebar-drop-line")?.style.top;
     expect(ghost?.style.top).toBe("42px");
     expect(line()).toBe("-1px");
-    expect(renderRow).toHaveBeenCalled();
-    renderRow.mockClear();
+    expect(renderSidebar).toHaveBeenCalled();
+    renderSidebar.mockClear();
     dragPointer(scroll, "pointermove", 37);
-    expect(renderRow).not.toHaveBeenCalled();
+    expect(renderSidebar).not.toHaveBeenCalled();
     expect(ghost?.style.top).toBe("47px");
     expect(line()).toBe("-1px");
     dragPointer(scroll, "pointermove", 90);
