@@ -85,7 +85,18 @@ export function useComposerHeight(
       const overflow = Math.max(0, wrap.scrollHeight - panelHeight);
       wrap.style.maxHeight = overflow ? `${panelHeight}px` : "";
       wrap.style.overflowY = overflow ? "auto" : "";
-      if (overflow && overflow !== lastOverflow) wrap.scrollTop = overflow;
+      if (overflow && (overflow !== lastOverflow || changed)) {
+        // Reveal Send unless the keyboard would push the active field out
+        // of view. In that case the user can scroll down to the actions.
+        const start =
+          body.getBoundingClientRect().top -
+          wrap.getBoundingClientRect().top +
+          wrap.scrollTop;
+        wrap.scrollTop =
+          body === document.activeElement
+            ? Math.min(overflow, Math.floor(start))
+            : overflow;
+      }
       lastOverflow = overflow;
       // A tall notice can also require scrolling the outer thread pane.
       if (thread && content && wrap.offsetHeight > space)

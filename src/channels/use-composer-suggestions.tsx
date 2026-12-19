@@ -454,9 +454,13 @@ export function useComposerSuggestions({
       ":scope > .channels-conversation-body",
     );
     const scroll = editor.closest(".timeline-scroll");
+    const draft = editor.closest<HTMLElement>(".draft-wrap");
     const update = () => {
       const area = viewport.getBoundingClientRect();
-      const bounds = scroll?.getBoundingClientRect() ?? area;
+      const bounds =
+        draft?.style.overflowY === "auto"
+          ? draft.getBoundingClientRect()
+          : (scroll?.getBoundingClientRect() ?? area);
       const clip = panes?.getBoundingClientRect() ?? area;
       const top = Math.max(
         0,
@@ -496,6 +500,7 @@ export function useComposerSuggestions({
     const observer = new ResizeObserver(update);
     observer.observe(viewport);
     if (scroll) observer.observe(scroll);
+    if (draft) observer.observe(draft);
     if (panes) observer.observe(panes);
     observer.observe(editor);
     const onScroll = (event: Event) => {

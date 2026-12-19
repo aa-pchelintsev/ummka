@@ -1826,6 +1826,47 @@ const slashOptions = () =>
     screen.getByRole("listbox", { name: "Подсказки редактора" }),
   ).getAllByRole("option");
 
+test("slash choices stay within the scrolling draft below a thread notice", async () => {
+  const { connection } = storage();
+  render(
+    <div className="channels-pane-body">
+      <div className="thread-view-status">Checking…</div>
+      <DraftComposer
+        {...inputs(connection)}
+        rootId="root"
+        online
+        commands={{
+          teamId: "team",
+          catalog: commandCatalog,
+          read: commandRead(),
+        }}
+      />
+    </div>,
+  );
+  const input = await field();
+  const panel = input.closest<HTMLElement>(".channels-pane-body");
+  const wrap = input.closest<HTMLElement>(".draft-wrap");
+  const box = input.closest<HTMLElement>(".draft-box");
+  if (!panel || !wrap || !box) throw Error("missing thread composer");
+  wrap.style.overflowY = "auto";
+  panel.getBoundingClientRect = () => new DOMRect(0, 97, 320, 133);
+  wrap.getBoundingClientRect = () => new DOMRect(0, 150, 320, 133);
+  box.getBoundingClientRect = () => new DOMRect(0, 83, 320, 200);
+  input.focus();
+  typeCommand(input, "/");
+  const popup = screen.getByRole("listbox");
+  const bottom =
+    83 - 4 + parseFloat(popup.style.getPropertyValue("--draft-command-shift"));
+  expect(
+    bottom - parseFloat(popup.style.getPropertyValue("--draft-command-space")),
+  ).toBe(150);
+  expect(bottom).toBeLessThanOrEqual(230);
+  const option = slashOptions()[0];
+  fireEvent.pointerDown(option, { pointerType: "touch" });
+  fireEvent.click(option);
+  expect(input.value).toBe("/help ");
+});
+
 test("the thread editor chooses triggers and argument completions before sending", async () => {
   const { connection } = storage();
   const read = commandRead();

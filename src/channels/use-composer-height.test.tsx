@@ -138,6 +138,31 @@ test.each([false, true])(
   },
 );
 
+test.each([false, true])(
+  "keyboard opening keeps a focused long draft visible (thread %s)",
+  async (thread) => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    shortViewport(500);
+    const { container } = render(
+      <Composer thread={thread} files format text={long} />,
+    );
+    const wrap = container.querySelector<HTMLElement>(".draft-wrap");
+    const field = container.querySelector("textarea");
+    if (!field || !wrap) throw Error("missing composer");
+    field.focus();
+    vi.spyOn(field, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 68 - wrap.scrollTop, 320, 27),
+    );
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(103);
+    window.dispatchEvent(new Event("resize"));
+    await waitFor(() => expect(wrap.style.maxHeight).toBe("103px"));
+    const rect = field.getBoundingClientRect();
+    expect(rect.top).toBeGreaterThanOrEqual(0);
+    expect(rect.bottom).toBeLessThanOrEqual(103);
+    expect(document.activeElement).toBe(field);
+  },
+);
+
 test("a growing thread notice reveals Send even after the feed has collapsed", async () => {
   shortViewport(390);
   const observed = new Map<Element, () => void>();
