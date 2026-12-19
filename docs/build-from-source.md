@@ -129,6 +129,7 @@ Before a release, check the following on a test server.
 3. Sign out online. Verify the plugin receives an authenticated DELETE before Mattermost revokes the session. If logout is unconfirmed and you stay signed in, verify delivery resumes. Local-only sign-out drops the local binding even when the plugin is offline.
 4. Interrupt local sign-out just after the credential transaction commits. Restart Ummka and verify that the signed-out login’s previews disappear while another login’s cards remain.
 5. Keep the app closed and change notification permission while offline. Reboot and reconnect. Verify the registration matches the new permission without launching the UI. The network job uses Android’s boot permission to survive the reboot.
+6. With two saved servers, hold the first registration request and disable notifications in Settings. Release the request. Verify the stopped job never registers on the second server and the next job reconciles both logins using the current permission.
 
 ### Android checks
 

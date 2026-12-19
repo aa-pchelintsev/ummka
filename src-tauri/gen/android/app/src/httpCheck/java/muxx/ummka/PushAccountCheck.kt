@@ -3,6 +3,8 @@ package muxx.ummka
 import android.app.NotificationManager
 import android.content.Context
 import android.os.SystemClock
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Unit, stage: (String) -> Unit) {
     val north = "a".repeat(64)
@@ -20,6 +22,22 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(manager.activeNotifications.size == count)
     }
     vault("push:$port")
+    for (mode in listOf("stop", "late")) {
+        stage("push-$mode")
+        val stopped = AtomicBoolean()
+        val running = PushAccounts.worker.submit<Boolean> { PushAccounts.sync(mode, stopped) }
+        vault("held:$port")
+        if (mode == "stop") stopped.set(true) else vault("unpush:$port")
+        vault("release:$port")
+        check(!running.get(10, TimeUnit.SECONDS))
+        if (mode == "stop") {
+            check(PushAccounts.sync(""))
+        } else {
+            vault("deleted:$port")
+            vault("push:$port")
+        }
+    }
+    stage("push-accounts")
     check(!PushAccounts.sync("lost"))
     check(PushAccounts.sync(""))
     check(PushAccounts.sync("initial"))

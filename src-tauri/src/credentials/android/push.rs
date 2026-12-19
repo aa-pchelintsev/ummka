@@ -7,7 +7,7 @@ use crate::{
 use jni::{
     EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
-    jni_mangle,
+    jni_mangle, jni_sig, jni_str,
     objects::{JObject, JString},
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -196,7 +196,16 @@ pub(super) fn retire(id: Option<String>, login: Option<(Account, SessionToken)>)
     }
     if let Some((a, token)) = login {
         tauri::async_runtime::spawn(async move {
-            if let Ok(http) = NativeHttp::new() {
+            // The first PUT can still commit and lose its response after local
+            // removal. Send DELETE only after that installation's request ends.
+            let _guard = sync_lock(a.installation()).lock_owned().await;
+            let owner = a.clone();
+            let current =
+                tauri::async_runtime::spawn_blocking(move || Store::for_app()?.read(&owner)).await;
+            if let Ok(Ok(login)) = current
+                && login.is_none_or(|active| active.secret() != token.secret())
+                && let Ok(http) = NativeHttp::new()
+            {
                 let _ = mobile_push::update(&http, &a, &token, None).await;
             }
         });
@@ -204,10 +213,13 @@ pub(super) fn retire(id: Option<String>, login: Option<(Account, SessionToken)>)
 }
 
 // One worker owns all token changes. Never hold a SQLite transaction across the network.
-fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
+fn synchronize(
+    token: Option<&str>,
+    mut stopped: impl FnMut() -> bool,
+) -> Result<bool, CredentialError> {
     let db = Store::for_app()?.connect()?;
     let rows = db
-        .prepare("SELECT installation,user_id FROM sessions")?
+        .prepare("SELECT installation,user_id FROM sessions ORDER BY installation,user_id")?
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
@@ -215,6 +227,9 @@ fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
     let http = NativeHttp::new().map_err(|_| CredentialError::StorageUnavailable)?;
     let mut success = true;
     for (base, user) in rows {
+        if stopped() {
+            return Ok(false);
+        }
         let Ok(account) = Account::new(&base, &user) else {
             continue;
         };
@@ -247,6 +262,9 @@ fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
         if !state.needs_delete() && !mobile_push::begin(&db, &account, &sealed)? {
             continue;
         }
+        if stopped() {
+            return Ok(false);
+        }
         let send = mobile_push::update(&http, &account, &login, token);
         let Ok(next) = tauri::async_runtime::block_on(send) else {
             success = false;
@@ -258,18 +276,8 @@ fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
                     retire(state.id, None)
                 }
             }
-            Ok(false) => {
-                // A logout can win while PUT is in flight. Never unregister a replacement login.
-                if next.is_some()
-                    && Store::for_app()?
-                        .read(&account)?
-                        .is_none_or(|current| current.secret() != login.secret())
-                {
-                    let _ = tauri::async_runtime::block_on(mobile_push::update(
-                        &http, &account, &login, None,
-                    ));
-                }
-            }
+            // Removal and replacement queue their own DELETE behind this lock.
+            Ok(false) => {}
             Err(_) => success = false,
         }
     }
@@ -281,11 +289,17 @@ pub fn sync<'local>(
     mut env: EnvUnowned<'local>,
     _: JObject<'local>,
     token: JString<'local>,
+    stopped: JObject<'local>,
 ) -> bool {
     env.with_env(|env| {
         let value = token.try_to_string(env)?;
         Ok::<_, jni::errors::Error>(
-            synchronize((!value.is_empty()).then_some(value.as_str())).unwrap_or(false),
+            synchronize((!value.is_empty()).then_some(value.as_str()), || {
+                env.call_method(&stopped, jni_str!("get"), jni_sig!(() -> boolean), &[])
+                    .and_then(|v| v.z())
+                    .unwrap_or(true)
+            })
+            .unwrap_or(false),
         )
     })
     .resolve::<ThrowRuntimeExAndDefault>()

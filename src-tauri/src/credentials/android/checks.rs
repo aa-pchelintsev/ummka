@@ -47,6 +47,20 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
     let store = AndroidCredentialStore::for_app()?;
     if let Some((step, port)) = phase.split_once(':') {
         let base = format!("https://127.0.0.1:{}", port.parse::<u16>()?);
+        let control = |action: &str| -> Result<(), Box<dyn Error>> {
+            let client = crate::native_http::NativeHttp::new()?;
+            let mut request = reqwest::Request::new(
+                reqwest::Method::GET,
+                format!("{base}/push-check/{action}").parse()?,
+            );
+            *request.timeout_mut() = Some(std::time::Duration::from_secs(5));
+            let response = tauri::async_runtime::block_on(client.send(request))?;
+            assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+            Ok(())
+        };
+        if matches!(step, "held" | "release" | "deleted") {
+            return control(step);
+        }
         if step == "interrupted" {
             // Simulate process death at the commit boundary, before retire().
             assert_eq!(
@@ -82,6 +96,8 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             let (snapshot, _) = super::push::cards(&login, &previous, None, &[])?;
             let replacement = SessionToken::new("next-login")?;
             store.save(&login, &replacement)?;
+            // The new login has not registered. Only the first session can retire its row.
+            control("deleted")?;
             store.connect()?.execute(
                 "UPDATE sessions SET push_id=?1 WHERE installation=?2",
                 [&"f".repeat(64), login.installation()],

@@ -190,12 +190,29 @@ export async function startFixture(
   const originals = originalCacheFixture();
   const uploads = fileUploadFixture();
   const draftUploads = draftFileUploadFixture();
+  let held: (() => void) | undefined;
   const lostReplies = new Set<string>();
   const boundDevices = new Set<string>();
   const revokedDevices = new Set<string>();
   const tls = https.createServer(certs.trusted, (request, response) => {
     const path = request.url;
     observe("https", path);
+    if (path === "/push-check/held" || path === "/push-check/deleted") {
+      const ready = path.endsWith("held")
+        ? held
+        : !boundDevices.has("north") && !held;
+      const done = () => response.writeHead(204).end();
+      if (ready) done();
+      else events.once(path, done);
+      return;
+    }
+    if (path === "/push-check/release") {
+      assert(held);
+      held();
+      held = undefined;
+      response.writeHead(204).end();
+      return;
+    }
     if (path === "/north/api/v4/users/logout") {
       assert.equal(request.method, "POST");
       assert.equal(request.headers.authorization, "Bearer north");
@@ -214,6 +231,14 @@ export async function startFixture(
     );
     if (device) {
       const account = device[1];
+      if (
+        account === "north" &&
+        request.headers.authorization === "Bearer next-login"
+      ) {
+        assert.equal(request.method, "DELETE");
+        response.writeHead(204).end();
+        return;
+      }
       assert.equal(request.headers.authorization, `Bearer ${account}`);
       if (revokedDevices.has(account)) {
         response.writeHead(401).end();
@@ -221,7 +246,9 @@ export async function startFixture(
       }
       if (request.method === "DELETE") {
         lostReplies.delete(account);
+        assert(!held, "A session DELETE must follow the in-flight PUT");
         boundDevices.delete(account);
+        if (account === "north") events.emit("/push-check/deleted");
         response.writeHead(204).end();
         return;
       }
@@ -238,6 +265,26 @@ export async function startFixture(
           !lostReplies.has(account),
           "Expected DELETE after losing the registration response",
         );
+        if (token === "stop" || token === "late") {
+          assert.equal(
+            account,
+            "north",
+            "Stopped job continued to a second installation",
+          );
+          held = () => {
+            boundDevices.add(account);
+            if (token === "late") {
+              lostReplies.add(account);
+              response.destroy();
+            } else {
+              response
+                .writeHead(204, { "Ummka-Push-Registration": "a".repeat(64) })
+                .end();
+            }
+          };
+          events.emit("/push-check/held");
+          return;
+        }
         boundDevices.add(account);
         if (token === "lost") {
           lostReplies.add(account);

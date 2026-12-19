@@ -94,6 +94,15 @@ export async function clearAndroidReads(
         remove.push(id);
         continue;
       }
+      if (remote?.scope === "thread") {
+        // This signed event already identifies one root and its read boundary.
+        if (
+          isMattermostTime(remote.timestamp, 0) &&
+          createAt <= remote.timestamp
+        )
+          remove.push(id);
+        continue;
+      }
       let through = views === "latest" ? undefined : views?.[channelId];
       let channelReceipt = views === "latest";
       if (rootId) {

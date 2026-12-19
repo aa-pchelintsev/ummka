@@ -16,10 +16,11 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @Keep
 internal object PushAccounts {
-    external fun sync(token: String): Boolean
+    external fun sync(token: String, stopped: AtomicBoolean = AtomicBoolean()): Boolean
     external fun registered(registration: String): Boolean
     external fun open(registration: String, post: String)
     private external fun retired(registration: String): Boolean
@@ -70,20 +71,24 @@ class PushBlockReceiver : BroadcastReceiver() {
 
 // Fetch the latest token when the job actually runs. Neither intents nor the scheduler store credentials.
 class PushSyncJob : JobService() {
-    private var current: JobParameters? = null
+    private class Run(val params: JobParameters, val stopped: AtomicBoolean = AtomicBoolean())
+    private var current: Run? = null
 
     override fun onStartJob(params: JobParameters): Boolean {
-        current = params
+        current?.stopped?.set(true)
+        val run = Run(params)
+        current = run
         PushAccounts.worker.execute {
+            if (run.stopped.get()) return@execute
             val success = runCatching {
                 val manager = getSystemService(NotificationManager::class.java)
                 val token = if (manager.areNotificationsEnabled()) {
                     Tasks.await(FirebaseMessaging.getInstance().token, 20, TimeUnit.SECONDS).also { require(it.isNotBlank()) }
                 } else ""
-                PushAccounts.sync(token)
+                !run.stopped.get() && PushAccounts.sync(token, run.stopped)
             }.getOrDefault(false)
             android.os.Handler(mainLooper).post {
-                if (current === params) {
+                if (current === run) {
                     current = null
                     jobFinished(params, !success)
                 }
@@ -93,7 +98,10 @@ class PushSyncJob : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        current = null
+        current?.takeIf { it.params.jobId == params.jobId }?.let {
+            it.stopped.set(true)
+            current = null
+        }
         return true
     }
 }

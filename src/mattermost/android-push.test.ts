@@ -132,7 +132,18 @@ it("bounds a cross-device thread receipt by its timestamp and root", async () =>
     read,
   );
   expect(invoke).toHaveBeenCalledTimes(2);
-  await clearRemoteAndroidReads(12, notice, signal, read);
+  const thread = vi.fn(async () => {
+    throw Error("offline");
+  });
+  await clearRemoteAndroidReads(12, notice, signal, {
+    ...read,
+    thread,
+    post: async (id) => {
+      const post = await read.post(id);
+      return id === newer ? { ...post, rootId } : post;
+    },
+  });
+  expect(thread).not.toHaveBeenCalled();
   expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
     rid: 12,
     snapshot: "snapshot",

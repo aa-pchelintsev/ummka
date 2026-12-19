@@ -181,6 +181,14 @@ impl CredentialStore for AndroidCredentialStore {
             r.get(0)
         })?;
         let previous = push::registration(&tx, account)?;
+        let retired = if previous.needs_delete() {
+            Self::read_token(&tx, account)
+                .ok()
+                .flatten()
+                .filter(|old| old.secret() != token.secret())
+        } else {
+            None
+        };
         let sealed = keystore::seal(&associated_data(account), token.secret(), empty)?;
         tx.execute(
             "INSERT INTO sessions (installation, user_id, sealed) VALUES (?1, ?2, ?3)
@@ -188,7 +196,7 @@ impl CredentialStore for AndroidCredentialStore {
             params![account.installation(), account.user_id(), sealed],
         )?;
         tx.commit()?;
-        push::retire(previous.id, None);
+        push::retire(previous.id, retired.map(|old| (account.clone(), old)));
         let _ = keystore::login_changed();
         Ok(None)
     }
