@@ -127,12 +127,12 @@ export function accountBackgroundPages(server: string, user: string) {
         throw new Error("Quote deferred by the account rate limit");
       }
       for (;;) {
-        for (
-          let pending = backgroundPages.get(account);
-          pending;
-          pending = backgroundPages.get(account)
-        )
+        // Pages can queue during Retry-After and supply the original.
+        const pending = backgroundPages.get(account) ?? rateLimits.get(account);
+        if (pending) {
           await waitForActiveRead(signal, pending);
+          continue;
+        }
         try {
           deferred = false;
           return await concurrent(signal, () => read(beforeDispatch));

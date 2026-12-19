@@ -733,3 +733,37 @@ test("a held original yields to a followed thread continuation and serializes on
     owner.abort();
   }
 });
+
+test("an original saved by a page queued during Retry-After needs no quote GET", async () => {
+  vi.useFakeTimers();
+  const owner = new AbortController();
+  try {
+    const page = accountBackgroundPages("https://quotes.test", "limited");
+    const other = accountBackgroundPages("https://quotes.test", "limited");
+    const busy = new ResponseError(
+      new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+      "Busy",
+    );
+    await expect(
+      page.concurrent(owner.signal, async () => {
+        throw busy;
+      }),
+    ).rejects.toBe(busy);
+    let saved = false;
+    const get = vi.fn();
+    const quote = other.quote(owner.signal, async () => {
+      if (!saved) get();
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    const continuation = page(owner.signal, async () => {
+      saved = true;
+    });
+    await vi.advanceTimersByTimeAsync(29999);
+    await Promise.all([continuation, quote]);
+    expect(saved).toBe(true);
+    expect(get).not.toHaveBeenCalled();
+  } finally {
+    owner.abort();
+    vi.useRealTimers();
+  }
+});
