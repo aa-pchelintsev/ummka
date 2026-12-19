@@ -789,12 +789,12 @@ fn record_deletion_revision(
     Ok(observation)
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct QuoteReference {
-    post_id: String,
-    channel_id: String,
-    source_team: Option<String>,
+    pub(super) post_id: String,
+    pub(super) channel_id: String,
+    pub(super) source_team: Option<String>,
 }
 
 pub(super) fn post_permitted(
@@ -927,6 +927,9 @@ fn last_channel_invalidation(tx: &Transaction<'_>, channel: &str) -> rusqlite::R
         .optional()
         .map(Option::flatten)
 }
+
+pub(super) const QUOTE_DELETED: &str =
+    "SELECT 1 FROM history_post_deletion WHERE channel_id=?1 AND post_id=?2";
 
 struct KnownPostChannel {
     id: String,
@@ -1803,6 +1806,36 @@ impl AccountHistory {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| read_permitted_post(tx, id, member_channel, source_team))
+    }
+
+    // A null entry in read_saved_quotes is ambiguous: an absent body can be fetched,
+    // a hidden body cannot. Recheck the referring post in the same snapshot.
+    pub(super) fn missing_quote(
+        &mut self,
+        channel: &str,
+        post: &str,
+    ) -> Result<Option<QuoteReference>, HistoryError> {
+        self.read(|tx| {
+            let Some(target) = read_permitted_post(tx, post, Some(channel), None)?
+                .and_then(|row| row.cards?.iter().find_map(IntegrationCard::quote))
+            else {
+                return Ok(None);
+            };
+            let id = &target.post_id;
+            let source = &target.channel_id;
+            if id == post
+                || known_post_channel(tx, id)?
+                    .is_some_and(|known| known.stored || known.id != *source)
+                || super::read_access::known_hidden(tx, id)?
+                || !post_address_permitted(tx, id, Some(source), target.source_team.as_deref())?
+                || tx
+                    .prepare_cached(QUOTE_DELETED)?
+                    .exists(params![source, id])?
+            {
+                return Ok(None);
+            }
+            Ok(Some(target))
+        })
     }
 
     pub(crate) fn read_saved_quotes(

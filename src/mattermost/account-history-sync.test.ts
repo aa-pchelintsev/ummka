@@ -6,11 +6,13 @@ import {
   type QueuedHistory,
   type ReactionWork,
 } from "./account-history-sync.ts";
+import type { QuoteLoad } from "./background-quotes.ts";
 import type {
   ChannelRefreshRequest,
   HistoryPageReceipt,
 } from "./channel-history-refresh.ts";
 import type { HistoryPostAddress } from "./channel-post-event-history.ts";
+import { channelPostChange } from "./channel-post-records.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 import { waitForActiveRead } from "./read-reconciliation.ts";
 import {
@@ -107,6 +109,7 @@ function fixture(initial: number | null = null) {
     ),
   };
   const owner = {
+    quote: vi.fn<QuoteLoad>().mockResolvedValue(undefined),
     probeReaction: vi.fn(async (): Promise<boolean | "ownershipOnly"> => false),
     reaction: vi.fn(async () => {}),
     captureActivity: vi.fn(async () => ({
@@ -3668,3 +3671,107 @@ test("an uncapped batch commits once while another channel repeatedly retries it
     vi.useRealTimers();
   }
 });
+
+function linkedPost(
+  channelId: string,
+  id: string,
+  source: string,
+  original: string,
+  rootId = "",
+) {
+  return channelPostChange(channelId, id, {
+    id,
+    channelId,
+    rootId,
+    userId: "u".repeat(26),
+    createAt: 1,
+    updateAt: 1,
+    editAt: 0,
+    deleteAt: 0,
+    type: "",
+    message: `https://chat.test/team/pl/${original}`,
+    hashtags: "",
+    isPinned: false,
+    metadata: {
+      embeds: [
+        {
+          type: "permalink",
+          data: {
+            post_id: original,
+            channel_id: source,
+            team_name: "source",
+            channel_type: "P",
+            post: { message: "incomplete" },
+          },
+        },
+      ],
+    },
+  });
+}
+
+test("committed channel and thread quotes wait for membership and never block history recovery", async () => {
+  const { sync, owner, channelId, rootId, teamId, lifetime, store } = fixture();
+  const source = "s".repeat(26),
+    original = "p".repeat(26),
+    reply = "q".repeat(26);
+  const channel = linkedPost(channelId, rootId, source, original);
+  const thread = linkedPost(channelId, reply, source, "t".repeat(26), rootId);
+  const state = await owner.catalog();
+  state.channels.set(source, teamId);
+  owner.catalog.mockResolvedValue(state);
+  const gate = pending<void>();
+  owner.quote.mockReturnValueOnce(gate.promise);
+  sync.online(true);
+  sync.observeQuotes([
+    channel,
+    thread,
+    channel,
+    linkedPost(channelId, "b".repeat(26), "x".repeat(26), original),
+  ]);
+  expect(owner.quote).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+  sync.observeQuotes([channel]);
+  expect(owner.quote).toHaveBeenCalledExactlyOnceWith(
+    {
+      channelId,
+      postId: rootId,
+      sourceChannelId: source,
+      sourcePostId: original,
+    },
+    expect.any(AbortSignal),
+  );
+  gate.resolve();
+  await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledTimes(2));
+  expect(owner.quote.mock.calls[1][0].postId).toBe(reply);
+  lifetime.abort();
+});
+
+test.each(["disconnect", "archive", "logout"])(
+  "a %s cancels active and queued original reads",
+  async (reason) => {
+    const { sync, owner, channelId, rootId, lifetime, store } = fixture();
+    const gate = pending<void>();
+    owner.quote.mockReturnValueOnce(gate.promise);
+    sync.online(true);
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    sync.observeQuotes([
+      linkedPost(channelId, rootId, channelId, "p".repeat(26)),
+      linkedPost(channelId, "j".repeat(26), channelId, "t".repeat(26)),
+    ]);
+    const signal = owner.quote.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+    if (reason === "archive")
+      await sync.notice({
+        kind: "channelStateChanged",
+        channelId,
+        archived: true,
+      });
+    else if (reason === "disconnect") sync.online(false);
+    else lifetime.abort();
+    expect(signal.aborted).toBe(true);
+    gate.resolve();
+    await gate.promise;
+    expect(owner.quote).toHaveBeenCalledOnce();
+    lifetime.abort();
+  },
+);

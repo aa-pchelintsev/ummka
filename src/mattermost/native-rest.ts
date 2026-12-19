@@ -1382,6 +1382,14 @@ export async function openAccountRestConnection(
     });
   }
 
+  function eventChanges(result: Extract<PostEventWrite, { kind: "applied" }>) {
+    return result.changes.map((row) =>
+      row.kind === "save" && !result.confirmed.includes(row.id)
+        ? { ...row, cachedProjection: true as const }
+        : row,
+    );
+  }
+
   function publishStoredChanges(
     channelId: string,
     source: AbortSignal,
@@ -1424,6 +1432,7 @@ export async function openAccountRestConnection(
     const changes: ReturnType<typeof channelPostChange>[] = [];
     let denied = false;
     try {
+      active.throwIfAborted();
       const post = await posts.getPost({ postId }, { signal: active });
       if (
         reactionProbe === "ownership" &&
@@ -2157,12 +2166,14 @@ export async function openAccountRestConnection(
               ]
             : [],
         );
-        if (!superseded && !signal?.aborted)
+        if (!superseded && !signal?.aborted) {
           publishedEmoji.observePosts(
             [page.root, ...page.replies].filter((post) =>
               accepted.has(post.id),
             ),
           );
+          historySync.observeQuotes(confirmed);
+        }
         if (!superseded || confirmed.length)
           historyChanges.notify(
             channelId,
@@ -4453,20 +4464,18 @@ export async function openAccountRestConnection(
                   if (
                     stored.kind === "applied" &&
                     (stored.changes.length || stored.archived?.length)
-                  )
+                  ) {
+                    const committed = eventChanges(stored);
+                    if (!active.aborted) historySync.observeQuotes(committed);
                     historyChanges.notify(
                       channelId,
                       active,
-                      stored.changes.map((row) =>
-                        row.kind === "save" &&
-                        !stored.confirmed.includes(row.id)
-                          ? { ...row, cachedProjection: true }
-                          : row,
-                      ),
+                      committed,
                       undefined,
                       undefined,
                       withheldBodies(stored.archived),
                     );
+                  }
                   return stored;
                 }),
             },
@@ -4507,6 +4516,7 @@ export async function openAccountRestConnection(
         query,
         signal,
         (changes, forwardOrder, access) => {
+          if (!signal?.aborted) historySync.observeQuotes(changes);
           if (onConfirmedCount)
             for (const change of changes)
               if (change.kind === "save" && change.threadSummary)
@@ -4725,11 +4735,7 @@ export async function openAccountRestConnection(
               historyChanges.notify(
                 channelId,
                 accountLifetime.signal,
-                result.changes.map((row) =>
-                  row.kind === "save" && !result.confirmed.includes(row.id)
-                    ? { ...row, cachedProjection: true }
-                    : row,
-                ),
+                eventChanges(result),
               );
           return queued;
         }),
@@ -4771,6 +4777,26 @@ export async function openAccountRestConnection(
         syncState({ kind: "advance", channelId, collapsed, expected, next }),
     },
     {
+      quote(target, signal) {
+        return backgroundPage(signal, async () => {
+          const { channelId, postId, sourceChannelId, sourcePostId } = target;
+          const source = await syncState<{
+            channelId: string;
+            postId: string;
+          } | null>({
+            kind: "missingQuote",
+            channelId,
+            postId,
+          });
+          signal.throwIfAborted();
+          if (
+            source?.channelId !== sourceChannelId ||
+            source.postId !== sourcePostId
+          )
+            return;
+          await refreshStoredPost(sourceChannelId, sourcePostId, signal);
+        });
+      },
       async catalog(signal) {
         if (!(await api.refreshJoinedTeams(signal, "background")))
           throw new PostObservationSuperseded();

@@ -9428,3 +9428,101 @@ test("an ownership-only get retires a peer revision conditionally without storin
     await account.close();
   }
 });
+
+test.each([200, 403, 404])(
+  "a background permalink rechecks its committed parent inside the page queue (%s)",
+  async (status) => {
+    const factory = vi.spyOn(history, "accountHistorySync");
+    const userId = "u".repeat(26),
+      channelId = "c".repeat(26),
+      postId = "p".repeat(26),
+      sourceChannelId = "s".repeat(26),
+      sourcePostId = "r".repeat(26);
+    const target = { channelId, postId, sourceChannelId, sourcePostId };
+    const source = { channelId: sourceChannelId, postId: sourcePostId };
+    const server = "https://quote.test";
+    ipc.mockResolvedValueOnce(41);
+    const account = await openAccountRestConnection(server, userId);
+    const owner = factory.mock.calls[0][1];
+    factory.mockRestore();
+    const get = vi
+      .spyOn(PostsApi.prototype, "getPost")
+      .mockImplementation(async () => {
+        if (status !== 200)
+          throw new ResponseError(new Response(null, { status }));
+        return {
+          id: sourcePostId,
+          channelId: sourceChannelId,
+          userId,
+          rootId: "",
+          createAt: 10,
+          updateAt: 10,
+          editAt: 0,
+          deleteAt: 0,
+          type: "",
+          message: "Complete original",
+          hashtags: "",
+          isPinned: false,
+        };
+      });
+    const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+    const page = accountBackgroundPages(server, userId);
+    try {
+      const read = () => owner.quote(target, account.lifetime);
+      let release!: () => void;
+      const held = page(
+        account.lifetime,
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      await vi.waitFor(() => expect(release).toBeDefined());
+      const changed = read();
+      await Promise.resolve();
+      expect(ipc).toHaveBeenCalledTimes(1);
+      ipc.mockResolvedValueOnce({ ...source, postId: "x".repeat(26) });
+      release();
+      await held;
+      await changed;
+      expect(ipc).toHaveBeenLastCalledWith("history_sync", {
+        rid: 41,
+        operation: { kind: "missingQuote", channelId, postId },
+      });
+      ipc.mockResolvedValueOnce(null);
+      await read();
+      expect(get).not.toHaveBeenCalled();
+      ipc
+        .mockResolvedValueOnce(source)
+        .mockResolvedValueOnce(7)
+        .mockResolvedValueOnce({
+          kind: "applied",
+          confirmed: [],
+          changes: [],
+        });
+      await read();
+      expect(get).toHaveBeenCalledExactlyOnceWith(
+        { postId: sourcePostId },
+        { signal: account.lifetime },
+      );
+      expect(ipc).toHaveBeenCalledWith("store_channel_history_changes", {
+        rid: 41,
+        load: 7,
+        changes:
+          status === 200
+            ? [
+                expect.objectContaining({
+                  id: sourcePostId,
+                  channelId: sourceChannelId,
+                  message: "Complete original",
+                }),
+              ]
+            : [],
+        archived: status === 200 ? [] : [sourcePostId],
+      });
+    } finally {
+      get.mockRestore();
+      await account.close();
+    }
+  },
+);
