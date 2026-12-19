@@ -3,6 +3,7 @@ import {
   type Ref,
   type RefCallback,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -13,7 +14,7 @@ import type { EntryLanguage } from "../entry/language.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import { CopyMark } from "./CopyMark.tsx";
 import { CustomStatusDetail } from "./CustomUserStatus.tsx";
-import { useAccountHourCycle } from "./display-preferences.ts";
+import { HideGuestTags, useAccountHourCycle } from "./display-preferences.ts";
 import { AvatarPortrait, ProfileAvatar } from "./ProfileAvatar.tsx";
 import { copyToClipboard, useClipboardGrant } from "./post-action-scope.ts";
 import { firstGrapheme } from "./profile-initials.ts";
@@ -104,6 +105,16 @@ export function ProfileCard({
   const reservedRows = profile?.isBot
     ? undefined
     : Number(Boolean(activity)) + Number(Boolean(timeZone));
+  const hideGuests = useContext(HideGuestTags);
+  const role =
+    name &&
+    [
+      profile?.isBot && text.bot,
+      profile?.isGuest && !hideGuests && text.guest,
+      profile?.cardDetails?.systemAdmin && text.admin,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const email = name && profile?.cardDetails?.email;
   const waiting = refreshing && name && !profile?.isBot && !email;
   const showDescription = description?.trim() && (
@@ -131,25 +142,14 @@ export function ProfileCard({
         <div>
           <h3 ref={heading} tabIndex={-1} title={title}>
             {title}
-            {name && profile?.isBot && (
-              <>
-                {" "}
-                <span className="profile-card-badge">{text.bot}</span>
-              </>
-            )}
-            {name && profile?.isGuest && (
-              <>
-                {" "}
-                <span className="profile-card-badge">{text.guest}</span>
-              </>
-            )}
           </h3>
-          {username && (
-            <p className="profile-card-username" title={`@${username}`}>
-              <bdi>@{username}</bdi>
-              {name && profile?.cardDetails?.systemAdmin && (
-                <span className="profile-card-role">{text.admin}</span>
-              )}
+          {(username || role) && (
+            <p
+              className="profile-card-username"
+              title={username && `@${username}`}
+            >
+              {username && <bdi>@{username}</bdi>}
+              {role && <span className="profile-card-role">{role}</span>}
             </p>
           )}
         </div>

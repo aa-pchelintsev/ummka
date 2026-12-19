@@ -1477,6 +1477,31 @@ try {
     console.log(
       "The open profile follows the participant through resizing, live removal, a new address and zoom",
     );
+    await load("light", address.port, { profile: "bot" });
+    await waitFor(() => point(author), "bot author");
+    await openAuthor();
+    assert.ok(
+      await evaluate(() => {
+        const heading = document.querySelector(".profile-card-identity h3");
+        const login = document.querySelector(".profile-card-username bdi");
+        const role = document.querySelector(
+          ".profile-card-username .profile-card-role",
+        );
+        if (!heading || !login || !role) return false;
+        const line = login.getBoundingClientRect();
+        const tag = role.getBoundingClientRect();
+        return (
+          heading.textContent === "AlertmanagerRelay" &&
+          login.textContent === "@alertmanager-relay" &&
+          login.scrollWidth <= login.clientWidth &&
+          role.textContent === "Bot" &&
+          tag.left > line.right &&
+          tag.top < line.bottom &&
+          tag.bottom > line.top
+        );
+      }, null),
+      "the bot label fits beside the full handle outside the clamped name",
+    );
     await viewport(900);
     await load("light", address.port, { menu: "topic" });
     await waitFor(() => point(".conversation-heading-topic"), "channel topic");
