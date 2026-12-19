@@ -83,6 +83,7 @@ import {
   type ThreadVisitPlace,
 } from "./thread-inbox.ts";
 import { threadInboxCopy } from "./thread-inbox-copy.ts";
+import { firstVisibleThreadReply } from "./thread-reading-place.ts";
 import {
   compareReplies,
   isLatestThreadWindow,
@@ -2088,6 +2089,14 @@ type FeedSnapshot = {
 
 type JumpState = { jump: "idle" | "loading" | "failed" };
 
+function atThreadEnd(pane: HTMLElement) {
+  return (
+    pane.hasAttribute("data-reading-end") &&
+    isReadingVisible(pane) &&
+    pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8
+  );
+}
+
 class ThreadFeed extends Component<FeedProps, JumpState> {
   state: JumpState = { jump: "idle" };
 
@@ -2531,11 +2540,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
   }
 
   // React commits and ResizeObserver can see the same layout change in either order.
-  private currentPlace(preserveFirstReply = false): FeedPlace | null {
-    const pane = this.pane.current;
-    const saved = this.readingPlace;
-    if (pane && saved && !isReadingVisible(pane)) return saved;
-    if (!pane) return null;
+  private savedPlaceAtOffset(pane: HTMLElement) {
     const movement = pendingTimelineMovement(pane);
     const samePosition =
       this.lastViewport && isTimelineScrollPosition(pane, this.lastViewport);
@@ -2544,7 +2549,15 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     // cancels centering first, so that movement still belongs to the reader.
     if (movement && !samePosition && !this.centering.pending)
       this.markUserScroll();
-    if (!saved || !samePosition) return this.capturePlace(preserveFirstReply);
+    return samePosition ? this.readingPlace : undefined;
+  }
+
+  private currentPlace(preserveFirstReply = false): FeedPlace | null {
+    const pane = this.pane.current;
+    if (!pane) return null;
+    if (this.readingPlace && !isReadingVisible(pane)) return this.readingPlace;
+    const saved = this.savedPlaceAtOffset(pane);
+    if (!saved) return this.capturePlace(preserveFirstReply);
     if (
       preserveFirstReply &&
       !saved.id &&
@@ -2562,10 +2575,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     const bounds = pane.getBoundingClientRect();
     const place: ThreadReadingPlace = {
       top: pane.scrollTop,
-      atEnd:
-        pane.hasAttribute("data-reading-end") &&
-        isReadingVisible(pane) &&
-        pane.scrollHeight - pane.clientHeight - pane.scrollTop < 8,
+      atEnd: atThreadEnd(pane),
     };
     const root = pane.querySelector<HTMLElement>(".thread-root [data-post-id]");
     if (root) {
@@ -2588,33 +2598,22 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       !preserveFirstReply
     )
       return place;
-    const items = pane.querySelectorAll<HTMLElement>(
-      ".thread-reply [data-post-id]",
-    );
-    for (const row of items) {
-      const box = row.getBoundingClientRect();
-      const shift = threadReplyEntranceY(row);
-      const top = box.top - shift;
-      if (top >= bounds.bottom) break;
-      if (box.bottom - shift > bounds.top) {
-        return {
-          ...place,
-          id: row.dataset.postId,
-          fragment:
-            top <= bounds.top
-              ? captureCardFragment(pane, row, shift)
-              : undefined,
-          offset: top - bounds.top,
-        };
-      }
-    }
-    return place;
+    const first = firstVisibleThreadReply(pane, bounds);
+    if (!first) return place;
+    const { row, top, shift } = first;
+    return {
+      ...place,
+      id: row.dataset.postId,
+      fragment:
+        top <= bounds.top ? captureCardFragment(pane, row, shift) : undefined,
+      offset: top - bounds.top,
+    };
   }
   isReadingAtEnd() {
     const pane = this.pane.current;
-    return Boolean(
-      pane && isReadingVisible(pane) && this.currentPlace()?.atEnd,
-    );
+    if (!pane || !isReadingVisible(pane)) return false;
+    // The scroll handler will capture the new anchor after checking the end.
+    return this.savedPlaceAtOffset(pane)?.atEnd ?? atThreadEnd(pane);
   }
   // Measure only for a signed projection, never on every scroll event.
   // An anchor alone cannot tell whether the new end will clamp scrollTop.

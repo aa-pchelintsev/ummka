@@ -329,3 +329,24 @@ test("confirming the end retires a failed jump before the next inline send", asy
   expect(pane.queryByText(error)).toBeNull();
   expect(pane.queryByRole("button", jump)).toBeNull();
 });
+
+test("checking the end during a scroll does not measure the reading anchor twice", async () => {
+  const { feed, sentAt } = await openLongThread("scroll");
+  Object.defineProperties(feed, {
+    scrollHeight: { value: 12000 },
+    clientHeight: { value: 500 },
+  });
+  const rows = feed.querySelectorAll<HTMLElement>(
+    ".thread-reply [data-post-id]",
+  );
+  expect(rows.length).toBeGreaterThan(60);
+  for (const [index, row] of rows.entries()) {
+    vi.spyOn(row, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, index * 100 - feed.scrollTop, 400, 100),
+    );
+  }
+  feed.scrollTop = 6020;
+  fireEvent.scroll(feed);
+  expect(rows[60].getBoundingClientRect).toHaveBeenCalledOnce();
+  expect(sentAt).toHaveLength(0);
+});
