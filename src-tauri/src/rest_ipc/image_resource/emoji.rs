@@ -24,16 +24,23 @@ impl Default for EmojiCache {
     }
 }
 
-impl EmojiCache {
-    // Leave room for the GET inside Android's 25-second protocol window.
-    // 503 means no request was sent. The mounted image can rejoin the queue.
-    async fn admit(&self) -> Result<tokio::sync::SemaphorePermit<'_>, StatusCode> {
-        tokio::time::timeout(std::time::Duration::from_secs(12), self.transfers.acquire())
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
-            .map(|permit| permit.expect("open semaphore"))
+// Reserve 10 seconds for the actual GET and leave time for delivery within
+// Android's 25-second window. A 503 here means no request was sent.
+struct Admission(tokio::time::Instant);
+
+impl Admission {
+    fn new() -> Self {
+        Self(tokio::time::Instant::now() + std::time::Duration::from_secs(12))
     }
 
+    async fn wait<T>(&self, work: impl Future<Output = T>) -> Result<T, StatusCode> {
+        tokio::time::timeout_at(self.0, work)
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+    }
+}
+
+impl EmojiCache {
     fn get(&self, id: &str) -> Option<Arc<EmojiImage>> {
         let mut entries = self.memory.lock().unwrap();
         let index = entries.iter().position(|(key, _)| key == id)?;
@@ -82,14 +89,17 @@ pub(super) async fn discard(
     sessions: &AccountSessions,
     id: String,
 ) -> Result<(), ExchangeError> {
-    owner
+    if !owner
         .http
         .emoji_state()
         .ok_or(ExchangeError::UnknownConnection)?
         .missing
         .lock()
         .unwrap()
-        .insert(id.clone());
+        .insert(id.clone())
+    {
+        return Ok(());
+    }
     owner
         .emoji
         .memory
@@ -97,21 +107,22 @@ pub(super) async fn discard(
         .unwrap()
         .retain(|(key, _)| key != &id);
     let key = id.clone();
-    if owner
-        .with_history(sessions, move |history| history.discard_emoji(&key))
-        .await
-        .is_err()
-        && let Some(login) = owner.http.for_login_work()
+    let write = owner.with_history(sessions, move |history| history.discard_emoji(&key));
+    if !matches!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), write).await,
+        Ok(Ok(()))
+    ) && let Some(login) = owner.http.for_login_work()
     {
         // A busy history writer can outlive this window. Retry on the same
         // login, releasing the history mutex between attempts.
         let sessions = sessions.clone();
         tauri::async_runtime::spawn(async move {
             let retry = Session::new(login);
-            for delay in [100, 1000, 5000] {
+            let mut delay = std::time::Duration::from_millis(100);
+            loop {
                 tokio::select! {
                     _ = retry.lifetime.cancelled() => return,
-                    _ = tokio::time::sleep(std::time::Duration::from_millis(delay)) => {}
+                    _ = tokio::time::sleep(delay) => {}
                 }
                 let key = id.clone();
                 if retry
@@ -121,6 +132,7 @@ pub(super) async fn discard(
                 {
                     break;
                 }
+                delay = (delay * 2).min(std::time::Duration::from_secs(30));
             }
         });
     }
@@ -135,7 +147,8 @@ pub(super) async fn read(
     fetch: impl Future<Output = Result<Response<Vec<u8>>, StatusCode>>,
 ) -> Result<Option<Response<Vec<u8>>>, StatusCode> {
     let transfer = owner.http.emoji_transfer(id).ok_or(StatusCode::FORBIDDEN)?;
-    let _guard = transfer.lock().await;
+    let admission = Admission::new();
+    let _guard = admission.wait(transfer.lock()).await?;
     let state = owner.http.emoji_state().ok_or(StatusCode::FORBIDDEN)?;
     if state.missing.lock().unwrap().contains(id) {
         return Err(StatusCode::NOT_FOUND);
@@ -153,16 +166,19 @@ pub(super) async fn read(
         {
             return Ok(None);
         }
-    } else if let Ok(Some(image)) = owner
-        .with_history(sessions, move |history| history.cached_emoji(&key))
-        .await
+    } else if let Ok(Some(image)) = admission
+        .wait(owner.with_history(sessions, move |history| history.cached_emoji(&key)))
+        .await?
         && super::emoji_mime(&image.mime)
     {
         let response = cached_response(&image);
         cache.remember(id, Arc::new(image));
         return Ok(Some(response));
     }
-    let permit = cache.admit().await?;
+    let permit = admission
+        .wait(cache.transfers.acquire())
+        .await?
+        .expect("open semaphore");
     if background && state.retry_ms().is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -204,13 +220,15 @@ pub(super) async fn read(
         });
         let saved = image.clone();
         let key = id.to_owned();
-        let _ = owner
-            .with_history(sessions, move |history| {
-                history.cache_emoji(&key, &saved, background)
-            })
-            .await;
-        if !background {
+        let save = owner.with_history(sessions, move |history| {
+            history.cache_emoji(&key, &saved, background)
+        });
+        if background {
+            let _ = save.await;
+        } else {
             cache.remember(id, image);
+            // A busy cache must not turn a completed transfer into a protocol timeout.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), save).await;
         }
     }
     Ok((!background).then_some(response))
@@ -425,6 +443,8 @@ mod tests {
         );
         assert_eq!(history.read_recent_emoji().unwrap().len(), 1);
         drop(owner);
+        // Keep writes unavailable past the former final retry at 6.1 seconds.
+        tokio::time::sleep(Duration::from_secs(7)).await;
         history
             .write(|tx| tx.execute_batch("DROP TRIGGER blocked"))
             .unwrap();
@@ -568,6 +588,11 @@ mod tests {
     async fn android_protocol_retries_waiting_tiles_behind_three_waves() {
         let cache = EmojiCache::default();
         let slots = &cache.transfers;
+        let same_id = tokio::sync::Mutex::new(());
+        let background = async {
+            let _held = same_id.lock().await;
+            tokio::time::sleep(BACKGROUND_TIMEOUT).await;
+        };
         let wave = || async {
             let _all = slots.acquire_many(6).await.unwrap();
             tokio::time::sleep(Duration::from_secs(9)).await;
@@ -578,8 +603,14 @@ mod tests {
                 let cancel = CancellationToken::new();
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
                 let read = async {
-                    let _permit = cache.admit().await?;
+                    let admission = Admission::new();
+                    let _guard = admission.wait(same_id.lock()).await?;
+                    admission
+                        .wait(tokio::time::sleep(Duration::from_millis(500)))
+                        .await?;
+                    let _permit = admission.wait(slots.acquire()).await?.unwrap();
                     gets += 1;
+                    tokio::time::sleep(Duration::from_millis(9500)).await;
                     Ok::<_, StatusCode>(Some(Response::new(vec![8])))
                 };
                 match before_deadline(deadline, &cancel, read).await {
@@ -594,7 +625,7 @@ mod tests {
             }
             panic!("healthy tile failed to load");
         };
-        tokio::join!(biased; wave(),wave(),wave(),tile);
+        tokio::join!(biased; background,wave(),wave(),wave(),tile);
         assert_eq!(gets, 1);
     }
 
