@@ -2185,8 +2185,10 @@ export async function openAccountRestConnection(
               accepted.has(post.id),
             ),
           );
-          historySync.observeQuotes(confirmed);
         }
+        // Confirmed replies survive even when the continuation was superseded.
+        if (confirmed.length && !signal?.aborted)
+          historySync.observeQuotes(confirmed);
         if (!superseded || confirmed.length)
           historyChanges.notify(
             channelId,
