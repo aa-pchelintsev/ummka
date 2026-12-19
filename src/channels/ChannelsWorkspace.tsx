@@ -122,6 +122,7 @@ import {
   draftFileAnnouncement,
 } from "./composer-file-copy.ts";
 import { composerMentionSource } from "./composer-mention-source.ts";
+import { desktopCloseDestination } from "./conversation-close-selection.ts";
 import { conversationLabels, roomHeading } from "./conversation-labels.ts";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
@@ -1816,7 +1817,7 @@ export function ChannelsWorkspace({
       !collections.view &&
       !visibleSearchPanel;
     const current = () =>
-      owner &&
+      owner !== null &&
       active.current === owner &&
       closeRoute.current === marker &&
       choice.current === userChoice;
@@ -1844,53 +1845,18 @@ export function ChannelsWorkspace({
         (prior.kind === "channel" && prior.channelId !== id)
       )
         return true;
-      const available =
-        stored?.data.channels.filter(
-          (room) => !room.deleteAt && room.id !== id,
-        ) ?? [];
-      const first =
-        !compact &&
-        stored &&
-        openingChannel(
-          {
-            ...stored,
-            selectedChannel: null,
-            data: { ...stored.data, channels: available },
-          },
-          language,
-        );
-      let target = first ? first.id : null;
-      if (!target && !compact) {
-        const workspaceSettings = await connection
-          .readWorkspaceSettings()
-          .catch(() => null);
-        if (!current()) return true;
-        const recentPreferences = workspaceSettings?.preferences;
-        const precise = workspaceSettings?.conversationVisibility;
-        for (const room of available) {
-          const peer = room.kind === "D" && directPartnerId(room.name, userId);
-          const shown = peer
-            ? (precise?.directShown[peer] ??
-              recentPreferences?.directShown[peer])
-            : room.kind === "G" &&
-              (precise?.groupShown[room.id] ??
-                recentPreferences?.groupShown[room.id]);
-          if (!shown) continue;
-          const saved = await connection
-            .readChannelWindow({
-              kind: "latest",
-              channelId: room.id,
-              limit: 1,
-              collapsedThreads: settings?.collapsedThreads ?? false,
-            })
-            .catch(() => null);
-          if (!current()) return true;
-          if (saved) {
-            target = room.id;
-            break;
-          }
-        }
-      }
+      const target =
+        compact || !stored
+          ? null
+          : await desktopCloseDestination(
+              workspace,
+              stored,
+              id,
+              language,
+              settings?.collapsedThreads ?? false,
+              current,
+            );
+      if (!current()) return true;
       const destination = target
         ? { kind: "channel" as const, channelId: target }
         : { kind: "list" as const };
