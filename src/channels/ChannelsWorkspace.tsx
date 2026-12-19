@@ -133,6 +133,7 @@ import { draftCopy } from "./draft-copy.ts";
 import { EditTeamChannelDialog } from "./EditTeamChannelDialog.tsx";
 import { ComposerEmojiModal } from "./EmojiPaletteDialog.tsx";
 import { editTeamChannelCopy } from "./edit-team-channel-copy.ts";
+import { linkDestinationFailure } from "./link-destination-status.ts";
 import { liveChannelAudience } from "./live-channel-audience.ts";
 import { signedChannelPage, unreadViewportPosition } from "./live-unread.ts";
 import { MediaDownloads } from "./MediaViewer.tsx";
@@ -3696,41 +3697,22 @@ export function ChannelsWorkspace({
         ? linkDestination.current
         : { request, position: "absent" as LinkDestinationPosition };
     linkDestination.current = destination;
-    if (
-      ["unavailable", "forbidden", "inaccessible"].includes(timeline.status)
-    ) {
-      request.stop(
-        timeline.status === "inaccessible" ? "archived" : "unavailable",
-      );
+    const failure = linkDestinationFailure({
+      timeline: timeline.status,
+      settingsReady: Boolean(settings),
+      policyFailed: Boolean(policyIssue),
+      channel: channelRequest
+        ? {
+            status,
+            denied: directoryDenied,
+            selected: chosen,
+            hasPage: Boolean(timeline.page),
+          }
+        : null,
+    });
+    if (failure) {
+      request.stop(failure);
       return;
-    }
-    if (
-      ["offline", "network", "storage", "superseded", "positionLost"].includes(
-        timeline.status,
-      )
-    ) {
-      request.stop("failed");
-      return;
-    }
-    if (
-      !settings &&
-      (policyIssue || (channelRequest && status === "network"))
-    ) {
-      request.stop("failed");
-      return;
-    }
-    if (channelRequest) {
-      if (directoryDenied || (status === "ready" && !chosen)) {
-        request.stop("unavailable");
-        return;
-      }
-      if (
-        (timeline.status === "ready" && !timeline.page) ||
-        status === "storage"
-      ) {
-        request.stop("failed");
-        return;
-      }
     }
     const scene = host.current;
     const panes = scene?.querySelector<HTMLElement>(".channels-panes");
