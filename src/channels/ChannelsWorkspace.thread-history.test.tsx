@@ -2121,12 +2121,25 @@ test.each(["inbox", "channel"] as const)(
 );
 
 test.each([
-  { first: "up", scroll: false },
-  { first: "down", scroll: false },
-  { first: "up", scroll: true },
+  { first: "up", scenario: "editor" },
+  { first: "down", scenario: "editor" },
+  { first: "up", scenario: "wheel" },
+  { first: "down", scenario: "root" },
+  { first: "down", scenario: "root at end" },
+  { first: "down", scenario: "short" },
 ] as const)(
-  "a notification anchors the linked reply until manual scrolling ($first first, scroll=$scroll)",
-  async ({ first, scroll }) => {
+  "a notification anchors the linked reply until manual scrolling ($first first, $scenario)",
+  async ({ first, scenario }) => {
+    const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
+    const later = {
+      ...reply,
+      id: "l".repeat(26),
+      message: "Later reply",
+      createAt: 250,
+      updateAt: 250,
+    };
+    const continuation =
+      scenario === "root" ? { id: later.id, createAt: later.createAt } : null;
     const account = mount(true, true, { writable: true });
     const incoming = { ...reply, userId: foreign };
     const earlier = {
@@ -2156,12 +2169,20 @@ test.each([
     account.readThreadWindow.mockImplementation(async () => ({
       kind: "ready",
       root: post,
-      replies: (up ? [earlier, incoming] : [incoming]).map((r) => ({
+      replies: [
+        ...(up ? [earlier] : []),
+        incoming,
+        ...(continuation && down ? [later] : []),
+      ].map((r) => ({
         ...r,
         messageSource: null,
       })),
       up: up ? { kind: "end" } : remote,
-      down: down ? { kind: "end" } : remote,
+      down: !down
+        ? remote
+        : continuation
+          ? { kind: "remote", cursor: continuation }
+          : { kind: "end" },
     }));
     account.readThreadPage.mockImplementation(async ({ direction }) => {
       await gates[direction].promise;
@@ -2170,7 +2191,8 @@ test.each([
       return {
         ...page,
         root: { ...root, isFollowing: true },
-        replies: direction === "up" ? [earlier] : [],
+        replies: direction === "up" ? [earlier] : continuation ? [later] : [],
+        next: direction === "up" ? null : continuation,
       };
     });
     await screen.findByText(root.message);
@@ -2183,7 +2205,8 @@ test.each([
     const editor = await screen.findByRole("textbox", {
       name: "Reply in thread…",
     });
-    const expanded = () => feed.querySelectorAll(".thread-reply").length > 1;
+    const expanded = () =>
+      scenario !== "short" && feed.textContent?.includes(earlier.message);
     Object.defineProperties(feed, {
       clientHeight: { value: 300 },
       scrollHeight: { get: () => (expanded() ? 1200 : 300) },
@@ -2197,13 +2220,20 @@ test.each([
     if (start)
       start.getBoundingClientRect = () =>
         new DOMRect(0, -feed.scrollTop, 400, 70);
-    act(() => editor.focus());
-    if (scroll) fireEvent.wheel(feed, { deltaY: 30 });
+    if (scenario !== "short") act(() => editor.focus());
+    if (scenario === "wheel") fireEvent.wheel(feed, { deltaY: 30 });
     for (const edge of [first, first === "up" ? "down" : "up"] as const) {
+      const control =
+        edge === "up" && scenario.startsWith("root")
+          ? start?.querySelector("button")
+          : editor;
+      if (!control) throw Error("Missing root control");
+      if (edge === "up") act(() => control.focus());
       await act(async () => gates[edge].resolve());
-      expect(document.activeElement).toBe(editor);
+      if (up) expect(document.activeElement).toBe(control);
       if (!up) expect(feed.contains(start)).toBe(true);
-      if (scroll) expect(feed.scrollTop).toBe(0);
+      if (scenario === "wheel" || scenario.startsWith("root"))
+        expect(feed.scrollTop).toBe(0);
       else {
         expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
         expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
@@ -2212,5 +2242,10 @@ test.each([
       }
     }
     expect(within(feed).getByText(earlier.message)).toBeTruthy();
+    if (scenario === "short") {
+      const inbox = openInbox.mock.results.at(-1)?.value;
+      handleEscape();
+      expect(inbox?.readingPlace(general, post.id)?.place.atEnd).toBe(true);
+    }
   },
 );

@@ -2068,6 +2068,7 @@ type FeedProps = {
 type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
   jumpFocused: boolean;
+  openingAnchor?: { id: string; offset: number };
   place: FeedPlace;
   edge?: Direction;
   postFocus?: ReturnType<typeof captureTimelineDayFocus>;
@@ -2388,12 +2389,16 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.clearArrival?.();
   }
 
+  private postRow(pane: HTMLElement, id: string) {
+    return pane.querySelector<HTMLElement>(
+      `[data-post-id="${CSS.escape(id)}"]`,
+    );
+  }
+
   private centerOpeningReply(focus: boolean) {
     const pane = this.pane.current;
     if (!pane || !this.props.focusedId) return;
-    const row = pane.querySelector<HTMLElement>(
-      `[data-post-id="${this.props.focusedId}"]`,
-    );
+    const row = this.postRow(pane, this.props.focusedId);
     if (row && (focus || document.activeElement === row)) {
       if (focus) {
         this.clearArrival?.();
@@ -2420,14 +2425,15 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       focused instanceof HTMLElement && pane?.contains(focused)
         ? focused.closest<HTMLElement>("[data-thread-edge]")?.dataset.threadEdge
         : undefined;
-    let place = this.currentPlace(
+    const place = this.currentPlace(
       Boolean(edge) ||
         previous.replyCount !== this.props.replyCount ||
         previous.state.up.status === "loading",
     );
     if (!place || !pane) return null;
-    // A short opening window can show both the root and the linked reply.
-    // Keep the reply on screen even when the editor already owns focus.
+    // A short window can show the root and the link target together.
+    // A control the reader focused takes precedence over the link.
+    let openingAnchor: FeedSnapshot["openingAnchor"];
     if (
       this.positionOpeningReply &&
       previous.focusedId &&
@@ -2436,21 +2442,16 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         previous.state.down.status === "loading") &&
       isReadingVisible(pane)
     ) {
-      const row = pane.querySelector<HTMLElement>(
-        `.thread-reply [data-post-id="${previous.focusedId}"]`,
-      );
-      if (row && (!pane.contains(focused) || focused === row)) {
+      const row =
+        focused && pane.contains(focused)
+          ? focused.closest<HTMLElement>("[data-post-id]")
+          : this.postRow(pane, previous.focusedId);
+      if (row?.dataset.postId) {
         const bounds = pane.getBoundingClientRect();
         const box = row.getBoundingClientRect();
         const offset = box.top - threadReplyEntranceY(row) - bounds.top;
-        if (offset < bounds.height && offset + box.height > 0) {
-          place = {
-            id: previous.focusedId,
-            offset,
-            top: pane.scrollTop,
-            atEnd: false,
-          };
-        }
+        if (offset < bounds.height && offset + box.height > 0)
+          openingAnchor = { id: row.dataset.postId, offset };
       }
     }
     const append =
@@ -2466,6 +2467,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         : undefined;
     return {
       jumpFocused: focused === this.jumpButton.current,
+      openingAnchor,
       place: append ? { ...place, atEnd: append === "end" } : place,
       edge: edge === "up" || edge === "down" ? edge : undefined,
       postFocus:
@@ -2679,7 +2681,18 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       state.newReply.id !== previous.state.newReply?.id &&
       place.atEnd;
     if (isReadingVisible(pane)) {
-      this.restorePlace(pane, place, liveEnd || followsReply);
+      const { openingAnchor } = snapshot;
+      const row = openingAnchor && this.postRow(pane, openingAnchor.id);
+      if (openingAnchor && row) {
+        restoreTimelineAnchor(pane, row, {
+          top: place.top,
+          offset: openingAnchor.offset + threadReplyEntranceY(row),
+        });
+        // Remeasure the actual viewport, including the verified end.
+        this.lastCorrection = undefined;
+      } else {
+        this.restorePlace(pane, place, liveEnd || followsReply);
+      }
     } else if (targetPlatform === "darwin") {
       // WebKit can suspend layout in a covered window. Apply the saved intent on return.
       if (previous.state.down.status !== "end" || state.down.status !== "end")
