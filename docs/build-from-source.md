@@ -143,6 +143,7 @@ Before a release, check the following on a test server.
 13. Confirm DELETE, delay the SQLite write past the deadline and refuse logout. Verify that sync waits for cleanup and then restores the surviving login. Repeat with a failed replacement sign-in.
 14. On a clean install, decline notifications, sign in and close the activity. Grant notifications in Android Settings. Verify that Firebase automatic token refresh starts and a later token change updates the registration without opening Ummka.
 15. In flat history, read a channel locally and on another device while the membership endpoint is unavailable. Check that the signed receipt clears covered replies and leaves newer ones. In collapsed mode, check that an unread thread stays visible.
+16. With no pending sync, replace a login and stop the process after the plugin confirms DELETE but before SQLite commits. Keep the activity closed. Check that the persisted job registers the original login again.
 
 ### Android checks
 

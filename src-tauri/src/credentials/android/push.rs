@@ -217,6 +217,8 @@ pub(crate) async fn before_logout(
             .await
             .ok()?
             .ok()??;
+        // The process may die after DELETE but before Mattermost revokes the login.
+        retry();
         mobile_push::remove(http, account, login).await.ok()?;
         let a = account.clone();
         // Blocking work survives timeout. Retain the guard until the write
@@ -243,6 +245,10 @@ pub(crate) fn retry() {
 
 // Called on the credential worker, outside any database transaction.
 pub(super) fn remove_previous(account: &Account, login: &SessionToken) {
+    // Persist recovery before DELETE. If the process dies before SQLite
+    // commits the replacement, the job will rediscover the surviving login.
+    // While this handoff is live, try_sync makes the job retry.
+    retry();
     if let Ok(http) = NativeHttp::new() {
         tauri::async_runtime::block_on(async {
             let _ = tokio::time::timeout(
