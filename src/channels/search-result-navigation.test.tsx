@@ -1415,9 +1415,15 @@ test("finishing an all-team search in another team preserves that team's draft",
     await results.findByRole("button", { name: "Search root snippet" }),
   );
   await screen.findByText(root.message);
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Finish browsing results" }),
-  );
+  const finish = await screen.findByRole("button", {
+    name: "Finish browsing results",
+  });
+  const heading = within(screen.getByRole("main")).getByRole("heading", {
+    level: 1,
+  });
+  finish.focus();
+  fireEvent.click(finish);
+  expect(document.activeElement).toBe(heading);
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const restored = within(
     await screen.findByRole("dialog"),

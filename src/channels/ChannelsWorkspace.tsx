@@ -1,6 +1,5 @@
 import {
   type CSSProperties,
-  type FocusEvent,
   lazy,
   type ReactNode,
   type RefObject,
@@ -198,7 +197,6 @@ import { SidebarCommands } from "./SidebarCommands.tsx";
 import { StartConversationDialog } from "./StartConversationDialog.tsx";
 import { searchCopy } from "./search-copy.ts";
 import { SearchPostHighlight } from "./search-post-highlight.ts";
-import { searchResultPatterns } from "./search-result-text.ts";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import {
   type DirectoryFocus,
@@ -290,6 +288,10 @@ import {
 } from "./use-workspace-event-target.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { useTeamRoles, useWorkspaceRead } from "./use-workspace-read.ts";
+import {
+  useSavedRevocationFocus,
+  useWorkspaceResultReturn,
+} from "./use-workspace-result-return.ts";
 import { useWorkspaceSearch } from "./use-workspace-search.tsx";
 import { useWorkspaceThreadInbox } from "./use-workspace-thread-inbox.ts";
 import {
@@ -2441,19 +2443,7 @@ export function ChannelsWorkspace({
     );
     return () => window.clearTimeout(timeout);
   }, [savedRevoked, feedbackDeferred]);
-  const revocationFocused = useRef<typeof savedRevoked>(undefined);
-  useLayoutEffect(() => {
-    if (
-      !savedRevoked?.focusPost ||
-      revocationFocused.current === savedRevoked ||
-      !focusRequest
-    )
-      return;
-    const post = visibleResult(focusRequest.post.id);
-    if (!post) return;
-    revocationFocused.current = savedRevoked;
-    post.focus({ preventScroll: true });
-  });
+  useSavedRevocationFocus(host, position);
   function returnToCollection() {
     if (focusRequest) restoreCollection(focusRequest.post.id);
   }
@@ -2479,50 +2469,6 @@ export function ChannelsWorkspace({
     cancelCollectionOpen();
     resultOpening.openCollectionPost(postId, control);
   }
-  function returnToSaved() {
-    const control = host.current?.querySelector<HTMLElement>(
-      "[data-cross-team] .collection-step-back",
-    );
-    void workspace.messages.returnToSaved(control ?? null);
-  }
-  function endCollection(control: HTMLButtonElement) {
-    const visible = visibleResult(focusRequest?.post.id);
-    const heading = control
-      .closest(".channels-conversation, .channels-thread")
-      ?.querySelector<HTMLElement>(
-        ":is(.channels-pane-head, .context-panel-header) :is(h1, h2)",
-      );
-    collections.close(false);
-    if (savedSource) workspace.messages.endSaved();
-    (visible ?? heading)?.focus({ preventScroll: true });
-  }
-  function endTraversal(control: HTMLButtonElement) {
-    const visible = visibleResult(focusRequest?.post.id);
-    browser.stop();
-    if (browser.source?.kind === "search") search.leaveResults();
-    else {
-      collections.close(false);
-      info.discard();
-    }
-    (
-      visible ??
-      control
-        .closest(".channels-conversation, .channels-thread")
-        ?.querySelector<HTMLElement>(
-          ":is(.channels-pane-head, .context-panel-header) :is(h1, h2)",
-        )
-    )?.focus({ preventScroll: true });
-  }
-  function visibleResult(id?: string) {
-    if (!id) return;
-    const posts = host.current?.querySelectorAll<HTMLElement>(
-      `[data-post-id="${CSS.escape(id)}"]`,
-    );
-    return (
-      posts && Array.from(posts).find((row) => row.getClientRects().length)
-    );
-  }
-
   const notice = (message: string, retry?: () => void, alert = false) => (
     <Notice message={message} label={text.retry} retry={retry} alert={alert} />
   );
@@ -3063,122 +3009,32 @@ export function ChannelsWorkspace({
     collections.view?.kind === "mentions" &&
     collections.view.archivedChannels !== archivePolicy;
   const visibleSearchPanel = position || browser.handoff ? null : search.panel;
-  const traversalSource = browser.source;
-  const traversal =
-    position && !position.system && !savedSource ? browser.position : null;
-  const canReturnToResults = Boolean(traversal);
-  const traversedRow = traversal?.rowId;
-  const traversedFile = position?.resultFile;
-  const traversedPost = focusRequest?.post.id;
-  const traversedMatches =
-    traversedRow &&
-    traversalSource?.kind === "search" &&
-    traversalSource.tab === "posts"
-      ? traversalSource.model.getSnapshot().posts.matches?.[traversedRow]
-      : undefined;
-  const searchHighlight = useMemo(() => {
-    if (
-      traversalSource?.kind !== "search" ||
-      !traversedPost ||
-      !traversedRow ||
-      traversedRow !==
-        (traversalSource.tab === "files" ? traversedFile : traversedPost)
-    )
-      return null;
-    const pattern = searchResultPatterns(traversalSource.query.terms).post(
-      traversedMatches,
-    );
-    return pattern ? { pattern, postId: traversedPost } : null;
-  }, [
+  const {
     traversalSource,
-    traversedRow,
-    traversedFile,
-    traversedPost,
-    traversedMatches,
-  ]);
-  const focusRevokedResult = useEffectEvent(() =>
-    visibleResult(focusRequest?.post.id)?.focus({ preventScroll: true }),
-  );
-  useEffect(() => {
-    if (!resultRevocation || feedbackDeferred) return;
-    const timer = window.setTimeout(
-      browser.dismissRevocation,
-      workspaceFeedbackDuration,
-    );
-    return () => window.clearTimeout(timer);
-  }, [resultRevocation, browser.dismissRevocation, feedbackDeferred]);
-  useLayoutEffect(() => {
-    if (resultRevocation?.focus) focusRevokedResult();
-  }, [resultRevocation]);
-  function returnToResults(control?: HTMLButtonElement) {
-    const back =
-      control ??
-      host.current?.querySelector<HTMLButtonElement>(
-        ".result-traversal .collection-step-back",
-      );
-    if (browser.attempt && !browser.attempt.failure) browser.cancelPending();
-    else if (back) void browser.back(back);
-  }
-  const returnedStepControl = useRef<number>(0);
-  function retainResultControl(event: FocusEvent) {
-    const request = focusRequest;
-    const arrow = position?.resultArrow;
-    const post = event.target;
-    if (
-      !request ||
-      !arrow ||
-      returnedStepControl.current === request.requestId ||
-      !(post instanceof HTMLElement) ||
-      post.dataset.postId !== request.post.id ||
-      !post.hasAttribute("data-navigation-target")
-    )
-      return;
-    returnedStepControl.current = request.requestId;
-    requestAnimationFrame(() => {
-      if (document.activeElement !== post || !post.isConnected) return;
-      const bar = host.current?.querySelector(".result-traversal");
-      const target = bar?.querySelector<HTMLButtonElement>(
-        `[data-result-action="${arrow}"]:enabled:not([aria-disabled="true"])`,
-      );
-      (
-        target ??
-        bar?.querySelector<HTMLButtonElement>(
-          '[data-result-action]:enabled:not([aria-disabled="true"]):not([data-result-action="end"])',
-        )
-      )?.focus({ preventScroll: true });
-    });
-  }
-  useLayoutEffect(() => {
-    const ticket = browser.handoff;
-    if (!ticket || ticket.teamId !== team.id || ticket.rid !== connection.rid)
-      return;
-    const { source, initial, rowId, scroll, channelId, index } = ticket;
-    if (source.kind === "search" && source.policy !== search.policyKey) {
-      browser.revoke();
-      return;
-    }
-    if (!browser.accept(ticket)) return;
-    if (source.kind === "search")
-      search.restoreSource(source, {
-        id: rowId,
-        scroll,
-        reveal: initial !== rowId,
-        index,
-      });
-    else collections.restoreRow(rowId, index);
-    if (channelId) {
-      setSelected({ id: channelId, focus: false });
-      restoreConversation(channelId, source.reading);
-    }
-    setPage("conversation");
+    traversal,
+    searchHighlight,
+    returnToResults,
+    returnToSaved,
+    endCollection,
+    endTraversal,
+    retainResultControl,
+  } = useWorkspaceResultReturn({
+    workspace,
+    position,
+    host,
+    search,
+    collections,
+    feedbackDeferred,
+    discardInfo: info.discard,
+    onHandoff(channelId, reading) {
+      if (channelId) {
+        setSelected({ id: channelId, focus: false });
+        restoreConversation(channelId, reading);
+      }
+      setPage("conversation");
+    },
   });
-  useLayoutEffect(() => {
-    if (
-      traversalSource?.kind === "search" &&
-      traversalSource.policy !== search.policyKey
-    )
-      browser.revoke();
-  }, [traversalSource, search.policyKey, browser.revoke]);
+  const canReturnToResults = Boolean(traversal);
   const manualThread =
     activeThread && closedRequest === position?.request.requestId;
   const visit = useWorkspaceEventVisit({
@@ -4785,6 +4641,13 @@ export function ChannelsWorkspace({
     await flushVisibleDrafts(connection);
     return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
   }
+  const resultStepBlocked =
+    !online ||
+    workspace.messages.dialogOpen ||
+    Boolean(attachments.selected) ||
+    cardViewer !== null ||
+    Boolean(reader.opening) ||
+    Boolean(actions.anchor);
   const content = (
     <div
       ref={host}
@@ -5464,14 +5327,7 @@ export function ChannelsWorkspace({
                     team={teamName}
                     attempt={browser.attempt}
                     open={resultOpening.step}
-                    blocked={
-                      !online ||
-                      workspace.messages.dialogOpen ||
-                      Boolean(attachments.selected) ||
-                      cardViewer !== null ||
-                      Boolean(reader.opening) ||
-                      Boolean(actions.anchor)
-                    }
+                    blocked={resultStepBlocked}
                     back={returnToResults}
                     end={endTraversal}
                   >
@@ -5513,14 +5369,7 @@ export function ChannelsWorkspace({
                         partial: collectionOrigin.partial,
                         open: stepCollection,
                       }}
-                      blocked={
-                        !online ||
-                        workspace.messages.dialogOpen ||
-                        Boolean(attachments.selected) ||
-                        cardViewer !== null ||
-                        Boolean(reader.opening) ||
-                        Boolean(actions.anchor)
-                      }
+                      blocked={resultStepBlocked}
                       back={returnToCollection}
                       end={endCollection}
                     >
