@@ -1537,11 +1537,8 @@ export async function openAccountRestConnection(
         const { channelId } = destination;
         // Publish the accepted membership transition in commit order.
         if (denial) historyChanges.sourceChanged(channelId, { kind: "left" });
-        else if (
-          result?.kind === "uncached" &&
-          historyChanges.hasLeft(channelId)
-        )
-          historyChanges.sourceChanged(channelId, { kind: "joined" });
+        else if (result?.kind === "uncached")
+          historyChanges.confirmMembership(channelId);
       }
       if (denial && result?.kind === "archived" && result.channelId)
         historyChanges.notifyAccess(result.channelId, signal, {

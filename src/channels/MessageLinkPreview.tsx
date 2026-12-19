@@ -164,6 +164,7 @@ function Permalink({
     let revision = 0;
     let projecting: AbortController | undefined;
     let interrupted = false;
+    let accessPending = false;
     let checking:
       | { controller: AbortController; localChanged: boolean }
       | undefined;
@@ -253,6 +254,7 @@ function Permalink({
       try {
         const post = await getPost(false);
         if (!current()) return;
+        accessPending = false;
         // A newer history notice can supersede a cutoff read. Every saved
         // read must respect loss of a previously available body.
         if (sourcePost && !post) {
@@ -262,11 +264,19 @@ function Permalink({
         if (interrupted && post && !checking) read(true);
         await project(post, current);
       } catch {
-        if (current()) setQuoted(undefined);
+        if (current()) {
+          if (accessPending) invalidate();
+          else setQuoted(undefined);
+        }
       }
     }
     async function check() {
       if (!online) return;
+      // The deadline or a reconnect may precede the saved access decision.
+      if (accessPending) {
+        interrupted = true;
+        return;
+      }
       interrupted = false;
       if (backoff.current.at) return scheduleRetry();
       checking?.controller.abort();
@@ -323,6 +333,7 @@ function Permalink({
       setQuoted(undefined);
     }
     function invalidate() {
+      accessPending = false;
       interrupted = false;
       cancelRetry?.();
       cancelRetry = undefined;
@@ -336,6 +347,7 @@ function Permalink({
       if (!canRead() || owner.signal.aborted) return;
       // Fence any captured snapshot, but preserve Retry-After. A new
       // membership-checked read can restore the body during backoff.
+      accessPending = !!sourcePost;
       if (!sourcePost && interrupted) read(true);
       void saved();
     }

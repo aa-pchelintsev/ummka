@@ -1286,3 +1286,42 @@ test("a newer saved read still cancels a restricted quote retry after a cutoff",
     vi.useRealTimers();
   }
 });
+
+test.each([true, false])(
+  "a cutoff holds a due retry through the latest saved check (readable: %s)",
+  async (readable) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader();
+      const rootId = "r".repeat(26);
+      const reply = { ...source, rootId };
+      const held = pendingQuote();
+      reader.local.mockReturnValueOnce(
+        held.promise.then(() => (readable ? reply : null)),
+      );
+      reader.remote.mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+          "Busy",
+        ),
+      );
+      renderQuote(reader.connection, undefined, await preparedQuote(reply));
+      await tick(4999);
+      act(() =>
+        reader.notify(undefined, [], undefined, undefined, undefined, [
+          { kind: "cutoff", rootId, time: 1 },
+        ]),
+      );
+      await tick(1);
+      act(() => reader.change({ kind: "reconcile" }));
+      expect(reader.remote).toHaveBeenCalledOnce();
+      await act(async () => held.resolve(reply));
+      await tick(5000);
+      expect(reader.remote).toHaveBeenCalledTimes(readable ? 2 : 1);
+      expect(Boolean(screen.queryByText("Updated quote"))).toBe(readable);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);

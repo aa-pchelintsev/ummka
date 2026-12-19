@@ -246,3 +246,22 @@ test("a committed root deletion retires a private thread beyond the retained his
   author.close();
   peer.close();
 });
+
+test("a signed sidebar restores a departed source once, without waiting for another destination", async () => {
+  const history = createChannelHistoryChanges();
+  const notice = vi.fn(),
+    other = vi.fn();
+  history.subscribe("room", vi.fn(), undefined, notice);
+  history.subscribe("other", vi.fn(), undefined, other);
+  const channels = [{ id: "room" }, { id: "other" }];
+  history.sourceChanged("room", { kind: "left" });
+  await history.sidebar("team", channels, true);
+  expect(history.hasLeft("room")).toBe(true);
+  expect(notice).toHaveBeenCalledOnce();
+  await history.sidebar("team", channels);
+  await history.sidebar("team", channels);
+  expect(history.hasLeft("room")).toBe(false);
+  expect(notice.mock.calls).toEqual([[{ kind: "left" }], [{ kind: "joined" }]]);
+  expect(other).not.toHaveBeenCalled();
+  history.close();
+});
