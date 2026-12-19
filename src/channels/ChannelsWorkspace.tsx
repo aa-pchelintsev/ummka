@@ -185,7 +185,11 @@ import {
   readingCollection,
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
-import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
+import {
+  LocalCollectionBar,
+  ResultTraversalBar,
+  resultBackLabel,
+} from "./ResultTraversalBar.tsx";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
 import { restoreReadingLink } from "./restore-reading-link.ts";
 import { SearchMark } from "./SearchMark.tsx";
@@ -3609,20 +3613,7 @@ export function ChannelsWorkspace({
     if (settings && !readingBlocked)
       readingReturn?.back(settings.collapsedThreads);
   }
-  const traversalLabel =
-    traversalSource?.kind === "search"
-      ? searchCopy[language].back
-      : traversalSource?.kind === "pins"
-        ? collectionLabels.pinsBack
-        : collectionLabels.savedBack;
-  const collectionLabel =
-    collectionDestination?.kind === "reactions"
-      ? reactionLabels.back
-      : collectionDestination?.kind === "mentions"
-        ? mentionLabels.back
-        : collectionDestination?.kind === "pins"
-          ? collectionLabels.pinsBack
-          : collectionLabels.savedBack;
+  const traversalLabel = resultBackLabel(language, traversalSource?.kind);
   const back = workspaceBack({
     settings: settingsOpen ? () => setSettingsOpen(null) : null,
     menu: channelMenuOpen ? leaveChannelMenu : null,
@@ -3657,7 +3648,10 @@ export function ChannelsWorkspace({
       ? { label: traversalLabel, run: returnToResults }
       : null,
     collection: collectionDestination
-      ? { label: collectionLabel, run: collectionNavigation.back }
+      ? {
+          label: resultBackLabel(language, collectionDestination.kind),
+          run: collectionNavigation.back,
+        }
       : null,
     collectionList:
       collections.view && !position ? () => collections.close() : null,
@@ -4886,43 +4880,17 @@ export function ChannelsWorkspace({
                     {collectionReadingStatus}
                   </ResultTraversalBar>
                 )}
-                {localCollection &&
-                  (localCollection.kind === "pins" ? (
-                    <CollectionReturnBar>
-                      <CollectionReturnButton
-                        onClick={collectionNavigation.back}
-                      >
-                        {collectionLabel}
-                      </CollectionReturnButton>
-                    </CollectionReturnBar>
-                  ) : (
-                    <CollectionResultSteps
-                      name={
-                        localCollection.kind === "reactions"
-                          ? reactionLabels.title
-                          : localCollection.kind === "mentions"
-                            ? mentionLabels.title
-                            : collectionLabels.saved
-                      }
-                      icon={
-                        localCollection.kind === "reactions" ? (
-                          <ReactionIcon />
-                        ) : localCollection.kind === "mentions" ? (
-                          <MentionMark />
-                        ) : (
-                          <CollectionMark kind="all" />
-                        )
-                      }
-                      backLabel={collectionLabel}
-                      language={language}
-                      steps={localCollection.steps}
-                      blocked={resultStepBlocked}
-                      back={collectionNavigation.back}
-                      end={endCollection}
-                    >
-                      {collectionReadingStatus}
-                    </CollectionResultSteps>
-                  ))}
+                {localCollection && (
+                  <LocalCollectionBar
+                    collection={localCollection}
+                    language={language}
+                    blocked={resultStepBlocked}
+                    back={collectionNavigation.back}
+                    end={endCollection}
+                  >
+                    {collectionReadingStatus}
+                  </LocalCollectionBar>
+                )}
               </>
             )
           )

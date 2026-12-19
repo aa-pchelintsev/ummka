@@ -5,13 +5,91 @@ import type {
   useResultBrowser,
 } from "../entry/use-result-browser.ts";
 import { CollectionResultSteps } from "./CollectionResultSteps.tsx";
+import {
+  CollectionReturnBar,
+  CollectionReturnButton,
+} from "./CollectionReturnBar.tsx";
 import { collectionCopy } from "./collection-copy.ts";
+import { MentionMark, mentionCopy } from "./MentionsPane.tsx";
 import { CollectionMark } from "./PostCollectionPane.tsx";
+import { ReactionIcon } from "./PublishedPostReactions.tsx";
+import { reactionCopy } from "./ReactionsPane.tsx";
 import { SearchMark } from "./SearchMark.tsx";
 import { searchCopy } from "./search-copy.ts";
+import type { useCollectionNavigation } from "./use-collection-navigation.ts";
 
 type Position = NonNullable<ReturnType<typeof useResultBrowser>["position"]>;
 type Attempt = ReturnType<typeof useResultBrowser>["attempt"];
+
+type LocalCollection = NonNullable<
+  ReturnType<typeof useCollectionNavigation>["local"]
+>;
+
+export function resultBackLabel(
+  language: EntryLanguage,
+  kind: ResultSource["kind"] | LocalCollection["kind"] | undefined,
+) {
+  switch (kind) {
+    case "search":
+      return searchCopy[language].back;
+    case "pins":
+      return collectionCopy[language].pinsBack;
+    case "reactions":
+      return reactionCopy[language].back;
+    case "mentions":
+      return mentionCopy[language].back;
+    default:
+      return collectionCopy[language].savedBack;
+  }
+}
+
+export function LocalCollectionBar({
+  collection: { kind, steps },
+  language,
+  blocked,
+  back,
+  end,
+  children,
+}: {
+  collection: LocalCollection;
+  language: EntryLanguage;
+  blocked: boolean;
+  back: () => void;
+  end: (control: HTMLButtonElement) => void;
+  children?: ReactNode;
+}) {
+  const backLabel = resultBackLabel(language, kind);
+  if (kind === "pins")
+    return (
+      <CollectionReturnBar>
+        <CollectionReturnButton onClick={back}>
+          {backLabel}
+        </CollectionReturnButton>
+      </CollectionReturnBar>
+    );
+  const heading =
+    kind === "reactions"
+      ? { name: reactionCopy[language].title, icon: <ReactionIcon /> }
+      : kind === "mentions"
+        ? { name: mentionCopy[language].title, icon: <MentionMark /> }
+        : {
+            name: collectionCopy[language].saved,
+            icon: <CollectionMark kind="all" />,
+          };
+  return (
+    <CollectionResultSteps
+      {...heading}
+      backLabel={backLabel}
+      language={language}
+      steps={steps}
+      blocked={blocked}
+      back={back}
+      end={end}
+    >
+      {children}
+    </CollectionResultSteps>
+  );
+}
 
 export function ResultTraversalBar({
   source,
@@ -76,13 +154,7 @@ export function ResultTraversalBar({
           : undefined
       }
       language={language}
-      backLabel={
-        searching
-          ? search.back
-          : pins
-            ? collection.pinsBack
-            : collection.savedBack
-      }
+      backLabel={resultBackLabel(language, source.kind)}
       steps={{
         rowId: position.rowId,
         index: position.number - 1,
