@@ -88,13 +88,13 @@
 }
 .draft-box .draft-attachments {
   box-sizing: border-box;
-  max-height: min(20vh, 12rem, var(--draft-files-limit, 100vh));
+  max-height: 20vh;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 @media (max-height: 360px) {
   .draft-box .draft-attachments {
-    max-height: min(58px, var(--draft-files-limit, 100vh));
+    max-height: 58px;
     padding-block: 2px;
   }
 }

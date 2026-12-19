@@ -35,6 +35,8 @@ export function useComposerHeight(
     const content = pane.querySelector<HTMLElement>(
       ".channels-conversation-body, .channels-pane-body",
     );
+    const thread = wrap.closest(".thread-window");
+    const feed = thread?.querySelector(".timeline-frame");
     let width = 0;
     let text: string | undefined;
     let line = 0;
@@ -51,25 +53,48 @@ export function useComposerHeight(
       }
       const height =
         pane.clientHeight - parseFloat(getComputedStyle(pane).paddingBottom);
-      const room = height / 2 - (box.offsetHeight - body.offsetHeight);
       // Count only space below the header and banners. In a short window
       // the send row takes priority over a second line of text.
       const top = content
         ? content.getBoundingClientRect().top - pane.getBoundingClientRect().top
         : 0;
-      const available = height - top - (wrap.offsetHeight - body.offsetHeight);
+      // In threads the read status and other fixed notices share the
+      // pane body with the feed. Even a fully collapsed feed leaves a gap.
+      const notices = feed
+        ? Math.max(
+            0,
+            wrap.getBoundingClientRect().top -
+              feed.getBoundingClientRect().bottom,
+          )
+        : 0;
+      const space = height - top - notices;
       const files = box.querySelector<HTMLElement>(".draft-attachments");
       if (files) {
         const minimum = Math.max(
           line,
           parseFloat(getComputedStyle(field).minHeight),
         );
+        const controls =
+          wrap.offsetHeight - body.offsetHeight - files.offsetHeight;
+        // Older Android WebViews cannot combine these caps with CSS min().
+        const preferred =
+          window.innerHeight <= 360
+            ? 58
+            : Math.min(
+                window.innerHeight / 5,
+                12 *
+                  parseFloat(
+                    getComputedStyle(document.documentElement).fontSize,
+                  ),
+              );
         const cap = Math.max(
           0,
-          Math.floor(available + files.offsetHeight - minimum),
+          Math.floor(Math.min(preferred, space - controls - minimum)),
         );
-        files.style.setProperty("--draft-files-limit", `${cap}px`);
+        files.style.maxHeight = `${cap}px`;
       }
+      const room = height / 2 - (box.offsetHeight - body.offsetHeight);
+      const available = space - (wrap.offsetHeight - body.offsetHeight);
       const lines = Math.min(
         Math.max(2, Math.round(room / line)),
         Math.max(1, Math.floor(available / line)),
@@ -96,13 +121,26 @@ export function useComposerHeight(
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(schedule);
-    if (!observer) window.addEventListener("resize", schedule);
+    // A notice can appear when the feed already has zero height. On
+    // older WebViews, DOM changes also cover tool and file list toggles.
+    const mutations = new MutationObserver(schedule);
+    if (thread) mutations.observe(thread, { childList: true });
+    if (!observer) {
+      window.addEventListener("resize", schedule);
+      mutations.observe(pane, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    }
+    if (feed) observer?.observe(feed);
     observer?.observe(pane);
     observer?.observe(wrap);
     observer?.observe(box);
     observer?.observe(body);
     if (content) observer?.observe(content);
     return () => {
+      mutations.disconnect();
       observer?.disconnect();
       window.removeEventListener("resize", schedule);
       cancelAnimationFrame(frame);

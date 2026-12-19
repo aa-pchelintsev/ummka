@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { useComposerHeight } from "./use-composer-height.ts";
@@ -9,14 +9,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function Composer({ text, files = false }: { text: string; files?: boolean }) {
+function Composer({
+  text,
+  files = false,
+  format = false,
+  thread = false,
+}: {
+  text: string;
+  files?: boolean;
+  format?: boolean;
+  thread?: boolean;
+}) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useComposerHeight(ref, text, false);
   return (
-    <main className="channels-conversation" style={{ paddingBottom: 0 }}>
+    <main
+      className={
+        thread ? "channels-thread thread-window" : "channels-conversation"
+      }
+      style={{ paddingBottom: 0 }}
+    >
+      {thread && <div className="timeline-frame" />}
       <div className="draft-wrap">
         <div className="draft-box">
-          {files && <div className="composer-format-row" />}
+          {format && <div className="composer-format-row" />}
           <textarea
             ref={ref}
             readOnly
@@ -57,11 +73,14 @@ test("a restored draft grows and shrinks without field-sizing or ResizeObserver"
   expect(field?.style.height).toBe("20px");
 });
 
-test("a short keyboard viewport reserves formatting, one text line and Send before sizing files", () => {
-  vi.spyOn(CSS, "supports").mockReturnValue(true);
+function shortViewport(height: number) {
+  vi.stubGlobal("innerHeight", height);
+  vi.spyOn(CSS, "supports").mockReturnValue(false);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(390);
-  // Of 260px the app and channel headers occupy 97px.
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(163);
+  // The app and channel headers occupy 97px.
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(
+    height - 97,
+  );
   vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(
     function (this: HTMLElement): number {
       if (this.matches("textarea")) return 27;
@@ -72,15 +91,45 @@ test("a short keyboard viewport reserves formatting, one text line and Send befo
         (sum, child) => sum + (child as HTMLElement).offsetHeight,
         0,
       );
-      if (this.matches(".draft-attachments")) return Math.min(children, 58);
+      if (this.matches(".draft-attachments"))
+        return Math.min(children, parseFloat(this.style.maxHeight) || 58);
       // Borders, margins, toolbar padding and the typing indicator.
       return children + (this.matches(".draft-wrap") ? 49 : 0);
     },
   );
-  const { container } = render(<Composer files text={"Line\n".repeat(60)} />);
+}
+
+const long = "Line\n".repeat(60);
+test("without ResizeObserver, adding files and opening formatting refits the same short draft", async () => {
+  vi.stubGlobal("ResizeObserver", undefined);
+  shortViewport(260);
+  const { container, rerender } = render(<Composer text={long} />);
+  rerender(<Composer files text={long} />);
   const files = container.querySelector<HTMLElement>(".draft-attachments");
-  expect(files?.style.getPropertyValue("--draft-files-limit")).toBe("18px");
+  await waitFor(() => expect(files?.style.maxHeight).toBe("53px"));
+  rerender(<Composer files format text={long} />);
+  await waitFor(() => expect(files?.style.maxHeight).toBe("18px"));
   expect(
     files?.parentElement?.style.getPropertyValue("--draft-text-limit"),
   ).toBe("20px");
+  rerender(<Composer files text={long} />);
+  await waitFor(() => expect(files?.style.maxHeight).toBe("53px"));
+});
+
+test("a thread read notice takes space from files even when the feed has collapsed", async () => {
+  shortViewport(300);
+  const { container } = render(<Composer thread files format text={long} />);
+  const files = container.querySelector<HTMLElement>(".draft-attachments");
+  expect(files?.style.maxHeight).toBe("58px");
+  const wrap = container.querySelector(".draft-wrap");
+  if (!wrap) throw Error("missing composer");
+  const notice = document.createElement("div");
+  notice.className = "thread-view-status";
+  vi.spyOn(wrap, "getBoundingClientRect").mockImplementation(
+    () => new DOMRect(0, notice.isConnected ? 44 : 0, 390, 140),
+  );
+  wrap.before(notice);
+  await waitFor(() => expect(files?.style.maxHeight).toBe("14px"));
+  notice.remove();
+  await waitFor(() => expect(files?.style.maxHeight).toBe("58px"));
 });

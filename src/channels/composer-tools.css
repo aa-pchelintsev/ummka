@@ -70,7 +70,10 @@
 }
 .draft-box .composer-preview {
   box-sizing: border-box;
+  max-height: var(--draft-text-limit, 240px);
+  min-height: 0;
   min-block-size: min(38px, var(--draft-text-limit, 38px));
+  padding: 0 7px;
   padding-block: clamp(0px, (var(--draft-text-limit, 3em) - 1.5em) / 2, 8px);
 }
 .composer-preview > ul {
