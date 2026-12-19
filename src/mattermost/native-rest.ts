@@ -3042,6 +3042,7 @@ export async function openAccountRestConnection(
               updateAt: post.updateAt,
               displayPriority: post.displayPriority,
               aiAttribution: post.aiAttribution,
+              webhookAuthor: post.webhookAuthor,
               channelMentions: post.channelMentions,
               ...(post.channelEvent && { channelEvent: post.channelEvent }),
               ...(post.threadSummary && {

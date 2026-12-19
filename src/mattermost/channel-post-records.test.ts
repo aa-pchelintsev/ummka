@@ -723,6 +723,66 @@ describe("channel post records", () => {
       expect(change).not.toHaveProperty("fromWebhook");
     else expect(change).toHaveProperty("fromWebhook", observed);
   });
+  it("keeps a webhook label on its own post and only with a canonical marker", () => {
+    const read = (props: object) => changes({ [root]: { ...post, props } })[0];
+    const fields = {
+      override_username: " kustomize-controller ",
+      use_user_icon: "true",
+      webhook_display_name: "FluxCD",
+    };
+    expect(read(fields)).not.toHaveProperty("webhookAuthor");
+    expect(read({ ...fields, from_webhook: true })).not.toHaveProperty(
+      "webhookAuthor",
+    );
+    expect(read({ ...fields, from_webhook: "true" })).toMatchObject({
+      userId: post.user_id,
+      webhookAuthor: { username: "kustomize-controller", userIcon: "always" },
+    });
+    for (const use_user_icon of ["1", "false"]) {
+      expect(read({ from_webhook: "true", use_user_icon })).toHaveProperty(
+        "webhookAuthor",
+        { userIcon: "desktop" },
+      );
+    }
+    for (const use_user_icon of [null, true, ""]) {
+      expect(read({ from_webhook: "true", use_user_icon })).toHaveProperty(
+        "webhookAuthor",
+        {},
+      );
+    }
+    for (const override_username of [null, 12, "  "]) {
+      expect(read({ from_webhook: "true", override_username })).toHaveProperty(
+        "webhookAuthor",
+        {},
+      );
+    }
+  });
+
+  it.each(["keep", "refresh"] as const)(
+    "merges webhook details with their origin (%s)",
+    (equal) => {
+      const prior = { updateAt: 10, fromWebhook: true };
+      const named = {
+        ...prior,
+        webhookAuthor: { username: "build" },
+      };
+      expect(mergePostObservation(prior, named, equal)).toMatchObject(named);
+      expect(mergePostObservation(named, prior, equal)).toMatchObject(named);
+      const cleared = {
+        ...prior,
+        updateAt: 11,
+        webhookAuthor: {},
+      };
+      expect(mergePostObservation(named, cleared, equal)).toEqual(cleared);
+      expect(mergePostObservation(cleared, named, equal)).toEqual(cleared);
+      const personal = { updateAt: 12, fromWebhook: false };
+      expect(mergePostObservation(named, personal, equal)).toEqual(personal);
+      expect(
+        mergePostObservation(personal, { ...named, updateAt: 12 }, equal),
+      ).toEqual(personal);
+    },
+  );
+
   it("distinguishes a requested acknowledgement list, a confirmed empty list and a disabled request", () => {
     const userId = "u".repeat(26);
     const participant = {

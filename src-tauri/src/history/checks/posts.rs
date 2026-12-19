@@ -39,6 +39,7 @@ fn save(id: &str, channel: &str, root: Option<&str>, version: i64, text: &str) -
         channel_event: None,
         has_saved_event_reply: None,
         from_webhook: None,
+        webhook_author: None,
         display_priority: None,
         ai_attribution: None,
         channel_mentions: None,
@@ -1442,5 +1443,75 @@ fn upgrades_populated_history_and_refreshes_only_confirmed_origin() -> Result<()
     println!(
         "SQLite rejected the interrupted v29 migration, then kept v28 history and attachment positions, refreshed both origins, and rejected a late observation after deletion."
     );
+    Ok(())
+}
+
+#[test]
+fn webhook_author_backfills_on_equal_revision_and_clears_on_edit() -> Result<(), HistoryError> {
+    use crate::history::{
+        posts::{UserIcon, WebhookAuthor},
+        schema::MIGRATIONS,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let alice = account(URL, ALICE);
+    let prior = &MIGRATIONS[..105];
+    let mut old = HistoryDatabase::open_with(root.path(), URL, prior)?;
+    let owner = old.restore(&alice)?;
+    old.write(&owner, |tx| {
+        tx.execute("INSERT INTO deleted_emoji(emoji_id) VALUES (?1)", [OTHER])?;
+        tx.execute(
+            "INSERT INTO history_post(id,channel_id,user_id,create_at,update_at,edit_at,type,message,hashtags,is_pinned,from_webhook)
+             VALUES (?1,?2,?3,50,51,51,'slack_attachment','cached','',0,1)",
+            params![ROOT, CHANNEL, ALICE],
+        )?;
+        Ok(())
+    })?;
+    drop(old);
+    let mut view = AccountHistory::open(root.path(), &alice)?;
+    assert_eq!(view.read_post(ROOT)?.unwrap().webhook_author, None);
+    let observed = |version, name: Option<&str>| {
+        let PostChange::Save(mut post) = save(ROOT, CHANNEL, None, version, "remote") else {
+            unreachable!()
+        };
+        post.from_webhook = Some(true);
+        post.webhook_author = Some(WebhookAuthor {
+            username: name.map(str::to_owned),
+            user_icon: Some(UserIcon::Desktop),
+        });
+        PostChange::Save(post)
+    };
+    apply(&mut view, CHANNEL, &[observed(51, Some("controller"))])?;
+    drop(view);
+    assert_eq!(
+        HistoryDatabase::open_with(root.path(), URL, prior).err(),
+        Some(HistoryError::UnsupportedSchema)
+    );
+    let mut view = AccountHistory::open(root.path(), &alice)?;
+    assert!(view.read(|tx| {
+        tx.prepare("SELECT 1 FROM deleted_emoji WHERE emoji_id=?1")?
+            .exists([OTHER])
+    })?);
+    let post = view.read_post(ROOT)?.unwrap();
+    assert_eq!(post.user_id, ALICE);
+    assert_eq!(post.message, "cached");
+    let author = post.webhook_author.unwrap();
+    assert_eq!(author.username.as_deref(), Some("controller"));
+    assert_eq!(author.user_icon, Some(UserIcon::Desktop));
+    apply(&mut view, CHANNEL, &[observed(52, None)])?;
+    apply(&mut view, CHANNEL, &[observed(51, Some("late"))])?;
+    assert_eq!(
+        view.read_post(ROOT)?
+            .unwrap()
+            .webhook_author
+            .unwrap()
+            .username,
+        None
+    );
+    let PostChange::Save(mut personal) = save(ROOT, CHANNEL, None, 53, "personal") else {
+        unreachable!()
+    };
+    personal.from_webhook = Some(false);
+    apply(&mut view, CHANNEL, &[PostChange::Save(personal)])?;
+    assert_eq!(view.read_post(ROOT)?.unwrap().webhook_author, None);
     Ok(())
 }
