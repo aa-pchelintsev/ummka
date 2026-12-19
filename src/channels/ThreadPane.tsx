@@ -2454,7 +2454,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       isReadingVisible(pane)
     ) {
       const row =
-        focused && pane.contains(focused)
+        focused && focused !== pane && pane.contains(focused)
           ? focused.closest<HTMLElement>("[data-post-id]")
           : this.postRow(pane, previous.focusedId);
       if (row?.dataset.postId) {

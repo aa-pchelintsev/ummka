@@ -17,6 +17,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
 import { isMobile } from "../build-platform.ts";
@@ -2249,16 +2250,28 @@ async function openLinkedReply(
   };
 }
 
-test.each(["up", "down"] as const)(
-  "a notification keeps the linked reply visible with focus in the editor (%s first)",
-  async (first) => {
+test.each([
+  ["up", "editor"],
+  ["down", "editor"],
+  ["up", "feed"],
+  ["down", "feed"],
+] as const)(
+  "a notification keeps the linked reply visible (%s first, focus on %s)",
+  async (first, focus) => {
     const { feed, row, editor, start, settle } = await openLinkedReply();
-    act(() => editor.focus());
+    const control = focus === "feed" ? feed : editor;
+    if (focus === "feed") {
+      const firstButton = start.querySelector("button");
+      if (!firstButton) throw Error("Missing root control");
+      act(() => firstButton.focus());
+      await userEvent.tab({ shift: true });
+      expect(document.activeElement === feed).toBe(true);
+    } else act(() => editor.focus());
     for (const edge of [first, first === "up" ? "down" : "up"] as const) {
       await settle(edge);
       if (first === "down" && edge === "down")
         expect(feed.contains(start)).toBe(true);
-      expect(document.activeElement).toBe(editor);
+      expect(document.activeElement).toBe(control);
       expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
       expect(row.getBoundingClientRect().bottom).toBeLessThanOrEqual(
         feed.clientHeight,
