@@ -609,10 +609,8 @@ test("the visible reactions edge reads the next local page offline", async () =>
     const opener = await screen.findByRole("button", {
       name: "Reactions to my messages",
     });
-    await act(async () => {
-      fireEvent.click(opener);
-    });
-    const load = screen.getByRole("button", { name: "Load more" });
+    fireEvent.click(opener);
+    const load = await screen.findByRole("button", { name: "Load more" });
     const visible = markers.get(load);
     if (!visible) throw new Error("Missing reaction page observer");
     read.mockResolvedValueOnce({
