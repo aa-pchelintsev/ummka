@@ -89,3 +89,26 @@ export function useChannelFocus(
     focusCreatedChannel,
   };
 }
+
+export function useClosedFavoriteFocus(host: RefObject<HTMLElement | null>) {
+  const closeFocus = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const opener = closeFocus.current;
+    if (!opener || (opener.isConnected && document.activeElement === opener))
+      return;
+    closeFocus.current = null;
+    if (!opener.isConnected && document.activeElement === document.body)
+      (
+        host.current?.querySelector<HTMLElement>('[aria-current="page"]') ??
+        host.current?.querySelector<HTMLElement>(".channels-team")
+      )?.focus({ preventScroll: true });
+  });
+  return (id: string) => {
+    const focus = document.activeElement;
+    if (
+      focus instanceof HTMLButtonElement &&
+      focus.dataset.sidebarFavorite === id
+    )
+      closeFocus.current = focus;
+  };
+}
