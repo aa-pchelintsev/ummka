@@ -152,6 +152,13 @@ export async function checkOfflineWindows(origin: string) {
         })) !== null
       )
         throw Error("known empty and unknown channel histories differ");
+      const candidates = ["u".repeat(26), "f".repeat(26), channelId];
+      if (
+        (await connection.firstReadableChannel(candidates, false)) !==
+          candidates[1] ||
+        (await connection.firstReadableChannel(candidates, true)) !== channelId
+      )
+        throw Error("offline channel choice lost sidebar order or thread mode");
       for (const query of [
         { ...latest, limit: 0 },
         { ...latest, limit: 201 },
@@ -171,6 +178,10 @@ export async function checkOfflineWindows(origin: string) {
       "unknown_connection",
     );
     await expectCode(
+      connection.firstReadableChannel([channelId], false),
+      "unknown_connection",
+    );
+    await expectCode(
       connection.readChannelWindow(latest),
       "unknown_connection",
     );
@@ -179,6 +190,14 @@ export async function checkOfflineWindows(origin: string) {
     `${origin}/offline-history/one`,
   );
   try {
+    await expectCode(
+      invoke("first_readable_channel", {
+        rid: publicConnection.rid,
+        channels: [channelId],
+        collapsedThreads: false,
+      }),
+      "session_unavailable",
+    );
     await expectCode(
       invoke("read_channel_window", {
         rid: publicConnection.rid,

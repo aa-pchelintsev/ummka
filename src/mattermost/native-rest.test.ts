@@ -1577,6 +1577,16 @@ test("a local read uses only this account's native resource and keeps an unknown
     "https://chat.example.test",
     "a".repeat(26),
   );
+  const channels = ["x".repeat(26), localQuery.channelId];
+  ipc.mockResolvedValueOnce(localQuery.channelId);
+  await expect(account.firstReadableChannel(channels, true)).resolves.toBe(
+    localQuery.channelId,
+  );
+  expect(ipc).toHaveBeenLastCalledWith("first_readable_channel", {
+    rid: 27,
+    channels,
+    collapsedThreads: true,
+  });
   ipc.mockResolvedValueOnce(null);
   await expect(account.readChannelWindow(localQuery)).resolves.toBeNull();
   expect(ipc).toHaveBeenLastCalledWith("read_channel_window", {
@@ -2801,6 +2811,7 @@ test("passes the canonical installation and closes the exact native handle", asy
   expect(connection.rid).toBe(41);
   expect(ipc).toHaveBeenNthCalledWith(1, "open_rest_connection", { basePath });
   expect("signOut" in connection).toBe(false);
+  expect("firstReadableChannel" in connection).toBe(false);
   expect("readChannelWindow" in connection).toBe(false);
   expect("stagePost" in connection).toBe(false);
   for (const write of [
@@ -3286,6 +3297,7 @@ test("opens a native account by installation and user ID", async () => {
     "executeCardAction",
     "executeServerCommand",
     "fetchApi",
+    "firstReadableChannel",
     "forgetTeamSearch",
     "getOutgoingPostState",
     "getSavedPostPresentation",

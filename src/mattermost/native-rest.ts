@@ -4600,6 +4600,15 @@ export async function openAccountRestConnection(
     ) {
       return readStoredThreadWindow(query, signal);
     },
+    firstReadableChannel(channels: string[], collapsedThreads: boolean) {
+      return readWhileOpen(() =>
+        invoke<string | null>("first_readable_channel", {
+          rid,
+          channels,
+          collapsedThreads,
+        }),
+      );
+    },
     readChannelWindow(
       query: ChannelWindowQuery,
       { signal }: { signal?: AbortSignal } = {},

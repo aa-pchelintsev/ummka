@@ -788,6 +788,20 @@ pub(crate) async fn read_thread_window<R: Runtime>(
 }
 
 #[tauri::command]
+pub(crate) async fn first_readable_channel<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    channels: Vec<String>,
+    collapsed_threads: bool,
+) -> Result<Option<String>, ExchangeError> {
+    super::session(&webview, rid)?
+        .with_history(&webview.state::<AccountSessions>(), move |history| {
+            history.first_readable_channel(&channels, collapsed_threads)
+        })
+        .await
+}
+
+#[tauri::command]
 pub(crate) async fn read_channel_window<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
