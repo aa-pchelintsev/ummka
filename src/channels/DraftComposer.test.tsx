@@ -925,6 +925,18 @@ test("picker artwork fits the loaded image area without resizing its preview", a
   const { connection } = storage();
   const wide = { kind: "custom" as const, name: "wide", id: "e".repeat(26) };
   connection.readRecentEmoji.mockResolvedValue([wide]);
+  connection.readCustomEmojiPage.mockResolvedValue({
+    kind: "ready",
+    emoji: [
+      {
+        ...wide,
+        creatorId: "u".repeat(26),
+        createAt: 1,
+        updateAt: 1,
+        deleteAt: 0,
+      },
+    ],
+  });
   connection.imageSources.acquire.mockResolvedValue({
     url: "ummka-image://localhost/wide",
     result: async () => null,
@@ -932,12 +944,14 @@ test("picker artwork fits the loaded image area without resizing its preview", a
   render(<DraftComposer {...inputs(connection)} />);
   await field();
   fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
-  const tile = await screen.findByRole("gridcell", { name: wide.name });
+  const tile = await within(
+    screen.getByRole("rowgroup", { name: "Недавние" }),
+  ).findByRole("gridcell", { name: wide.name });
   const preview = screen
     .getByText(`:${wide.name}:`)
     .closest(".composer-emoji-preview");
   if (!preview) throw Error("Missing separate emoji preview");
-  await waitFor(() => expect(observed.size).toBeGreaterThanOrEqual(2));
+  await waitFor(() => expect(observed.size).toBeGreaterThanOrEqual(1));
   await act(async () => {
     for (const publish of observed) publish();
   });
@@ -964,41 +978,13 @@ test("switching the signed editor revokes the old image even if the new catalog 
     "matchMedia",
     vi.fn(() => ({ matches: false })),
   );
-  const observations = new Map<Element, (isIntersecting: boolean) => void>();
   vi.stubGlobal(
     "IntersectionObserver",
     class {
-      constructor(private readonly changed: IntersectionObserverCallback) {}
-      observe(target: HTMLElement) {
-        observations.set(target, (isIntersecting) => {
-          const rect = target.getBoundingClientRect();
-          this.changed(
-            [
-              {
-                target,
-                isIntersecting,
-                time: 0,
-                rootBounds: null,
-                intersectionRatio: isIntersecting ? 1 : 0,
-                boundingClientRect: rect,
-                intersectionRect: isIntersecting ? rect : new DOMRect(),
-              },
-            ],
-            this as unknown as IntersectionObserver,
-          );
-        });
-      }
+      observe() {}
       disconnect() {}
     },
   );
-  function intersection(option: HTMLElement) {
-    return waitFor(() => {
-      const face = option.querySelector(".composer-emoji-image");
-      const changed = face && observations.get(face);
-      if (!changed) throw Error("The visible option has no observer yet");
-      return changed;
-    });
-  }
   const createUrl = vi.fn(() => "blob:old-account-face");
   const revokeUrl = vi.fn();
   vi.stubGlobal(
@@ -1039,11 +1025,6 @@ test("switching the signed editor revokes the old image even if the new catalog 
     fireEvent.click(screen.getByRole("button", { name: "Вставить эмодзи" }));
   open();
   const old = await screen.findByRole("gridcell", { name: "account_only_old" });
-  const oldIntersection = await intersection(old);
-  expect(connection.imageSources.acquire).not.toHaveBeenCalled();
-  act(() => oldIntersection(false));
-  expect(connection.imageSources.acquire).not.toHaveBeenCalled();
-  await act(async () => oldIntersection(true));
   await waitFor(() =>
     expect(old.querySelector("img")?.src).toBe("blob:old-account-face"),
   );
@@ -1057,11 +1038,6 @@ test("switching the signed editor revokes the old image even if the new catalog 
   const replacement = await screen.findByRole("gridcell", {
     name: "account_only_new",
   });
-  const newIntersection = await intersection(replacement);
-  expect(next.imageSources.acquire).not.toHaveBeenCalled();
-  act(() => newIntersection(false));
-  expect(next.imageSources.acquire).not.toHaveBeenCalled();
-  await act(async () => newIntersection(true));
   expect(next.imageSources.acquire).toHaveBeenCalledExactlyOnceWith(
     { kind: "emoji", id: sameEmoji.id },
     expect.any(AbortSignal),

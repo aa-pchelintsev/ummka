@@ -32,6 +32,7 @@ pub(crate) use file_reservation::FileReservation;
 mod departure;
 pub use departure::ChannelMembershipUpdate;
 mod directory;
+pub(crate) mod emoji_cache;
 mod recent_emoji;
 pub(crate) use recent_emoji::RecentEmoji;
 mod recent_searches;

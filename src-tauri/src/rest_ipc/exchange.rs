@@ -27,6 +27,7 @@ pub(crate) enum ExchangeError {
     EventStreamFailed,
     Cancelled,
     SupersededPreference,
+    EmojiRetryAfter(u64),
     #[serde(untagged)]
     Transport(TransportError),
 }
@@ -46,6 +47,7 @@ impl Resource for Exchange {}
 
 pub(super) struct Session {
     pub(super) http: Arc<RestConnection>,
+    pub(super) emoji: super::image_resource::EmojiCache,
     resources: Mutex<ResourceTable>,
     pub(super) events: Mutex<super::events::WindowEvents>,
     // A new observer resumes only after the previous reader releases its committed position.
@@ -74,6 +76,7 @@ impl Session {
         let lifetime = http.lifetime();
         Self {
             http: Arc::new(http),
+            emoji: Default::default(),
             resources: Mutex::default(),
             events: Mutex::default(),
             event_position: AsyncMutex::default(),

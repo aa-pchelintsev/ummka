@@ -10,12 +10,20 @@ pub(crate) async fn read_recent_emoji<R: Runtime>(
     webview: Webview<R>,
     rid: ResourceId,
 ) -> Result<Vec<RecentEmoji>, ExchangeError> {
-    session(&webview, rid)?
+    let owner = session(&webview, rid)?;
+    let mut entries = owner
         .with_history(
             &webview.state::<AccountSessions>(),
             AccountHistory::read_recent_emoji,
         )
-        .await
+        .await?;
+    // A second window can reopen while the deletion is waiting for a writer.
+    if let Some(state) = owner.http.emoji_state() {
+        let missing = state.missing.lock().unwrap();
+        entries
+            .retain(|entry| !matches!(entry, RecentEmoji::Custom {id, ..} if missing.contains(id)));
+    }
+    Ok(entries)
 }
 
 #[tauri::command]

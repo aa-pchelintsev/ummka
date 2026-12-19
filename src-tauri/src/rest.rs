@@ -27,6 +27,64 @@ pub(crate) mod viewer_file;
 // metadata map with the original URLs as keys. Keep the complete read bounded.
 const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
 
+// Shared by windows and reconnects for the lifetime of the signed account.
+#[derive(Default)]
+pub(crate) struct EmojiState {
+    pub(crate) persistence: tokio::sync::Mutex<()>,
+    pub(crate) cache_unwritable: std::sync::atomic::AtomicBool,
+    pub(crate) missing: std::sync::Mutex<std::collections::HashSet<String>>,
+    resume: std::sync::Mutex<Option<std::time::Instant>>,
+}
+
+impl EmojiState {
+    fn observe_limit(&self, response: &Response, token: &SessionToken) {
+        if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let retry = response
+                .headers()
+                .get("retry-after")
+                .filter(|value| !token.appears_in(value.as_bytes()))
+                .and_then(|value| value.to_str().ok());
+            self.defer_prefetch(retry);
+        }
+    }
+
+    pub(crate) fn defer_prefetch(&self, retry: Option<&str>) {
+        use std::time::{Duration, Instant, SystemTime};
+        let delay = retry
+            .and_then(|value| {
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .map(Duration::from_secs)
+                    .or_else(|| {
+                        httpdate::parse_http_date(value)
+                            .ok()?
+                            .duration_since(SystemTime::now())
+                            .ok()
+                    })
+            })
+            .unwrap_or(Duration::from_secs(30))
+            .max(Duration::from_secs(1));
+        let now = Instant::now();
+        let next = now
+            .checked_add(delay)
+            .unwrap_or(now + Duration::from_secs(86400));
+        let mut resume = self.resume.lock().unwrap();
+        *resume = Some(resume.map_or(next, |old| old.max(next)));
+    }
+
+    pub(crate) fn retry_ms(&self) -> Option<u64> {
+        let delay = self
+            .resume
+            .lock()
+            .unwrap()
+            .as_ref()?
+            .checked_duration_since(std::time::Instant::now())?;
+        // A JS timer accepts a signed 32-bit delay. Recheck on wake for longer waits.
+        Some(delay.as_millis().clamp(1, i32::MAX as u128) as u64)
+    }
+}
+
 const PROFILE_WRITE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Deserialize)]
@@ -472,6 +530,18 @@ impl RestConnection {
         self.account.as_ref()?.hold_image_delivery()
     }
 
+    pub(crate) fn emoji_state(&self) -> Option<&EmojiState> {
+        self.account.as_ref().map(|session| &session.emoji)
+    }
+
+    pub(crate) fn emoji_transfer(&self, id: &str) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        Some(
+            self.account
+                .as_ref()?
+                .representation_transfer(format!("emoji/{id}")),
+        )
+    }
+
     pub(crate) fn account(&self) -> Option<&Account> {
         self.account.as_deref().map(AccountSession::account)
     }
@@ -560,6 +630,18 @@ impl RestConnection {
         self.exchange(request, |response, _, _| response).await
     }
 
+    async fn send_signed(
+        &self,
+        request: Request,
+        token: &SessionToken,
+    ) -> Result<Response, TransportError> {
+        let response = self.http.send(request).await?;
+        if let Some(state) = self.emoji_state() {
+            state.observe_limit(&response, token);
+        }
+        Ok(response)
+    }
+
     pub(crate) async fn exchange<T>(
         &self,
         mut request: Request,
@@ -585,11 +667,8 @@ impl RestConnection {
         account
             .dispatch(|token| async move {
                 token.authorize(&mut request);
-                Ok(receive(
-                    self.http.send(request).await?,
-                    Some((account, &token)),
-                    policy,
-                ))
+                let response = self.send_signed(request, &token).await?;
+                Ok(receive(response, Some((account, &token)), policy))
             })
             .await
     }
@@ -612,12 +691,15 @@ impl RestConnection {
         let account = account.clone();
         tokio::spawn(async move {
             let _guard = guard;
+            let state = &account.emoji;
             account
                 .dispatch(|token| async move {
                     token.authorize(&mut request);
-                    tokio::time::timeout(PROFILE_WRITE_DEADLINE, http.send(request))
+                    let response = tokio::time::timeout(PROFILE_WRITE_DEADLINE, http.send(request))
                         .await
-                        .map_err(|_| TransportError::Network)?
+                        .map_err(|_| TransportError::Network)??;
+                    state.observe_limit(&response, &token);
+                    Ok(response)
                 })
                 .await
         })

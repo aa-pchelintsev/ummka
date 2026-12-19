@@ -15,6 +15,121 @@ use tauri::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod emoji;
+pub(super) use emoji::EmojiCache;
+
+// A newer signed catalog page can correct an image miss from a lagging replica.
+#[tauri::command]
+pub(crate) async fn restore_listed_emoji<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    ids: Vec<String>,
+) -> Result<(), ExchangeError> {
+    if ids.len() > 200 || ids.iter().any(|id| !is_mattermost_id(id)) {
+        return Err(ExchangeError::InvalidExchangeState);
+    }
+    let owner = session(&webview, rid)?;
+    let state = owner
+        .http
+        .emoji_state()
+        .ok_or(ExchangeError::UnknownConnection)?;
+    let _guard = state.persistence.lock().await;
+    let listed = ids.clone();
+    owner
+        .with_history(
+            &webview.state::<crate::sessions::AccountSessions>(),
+            move |history| history.restore_listed_emoji(&listed),
+        )
+        .await?;
+    let mut missing = state.missing.lock().unwrap();
+    for id in ids {
+        missing.remove(&id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn confirm_missing_emoji<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    id: String,
+) -> Result<bool, ExchangeError> {
+    let owner = session(&webview, rid)?;
+    let source = ImageSource::Emoji { id: id.clone() };
+    let route = source.route().ok_or(ExchangeError::InvalidExchangeState)?;
+    let sessions = webview.state::<crate::sessions::AccountSessions>();
+    // Only the signed missing-image error identifies a deleted ID. A name can
+    // change and page offsets can shift while the picker reads the catalog.
+    let verify = async {
+        // Waiting for a fair slot is not evidence that the ID still exists.
+        // Start the transfer deadline at admission and retry a stalled check once.
+        for _ in 0..2 {
+            let _permit = owner
+                .emoji
+                .transfers
+                .acquire()
+                .await
+                .expect("open semaphore");
+            let state = owner
+                .http
+                .emoji_state()
+                .ok_or(ExchangeError::UnknownConnection)?;
+            if let Some(ms) = state.retry_ms() {
+                return Err(ExchangeError::EmojiRetryAfter(ms));
+            }
+            let fetch = request_image(&owner.http, &route, &source, ImageRead::CheckMissing);
+            match tokio::time::timeout(emoji::BACKGROUND_TIMEOUT, fetch).await {
+                Ok(Err(StatusCode::NOT_FOUND)) => return Ok(true),
+                Ok(Ok(_)) => return Ok(false),
+                Ok(Err(_)) => {
+                    if let Some(ms) = state.retry_ms() {
+                        return Err(ExchangeError::EmojiRetryAfter(ms));
+                    }
+                    break;
+                }
+                Err(_) => continue,
+            }
+        }
+        Err(ExchangeError::Transport(
+            crate::rest::TransportError::Network,
+        ))
+    };
+    let missing = tokio::select! {
+        _ = owner.lifetime.cancelled() => return Err(ExchangeError::Cancelled),
+        result = verify => result?,
+    };
+    if missing {
+        emoji::discard(&owner, &sessions, id).await?;
+    } else if let Some(ms) = owner.http.emoji_state().and_then(|state| state.retry_ms()) {
+        return Err(ExchangeError::EmojiRetryAfter(ms));
+    }
+    Ok(missing)
+}
+
+#[tauri::command]
+pub(crate) async fn prefetch_emoji<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    id: String,
+) -> Result<bool, ExchangeError> {
+    let owner = session(&webview, rid)?;
+    let source = ImageSource::Emoji { id: id.clone() };
+    let route = source.route().ok_or(ExchangeError::InvalidExchangeState)?;
+    let sessions = webview.state::<crate::sessions::AccountSessions>();
+    let fetch = request_image(&owner.http, &route, &source, ImageRead::Prefetch);
+    tokio::select! {
+        biased;
+        _ = owner.lifetime.cancelled() => Err(ExchangeError::Cancelled),
+        result = emoji::read(&owner, &sessions, &id, true, fetch) => {
+            if matches!(result, Err(StatusCode::NOT_FOUND)) {return Ok(true);}
+            if let Some(ms) = owner.http.emoji_state().and_then(|state| state.retry_ms()) {
+                return Err(ExchangeError::EmojiRetryAfter(ms));
+            }
+            result.map(|_| false).map_err(|_| ExchangeError::Transport(crate::rest::TransportError::Network))
+        },
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum ImageSource {
@@ -335,6 +450,19 @@ pub(crate) fn serve<R: Runtime>(
         let request = grant.lifetime.child_token();
         let work = async {
             match &grant.content {
+                Content::Remote {
+                    route,
+                    source: source @ ImageSource::Emoji { id },
+                } => emoji::read(
+                    &owner,
+                    &sessions,
+                    id,
+                    false,
+                    read_image(&owner.http, route, source),
+                )
+                .await
+                .map(|response| (response.expect("foreground emoji"), None))
+                .map_err(ImageFailure::from),
                 Content::Remote { route, source } => read_image(&owner.http, route, source)
                     .await
                     .map(|response| (response, None))
@@ -375,6 +503,16 @@ pub(crate) fn serve<R: Runtime>(
                 );
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
+            let missing = match &grant.content {
+                Content::Remote {
+                    source: ImageSource::Emoji { id },
+                    ..
+                } => owner
+                    .http
+                    .emoji_state()
+                    .is_some_and(|state| state.missing.lock().unwrap().contains(id)),
+                _ => false,
+            };
             let response = if withdrawn
                 || denied
                 || generation.is_none()
@@ -382,6 +520,8 @@ pub(crate) fn serve<R: Runtime>(
                 || grant.lifetime.is_cancelled()
             {
                 Err(ImageFailure::Status(StatusCode::FORBIDDEN))
+            } else if missing {
+                Err(ImageFailure::Status(StatusCode::NOT_FOUND))
             } else {
                 response
             };
@@ -467,6 +607,22 @@ async fn read_image(
     route: &str,
     source: &ImageSource,
 ) -> Result<Response<Vec<u8>>, StatusCode> {
+    request_image(http, route, source, ImageRead::Display).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImageRead {
+    Display,
+    Prefetch,
+    CheckMissing,
+}
+
+async fn request_image(
+    http: &crate::rest::RestConnection,
+    route: &str,
+    source: &ImageSource,
+    mode: ImageRead,
+) -> Result<Response<Vec<u8>>, StatusCode> {
     let account = http.account().ok_or(StatusCode::FORBIDDEN)?;
     let url = format!(
         "{}/api/v4/{}",
@@ -476,7 +632,9 @@ async fn read_image(
     .parse()
     .map_err(|_| StatusCode::BAD_REQUEST)?;
     let request = reqwest::Request::new(reqwest::Method::GET, url);
-    let mut raw = http
+    let policy_request = request.try_clone().expect("bodyless request");
+    let started = std::time::Instant::now();
+    let raw = http
         .exchange(request, |mut raw, auth, _| {
             let safe = auth.is_some_and(|(_, token)| {
                 [
@@ -510,6 +668,36 @@ async fn read_image(
         })
         .await
         .map_err(|_| StatusCode::BAD_GATEWAY)??;
+    image_response(source, &policy_request, raw, started.elapsed(), mode).await
+}
+
+async fn image_response(
+    source: &ImageSource,
+    policy_request: &reqwest::Request,
+    mut raw: reqwest::Response,
+    delay: std::time::Duration,
+    mode: ImageRead,
+) -> Result<Response<Vec<u8>>, StatusCode> {
+    // Only the signed Mattermost 404 below can retire an omitted ID.
+    if mode == ImageRead::CheckMissing && raw.status() != StatusCode::NOT_FOUND {
+        return if raw.status() == StatusCode::OK {
+            Ok(Response::new(Vec::new()))
+        } else {
+            Err(StatusCode::BAD_GATEWAY)
+        };
+    }
+    let expiry = matches!(source, ImageSource::Emoji { .. })
+        .then(|| {
+            crate::rest::card_image_delivery::CardImageCache::expires(policy_request, &raw, delay)
+        })
+        .flatten();
+    if mode == ImageRead::Prefetch && expiry.is_none() && raw.status() != StatusCode::NOT_FOUND {
+        // Drop the transport at headers. A visible reader must not wait for an unusable body.
+        return Ok(Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(Vec::new())
+            .unwrap());
+    }
     if matches!(source, ImageSource::Emoji { .. })
         && matches!(
             raw.status(),
@@ -555,19 +743,10 @@ async fn read_image(
         .trim()
         .to_ascii_lowercase();
     let limit = match source {
-        ImageSource::Emoji { .. }
-            if matches!(
-                mime.as_str(),
-                "image/png"
-                    | "image/jpeg"
-                    | "image/gif"
-                    | "image/webp"
-                    | "image/bmp"
-                    | "image/tiff"
-            ) =>
-        {
-            16 * 1024 * 1024
+        ImageSource::Emoji { .. } if mode == ImageRead::Prefetch && emoji_mime(&mime) => {
+            crate::history::emoji_cache::PREFETCH_LIMIT
         }
+        ImageSource::Emoji { .. } if emoji_mime(&mime) => 16 * 1024 * 1024,
         ImageSource::Profile { .. } | ImageSource::Team { .. } if mime == "image/png" => {
             1024 * 1024
         }
@@ -615,7 +794,17 @@ async fn read_image(
     if body.is_empty() || (!matches!(source, ImageSource::Emoji { .. }) && !valid_png(&body)) {
         return Err(StatusCode::UNSUPPORTED_MEDIA_TYPE);
     }
+    if let Some(expiry) = expiry {
+        response = response.extension(expiry);
+    }
     Ok(response.body(body).expect("validated response headers"))
+}
+
+fn emoji_mime(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/bmp" | "image/tiff"
+    )
 }
 
 fn valid_png(body: &[u8]) -> bool {

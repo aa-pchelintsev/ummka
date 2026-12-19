@@ -6,18 +6,20 @@ export type EmojiCatalogAccount = Pick<
   WorkspaceConnection,
   "readCustomEmojiPage" | "searchCustomEmoji"
 > &
-  Partial<Pick<WorkspaceConnection, "lifetime">>;
+  Partial<Pick<WorkspaceConnection, "lifetime" | "imageSources">>;
 type Catalog = Awaited<ReturnType<EmojiCatalogAccount["readCustomEmojiPage"]>>;
 type EmojiEntry = { kind: "custom"; id: string; name: string };
 type Results = {
   entries: readonly EmojiEntry[];
   phase: "idle" | "loading" | "ready" | "failed" | "disabled";
 };
-type Browse = Results & { nextPage: number | null };
+type Browse = Results & {
+  nextPage: number | null;
+  missing?: ReadonlySet<string>;
+};
 type Search = Results & { term: string };
-type PageRead = { page: number; refresh?: true };
 
-const pageSize = 48;
+const pageSize = 200;
 const empty: Results = { entries: [], phase: "idle" };
 const disabled: Results = { entries: [], phase: "disabled" };
 const initialBrowse: Browse = { ...empty, nextPage: 0 };
@@ -49,8 +51,91 @@ function createCatalog(account: EmojiCatalogAccount) {
   let revision = 0;
   let denied = account.lifetime?.aborted ?? false;
   let request: AbortController | undefined;
-  let failed: PageRead | undefined;
-  const pages: (readonly EmojiEntry[])[] = [];
+  const received = new Map<string, EmojiEntry>();
+  const pending = new Set<string>();
+  let near: string[] = [];
+  const active = new Set<string>();
+  let resume: ReturnType<typeof setTimeout> | undefined;
+  let resumeAt = 0;
+  const prefetch = account.imageSources?.prefetchEmoji;
+  const verify = account.imageSources?.confirmMissingEmoji;
+  const checks = new Set<string>();
+  const checked = new Set<string>();
+  function checkOmissions(ids: Iterable<string>) {
+    if (!verify || browse.phase !== "ready") return;
+    for (const id of ids) {
+      if (received.has(id) || checked.has(id) || browse.missing?.has(id))
+        continue;
+      checked.add(id);
+      checks.add(id);
+    }
+    pump();
+  }
+
+  function markMissing(id: string) {
+    if (account.lifetime?.aborted || browse.missing?.has(id)) return;
+    received.delete(id);
+    pending.delete(id);
+    checks.delete(id);
+    publish({
+      ...browse,
+      entries: browse.entries.filter((entry) => entry.id !== id),
+      missing: new Set(browse.missing).add(id),
+    });
+  }
+
+  async function load(id: string, verifyAbsence: boolean) {
+    if (!verifyAbsence) return prefetch?.(id);
+    const started = revision;
+    if ((await verify?.(id)) && started === revision) markMissing(id);
+  }
+
+  // Leave two native transfers available for tiles even before the first paint.
+  function pump() {
+    if (resume !== undefined) return;
+    while (active.size < 4 && (pending.size || checks.size)) {
+      const id =
+        checks.values().next().value ??
+        near.shift() ??
+        pending.values().next().value;
+      if (!id) break;
+      const verifyAbsence = checks.delete(id);
+      if (!verifyAbsence && !pending.delete(id)) continue;
+      if (active.has(id)) {
+        if (verifyAbsence) checks.add(id);
+        break;
+      }
+      active.add(id);
+      const started = revision;
+      void load(id, verifyAbsence)
+        .catch((error: unknown) => {
+          if (
+            started !== revision ||
+            !error ||
+            typeof error !== "object" ||
+            !("emoji_retry_after" in error) ||
+            typeof error.emoji_retry_after !== "number"
+          )
+            return;
+          const delay = error.emoji_retry_after;
+          (verifyAbsence ? checks : pending).add(id);
+          const until = Date.now() + delay;
+          if (until <= resumeAt) return;
+          clearTimeout(resume);
+          resumeAt = until;
+          resume = setTimeout(() => {
+            resume = undefined;
+            resumeAt = 0;
+            pump();
+          }, delay);
+        })
+        .finally(() => {
+          active.delete(id);
+          pump();
+        });
+    }
+  }
+
   const listeners = new Set<() => void>();
 
   function publish(next: Browse) {
@@ -59,80 +144,116 @@ function createCatalog(account: EmojiCatalogAccount) {
   }
 
   function revoke() {
+    clearTimeout(resume);
+    resume = undefined;
+    resumeAt = 0;
     request?.abort();
     request = undefined;
-    failed = undefined;
-    pages.length = 0;
+    received.clear();
+    pending.clear();
+    checks.clear();
+    checked.clear();
     lastSearch = undefined;
     denied = true;
     revision++;
-    publish(retiredBrowse);
+    publish({ ...retiredBrowse, missing: browse.missing });
   }
 
+  account.imageSources?.onMissingEmoji?.(markMissing);
   account.lifetime?.addEventListener("abort", revoke, { once: true });
   if (denied) browse = retiredBrowse;
 
-  async function read(input: PageRead) {
+  async function read(page: number) {
     if (request || account.lifetime?.aborted) return;
     const owner = new AbortController();
     request = owner;
-    failed = undefined;
-    publish({ ...browse, phase: "loading" });
-    const { page, refresh } = input;
+    if (page === 0) {
+      received.clear();
+      pending.clear();
+      checks.clear();
+      checked.clear();
+      near = [];
+    }
+    publish({ ...browse, phase: "loading", nextPage: page });
     try {
-      const answer = await account.readCustomEmojiPage(
-        { page, perPage: pageSize },
-        owner.signal,
-      );
-      if (owner.signal.aborted) return;
-      request = undefined;
-      if (answer.kind === "disabled") {
-        revoke();
-        return;
-      }
-      denied = false;
-      const incoming = entriesOf(answer);
-      const before = pages[page];
-      const unchanged =
-        before?.length === incoming.length &&
-        incoming.every(
-          ({ id, name }, index) =>
-            id === before[index].id && name === before[index].name,
+      while (!owner.signal.aborted) {
+        const missingAtStart = browse.missing;
+        const answer = await account.readCustomEmojiPage(
+          { page, perPage: pageSize },
+          owner.signal,
         );
-      const last = answer.emoji.length < pageSize;
-      if (refresh && unchanged && (!last || pages.length === page + 1)) {
-        publish({ ...browse, phase: "ready" });
-        return;
+        if (owner.signal.aborted) return;
+        if (answer.kind === "disabled") {
+          revoke();
+          return;
+        }
+        denied = false;
+        const entries = entriesOf(answer);
+        // A first page may also correct a persisted miss from an earlier login.
+        // Exclude any ID that disappeared while this page was in flight.
+        const listed = entries
+          .map(({ id }) => id)
+          .filter((id) => !browse.missing?.has(id) || missingAtStart?.has(id));
+        if (listed.length && account.imageSources?.restoreListedEmoji) {
+          try {
+            await account.imageSources.restoreListedEmoji(listed);
+          } catch {
+            // An unavailable local store must not interrupt remote paging.
+            listed.length = 0;
+          }
+          if (owner.signal.aborted) return;
+        }
+        let missing = browse.missing;
+        if (missingAtStart?.size && listed.length) {
+          const retained = new Set(missing);
+          for (const id of listed) {
+            if (missingAtStart.has(id)) retained.delete(id);
+          }
+          missing = retained;
+        }
+        const before = received.size;
+        for (const entry of entries) {
+          if (missing?.has(entry.id)) continue;
+          if (prefetch && !received.has(entry.id) && !active.has(entry.id))
+            pending.add(entry.id);
+          received.set(entry.id, entry);
+        }
+        const last = answer.emoji.length < pageSize;
+        // A proxy that ignores page offsets must not start an endless request loop.
+        if (!last && before === received.size) {
+          publish({ ...browse, phase: "failed", nextPage: page });
+          return;
+        }
+        // Keep omitted rows until a signed ID lookup confirms deletion.
+        const merged = new Map<string, EmojiEntry>();
+        for (const old of browse.entries) {
+          const updated = received.get(old.id);
+          merged.set(old.id, updated ?? old);
+        }
+        for (const [id, entry] of received) merged.set(id, entry);
+        publish({
+          entries: [...merged.values()],
+          phase: last ? "ready" : "loading",
+          nextPage: last ? null : page + 1,
+          missing,
+        });
+        if (last) checkOmissions(merged.keys());
+        pump();
+        if (last) return;
+        page++;
       }
-      pages[page] = incoming;
-      if (last) pages.length = page + 1;
-      const byId = new Map(pages.flat().map((entry) => [entry.id, entry]));
-      // A recheck can insert names ahead of visible tiles in the server's sorted page.
-      const entries = browse.entries.flatMap(({ id }) => {
-        const entry = byId.get(id);
-        byId.delete(id);
-        return entry ? [entry] : [];
-      });
-      entries.push(...byId.values());
-      publish({
-        entries,
-        phase: "ready",
-        nextPage: last ? null : page + 1,
-      });
     } catch (error) {
       if (owner.signal.aborted) return;
-      request = undefined;
-      if (accessRefused(error)) {
-        revoke();
-        return;
-      }
-      failed = input;
-      publish({ ...browse, phase: "failed" });
+      if (accessRefused(error)) revoke();
+      else publish({ ...browse, phase: "failed", nextPage: page });
+    } finally {
+      if (request === owner) request = undefined;
     }
   }
 
   return {
     browse: () => browse,
+    checkOmissions,
     access: () => ({ denied, revision }),
     cachedSearch: (term: string) =>
       lastSearch?.term === term ? lastSearch.entries : empty.entries,
@@ -145,12 +266,14 @@ function createCatalog(account: EmojiCatalogAccount) {
       return () => listeners.delete(listener);
     },
     refresh() {
-      return read({ page: 0, refresh: true });
+      return read(0);
     },
-    readNext({ retry = false } = {}) {
-      const page = browse.nextPage;
-      if (retry) return failed && read(failed);
-      if (!failed && page !== null) return read({ page });
+    retry() {
+      if (browse.phase === "failed" && browse.nextPage !== null)
+        return read(browse.nextPage);
+    },
+    prioritize(ids: string[]) {
+      near = ids.filter((id) => pending.has(id));
     },
   };
 }
@@ -253,8 +376,10 @@ export function openEmojiPaletteResults(account: EmojiCatalogAccount) {
     refresh() {
       if (!closed) return catalog.refresh();
     },
-    readNext(options?: { retry?: boolean }) {
-      if (!closed) return catalog.readNext(options);
+    checkOmissions: catalog.checkOmissions,
+    prioritize: catalog.prioritize,
+    retry() {
+      if (!closed) return catalog.retry();
     },
     search,
     cancelSearch,

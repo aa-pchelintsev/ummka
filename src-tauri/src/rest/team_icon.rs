@@ -185,7 +185,7 @@ impl RestConnection {
             _ = self.owner.cancelled() => TeamIconWrite::Unconfirmed,
             reply = account.dispatch(|token| async move {
                 token.authorize(&mut request);
-                let response = self.http.send(request).await;
+                let response = self.send_signed(request, &token).await;
                 stop.cancel();
                 if framing_limit.as_mut().is_some_and(|limit| limit.try_recv().is_ok()) {
                     return Ok(TeamIconWrite::TooLarge);

@@ -35,7 +35,7 @@ impl RestConnection {
             .ok_or(TransportError::SessionUnavailable)?
             .dispatch(|token| async move {
                 token.authorize(&mut request);
-                let mut response = self.http.send(request).await?;
+                let mut response = self.send_signed(request, &token).await?;
                 if response.status() == StatusCode::OK {
                     return Err(TransportError::RangeUnsupported);
                 }

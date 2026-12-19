@@ -24,6 +24,7 @@ export function PublishedCustomEmoji({
     request: typeof request;
     address: ImageAddress;
     signal: AbortSignal;
+    attempt: number;
   }>();
   const [decoded, setDecoded] = useState<typeof shown>();
   useEffect(() => {
@@ -41,7 +42,7 @@ export function PublishedCustomEmoji({
         signal,
       );
       signal.throwIfAborted();
-      setShown({ request, address, signal });
+      setShown({ request, address, signal, attempt: 0 });
     }
     const observer = new IntersectionObserver((entries) => {
       if (signal.aborted || !entries.some((entry) => entry.isIntersecting))
@@ -69,7 +70,7 @@ export function PublishedCustomEmoji({
         <>
           {decoded !== shown && literal}
           <img
-            key={shown.address.url}
+            key={`${shown.address.url}:${shown.attempt}`}
             className="published-inline-emoji"
             alt={decoded === shown ? literal : ""}
             style={decoded === shown ? undefined : { display: "none" }}
@@ -78,10 +79,14 @@ export function PublishedCustomEmoji({
               if (image?.complete && image.naturalWidth) setDecoded(shown);
             }}
             onLoad={() => setDecoded(shown)}
-            onError={() => {
-              void shown.address.result(shown.signal).catch(() => {});
+            onError={async () => {
               setShown(undefined);
               setDecoded(undefined);
+              const result = await shown.address
+                .result(shown.signal)
+                .catch(() => undefined);
+              if (!shown.signal.aborted && result?.status === 503)
+                setShown({ ...shown, attempt: shown.attempt + 1 });
             }}
           />
         </>

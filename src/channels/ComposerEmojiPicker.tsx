@@ -149,7 +149,7 @@ export function ServerEmojiFace({
   id,
   tile,
 }: {
-  account: ComposerEmojiAccount;
+  account: Pick<ComposerEmojiAccount, "imageSources" | "lifetime">;
   id: string;
   tile?: boolean;
 }) {
@@ -158,19 +158,29 @@ export function ServerEmojiFace({
     target: face,
     address,
     signal,
-  } = useImageAddress(account.imageSources, source, account.lifetime);
+  } = useImageAddress(
+    account.imageSources,
+    source,
+    account.lifetime,
+    Boolean(tile),
+  );
   const [failed, setFailed] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
   const url = address?.url !== failed ? address?.url : undefined;
   return (
     <span className="composer-emoji-image" ref={face}>
       {url && (
         <img
           alt=""
-          key={url}
+          key={`${url}:${attempt}`}
           src={url}
-          onError={() => {
-            if (signal) void address?.result(signal).catch(() => {});
-            setFailed(url);
+          onError={async () => {
+            const result =
+              signal && (await address?.result(signal).catch(() => undefined));
+            if (signal?.aborted) return;
+            // Native 503 means the protocol queue filled before this GET started.
+            if (result?.status === 503) setAttempt((value) => value + 1);
+            else setFailed(url);
           }}
           ref={tile ? sizeEmojiTile : undefined}
           onLoad={
@@ -239,7 +249,6 @@ export function ComposerEmojiPicker({
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
-  const edge = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const [term, setTerm] = useState("");
   const [composing, setComposing] = useState(false);
@@ -395,33 +404,6 @@ export function ComposerEmojiPicker({
     return results.cancelSearch;
   }, [results, term, composing]);
 
-  const browseNext =
-    !term && !composing && server.browse.phase === "ready"
-      ? server.browse.nextPage
-      : null;
-  useEffect(() => {
-    const marker = edge.current;
-    const scroller = list.current;
-    if (browseNext === null || !marker || !scroller) return;
-    let observing = true;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (
-          observing &&
-          results.getSnapshot().browse.nextPage === browseNext &&
-          entries.some((entry) => entry.isIntersecting)
-        )
-          void results.readNext();
-      },
-      { root: scroller, rootMargin: "0px 0px 48px" },
-    );
-    observer.observe(marker);
-    return () => {
-      observing = false;
-      observer.disconnect();
-    };
-  }, [browseNext, results]);
-
   useEffect(() => {
     if (local) return;
     let live = true;
@@ -470,6 +452,14 @@ export function ComposerEmojiPicker({
   useEffect(() => () => clearTimeout(touch.current?.timer), []);
 
   const browsingEntries = server.browse.entries;
+  const missingIds = server.browse.missing;
+  useEffect(() => {
+    if (server.browse.phase === "ready") {
+      results.checkOmissions(
+        recent.flatMap((entry) => (entry.kind === "custom" ? [entry.id] : [])),
+      );
+    }
+  }, [results, recent, server.browse.phase]);
   const customEmpty =
     server.browse.phase === "ready" && !browsingEntries.length;
   const browseTail = server.browse.phase === "failed" || customEmpty;
@@ -479,7 +469,8 @@ export function ComposerEmojiPicker({
       : emptyEntries;
   const groups = useMemo<readonly EmojiGridGroup[]>(() => {
     const history = recent.flatMap<EmojiGridEntry>((entry) => {
-      if (entry.kind === "custom") return server.denied ? [] : [entry];
+      if (entry.kind === "custom")
+        return server.denied || missingIds?.has(entry.id) ? [] : [entry];
       const resolved =
         local && local !== "failed"
           ? local.findStandardEmoji(entry.name)
@@ -542,6 +533,7 @@ export function ComposerEmojiPicker({
     customEmpty,
     local,
     recent,
+    missingIds,
     server.denied,
     text,
     tone,
@@ -570,10 +562,16 @@ export function ComposerEmojiPicker({
       }
     }
     const custom = new Map<string, EmojiGridEntry>(
-      searchEntries.map((entry) => [entry.name, entry]),
+      searchEntries
+        .filter((entry) => !missingIds?.has(entry.id))
+        .map((entry) => [entry.name, entry]),
     );
     for (const entry of server.denied ? [] : (reaction?.searchable ?? []))
-      if (entry.name.includes(term) && !custom.has(entry.name))
+      if (
+        !missingIds?.has(entry.id) &&
+        entry.name.includes(term) &&
+        !custom.has(entry.name)
+      )
         custom.set(entry.name, entry);
     return [
       {
@@ -585,6 +583,7 @@ export function ComposerEmojiPicker({
   }, [
     local,
     reaction?.searchable,
+    missingIds,
     searchEntries,
     server.denied,
     term,
@@ -636,6 +635,17 @@ export function ComposerEmojiPicker({
     physicalTop.current = scroller.scrollTop;
     setTop(scroller.scrollTop);
   }, [anchored, layout, selection, term]);
+
+  useEffect(() => {
+    const section = layout.sections.find((group) => group.id === "custom");
+    if (!section) return;
+    const ids = emojiWindow(layout, section, top, view.height).flatMap((row) =>
+      section.entries
+        .slice(row * columns, (row + 1) * columns)
+        .flatMap((entry) => (entry.kind === "custom" ? [entry.id] : [])),
+    );
+    results.prioritize(ids);
+  }, [layout, columns, results, top, view.height]);
 
   const custom = term
     ? server.search.term === term && !composing
@@ -1081,13 +1091,6 @@ export function ComposerEmojiPicker({
                   ),
                 )}
               </div>
-              {section.id === "custom" && browseNext !== null && (
-                <div
-                  className="composer-emoji-edge"
-                  ref={edge}
-                  aria-hidden="true"
-                />
-              )}
               {section.tail && (
                 <div className="composer-emoji-pagination">
                   {section.id === "recent" ? (
@@ -1102,7 +1105,7 @@ export function ComposerEmojiPicker({
                         className="composer-emoji-more"
                         onClick={() => {
                           search.current?.focus({ preventScroll: true });
-                          void results.readNext({ retry: true });
+                          void results.retry();
                         }}
                       >
                         {text.retry}

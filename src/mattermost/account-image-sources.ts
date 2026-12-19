@@ -72,6 +72,7 @@ export function accountImageSources(
 ) {
   const sources = new Map<string, Entry>();
   const idleEmoji = new Map<string, Entry>();
+  const missingListeners = new Set<(id: string) => void>();
   const origin =
     import.meta.env.UMMKA_PLATFORM === "android"
       ? "http://ummka-image.localhost"
@@ -124,6 +125,7 @@ export function accountImageSources(
       const entries = [...sources.values()];
       sources.clear();
       idleEmoji.clear();
+      missingListeners.clear();
       for (const entry of entries) revoke(entry);
     },
     { once: true },
@@ -135,9 +137,25 @@ export function accountImageSources(
     idleEmoji.delete(id);
     if (entry) revoke(entry);
     missingEmoji?.(emojiId);
+    for (const listener of missingListeners) listener(emojiId);
   }
   return {
     retireEmoji,
+    onMissingEmoji(listener: (id: string) => void) {
+      if (!lifetime.aborted) missingListeners.add(listener);
+    },
+    async confirmMissingEmoji(id: string) {
+      const missing = await invoke<boolean>("confirm_missing_emoji", {
+        rid,
+        id,
+      });
+      if (missing && !lifetime.aborted) retireEmoji(id);
+      return missing;
+    },
+    async prefetchEmoji(id: string) {
+      const missing = await invoke<boolean>("prefetch_emoji", { rid, id });
+      if (missing && !lifetime.aborted) retireEmoji(id);
+    },
     fileAccess: fileImageAccess(rid, lifetime),
     peek(source: ImageTarget) {
       return sources.get(sourceKey(source, nativeTarget(source)))?.address;
@@ -246,8 +264,18 @@ export function accountImageSources(
 
 export type ImageSources = Omit<
   ReturnType<typeof accountImageSources>,
-  "retireEmoji" | "fileAccess"
-> & { fileAccess?: ReturnType<typeof fileImageAccess> };
+  | "retireEmoji"
+  | "fileAccess"
+  | "prefetchEmoji"
+  | "confirmMissingEmoji"
+  | "onMissingEmoji"
+> & {
+  restoreListedEmoji?: (ids: string[]) => Promise<void>;
+  onMissingEmoji?: (listener: (id: string) => void) => void;
+  confirmMissingEmoji?: (id: string) => Promise<boolean>;
+  prefetchEmoji?: (id: string) => Promise<void>;
+  fileAccess?: ReturnType<typeof fileImageAccess>;
+};
 
 export function prepareProfileImage(
   sources: ImageSources,

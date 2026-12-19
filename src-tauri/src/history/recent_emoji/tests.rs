@@ -271,3 +271,73 @@ fn an_interrupted_0042_keeps_the_populated_0041_and_an_older_client_refuses_the_
         "old post"
     );
 }
+
+#[test]
+fn deleted_emoji_excludes_a_late_save_across_upgrade_and_restart() {
+    for version in [102, 104] {
+        let dir = tempdir().unwrap();
+        let path = dir.path();
+        let mut old = HistoryDatabase::open_with(path, BASE, &MIGRATIONS[..version]).unwrap();
+        let owner = old.restore(&account()).unwrap();
+        old.write(&owner, |tx| {
+            tx.execute(
+                "INSERT INTO recent_emoji(emoji_id,name) VALUES (?,'from_history'),(NULL,'wave')",
+                [ICON],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        drop(old);
+        let mut broken: Vec<_> = MIGRATIONS[..104]
+            .iter()
+            .map(|m| Migration {
+                statements: m.statements,
+                objects: m.objects,
+            })
+            .collect();
+        broken.push(Migration {
+            statements: &[
+                include_str!("../migrations/0105_deleted_emoji.sql"),
+                "DELETE FROM absent",
+            ],
+            objects: MIGRATIONS[104].objects,
+        });
+        assert_eq!(
+            HistoryDatabase::open_with(path, BASE, &broken).err(),
+            Some(HistoryError::Storage)
+        );
+        let old = HistoryDatabase::open_with(path, BASE, &MIGRATIONS[..104]).unwrap();
+        assert_eq!(
+            old.connection
+                .query_row("SELECT count(*) FROM recent_emoji", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        drop(old);
+        let mut first = open(path);
+        assert_eq!(
+            first.read_recent_emoji().unwrap(),
+            [standard("wave"), custom(ICON, "from_history")]
+        );
+        let mut queued = open(path);
+        first.discard_emoji(ICON).unwrap();
+        queued
+            .remember_recent_emoji(&custom(ICON, "from_history"))
+            .unwrap();
+        drop((first, queued));
+        assert_eq!(
+            HistoryDatabase::open_with(path, BASE, &MIGRATIONS[..104]).err(),
+            Some(HistoryError::UnsupportedSchema)
+        );
+        assert_eq!(open(path).read_recent_emoji().unwrap(), [standard("wave")]);
+        HistoryDatabase::purge_account(path, &account()).unwrap();
+        let mut next = open(path);
+        next.remember_recent_emoji(&custom(ICON, "restored"))
+            .unwrap();
+        assert_eq!(
+            next.read_recent_emoji().unwrap(),
+            [custom(ICON, "restored")]
+        );
+    }
+}

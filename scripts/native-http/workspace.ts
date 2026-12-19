@@ -611,7 +611,7 @@ export async function respondToWorkspace(
       assert.equal(req.method, "GET");
       assert.deepEqual(Object.fromEntries(url.searchParams), {
         page: "0",
-        per_page: "48",
+        per_page: "200",
         sort: "name",
       });
       return json(
@@ -636,6 +636,7 @@ export async function respondToWorkspace(
     const image = Buffer.from(emojiCatalogPng.prefix, "base64");
     res
       .writeHead(200, {
+        "Cache-Control": "private, max-age=2592000",
         "Content-Type": "image/png",
         "Content-Length": image.length,
       })

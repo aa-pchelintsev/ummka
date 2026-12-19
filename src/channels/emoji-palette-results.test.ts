@@ -38,33 +38,116 @@ function account() {
   };
 }
 
-test("uses the raw page length, merges overlaps in place and stops on an empty terminal page", async () => {
+test("loads every page without scrolling, merges overlaps and stops on an empty page", async () => {
   const api = account();
   api.readCustomEmojiPage
-    .mockResolvedValueOnce(response(0, 48))
-    .mockResolvedValueOnce(response(47, 48))
-    .mockResolvedValueOnce(response(95, 0));
+    .mockResolvedValueOnce(response(0, 200))
+    .mockResolvedValueOnce(response(199, 200))
+    .mockResolvedValueOnce(response(399, 0));
   const model = openEmojiPaletteResults(api);
-  await model.readNext();
-  const initial = model.getSnapshot().browse.entries;
-  await model.readNext();
-  const partial = model.getSnapshot().browse;
-  expect(partial.entries).toHaveLength(95);
-  expect(partial.entries.slice(0, 48)).toEqual(initial);
-  expect(partial.entries[48].name).toBe("emoji_48");
-  expect(partial.nextPage).toBe(2);
-  await model.readNext();
-  expect(model.getSnapshot().browse).toEqual({
-    phase: "ready",
-    entries: partial.entries,
-    nextPage: null,
+  await model.refresh();
+  expect(model.getSnapshot().browse.entries).toHaveLength(399);
+  expect(model.getSnapshot().browse.entries[200].name).toBe("emoji_200");
+  expect(model.getSnapshot().browse.nextPage).toBeNull();
+  expect(api.readCustomEmojiPage.mock.calls.map(([query]) => query)).toEqual(
+    [0, 1, 2].map((page) => ({ page, perPage: 200 })),
+  );
+});
+
+test("warms the whole catalog, promotes nearby IDs and continues after closing the picker", async () => {
+  const api = account();
+  api.readCustomEmojiPage.mockResolvedValue(response(0, 10));
+  const gate = pending();
+  const lifetime = new AbortController();
+  const prefetchEmoji = vi.fn(async (_id: string) => {
+    await gate.promise;
   });
-  await model.readNext();
-  expect(api.readCustomEmojiPage.mock.calls.map(([query]) => query)).toEqual([
-    { page: 0, perPage: 48 },
-    { page: 1, perPage: 48 },
-    { page: 2, perPage: 48 },
-  ]);
+  const model = openEmojiPaletteResults({
+    ...api,
+    lifetime: lifetime.signal,
+    imageSources: { prefetchEmoji, peek: () => undefined, acquire: vi.fn() },
+  });
+  await model.refresh();
+  expect(prefetchEmoji).toHaveBeenCalledTimes(4);
+  model.prioritize([row(9).id]);
+  model.close();
+  gate.resolve(response(0, 0));
+  await vi.waitFor(() => expect(prefetchEmoji).toHaveBeenCalledTimes(10));
+  expect(prefetchEmoji.mock.calls[4][0]).toBe(row(9).id);
+  lifetime.abort();
+});
+
+test("a signed 429 pauses the queue across close and leaves search available", async () => {
+  vi.useFakeTimers();
+  try {
+    const api = account();
+    api.readCustomEmojiPage.mockResolvedValue(response(0, 80));
+    api.searchCustomEmoji.mockResolvedValue(response(0, 1));
+    const gate = pending();
+    let limited = true;
+    const prefetchEmoji = vi.fn(async () => {
+      if (limited) {
+        await gate.promise;
+        throw { emoji_retry_after: 30000 };
+      }
+    });
+    const connection = {
+      ...api,
+      imageSources: { prefetchEmoji, peek: () => undefined, acquire: vi.fn() },
+    };
+    const model = openEmojiPaletteResults(connection);
+    await model.refresh();
+    model.close();
+    gate.resolve(response(0, 0));
+    await vi.advanceTimersByTimeAsync(29999);
+    const reopened = openEmojiPaletteResults(connection);
+    await reopened.search("emoji");
+    expect(reopened.getSnapshot().search.entries).toHaveLength(1);
+    expect(prefetchEmoji).toHaveBeenCalledTimes(4);
+    limited = false;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(prefetchEmoji).toHaveBeenCalledTimes(84);
+    reopened.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("logout stops the remaining background work", async () => {
+  const api = account();
+  api.readCustomEmojiPage.mockResolvedValue(response(0, 10));
+  const gate = pending();
+  const lifetime = new AbortController();
+  const prefetchEmoji = vi.fn(async () => {
+    await gate.promise;
+  });
+  const model = openEmojiPaletteResults({
+    ...api,
+    lifetime: lifetime.signal,
+    imageSources: { prefetchEmoji, peek: () => undefined, acquire: vi.fn() },
+  });
+  await model.refresh();
+  lifetime.abort();
+  gate.resolve(response(0, 0));
+  await Promise.all(prefetchEmoji.mock.results.map((call) => call.value));
+  await Promise.resolve();
+  expect(prefetchEmoji).toHaveBeenCalledTimes(4);
+});
+
+test("stops a server repeating a full page and leaves the catalog retryable", async () => {
+  const api = account();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 200))
+    .mockResolvedValueOnce(response(0, 200))
+    .mockResolvedValueOnce(response(200, 2));
+  const model = openEmojiPaletteResults(api);
+  await model.refresh();
+  expect(model.getSnapshot().browse).toMatchObject({
+    phase: "failed",
+    nextPage: 1,
+  });
+  await model.retry();
+  expect(model.getSnapshot().browse.entries).toHaveLength(202);
 });
 
 test("deduplicates reads and retries the failed page while keeping rows", async () => {
@@ -72,14 +155,14 @@ test("deduplicates reads and retries the failed page while keeping rows", async 
   const retry = pending();
   const api = account();
   api.readCustomEmojiPage
-    .mockResolvedValueOnce(response(0, 48))
+    .mockResolvedValueOnce(response(0, 200))
     .mockReturnValueOnce(second.promise)
     .mockReturnValueOnce(retry.promise);
   const model = openEmojiPaletteResults(api);
-  await model.readNext();
+  const attempt = model.refresh();
+  await Promise.resolve();
   const entries = model.getSnapshot().browse.entries;
-  const attempt = model.readNext();
-  await model.readNext();
+  await model.refresh();
   expect(api.readCustomEmojiPage).toHaveBeenCalledTimes(2);
   expect(model.getSnapshot().browse).toEqual({
     entries,
@@ -93,15 +176,14 @@ test("deduplicates reads and retries the failed page while keeping rows", async 
     phase: "failed",
     nextPage: 1,
   });
-  await model.readNext();
-  expect(api.readCustomEmojiPage).toHaveBeenCalledTimes(2);
-  const repeating = model.readNext({ retry: true });
-  await model.readNext({ retry: true });
+
+  const repeating = model.retry();
+  await model.retry();
   expect(api.readCustomEmojiPage).toHaveBeenCalledTimes(3);
   expect(api.readCustomEmojiPage.mock.calls[2]?.[0].page).toBe(1);
-  retry.resolve(response(48, 1));
+  retry.resolve(response(200, 1));
   await repeating;
-  expect(model.getSnapshot().browse.entries).toHaveLength(49);
+  expect(model.getSnapshot().browse.entries).toHaveLength(201);
   expect(model.getSnapshot().browse.nextPage).toBeNull();
 });
 
@@ -115,7 +197,7 @@ test("late pages update browse independently and late cancelled searches cannot 
     .mockReturnValueOnce(old.promise)
     .mockReturnValueOnce(recent.promise);
   const model = openEmojiPaletteResults(api);
-  const page = model.readNext();
+  const page = model.refresh();
   const previous = model.search("old");
   const latest = model.search("recent");
   expect(api.searchCustomEmoji.mock.calls[0]?.[1]?.aborted).toBe(true);
@@ -136,7 +218,7 @@ test("late pages update browse independently and late cancelled searches cannot 
   expect(model.getSnapshot().search.entries).toEqual([]);
   expect(model.getSnapshot().browse).toBe(browse);
   expect(api.readCustomEmojiPage).toHaveBeenCalledExactlyOnceWith(
-    { page: 0, perPage: 48 },
+    { page: 0, perPage: 200 },
     expect.any(AbortSignal),
   );
 });
@@ -153,7 +235,7 @@ test("closing the picker cancels only its search, while retiring its account can
   const previous = openEmojiPaletteResults(old);
   const changed = vi.fn();
   previous.subscribe(changed);
-  const browseRead = previous.readNext();
+  const browseRead = previous.refresh();
   const searchRead = previous.search("old");
   previous.close();
   changed.mockClear();
@@ -163,11 +245,11 @@ test("closing the picker cancels only its search, while retiring its account can
   lifetime.abort();
 
   const replacement = openEmojiPaletteResults(next);
-  await replacement.readNext();
+  await replacement.refresh();
   expect(old.readCustomEmojiPage.mock.calls[0]?.[1]?.aborted).toBe(true);
   expect(old.searchCustomEmoji.mock.calls[0]?.[1]?.aborted).toBe(true);
   expect(next.readCustomEmojiPage.mock.calls[0]?.[0].page).toBe(0);
-  page.resolve(response(0, 48));
+  page.resolve(response(0, 200));
   search.resolve(response(0, 1));
   await Promise.all([browseRead, searchRead]);
   expect(changed).not.toHaveBeenCalled();
@@ -178,34 +260,67 @@ test("closing the picker cancels only its search, while retiring its account can
   ]);
 });
 
+test("an offset shift keeps the omitted live ID until signed confirmation", async () => {
+  const api = account();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 200))
+    .mockResolvedValueOnce(response(200, 1))
+    .mockResolvedValueOnce(response(0, 200))
+    .mockResolvedValueOnce(response(201, 0));
+  const confirmMissingEmoji = vi.fn().mockResolvedValue(false);
+  const model = openEmojiPaletteResults({
+    ...api,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi.fn(),
+      confirmMissingEmoji,
+    },
+  });
+  await model.refresh();
+  await model.refresh();
+  expect(confirmMissingEmoji).toHaveBeenCalledExactlyOnceWith(row(200).id);
+  expect(model.getSnapshot().browse.entries.at(-1)?.name).toBe("emoji_200");
+  expect(model.getSnapshot().browse.missing).toBeUndefined();
+});
+
 test("reopens with confirmed pages, shares the held refresh and retains the same order", async () => {
   const api = account();
   const refresh = pending();
   api.readCustomEmojiPage
-    .mockResolvedValueOnce(response(0, 48))
-    .mockResolvedValueOnce(response(48, 2))
-    .mockReturnValueOnce(refresh.promise);
-  const original = openEmojiPaletteResults(api);
+    .mockResolvedValueOnce(response(0, 200))
+    .mockResolvedValueOnce(response(200, 2))
+    .mockReturnValueOnce(refresh.promise)
+    .mockResolvedValueOnce(response(202, 1));
+  const signed = {
+    ...api,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi.fn(),
+      confirmMissingEmoji: vi.fn().mockResolvedValue(true),
+    },
+  };
+  const original = openEmojiPaletteResults(signed);
   await original.refresh();
-  await original.readNext();
+
   const confirmed = original.getSnapshot().browse;
   original.close();
 
-  const second = openEmojiPaletteResults(api);
+  const second = openEmojiPaletteResults(signed);
   expect(second.getSnapshot().browse).toBe(confirmed);
   const started = second.refresh();
   expect(second.getSnapshot().browse.entries).toBe(confirmed.entries);
   second.close();
-  const third = openEmojiPaletteResults(api);
+  const third = openEmojiPaletteResults(signed);
   await third.refresh();
   expect(third.getSnapshot().browse.entries).toBe(confirmed.entries);
   expect(
     api.readCustomEmojiPage.mock.calls.map(([query]) => query.page),
   ).toEqual([0, 1, 0]);
 
-  refresh.resolve(response(0, 48));
+  refresh.resolve(response(0, 200));
   await started;
-  expect(third.getSnapshot().browse).toEqual(confirmed);
+  expect(third.getSnapshot().browse.entries).toHaveLength(201);
+  expect(third.getSnapshot().browse.entries.at(-1)?.name).toBe("emoji_202");
 });
 
 test("retains results on a transient failure, then retires them and an in-flight search on refusal", async () => {
@@ -239,7 +354,7 @@ test("retains results on a transient failure, then retires them and an in-flight
     phase: "failed",
     entries: [{ name: "emoji_0" }, { name: "emoji_1" }],
   });
-  const repeating = reopened.readNext({ retry: true });
+  const repeating = reopened.retry();
   retry.reject(new ResponseError(new Response(null, { status: 403 })));
   await repeating;
   lateSearch.resolve(response(1, 1));
@@ -255,4 +370,93 @@ test("retains results on a transient failure, then retires them and an in-flight
   const other = openEmojiPaletteResults(account());
   expect(other.getSnapshot().browse.entries).toEqual([]);
   expect(other.getSnapshot().denied).toBe(false);
+});
+
+test("a visible tile can retire an ID returned by the catalog before deletion", async () => {
+  const api = account();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 2))
+    .mockRejectedValue(new Error("offline"));
+  let missing!: (id: string) => void;
+  const connection = {
+    ...api,
+    imageSources: {
+      onMissingEmoji(listener: (id: string) => void) {
+        missing = listener;
+      },
+      peek: () => undefined,
+      acquire: vi.fn(),
+    },
+  };
+  const picker = openEmojiPaletteResults(connection);
+  await picker.refresh();
+  expect(picker.getSnapshot().browse.entries).toHaveLength(2);
+  missing(row(0).id);
+  expect(picker.getSnapshot().browse.entries.map((entry) => entry.id)).toEqual([
+    row(1).id,
+  ]);
+  picker.close();
+  const next = openEmojiPaletteResults(connection);
+  await next.refresh();
+  expect(next.getSnapshot().browse.phase).toBe("failed");
+  expect(next.getSnapshot().browse.missing?.has(row(0).id)).toBe(true);
+  next.close();
+});
+
+test("a missing Recent ID survives disabled access until a newer page lists it again", async () => {
+  const api = account();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 1))
+    .mockResolvedValueOnce({ kind: "disabled" })
+    .mockResolvedValueOnce(response(0, 0))
+    .mockResolvedValueOnce(response(0, 1));
+  let missing!: (id: string) => void;
+  const restoreListedEmoji = vi.fn().mockResolvedValue(undefined);
+  const confirmMissingEmoji = vi.fn(() => new Promise<boolean>(() => {}));
+  const sources = {
+    onMissingEmoji(listener: (id: string) => void) {
+      missing = listener;
+    },
+    restoreListedEmoji,
+    confirmMissingEmoji,
+    peek: () => undefined,
+    acquire: vi.fn(),
+  };
+  const model = openEmojiPaletteResults({ ...api, imageSources: sources });
+  await model.refresh();
+  missing(row(0).id);
+  await model.refresh();
+  expect(model.getSnapshot().denied).toBe(true);
+  await model.refresh();
+  model.checkOmissions([row(0).id]);
+  expect(model.getSnapshot().browse.missing?.has(row(0).id)).toBe(true);
+  expect(confirmMissingEmoji).not.toHaveBeenCalled();
+  await model.refresh();
+  expect(restoreListedEmoji.mock.calls).toEqual([[[row(0).id]], [[row(0).id]]]);
+  expect(model.getSnapshot().browse.entries[0].id).toBe(row(0).id);
+  expect(model.getSnapshot().browse.missing?.has(row(0).id)).toBe(false);
+  model.close();
+});
+
+test("the first signed page after reconnect restores a persisted replica miss before warming", async () => {
+  const api = account();
+  api.readCustomEmojiPage.mockResolvedValue(response(0, 2));
+  const order: string[] = [];
+  const model = openEmojiPaletteResults({
+    ...api,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi.fn(),
+      async restoreListedEmoji(ids) {
+        expect(ids).toEqual([row(0).id, row(1).id]);
+        order.push("listed");
+      },
+      async prefetchEmoji(id) {
+        order.push(id);
+      },
+    },
+  });
+  await model.refresh();
+  expect(order).toEqual(["listed", row(0).id, row(1).id]);
+  model.close();
 });

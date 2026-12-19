@@ -1379,20 +1379,20 @@ test("channel, reply and published edit share only accepted emoji insertions", a
     if (previous >= 0) latest.splice(previous, 1);
     latest.unshift(choice);
   });
+  const liveEmoji = {
+    ...custom,
+    creatorId: "u".repeat(26),
+    createAt: 1,
+    updateAt: 1,
+    deleteAt: 0,
+  };
+  account.readCustomEmojiPage.mockResolvedValue({
+    kind: "ready",
+    emoji: [liveEmoji],
+  });
   account.searchCustomEmoji.mockImplementation(async (term) => ({
     kind: "ready",
-    emoji:
-      term === custom.name
-        ? [
-            {
-              ...custom,
-              creatorId: "u".repeat(26),
-              createAt: 1,
-              updateAt: 1,
-              deleteAt: 0,
-            },
-          ]
-        : [],
+    emoji: term === custom.name ? [liveEmoji] : [],
   }));
   function openPicker(input: HTMLTextAreaElement) {
     const container = input.closest<HTMLElement>(

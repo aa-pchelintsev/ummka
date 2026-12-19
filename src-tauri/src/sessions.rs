@@ -109,6 +109,7 @@ pub(crate) struct AccountSession {
     pub(crate) file_observations: file_observations::FileObservations,
     pub(crate) image_deliveries: image_delivery::ImageDeliveries,
     pub(crate) profile_writes: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) emoji: crate::rest::EmojiState,
     representation_transfers: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     account: Account,
     history_generation: Option<[u8; 16]>,
@@ -213,6 +214,7 @@ impl AccountSession {
         Arc::new(Self {
             account,
             profile_writes: Default::default(),
+            emoji: Default::default(),
             representation_transfers: Mutex::default(),
             file_observations: Default::default(),
             image_deliveries: Default::default(),

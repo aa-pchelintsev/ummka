@@ -152,7 +152,7 @@ impl super::RestConnection {
             _ = cancel.cancelled() => Err(ViewerFileError::Cancelled),
             result = account.dispatch(|token| async move {
                 token.authorize(&mut request);
-                Ok(read(self.http.send(request).await?, &token, post, file).await)
+                Ok(read(self.send_signed(request, &token).await?, &token, post, file).await)
             }) => result?,
         }
     }

@@ -225,8 +225,7 @@ impl RestConnection {
         tokio::time::timeout(super::PROFILE_WRITE_DEADLINE, async {
             token.authorize(&mut request);
             let mut response = self
-                .http
-                .send(request)
+                .send_signed(request, token)
                 .await
                 .map_err(NotificationError::Transport)?;
             if response.status() != StatusCode::OK {
