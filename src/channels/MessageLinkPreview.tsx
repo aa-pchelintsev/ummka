@@ -176,7 +176,8 @@ function Permalink({
         () => card.current ?? placeholder.current,
         () => {
           cancelRetry = undefined;
-          backoff.current.at = 0;
+          // A delayed access decision must pass through visibility again.
+          if (!accessPending) backoff.current.at = 0;
           read(true);
         },
       );
@@ -203,9 +204,10 @@ function Permalink({
       }
       sourcePost = post;
       const query = { ids: [post.userId], usernames: [] };
-      const saved = await api.readSavedProfiles(query);
+      // Author metadata is optional once the post itself is authorized.
+      const saved = await api.readSavedProfiles(query).catch(() => undefined);
       if (!current()) return;
-      const author = saved.profiles[post.userId];
+      const author = saved?.profiles[post.userId];
       const marker = placeholder.current;
       if (marker) {
         const pane = marker.closest(".thread-feed, .timeline-scroll");
@@ -234,9 +236,6 @@ function Permalink({
           });
       } catch (error) {
         if (error instanceof ResponseError) await releaseErrorBody(error);
-        // The post was already authorized independently of its author.
-        if (!signal.aborted && !author && !temporaryHistoryFailure(error))
-          throw error;
       }
     }
     // A signed check supersedes local reads when it returns a decision,

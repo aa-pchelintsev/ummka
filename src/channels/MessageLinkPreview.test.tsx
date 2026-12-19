@@ -1325,3 +1325,61 @@ test.each([true, false])(
     }
   },
 );
+
+test.each(["saved", "signed"])(
+  "a failed %s profile lookup keeps an authorized body",
+  async (kind) => {
+    const reader = quoteReader();
+    if (kind === "saved")
+      reader.connection.readSavedProfiles.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+    else
+      reader.connection.readConversationRecipient.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 400 }), "Bad request"),
+      );
+    renderQuote(reader.connection, undefined, await preparedQuote());
+    await act(async () => {});
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+    expect(document.querySelector(".quote-author time")).toBeTruthy();
+    act(() => reader.change({ kind: "left" }));
+    expect(screen.queryByText("Updated quote")).toBeNull();
+  },
+);
+
+test("a retry due during a saved access check rechecks visibility before dispatch", async () => {
+  vi.useFakeTimers();
+  try {
+    const intersections = observePageMarkers();
+    const reader = quoteReader();
+    const held = pendingQuote();
+    const rootId = "r".repeat(26);
+    const reply = { ...source, rootId };
+    reader.local.mockReturnValueOnce(held.promise);
+    reader.remote.mockRejectedValueOnce("network");
+    renderQuote(reader.connection, undefined, await preparedQuote(reply));
+    await tick(999);
+    act(() =>
+      reader.notify(undefined, [], undefined, undefined, undefined, [
+        { kind: "cutoff", rootId, time: 1 },
+      ]),
+    );
+    await tick(1);
+    const [visible] = intersections.values();
+    act(() => visible(true));
+    await act(async () => held.resolve(reply));
+    await tick();
+    expect(reader.remote).toHaveBeenCalledOnce();
+    const [again] = intersections.values();
+    act(() => again(false));
+    await tick(30000);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    act(() => again(true));
+    await tick();
+    expect(reader.remote).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
