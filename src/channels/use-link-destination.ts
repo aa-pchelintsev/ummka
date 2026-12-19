@@ -151,6 +151,9 @@ export function useLinkDestination({
         request.showPendingActions();
     };
     const sample = () => {
+      // Once seen, only the frame check needs fresh geometry. It still verifies
+      // the destination before acknowledging a link or showing retry actions.
+      if (destination.position === "visible") return;
       // The WebView can position the destination before its window has focus.
       const location = destinationPosition();
       if (location === "visible") destination.position = location;
