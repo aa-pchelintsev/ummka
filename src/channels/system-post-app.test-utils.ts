@@ -75,6 +75,14 @@ vi.mock("../mattermost/browser-sign-in.ts", async (original) => ({
   signInWithBrowser: vi.fn(),
 }));
 
+export function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 export const foreign = "https://outside.example.test/private/path";
 export const base = "https://example.test",
   nested = base + "/install",
