@@ -1,4 +1,3 @@
-import "./workspace-dom.test-utils.ts";
 import {
   act,
   cleanup,
@@ -21,6 +20,7 @@ import { MessageLinkPreview, PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
 
@@ -247,7 +247,7 @@ test.each([true, false])(
       createWarmAuthorProfiles(),
     );
     await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
-    expect(Boolean(screen.queryByText("Private release"))).toBe(hasSavedAuthor);
+    expect(screen.getByText("Private release")).toBeTruthy();
   },
 );
 
@@ -641,3 +641,745 @@ test.each(["source", "author"])(
     await screen.findByText("Private release");
   },
 );
+
+async function preparedQuote(postToQuote = source) {
+  const [prepared] = await preparePermalinkQuotes(
+    [
+      {
+        ...source,
+        id: post.id,
+        cards: [{ fields: [], linkPreview: reference }],
+      },
+    ],
+    async () => [postToQuote],
+    async () => () => undefined,
+    () => ({ guard: () => () => true, finish() {} }),
+  );
+  const ref = prepared.cards?.[0].linkPreview;
+  if (ref?.kind !== "permalink") throw Error("Missing prepared reference");
+  return ref;
+}
+
+function pendingQuote() {
+  let resolve!: (post: LocalPost) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<LocalPost>((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+function quoteReader() {
+  let notify!: Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[1];
+  let change!: NonNullable<
+    Parameters<WorkspaceConnection["subscribeToChannelHistory"]>[3]
+  >;
+  const remote = vi
+    .fn<() => Promise<LocalPost | null>>()
+    .mockResolvedValue({ ...source, message: "Updated quote" });
+  const local = vi
+    .fn<() => Promise<LocalPost | null>>()
+    .mockResolvedValue(null);
+  const connection = {
+    readPermalinkPost: vi.fn(
+      (
+        _channel: string,
+        _post: string,
+        online: boolean,
+        _signal: AbortSignal,
+      ) => (online ? remote() : local()),
+    ),
+    readSavedProfiles: vi
+      .fn()
+      .mockResolvedValue({ profiles: {}, usernames: {} }),
+    readConversationRecipient: vi.fn().mockResolvedValue(null),
+    subscribeToChannelHistory: (
+      _channel: string,
+      listener: typeof notify,
+      _previews: unknown,
+      events?: typeof change,
+    ) => {
+      notify = listener;
+      if (events) change = events;
+      return () => {};
+    },
+  };
+  return {
+    connection,
+    remote,
+    local,
+    notify: (...args: Parameters<typeof notify>) => notify(...args),
+    change: (event: Parameters<typeof change>[0]) => change(event),
+  };
+}
+
+async function tick(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+test.each(["prepared", "late", "missing"])(
+  "a temporary failure preserves the %s quote and recovers without remounting",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader();
+      const cancel = vi.fn();
+      reader.remote.mockRejectedValueOnce(
+        new ResponseError(
+          new Response(new ReadableStream({ cancel }), { status: 503 }),
+          "Unavailable",
+        ),
+      );
+      const pending = pendingQuote();
+      if (mode === "late") reader.local.mockReturnValueOnce(pending.promise);
+      renderQuote(
+        reader.connection,
+        undefined,
+        mode === "prepared" ? await preparedQuote() : reference,
+      );
+      const initial = screen.queryByText("Private release");
+      await tick();
+      if (mode === "late") await act(async () => pending.resolve(source));
+      if (mode === "prepared")
+        expect(screen.queryByText("Private release")).toBe(initial);
+      expect(Boolean(screen.queryByText("Private release"))).toBe(
+        mode !== "missing",
+      );
+      expect(cancel).toHaveBeenCalledOnce();
+      await tick(999);
+      expect(reader.remote).toHaveBeenCalledOnce();
+      await tick(1);
+      expect(screen.getByText("Updated quote")).toBeTruthy();
+      expect(reader.remote).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.each([
+  "left",
+  "deleted",
+  "root",
+  "roster",
+  "denied",
+  "root access",
+  "cutoff",
+  "unmount",
+])("a pending retry cannot restore a quote after %s", async (kind) => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.remote.mockRejectedValueOnce("network");
+    const rootId = "r".repeat(26);
+    renderQuote(
+      reader.connection,
+      undefined,
+      await preparedQuote({ ...source, rootId, createAt: source.createAt + 1 }),
+    );
+    await tick();
+    expect(screen.getByText("Private release")).toBeTruthy();
+    act(() => {
+      if (kind === "unmount") cleanup();
+      else if (kind === "roster")
+        reader.change({ kind: "roster", teams: new Set() });
+      else if (kind === "denied")
+        reader.notify(undefined, [], undefined, undefined, undefined, [
+          { kind: "body", postId: source.id },
+        ]);
+      else if (kind === "root access" || kind === "cutoff")
+        reader.notify(undefined, [], undefined, undefined, undefined, [
+          kind === "cutoff"
+            ? { kind: "cutoff", rootId, time: source.createAt }
+            : { kind: "unavailable", postId: rootId },
+        ]);
+      else if (kind === "left") reader.change({ kind: "left" });
+      else
+        reader.change({
+          kind: "deleted",
+          postId: kind === "root" ? rootId : source.id,
+        });
+    });
+    expect(screen.queryByText("Private release")).toBeNull();
+    await tick(60000);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Updated quote")).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("a rate-limited quote waits across reconciliation and hides on a signed refusal", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.remote
+      .mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+          "Busy",
+        ),
+      )
+      .mockResolvedValueOnce(null);
+    renderQuote(reader.connection, undefined, await preparedQuote());
+    await tick();
+    act(() => reader.change({ kind: "reconcile" }));
+    await tick(4999);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    expect(screen.getByText("Private release")).toBeTruthy();
+    await tick(1);
+    expect(screen.queryByText("Private release")).toBeNull();
+    await tick(60000);
+    expect(reader.remote).toHaveBeenCalledTimes(2);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test.each([401, 403, 404])(
+  "a %s must not keep or retry a saved quote",
+  async (status) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader();
+      reader.remote.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status }), "Denied"),
+      );
+      renderQuote(reader.connection, undefined, await preparedQuote());
+      await tick(60000);
+      expect(screen.queryByText("Private release")).toBeNull();
+      expect(reader.remote).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("a local quote can finish during backoff and an in-flight retry cannot cross a departure", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    const local = pendingQuote();
+    const remote = pendingQuote();
+    reader.local.mockReturnValueOnce(local.promise);
+    reader.remote
+      .mockRejectedValueOnce("network")
+      .mockRejectedValueOnce("network")
+      .mockReturnValueOnce(remote.promise);
+    renderQuote(reader.connection);
+    await tick(2999);
+    expect(reader.remote).toHaveBeenCalledTimes(2);
+    await tick(1);
+    expect(reader.remote).toHaveBeenCalledTimes(3);
+    await act(async () => local.resolve(source));
+    expect(screen.getByText("Private release")).toBeTruthy();
+    const signal = reader.connection.readPermalinkPost.mock.calls.at(-1)?.[3];
+    expect(signal?.aborted).toBe(false);
+    act(() => reader.change({ kind: "left" }));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => remote.resolve(source));
+    expect(screen.queryByText("Private release")).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("a local commit during a failed quote check appears before retry", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    const remote = pendingQuote();
+    reader.remote.mockReturnValueOnce(remote.promise);
+    reader.local.mockResolvedValueOnce(null).mockResolvedValueOnce(source);
+    renderQuote(reader.connection);
+    await tick();
+    act(() => reader.notify());
+    await act(async () => remote.reject("network"));
+    expect(screen.getByText("Private release")).toBeTruthy();
+    expect(reader.remote).toHaveBeenCalledOnce();
+    await tick(1000);
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test.each(["deletion", "thread cutoff", "readable cutoff"])(
+  "recheck saved access after %s without changing Retry-After",
+  async (event) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader();
+      const local = pendingQuote();
+      const rootId = "r".repeat(26);
+      const readable = {
+        ...source,
+        rootId,
+        createAt: 300,
+        message: "Still readable",
+      };
+      if (event !== "readable cutoff")
+        reader.local.mockReturnValueOnce(local.promise);
+      if (event !== "thread cutoff") reader.local.mockResolvedValue(readable);
+      reader.remote.mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+          "Busy",
+        ),
+      );
+      renderQuote(
+        reader.connection,
+        undefined,
+        event === "readable cutoff" ? await preparedQuote(readable) : reference,
+      );
+      await tick(1000);
+      const other = "z".repeat(26);
+      act(() => {
+        if (event === "deletion")
+          reader.change({ kind: "deleted", postId: other });
+        else
+          reader.notify(undefined, [], undefined, undefined, undefined, [
+            {
+              kind: "cutoff",
+              rootId: event === "readable cutoff" ? rootId : other,
+              time: 100,
+            },
+          ]);
+      });
+      await act(async () => local.resolve(source));
+      await tick(3999);
+      expect(screen.queryByText("Private release")).toBeNull();
+      if (event !== "thread cutoff")
+        expect(screen.getByText("Still readable")).toBeTruthy();
+      expect(reader.remote).toHaveBeenCalledOnce();
+      await tick(1);
+      expect(screen.getByText("Updated quote")).toBeTruthy();
+      expect(reader.remote).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+function connectedQuote(reader: ReturnType<typeof quoteReader>) {
+  const open = vi.fn();
+  const view = (online: boolean) => (
+    <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+      <PermalinkAccount
+        value={{
+          connection: reader.connection,
+          online,
+          nameFormat: "username",
+          team: "sever",
+        }}
+      >
+        <MessageLinkPreview
+          card={{ fields: [], linkPreview: reference }}
+          images={null}
+          language="en"
+          post={post}
+        />
+      </PermalinkAccount>
+    </PublishedLinkNavigation>
+  );
+  return { ...render(view(true)), view };
+}
+
+test("a signed body can finish its saved profile read offline without an author request", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.remote.mockRejectedValueOnce("network");
+    let finish!: () => void;
+    reader.connection.readSavedProfiles.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = () => resolve({ profiles: {}, usernames: {} });
+      }),
+    );
+    const { view, rerender } = connectedQuote(reader);
+    await tick(1000);
+    expect(reader.connection.readSavedProfiles).toHaveBeenCalledOnce();
+    rerender(view(false));
+    await act(async () => finish());
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+    expect(reader.connection.readConversationRecipient).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("an unknown root refusal fences an earlier saved reply while the signed read is pending", async () => {
+  const reader = quoteReader();
+  const local = pendingQuote();
+  const remote = pendingQuote();
+  const rootId = "r".repeat(26);
+  reader.remote.mockReturnValue(remote.promise);
+  reader.local.mockReturnValueOnce(local.promise);
+  renderQuote(reader.connection);
+  act(() =>
+    reader.notify(undefined, [], undefined, undefined, undefined, [
+      { kind: "unavailable", postId: rootId },
+    ]),
+  );
+  await act(async () => local.resolve({ ...source, rootId }));
+  expect(screen.queryByText("Private release")).toBeNull();
+  expect(reader.local).toHaveBeenCalledTimes(2);
+});
+
+test("reconnecting a mounted quote keeps its updated body and original Retry-After deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.local.mockReturnValue(pendingQuote().promise);
+    reader.remote.mockResolvedValueOnce(source);
+    reader.remote.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+        "Busy",
+      ),
+    );
+    const { rerender, view } = connectedQuote(reader);
+    await tick();
+    expect(screen.getByText("Private release")).toBeTruthy();
+    act(() => reader.change({ kind: "reconcile" }));
+    await tick(1000);
+    rerender(view(false));
+    await tick(1000);
+    expect(screen.getByText("Private release")).toBeTruthy();
+    rerender(view(true));
+    await tick(2999);
+    expect(screen.getByText("Private release")).toBeTruthy();
+    expect(reader.remote).toHaveBeenCalledTimes(2);
+    await tick(1);
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+    expect(reader.remote).toHaveBeenCalledTimes(3);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test.each(["prepared", "missing"])(
+  "an offscreen %s quote retries only when nearby again",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      const intersections = observePageMarkers();
+      const reader = quoteReader();
+      reader.remote.mockRejectedValueOnce("network");
+      renderQuote(
+        reader.connection,
+        undefined,
+        mode === "prepared" ? await preparedQuote() : reference,
+      );
+      await tick(1000);
+      expect(reader.remote).toHaveBeenCalledOnce();
+      expect(intersections.size).toBe(1);
+      const [intersect] = intersections.values();
+      act(() => intersect(false));
+      await tick(30000);
+      expect(reader.remote).toHaveBeenCalledOnce();
+      act(() => intersect(true));
+      await tick();
+      expect(reader.remote).toHaveBeenCalledTimes(2);
+      expect(intersections.size).toBe(0);
+      expect(screen.getByText("Updated quote")).toBeTruthy();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("leaving the source aborts a pending author lookup after the retry obtained its body", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.remote.mockRejectedValueOnce("network");
+    reader.connection.readConversationRecipient.mockReturnValueOnce(
+      new Promise(() => {}),
+    );
+    renderQuote(reader.connection);
+    await tick(1000);
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+    const signal = reader.connection.readConversationRecipient.mock
+      .calls[0][1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    act(() => reader.change({ kind: "left" }));
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByText("Updated quote")).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test.each([true, false])(
+  "a cutoff recheck respects connectivity at completion (offline: %s)",
+  async (offline) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader();
+      const rootId = "r".repeat(26);
+      const reply = { ...source, rootId, createAt: 20 };
+      const local = pendingQuote();
+      const remote = pendingQuote();
+      reader.remote
+        .mockReturnValueOnce(pendingQuote().promise)
+        .mockReturnValueOnce(remote.promise);
+      reader.local
+        .mockResolvedValueOnce(reply)
+        .mockReturnValueOnce(local.promise);
+      const { view, rerender } = connectedQuote(reader);
+      await tick();
+      expect(screen.getByText("Private release")).toBeTruthy();
+      act(() =>
+        reader.notify(undefined, [], undefined, undefined, undefined, [
+          { kind: "cutoff", rootId, time: 1 },
+        ]),
+      );
+      rerender(view(false));
+      if (!offline) rerender(view(true));
+      await act(async () => local.resolve(reply));
+      expect(screen.getByText("Private release")).toBeTruthy();
+      expect(reader.remote).toHaveBeenCalledTimes(offline ? 1 : 2);
+      if (offline) rerender(view(true));
+      await act(async () =>
+        remote.resolve({ ...reply, message: "Updated quote" }),
+      );
+      expect(reader.remote).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Updated quote")).toBeTruthy();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.each(["source", "root"])(
+  "a deleted %s stays retired when the mounted quote reconnects",
+  async (which) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader(),
+        rootId = "r".repeat(26);
+      reader.local.mockResolvedValue({ ...source, rootId });
+      reader.remote.mockRejectedValue("network");
+      const { view, rerender } = connectedQuote(reader);
+      await tick();
+      expect(screen.getByText("Private release")).toBeTruthy();
+      act(() =>
+        reader.change({
+          kind: "deleted",
+          postId: which === "root" ? rootId : source.id,
+        }),
+      );
+      rerender(view(false));
+      rerender(view(true));
+      act(() => reader.change({ kind: "reconcile" }));
+      act(() => reader.notify());
+      await tick(3500);
+      expect(reader.remote).toHaveBeenCalledOnce();
+      expect(reader.local).toHaveBeenCalledOnce();
+      expect(screen.queryByText("Private release")).toBeNull();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("a departed channel stays quiet through reconnect until a confirmed join", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.local.mockResolvedValue(source);
+    reader.remote.mockRejectedValueOnce("network");
+    const { view, rerender } = connectedQuote(reader);
+    await tick();
+    act(() => reader.change({ kind: "left" }));
+    rerender(view(false));
+    rerender(view(true));
+    act(() => reader.change({ kind: "reconcile" }));
+    act(() => reader.notify());
+    await tick(3500);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    expect(reader.local).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Private release")).toBeNull();
+    act(() => reader.change({ kind: "joined" }));
+    await tick();
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test("successive thread cutoffs retain the interrupted check until the latest saved read settles", async () => {
+  const reader = quoteReader();
+  const rootId = "r".repeat(26);
+  const reply = { ...source, rootId, createAt: 20 };
+  const first = pendingQuote(),
+    second = pendingQuote();
+  reader.local
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  reader.remote.mockReturnValueOnce(pendingQuote().promise);
+  renderQuote(reader.connection, undefined, await preparedQuote(reply));
+  for (const time of [1, 2])
+    act(() =>
+      reader.notify(undefined, [], undefined, undefined, undefined, [
+        { kind: "cutoff", rootId, time },
+      ]),
+    );
+  await act(async () => first.resolve(reply));
+  expect(reader.remote).toHaveBeenCalledOnce();
+  await act(async () => second.resolve(reply));
+  expect(reader.remote).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Updated quote")).toBeTruthy();
+});
+
+test("a newer saved read still cancels a restricted quote retry after a cutoff", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    const rootId = "r".repeat(26);
+    const held = pendingQuote();
+    reader.local.mockReturnValueOnce(held.promise);
+    reader.remote.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+        "Busy",
+      ),
+    );
+    renderQuote(
+      reader.connection,
+      undefined,
+      await preparedQuote({ ...source, rootId }),
+    );
+    await tick();
+    act(() => {
+      reader.notify(undefined, [], undefined, undefined, undefined, [
+        { kind: "cutoff", rootId, time: 1 },
+      ]);
+      reader.notify(undefined, undefined, undefined, undefined, undefined, [
+        { kind: "unavailable", postId: "x".repeat(26) },
+      ]);
+    });
+    expect(reader.local).toHaveBeenCalledTimes(2);
+    await act(async () => held.resolve({ ...source, rootId }));
+    await tick(5000);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Private release")).toBeNull();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test.each([true, false])(
+  "a cutoff holds a due retry through the latest saved check (readable: %s)",
+  async (readable) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader();
+      const rootId = "r".repeat(26);
+      const reply = { ...source, rootId };
+      const held = pendingQuote();
+      reader.local.mockReturnValueOnce(
+        held.promise.then(() => (readable ? reply : null)),
+      );
+      reader.remote.mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+          "Busy",
+        ),
+      );
+      renderQuote(reader.connection, undefined, await preparedQuote(reply));
+      await tick(4999);
+      act(() =>
+        reader.notify(undefined, [], undefined, undefined, undefined, [
+          { kind: "cutoff", rootId, time: 1 },
+        ]),
+      );
+      await tick(1);
+      act(() => reader.change({ kind: "reconcile" }));
+      expect(reader.remote).toHaveBeenCalledOnce();
+      await act(async () => held.resolve(reply));
+      await tick(5000);
+      expect(reader.remote).toHaveBeenCalledTimes(readable ? 2 : 1);
+      expect(Boolean(screen.queryByText("Updated quote"))).toBe(readable);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test.each(["saved", "signed"])(
+  "a failed %s profile lookup keeps an authorized body",
+  async (kind) => {
+    const reader = quoteReader();
+    if (kind === "saved")
+      reader.connection.readSavedProfiles.mockRejectedValueOnce(
+        "history_storage_unavailable",
+      );
+    else
+      reader.connection.readConversationRecipient.mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 400 }), "Bad request"),
+      );
+    renderQuote(reader.connection, undefined, await preparedQuote());
+    await act(async () => {});
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+    expect(document.querySelector(".quote-author time")).toBeTruthy();
+    act(() => reader.change({ kind: "left" }));
+    expect(screen.queryByText("Updated quote")).toBeNull();
+  },
+);
+
+test("a retry due during a saved access check rechecks visibility before dispatch", async () => {
+  vi.useFakeTimers();
+  try {
+    const intersections = observePageMarkers();
+    const reader = quoteReader();
+    const held = pendingQuote();
+    const rootId = "r".repeat(26);
+    const reply = { ...source, rootId };
+    reader.local.mockReturnValueOnce(held.promise);
+    reader.remote.mockRejectedValueOnce("network");
+    renderQuote(reader.connection, undefined, await preparedQuote(reply));
+    await tick(999);
+    act(() =>
+      reader.notify(undefined, [], undefined, undefined, undefined, [
+        { kind: "cutoff", rootId, time: 1 },
+      ]),
+    );
+    await tick(1);
+    const [visible] = intersections.values();
+    act(() => visible(true));
+    await act(async () => held.resolve(reply));
+    await tick();
+    expect(reader.remote).toHaveBeenCalledOnce();
+    const [again] = intersections.values();
+    act(() => again(false));
+    await tick(30000);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    act(() => again(true));
+    await tick();
+    expect(reader.remote).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});

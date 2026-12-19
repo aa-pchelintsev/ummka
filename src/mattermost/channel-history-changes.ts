@@ -139,6 +139,33 @@ export function createChannelHistoryChanges(account?: string) {
     source.posts.delete(postId);
     for (const changes of source.reading) changes.add(postId);
   }
+  function sourceChanged(
+    channelId: string,
+    change: SourceChange,
+    replayedMembership = false,
+  ) {
+    if (
+      !replayedMembership &&
+      (change.kind === "left" || change.kind === "joined")
+    )
+      audience.missing.delete(channelId);
+    if (change.kind === "left" && !replayedMembership) departed(channelId);
+    if (change.kind === "joined" && !replayedMembership)
+      audience.left.delete(channelId);
+    activityChanged(channelId);
+    if (change.kind === "deleted" && change.rootId === null)
+      retireThread(channelId, change.postId);
+    if ("postId" in change) changedQuote(channelId, change.postId);
+    else audience.quoteSources.delete(channelId);
+    for (const listener of channels.get(channelId)?.values() ?? [])
+      listener.sourceChanged?.(change);
+  }
+  function confirmMembership(channelId: string) {
+    if (closed) return;
+    audience.missing.delete(channelId);
+    if (audience.left.has(channelId))
+      sourceChanged(channelId, { kind: "joined" });
+  }
   return {
     observeQuoteSource(channelId: string): QuoteSourceRead {
       const source = audience.quoteSources.get(channelId) ?? {
@@ -236,27 +263,8 @@ export function createChannelHistoryChanges(account?: string) {
       subscriptions.add(unsubscribe);
       return unsubscribe;
     },
-    sourceChanged(
-      channelId: string,
-      change: SourceChange,
-      replayedMembership = false,
-    ) {
-      if (
-        !replayedMembership &&
-        (change.kind === "left" || change.kind === "joined")
-      )
-        audience.missing.delete(channelId);
-      if (change.kind === "left" && !replayedMembership) departed(channelId);
-      if (change.kind === "joined" && !replayedMembership)
-        audience.left.delete(channelId);
-      activityChanged(channelId);
-      if (change.kind === "deleted" && change.rootId === null)
-        retireThread(channelId, change.postId);
-      if ("postId" in change) changedQuote(channelId, change.postId);
-      else audience.quoteSources.delete(channelId);
-      for (const listener of channels.get(channelId)?.values() ?? [])
-        listener.sourceChanged?.(change);
-    },
+    sourceChanged,
+    confirmMembership,
     // Link previews use team names. Membership comparisons need stable IDs.
     roster(teams: readonly { id: string }[], seed = false) {
       if (closed || (seed && audience.teams)) return;
@@ -313,10 +321,7 @@ export function createChannelHistoryChanges(account?: string) {
       // at the next signed refresh and ignore results superseded in between.
       const { missing } = audience;
       // Publish every confirmation before awaiting even the first lookup.
-      for (const id of ids) {
-        missing.delete(id);
-        audience.left.delete(id);
-      }
+      for (const id of ids) confirmMembership(id);
       if (previous)
         for (const id of previous.all)
           if (!ids.has(id)) missing.set(id, Symbol());
@@ -333,7 +338,7 @@ export function createChannelHistoryChanges(account?: string) {
           continue;
         missing.delete(id);
         if (!member) departed(id);
-        else audience.left.delete(id);
+        else confirmMembership(id);
       }
     },
     teamLeft(teamId?: string) {

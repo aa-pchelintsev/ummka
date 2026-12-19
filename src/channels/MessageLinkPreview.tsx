@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
+import { temporaryHistoryFailure } from "../mattermost/history-read-failure.ts";
 import type {
   IntegrationCard,
   LinkPreview,
@@ -43,6 +45,7 @@ import { initials } from "./profile-initials.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
+import { retryDelay } from "./read-state-checks.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./message-media.css";
 
@@ -68,6 +71,50 @@ function openingQuote(reference: Reference, format: NameFormat | undefined) {
     author: saved.profile ? teammateName(saved.profile, format) : "",
   };
 }
+// Wait for the deadline first. Only failed quotes need an observer, and
+// offscreen quotes do not keep waking up during a prolonged outage.
+function waitForQuoteRetry(
+  deadline: number,
+  element: () => HTMLElement | null,
+  retry: () => void,
+) {
+  let observer: IntersectionObserver | undefined;
+  let stopped = false;
+  function cancel() {
+    stopped = true;
+    clearTimeout(timer);
+    observer?.disconnect();
+  }
+  function resume() {
+    if (stopped) return;
+    cancel();
+    retry();
+  }
+  const timer = setTimeout(
+    () => {
+      const node = element();
+      if (!node || typeof IntersectionObserver === "undefined") {
+        resume();
+        return;
+      }
+      // The host survives transitions between a placeholder and a card.
+      const host = node.closest(".published-post-cards") ?? node;
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.at(-1)?.isIntersecting) resume();
+        },
+        {
+          root: host.closest(".thread-feed, .timeline-scroll"),
+          rootMargin: "240px 0px",
+        },
+      );
+      observer.observe(host);
+    },
+    Math.max(0, deadline - Date.now()),
+  );
+  return cancel;
+}
+
 function Permalink({
   reference,
   language,
@@ -80,6 +127,11 @@ function Permalink({
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
   const initialReference = useRef(reference);
+  const [deleted, setDeleted] = useState(false);
+  const connection = account?.connection;
+  const nameFormat = account?.nameFormat;
+  const isOnline = useEffectEvent(() => Boolean(account?.online));
+  const connectivity = useRef<((online: boolean) => void) | null>(null);
   const [quoted, setQuoted] = useState<
     | {
         post: LocalPost;
@@ -89,44 +141,73 @@ function Permalink({
     | undefined
   >(() => openingQuote(reference, account?.nameFormat));
   const placeholder = useRef<HTMLSpanElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  // Permalink is keyed by account and source, not network connectivity.
+  const access = useRef({ member: true, team: true });
+  const backoff = useRef({ at: 0, delay: 1000 });
   const reveal = useRef(false);
   const { channelId, postId, channelType, team } = reference;
   useLayoutEffect(() => {
-    const seed =
-      initialReference.current &&
-      openingQuote(initialReference.current, account?.nameFormat);
+    // Deletion is final for this keyed source, even across reconnects.
+    if (deleted) return;
+    const visibility = access.current;
+    const canRead = () => visibility.team && visibility.member;
+    const seed = canRead()
+      ? openingQuote(initialReference.current, nameFormat)
+      : undefined;
     setQuoted(seed);
-    if (!account) return;
-    const { connection, online, nameFormat } = account;
+    if (!connection || !nameFormat) return;
+    const api = connection;
+    const format = nameFormat;
+    let online = isOnline();
     const owner = new AbortController();
     let revision = 0;
-    let teamVisible = true;
-    let signedRead: number | undefined;
-    let sourceRoot: string | null | undefined = seed?.post.rootId;
-    function getPost(remote: boolean) {
-      return connection.readPermalinkPost(
+    let projecting: AbortController | undefined;
+    let interrupted = false;
+    let accessPending = false;
+    let checking:
+      | { controller: AbortController; localChanged: boolean }
+      | undefined;
+    let cancelRetry: (() => void) | undefined;
+    function scheduleRetry() {
+      if (cancelRetry || !online) return;
+      cancelRetry = waitForQuoteRetry(
+        backoff.current.at,
+        () => card.current ?? placeholder.current,
+        () => {
+          cancelRetry = undefined;
+          // A delayed access decision must pass through visibility again.
+          if (!accessPending) backoff.current.at = 0;
+          read(true);
+        },
+      );
+    }
+    let sourcePost = seed?.post;
+    function getPost(remote: boolean, signal = owner.signal) {
+      return api.readPermalinkPost(
         channelId,
         postId,
         remote,
-        owner.signal,
+        signal,
         ["O", "P"].includes(channelType) ? team : undefined,
       );
     }
     async function project(
       post: LocalPost | null,
-      remote: boolean,
       current: () => boolean,
+      signal?: AbortSignal,
     ) {
       if (!current()) return;
       if (!post) {
         setQuoted(undefined);
         return;
       }
-      sourceRoot = post.rootId;
+      sourcePost = post;
       const query = { ids: [post.userId], usernames: [] };
-      const saved = await connection.readSavedProfiles(query);
+      // Author metadata is optional once the post itself is authorized.
+      const saved = await api.readSavedProfiles(query).catch(() => undefined);
       if (!current()) return;
-      const author = saved.profiles[post.userId];
+      const author = saved?.profiles[post.userId];
       const marker = placeholder.current;
       if (marker) {
         const pane = marker.closest(".thread-feed, .timeline-scroll");
@@ -137,63 +218,150 @@ function Permalink({
       setQuoted({
         post,
         profile: author,
-        author: author ? teammateName(author, nameFormat) : "",
+        author: author ? teammateName(author, format) : "",
       });
-      if (!remote || (author && !statusProfiles)) return;
+      if (!signal || signal.aborted || (author && !statusProfiles)) return;
       try {
-        const found = await connection.readConversationRecipient(
+        const found = await api.readConversationRecipient(
           { kind: "user-id", id: post.userId },
-          owner.signal,
+          signal,
         );
-        if (!current()) return;
+        if (!current() || signal.aborted) return;
         if (!found) setQuoted({ post, author: "" });
         else if (!author)
           setQuoted({
             post,
             profile: found,
-            author: teammateName(found, nameFormat),
+            author: teammateName(found, format),
           });
       } catch (error) {
         if (error instanceof ResponseError) await releaseErrorBody(error);
-        if (!author) throw error;
       }
     }
-    async function read(remote: boolean, warm = false) {
-      if (!teamVisible || (!remote && signedRead === revision)) return;
+    // A signed check supersedes local reads when it returns a decision,
+    // not when it starts. A slow SQLite opening can outlive a network retry.
+    function projection(controller?: AbortController) {
+      projecting?.abort();
+      projecting = controller;
       const version = ++revision;
-      const current = () => version === revision && !owner.signal.aborted;
-      if (remote) signedRead = version;
-      let confirmed = false;
+      // Connectivity can cancel the author GET without revoking a signed
+      // body still waiting for its local profile. Revocations bump revision.
+      return () => version === revision && !owner.signal.aborted;
+    }
+    async function saved() {
+      const current = projection();
       try {
-        const result = getPost(remote);
-        if (warm && remote && !seed) {
-          void getPost(false)
-            .then((post) => project(post, false, () => current() && !confirmed))
-            .catch(() => {});
+        const post = await getPost(false);
+        if (!current()) return;
+        accessPending = false;
+        // A newer history notice can supersede a cutoff read. Every saved
+        // read must respect loss of a previously available body.
+        if (sourcePost && !post) {
+          invalidate();
+          return;
         }
-        const post = await result;
-        confirmed = true;
-        if (signedRead === version) signedRead = undefined;
-        await project(post, remote, current);
+        if (interrupted && post && !checking) read(true);
+        await project(post, current);
       } catch {
-        confirmed = true;
-        if (current()) setQuoted(undefined);
-      } finally {
-        if (signedRead === version) signedRead = undefined;
+        if (current()) {
+          if (accessPending) invalidate();
+          else setQuoted(undefined);
+        }
       }
     }
-    function invalidate() {
+    async function check() {
+      if (!online) return;
+      // The deadline or a reconnect may precede the saved access decision.
+      if (accessPending) {
+        interrupted = true;
+        return;
+      }
+      interrupted = false;
+      if (backoff.current.at) return scheduleRetry();
+      checking?.controller.abort();
+      const attempt = {
+        controller: new AbortController(),
+        localChanged: false,
+      };
+      checking = attempt;
+      let post: LocalPost | null;
+      try {
+        post = await getPost(true, attempt.controller.signal);
+      } catch (error) {
+        if (error instanceof ResponseError) void releaseErrorBody(error);
+        if (checking !== attempt || owner.signal.aborted) return;
+        if (!temporaryHistoryFailure(error)) {
+          invalidate();
+          return;
+        }
+        checking = undefined;
+        const { delay } = backoff.current;
+        backoff.current = {
+          at: Date.now() + retryDelay(error, delay),
+          delay: Math.min(30000, delay * 2),
+        };
+        scheduleRetry();
+        // A commit received during the GET may already have the new body.
+        if (attempt.localChanged) void saved();
+        return;
+      }
+      if (checking !== attempt || owner.signal.aborted) return;
+      checking = undefined;
+      backoff.current.delay = 1000;
+      const current = projection(attempt.controller);
+      try {
+        await project(post, current, attempt.controller.signal);
+      } catch {
+        if (current()) setQuoted(undefined);
+      }
+    }
+    function read(remote: boolean) {
+      if (!canRead() || owner.signal.aborted) return;
+      if (remote) void check();
+      else if (checking) checking.localChanged = true;
+      else void saved();
+    }
+    function abortRead() {
+      projecting?.abort();
+      checking?.controller.abort();
+      checking = undefined;
+    }
+    function clearProjection() {
+      abortRead();
       revision++;
       setQuoted(undefined);
     }
+    function invalidate() {
+      accessPending = false;
+      interrupted = false;
+      cancelRetry?.();
+      cancelRetry = undefined;
+      backoff.current = { at: 0, delay: 1000 };
+      clearProjection();
+    }
+    function recheckAccess() {
+      // Successive notices can supersede each other's saved reads.
+      interrupted ||= !!checking;
+      clearProjection();
+      if (!canRead() || owner.signal.aborted) return;
+      // Fence any captured snapshot, but preserve Retry-After. A new
+      // membership-checked read can restore the body during backoff.
+      accessPending = !!sourcePost;
+      if (!sourcePost && interrupted) read(true);
+      void saved();
+    }
     function removed(ids: string[]) {
-      if (ids.includes(postId) || (sourceRoot && ids.includes(sourceRoot))) {
+      if (
+        ids.includes(postId) ||
+        (sourcePost?.rootId && ids.includes(sourcePost.rootId))
+      ) {
+        owner.abort();
         invalidate();
+        setDeleted(true);
         return true;
       }
-      if (ids.length && sourceRoot === undefined) {
-        invalidate();
-        void read(online);
+      if (ids.length && !sourcePost) {
+        recheckAccess();
         return true;
       }
       return false;
@@ -203,6 +371,18 @@ function Permalink({
       (source, changes, _order, _started, reaction, access) => {
         if (reaction && !changes?.length && !access?.length) return;
         if (
+          access?.some(
+            (item) =>
+              "postId" in item &&
+              (item.postId === postId ||
+                (item.kind === "unavailable" &&
+                  item.postId === sourcePost?.rootId)),
+          )
+        ) {
+          invalidate();
+          return;
+        }
+        if (
           removed(
             changes
               ?.filter((row) => row.kind === "remove")
@@ -211,47 +391,89 @@ function Permalink({
         )
           return;
         if (
-          access?.some((item) => "postId" in item && item.postId === postId)
+          access?.some((item) => {
+            if (item.kind === "unavailable") return !sourcePost;
+            if (item.kind !== "cutoff") return false;
+            // A thread boundary applies to its root, which can be
+            // older than the quoted reply. SQLite checks both.
+            return (
+              !sourcePost ||
+              (item.rootId
+                ? item.rootId === sourcePost.rootId || item.rootId === postId
+                : sourcePost.createAt <= item.time)
+            );
+          })
         ) {
-          revision++;
-          setQuoted(undefined);
+          recheckAccess();
           return;
         }
-        if (source === owner.signal) return;
         if (
-          !changes ||
-          changes.some((row) => row.id === postId) ||
-          access?.some((item) => !("postId" in item) || item.postId === postId)
+          source === owner.signal ||
+          (source && source === checking?.controller.signal)
         )
-          void read(false);
+          return;
+        if (!changes || changes.some((row) => row.id === postId)) read(false);
       },
       undefined,
       (change) => {
         if (change.kind === "roster") {
           if (channelType !== "O" && channelType !== "P") return;
-          const previous = teamVisible;
-          teamVisible = change.teams.has(team);
-          if (!teamVisible) invalidate();
-          else if (!previous) void read(online);
+          const previous = visibility.team;
+          visibility.team = change.teams.has(team);
+          if (!visibility.team) invalidate();
+          else if (!previous) read(online);
         } else if (change.kind === "deleted") {
           removed([change.postId]);
         } else if (change.kind === "left") {
+          visibility.member = false;
           invalidate();
+        } else if (change.kind === "joined") {
+          visibility.member = true;
+          read(online);
         } else if (
-          change.kind === "joined" ||
           change.kind === "reconcile" ||
           (change.kind === "edited" && change.postId === postId)
         ) {
-          void read(online);
+          read(online);
         }
       },
     );
-    if (online || !seed) void read(online, true);
+    // Connectivity only affects remote work. Keep the mounted quote and
+    // its source subscription, including any revocations received offline.
+    connectivity.current = (available) => {
+      if (online === available) return;
+      online = available;
+      if (online) read(true);
+      else {
+        cancelRetry?.();
+        cancelRetry = undefined;
+        const changed = checking?.localChanged;
+        abortRead();
+        if (changed) read(false);
+      }
+    };
+    if (online) read(true);
+    if (!seed && canRead() && !owner.signal.aborted) void saved();
     return () => {
+      connectivity.current = null;
+      cancelRetry?.();
+      abortRead();
       unsubscribe();
       owner.abort();
     };
-  }, [account, channelId, postId, channelType, team, statusProfiles]);
+  }, [
+    deleted,
+    connection,
+    nameFormat,
+    channelId,
+    postId,
+    channelType,
+    team,
+    statusProfiles,
+  ]);
+  useLayoutEffect(() => {
+    connectivity.current?.(Boolean(account?.online));
+  }, [account?.online]);
   if (!navigation) return null;
   if (!quoted)
     return (
@@ -277,6 +499,7 @@ function Permalink({
     reference.postId;
   return (
     <div
+      ref={card}
       className="message-link-card message-quote"
       data-quote-enter={reveal.current || undefined}
     >

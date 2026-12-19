@@ -162,6 +162,7 @@ export async function checkPermalinkRejoin(
   if (receipt === null) return true;
   const local = membershipReceipt(rid, receipt, signal);
   try {
+    signal.throwIfAborted();
     if (!(await confirm())) return false;
     return (await local.retryLocal()).kind === "applied";
   } finally {

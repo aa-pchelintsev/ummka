@@ -322,6 +322,7 @@ import {
 } from "./saved-post-state.ts";
 import { readSearchProfile, readSearchTimezone } from "./search-timezone.ts";
 import { canonicalServerUrl } from "./server-url.ts";
+import { shareAccountRead } from "./shared-account-read.ts";
 import { shareThreadPage } from "./shared-thread-page.ts";
 import {
   type SidebarDisplaySetting,
@@ -495,28 +496,18 @@ export async function openAccountRestConnection(
     for (const listener of draftListeners) listener();
   }
   const accountLifetime = new AbortController();
-  const permalinkMembership = new Map<string, Promise<boolean>>();
-  function verifySourceChannel(team: string, channelId: string) {
-    const key = JSON.stringify([team, channelId]);
-    const pending = permalinkMembership.get(key);
-    if (pending) return pending;
-    const signal = accountLifetime.signal;
-    const check = checkPermalinkRejoin(
-      rid,
-      team,
-      channelId,
-      signal,
-      async () => {
+  const verifySourceChannel = shareAccountRead(
+    ({ team, channelId }: { team: string; channelId: string }, signal) =>
+      checkPermalinkRejoin(rid, team, channelId, signal, async () => {
         const member = await channels.getChannelMember(
           { channelId, userId },
           { signal },
         );
         return member.channelId === channelId && member.userId === userId;
-      },
-    ).finally(() => permalinkMembership.delete(key));
-    permalinkMembership.set(key, check);
-    return check;
-  }
+      }),
+    accountLifetime.signal,
+    ({ team, channelId }) => JSON.stringify([team, channelId]),
+  );
   const { retireEmoji, ...nativeImages } = accountImageSources(
     rid,
     accountLifetime.signal,
@@ -1532,7 +1523,7 @@ export async function openAccountRestConnection(
     await historyChanges.publishAfterCommit(async () => {
       const result = await invoke<
         | { kind: "archived"; channelId: string | null }
-        | { kind: "superseded" }
+        | { kind: "superseded" | "uncached" }
         | null
       >("finish_cached_post_observation", {
         rid,
@@ -1542,6 +1533,13 @@ export async function openAccountRestConnection(
       });
       if ((denial || destination) && result?.kind === "superseded")
         throw new PostObservationSuperseded();
+      if (destination) {
+        const { channelId } = destination;
+        // Publish the accepted membership transition in commit order.
+        if (denial) historyChanges.sourceChanged(channelId, { kind: "left" });
+        else if (result?.kind === "uncached")
+          historyChanges.confirmMembership(channelId);
+      }
       if (denial && result?.kind === "archived" && result.channelId)
         historyChanges.notifyAccess(result.channelId, signal, {
           kind: denial,
@@ -3802,18 +3800,15 @@ export async function openAccountRestConnection(
             ...(team && { team: [team.id, team.joined] as [string, boolean] }),
           },
         );
-        if (left) {
-          historyChanges.sourceChanged(channel.id, { kind: "left" });
-          if (team && !team.joined) {
-            historyChanges.teamLeft(team.id);
-            discovery.depart(team.id);
-            const roster = await readJoinedTeams();
-            if (roster)
-              historyChanges.reconcileSources({
-                kind: "roster",
-                teams: new Set(roster.teams.map((t) => t.name)),
-              });
-          }
+        if (team && !team.joined) {
+          historyChanges.teamLeft(team.id);
+          discovery.depart(team.id);
+          const roster = await readJoinedTeams();
+          if (roster)
+            historyChanges.reconcileSources({
+              kind: "roster",
+              teams: new Set(roster.teams.map((t) => t.name)),
+            });
         }
         return destination;
       }, signal);
@@ -4555,7 +4550,10 @@ export async function openAccountRestConnection(
       return runAccountRequest(async (active) => {
         const cached = () => readMemberPost(channelId, postId, sourceTeam);
         if (!online) return cached();
-        if (sourceTeam && !(await verifySourceChannel(sourceTeam, channelId)))
+        if (
+          sourceTeam &&
+          !(await verifySourceChannel({ team: sourceTeam, channelId }, active))
+        )
           return null;
         active.throwIfAborted();
         return (await refreshStoredPost(channelId, postId, active))
