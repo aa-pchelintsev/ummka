@@ -1489,8 +1489,9 @@ export function openThreadReplyWindow(
       down: extendsEnd
         ? { status: reconcile && page.next ? "ready" : "end" }
         : state.down,
-      ...(page.stored &&
-        storedView(page.stored, reconcile ? "down" : "up", newestRoot, rows)),
+      // Live reads fetch newest first, but project the tail just like a
+      // reconciliation. The pending older request still owns its edge.
+      ...(page.stored && storedView(page.stored, "down", newestRoot, rows)),
     });
   }
   function cancelPages() {

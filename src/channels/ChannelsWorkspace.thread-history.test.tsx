@@ -2340,7 +2340,7 @@ test.each(["event", "page"] as const)(
 );
 
 test("a forward page that projects earlier replies keeps the focused root until the older request settles", async () => {
-  const { feed, start, settle } = await openLinkedReply({
+  const { feed, start, settle, append } = await openLinkedReply({
     more: "up",
     earlierCommitted: true,
   });
@@ -2351,6 +2351,10 @@ test("a forward page that projects earlier replies keeps the focused root until 
   expect(within(feed).getByText("Earlier reply")).toBeTruthy();
   expect(feed.contains(start)).toBe(true);
   expect(document.activeElement).toBe(control);
+  await append("event");
+  expect(feed.contains(start)).toBe(true);
+  expect(document.activeElement).toBe(control);
+  expect(feed.scrollTop).toBe(0);
   await settle("up");
   expect(feed.contains(start)).toBe(false);
   expect(document.activeElement).toBe(feed);
