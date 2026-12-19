@@ -93,8 +93,12 @@ export function useComposerHeight(
           body.getBoundingClientRect().top -
           wrap.getBoundingClientRect().top +
           wrap.scrollTop;
-        wrap.scrollTop =
-          body === document.activeElement
+        const focused = body === document.activeElement;
+        const clipped =
+          start < wrap.scrollTop ||
+          start + body.offsetHeight > wrap.scrollTop + panelHeight;
+        if (overflow !== lastOverflow || (focused && clipped))
+          wrap.scrollTop = focused
             ? Math.min(overflow, Math.floor(start))
             : overflow;
       }

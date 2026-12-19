@@ -143,7 +143,7 @@ test.each([false, true])(
   async (thread) => {
     vi.stubGlobal("ResizeObserver", undefined);
     shortViewport(500);
-    const { container } = render(
+    const { container, rerender } = render(
       <Composer thread={thread} files format text={long} />,
     );
     const wrap = container.querySelector<HTMLElement>(".draft-wrap");
@@ -160,6 +160,15 @@ test.each([false, true])(
     expect(rect.top).toBeGreaterThanOrEqual(0);
     expect(rect.bottom).toBeLessThanOrEqual(103);
     expect(document.activeElement).toBe(field);
+
+    // Typing after scrolling back to the toolbar keeps both rows visible.
+    wrap.scrollTop = 0;
+    rerender(<Composer thread={thread} files format text={long + "a"} />);
+    expect(wrap.scrollTop).toBe(0);
+    // If scrolled past the field to Send, reveal the input on the next edit.
+    wrap.scrollTop = 120;
+    rerender(<Composer thread={thread} files format text={long + "ab"} />);
+    expect(wrap.scrollTop).toBe(68);
   },
 );
 
