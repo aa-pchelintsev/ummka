@@ -8,14 +8,17 @@ type Target = {
   sourceChannelId: string;
   sourcePostId: string;
 };
-export type QuoteLoad = (target: Target, signal: AbortSignal) => Promise<void>;
+export type QuoteLoad = (
+  target: Target,
+  signal: AbortSignal,
+) => Promise<"requested" | "stale">;
 
 // Only committed pages and events feed this queue. A point read of an
 // original never follows another link embedded in that original.
 export function backgroundQuotes(load: QuoteLoad) {
   let paused = true;
   let channels: ReadonlyMap<string, string> | undefined;
-  const waiting = new Map<string, Target>();
+  const waiting = new Map<string, Map<string, Target>>();
   let active: { target: Target; controller: AbortController } | undefined;
 
   function eligible(target: Target) {
@@ -25,20 +28,30 @@ export function backgroundQuotes(load: QuoteLoad) {
   }
   async function drain() {
     if (active) return;
-    for (const [id, target] of waiting) {
-      if (paused || !channels) return;
-      waiting.delete(id);
-      if (!eligible(target)) continue;
+    while (!paused && channels) {
+      const group = waiting.entries().next().value;
+      if (!group) return;
+      const [source, parents] = group;
+      const target = parents.values().next().value;
+      if (!target) {
+        waiting.delete(source);
+        continue;
+      }
       const controller = new AbortController();
       active = { target, controller };
+      let stale = false;
       try {
-        await load(target, controller.signal);
+        stale = (await load(target, controller.signal)) === "stale";
       } catch (error) {
-        // Best effort: opening the quote verifies it even when this read fails.
         if (error instanceof ResponseError) void releaseErrorBody(error);
       } finally {
         active = undefined;
       }
+      if (controller.signal.aborted) continue;
+      // Try another parent only if this link disappeared before dispatch.
+      // Even a failed GET covers all queued links to that original.
+      if (stale) parents.delete(target.postId);
+      else waiting.delete(source);
     }
   }
 
@@ -47,10 +60,7 @@ export function backgroundQuotes(load: QuoteLoad) {
     // receipt is complete. Yield our slot for the entire history turn.
     pause() {
       paused = true;
-      if (!active || active.controller.signal.aborted) return;
-      const { target, controller } = active;
-      if (!waiting.has(target.postId)) waiting.set(target.postId, target);
-      controller.abort();
+      active?.controller.abort();
     },
     resume() {
       paused = false;
@@ -68,24 +78,25 @@ export function backgroundQuotes(load: QuoteLoad) {
           sourceChannelId: ref.channelId,
           sourcePostId: ref.postId,
         };
-        if (
-          (channels && !eligible(target)) ||
-          (active?.target.postId === row.id &&
-            active.target.sourcePostId === ref.postId &&
-            !active.controller.signal.aborted)
-        )
-          continue;
-        // Preserve distinct parents until SQLite verifies each link. A parent
-        // may disappear while a second post still links to the same original.
-        waiting.set(row.id, target);
+        if (channels && !eligible(target)) continue;
+        const key = `${ref.channelId}/${ref.postId}`;
+        let parents = waiting.get(key);
+        if (!parents) {
+          parents = new Map();
+          waiting.set(key, parents);
+        }
+        parents.set(row.id, target);
       }
       if (!paused && waiting.size) void drain();
     },
     retain(joined: ReadonlyMap<string, string>) {
       channels = joined;
       if (active && !eligible(active.target)) active.controller.abort();
-      for (const [id, target] of waiting)
-        if (!eligible(target)) waiting.delete(id);
+      for (const [key, parents] of waiting) {
+        for (const [id, target] of parents)
+          if (!eligible(target)) parents.delete(id);
+        if (!parents.size) waiting.delete(key);
+      }
     },
     clear() {
       channels = undefined;

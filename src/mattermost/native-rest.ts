@@ -4793,8 +4793,9 @@ export async function openAccountRestConnection(
             source?.channelId !== sourceChannelId ||
             source.postId !== sourcePostId
           )
-            return;
+            return "stale" as const;
           await refreshStoredPost(sourceChannelId, sourcePostId, signal);
+          return "requested" as const;
         });
       },
       async catalog(signal) {

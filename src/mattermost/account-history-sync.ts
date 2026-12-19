@@ -1422,7 +1422,7 @@ export function accountHistorySync(
         viewsDuringCatalog = undefined;
         running = undefined;
         if (requested && connection && !retry) wake();
-        else if (connection && !retry) quotes.resume();
+        else if (connection && !rateLimited) quotes.resume();
       });
   }
   function stopDrain() {

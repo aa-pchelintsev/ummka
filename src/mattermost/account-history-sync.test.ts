@@ -109,7 +109,7 @@ function fixture(initial: number | null = null) {
     ),
   };
   const owner = {
-    quote: vi.fn<QuoteLoad>().mockResolvedValue(undefined),
+    quote: vi.fn<QuoteLoad>().mockResolvedValue("requested"),
     probeReaction: vi.fn(async (): Promise<boolean | "ownershipOnly"> => false),
     reaction: vi.fn(async () => {}),
     captureActivity: vi.fn(async () => ({
@@ -2707,6 +2707,9 @@ test.each([502, 403])(
     owner.page.mockImplementation(async (q, signal) => {
       if (q.channelId === channelId)
         throw new ResponseError(new Response(null, { status }));
+      sync.observeQuotes([
+        linkedPost(channel, rootId, channel, "p".repeat(26)),
+      ]);
       return fetch(q, signal);
     });
     const healthy: ReactionWork = {
@@ -2725,6 +2728,7 @@ test.each([502, 403])(
           expect.anything(),
         ),
       );
+      expect(owner.quote).toHaveBeenCalledOnce();
       expect(store.finishReaction).toHaveBeenCalledExactlyOnceWith(healthy);
       expect(owner.initializeActivity).not.toHaveBeenCalledWith(
         teamId,
@@ -3720,7 +3724,9 @@ test("committed channel and thread quotes wait for membership and never block hi
   state.channels.set(source, teamId);
   owner.catalog.mockResolvedValue(state);
   const gate = pending<void>();
-  owner.quote.mockReturnValueOnce(gate.promise);
+  owner.quote.mockReturnValueOnce(
+    gate.promise.then(() => "requested" as const),
+  );
   sync.online(true);
   sync.observeQuotes([
     channel,
@@ -3751,7 +3757,9 @@ test.each(["disconnect", "archive", "logout"])(
   async (reason) => {
     const { sync, owner, channelId, rootId, lifetime, store } = fixture();
     const gate = pending<void>();
-    owner.quote.mockReturnValueOnce(gate.promise);
+    owner.quote.mockReturnValueOnce(
+      gate.promise.then(() => "requested" as const),
+    );
     sync.online(true);
     await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
     sync.observeQuotes([
@@ -3799,6 +3807,7 @@ test.each([true, false])(
         page.quote(signal, async () => {
           turns.push("original");
           await waitForActiveRead(signal, held.promise);
+          return "requested" as const;
         }),
       );
       if (running) {
@@ -3836,3 +3845,38 @@ test.each([true, false])(
     }
   },
 );
+
+test("coalesce a failed original after checking alternate parents, then allow a later page to retry", async () => {
+  const { sync, owner, channelId, store, lifetime } = fixture(200);
+  const target = "t".repeat(26);
+  const rows = ["a", "b", "c", "d"].map((id) =>
+    linkedPost(
+      channelId,
+      id.repeat(26),
+      channelId,
+      id === "d" ? "z".repeat(26) : target,
+    ),
+  );
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    owner.quote
+      .mockResolvedValueOnce("stale")
+      .mockRejectedValueOnce(
+        new ResponseError(new Response(null, { status: 503 })),
+      );
+    sync.observeQuotes(rows);
+    await vi.waitFor(() =>
+      expect(owner.quote.mock.calls.map(([r]) => r.postId[0])).toEqual([
+        "a",
+        "b",
+        "d",
+      ]),
+    );
+    sync.observeQuotes([rows[2]]);
+    await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledTimes(4));
+    expect(owner.quote.mock.calls[3][0].sourcePostId).toBe(target);
+  } finally {
+    lifetime.abort();
+  }
+});
