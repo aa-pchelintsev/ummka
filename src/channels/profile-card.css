@@ -71,14 +71,14 @@
   font-size: 1.06rem;
 }
 .profile-card-badge {
-  display: inline-block;
-  margin-inline-start: 5px;
+  flex: none;
   padding-inline: 5px;
   border-radius: 4px;
   color: var(--muted);
   background: var(--surface);
   font-size: 0.75rem;
   font-weight: 550;
+  line-height: 1.25;
 }
 .profile-card-identity p,
 .profile-card-last-active,
@@ -185,9 +185,10 @@
 }
 .profile-card-role {
   flex: none;
+  max-width: 100%;
   font-size: 0.75rem;
 }
-.profile-card-role::before {
+bdi + .profile-card-role::before {
   content: "· ";
 }
 .profile-card-email,
@@ -281,9 +282,16 @@
 .profile-card-dialog .profile-card-username {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  flex-wrap: wrap;
+}
+/* WebView 51 lacks flex gap. A wrapped role starts flush with the name. */
+.profile-card-username > :not(:last-child) {
+  margin-right: 6px;
 }
 .profile-card-dialog .profile-card-username bdi {
+  /* Let long handles shrink before wrapping a badge to another line. */
+  flex: 1 1 3em;
+  max-width: max-content;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -308,10 +316,6 @@
 [data-profile-compact] .profile-card-details {
   padding: 8px;
   grid-template-columns: minmax(0, 1fr);
-}
-[data-profile-compact] .profile-card-username {
-  flex-wrap: wrap;
-  row-gap: 0;
 }
 [data-profile-compact] .profile-card-role {
   flex: initial;

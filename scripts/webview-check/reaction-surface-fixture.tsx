@@ -41,6 +41,21 @@ import "../../src/controls/text-tooltip.css";
 const params = new URLSearchParams(location.search);
 const userId = "a".repeat(26);
 const authorId = "b".repeat(26);
+const bot =
+  params.get("profile") === "bot"
+    ? {
+        firstName: "AlertmanagerRelay",
+        username: "alertmanager-relay",
+        isBot: true,
+      }
+    : undefined;
+function fixtureProfile(id: string) {
+  return channelProfile({
+    id,
+    username: id === "0".repeat(26) ? "selected" : "reader",
+    ...(id === authorId && bot),
+  });
+}
 const channelId = "c".repeat(26);
 const postId = "d".repeat(26);
 const customId = "e".repeat(26);
@@ -142,10 +157,7 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
   refreshVisiblePerson: async (id) => {
     if (revealEmail) await revealEmail;
     return {
-      ...channelProfile({
-        id,
-        username: id === "0".repeat(26) ? "selected" : "reader",
-      }),
+      ...fixtureProfile(id),
       cardDetails: {
         systemAdmin: false,
         showLastActive: false,
@@ -191,12 +203,10 @@ const fixtureAccount: Partial<WorkspaceConnection> = {
 const account = fixtureAccount as WorkspaceConnection;
 const display = sidebarPreferences(userId, []).display;
 const author = () => ({
-  profile: params.has("profile")
-    ? channelProfile({ id: authorId, username: "reader" })
-    : undefined,
+  profile: params.has("profile") ? fixtureProfile(authorId) : undefined,
   name: params.has("longAuthor")
     ? "Infrastructure Release Coordination and Incident Response"
-    : "Fixture author",
+    : (bot?.firstName ?? "Fixture author"),
 });
 const end = { kind: "end" as const };
 const initialPage = {
@@ -269,7 +279,7 @@ function Fixture() {
         ? { name: "Fixture reader", username: "reader" }
         : undefined,
     profileDestination: {
-      format: "username",
+      format: bot ? "full_name" : "username",
       directory: { status: "loading", value: null },
       refresh: noChange,
       choose: noChange,

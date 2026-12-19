@@ -2,6 +2,7 @@ import "./workspace-dom.test-utils.ts";
 import { render, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
+import { HideGuestTags } from "./display-preferences.ts";
 import { ProfileCard } from "./ProfileCard.tsx";
 
 afterEach(() => {
@@ -50,11 +51,47 @@ test("bot profiles keep their activity without reserving an email row", () => {
       <button type="button">Send message</button>
     </ProfileCard>,
   );
+  expect(within(view.container).getByRole("heading").textContent).toBe(
+    "Builder",
+  );
+  expect(
+    within(view.container).getByText("Bot").parentElement?.textContent,
+  ).toBe("Bot");
   const facts = within(view.container)
     .getByText("Online")
     .closest(".profile-card-facts");
   expect(facts?.hasAttribute("data-rows")).toBe(false);
   expect(facts?.childElementCount).toBe(1);
+});
+
+test("the guest role follows the handle and respects the workspace policy", () => {
+  const card = (
+    <ProfileCard
+      name="Vera"
+      title="Vera"
+      username="vera"
+      language="en"
+      profile={channelProfile({
+        id: "v".repeat(26),
+        username: "vera",
+        roles: "system_guest",
+      })}
+    >
+      <button type="button">Send message</button>
+    </ProfileCard>
+  );
+  const view = render(<HideGuestTags value={false}>{card}</HideGuestTags>);
+  const ui = within(view.container);
+  expect(ui.getByRole("heading", { name: "Vera Guest" }).textContent).toBe(
+    "Vera",
+  );
+  expect(ui.getByText("Guest").previousElementSibling).toBe(
+    ui.getByText("@vera"),
+  );
+  view.rerender(<HideGuestTags value>{card}</HideGuestTags>);
+  expect(ui.queryByText("Guest")).toBeNull();
+  expect(ui.getByRole("heading", { name: "Vera" })).toBeTruthy();
+  expect(ui.getByText("@vera")).toBeTruthy();
 });
 
 test.each(["vera@example.org", undefined])(
