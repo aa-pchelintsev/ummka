@@ -100,7 +100,26 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             );
             return Ok(());
         }
-        if step == "logout" {
+        if step == "marker" {
+            let stopped = std::cell::Cell::new(false);
+            let http = crate::native_http::NativeHttp::new()?;
+            let login = Account::new(&format!("{base}/north"), FIRST)?;
+            let session = SessionToken::new("north")?;
+            let result = tauri::async_runtime::block_on(crate::mobile_push::update_if(
+                &http,
+                &login,
+                &session,
+                Some("cancelled"),
+                Some(|| {
+                    stopped.set(true);
+                    true
+                }),
+                || stopped.get(),
+            ));
+            assert!(stopped.get() && result.is_err());
+            return Ok(());
+        }
+        if matches!(step, "logout" | "cleanup") {
             let sessions = AccountSessions::for_application(String::new());
             tauri::async_runtime::block_on(async {
                 // Simulate a stalled sync while logging out on a different installation.
@@ -110,10 +129,30 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
                 let connection = crate::rest::RestConnection::new(&format!("{base}/north"))?
                     .for_account(&sessions, FIRST)
                     .await?;
-                assert_eq!(
-                    connection.sign_out(&sessions).await?,
-                    crate::authentication::SignOut::SignedOut
-                );
+                if step == "cleanup" {
+                    // Hold the local write past the logout deadline. The server
+                    // accepts DELETE but refuses logout, so the login survives.
+                    let db = store.connect().unwrap();
+                    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+                    assert_eq!(
+                        connection.sign_out(&sessions).await?,
+                        crate::authentication::SignOut::Unconfirmed
+                    );
+                    let north = format!("{base}/north");
+                    assert!(super::push::try_sync(&north).is_none());
+                    db.execute_batch("ROLLBACK").unwrap();
+                    let _ready = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        super::push::sync_lock(&north).write_owned(),
+                    )
+                    .await
+                    .unwrap();
+                } else {
+                    assert_eq!(
+                        connection.sign_out(&sessions).await?,
+                        crate::authentication::SignOut::SignedOut
+                    );
+                }
                 Ok::<(), TransportError>(())
             })?;
             return Ok(());

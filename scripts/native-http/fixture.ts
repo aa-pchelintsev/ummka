@@ -195,6 +195,7 @@ export async function startFixture(
   let conflict = true;
   let refuseRemoval = true;
   let rejectProbe = false;
+  let refuseLogout = true;
   const versions = new Map<string, number>();
   const lostReplies = new Set<string>();
   const boundDevices = new Set<string>();
@@ -237,6 +238,11 @@ export async function startFixture(
         !boundDevices.has("north"),
         "Push must be unregistered before logout",
       );
+      if (refuseLogout) {
+        refuseLogout = false;
+        response.writeHead(403).end();
+        return;
+      }
       revokedDevices.add("north");
       response
         .writeHead(200, { "Content-Type": "application/json" })

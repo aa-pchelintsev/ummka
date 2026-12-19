@@ -124,6 +124,8 @@ On a device with Google Play services, open Ummka from the launcher, allow notif
 
 Each change reads the registry ETag and sends it back in If-Match. A confirmed DELETE prevents older requests from restoring a binding. A timeout alone leaves the result unknown. The client keeps a pending flag until it reconciles the registration or removes the local login. It never keeps old credentials on disk for cleanup after sign-out. Local removal without connectivity can leave a remote registration active.
 
+A stopped worker checks cancellation after blocking preparation and before sending a write. Sign-out interrupts an active refresh on that server. A local cleanup that outlives the three-second deadline keeps sync from replacing the registration until the write finishes.
+
 Before a release, check the following on a test server.
 
 1. With Ummka in the background, send a mention from another account. Check both Ummka and the official app. Tap the Ummka notification and verify the signed conversation and message. Repeat with a thread reply after the app process has stopped.
@@ -135,7 +137,10 @@ Before a release, check the following on a test server.
 7. Replace a saved login while sync is visiting another server. Check that the bounded attempt to remove the previous registration finishes before the replacement can register with a different token.
 8. Hold a PUT beyond the client timeout. Confirm DELETE and let the delayed PUT finish. Check that the plugin refuses the stale revision and the device stays unregistered.
 9. Hold an old logout response, start sync on that server and replace the saved login. Verify that sign-in completes before releasing the old response and sync retries with the new login.
-10. Allow GET but reject DELETE with 405. After allowing writes, check that disabled sync retries and removes the registration.
+10. Reject GET or DELETE with 405 after a successful registration or a lost PUT response. Restore access and verify that disabling notifications removes the binding.
+11. Stop the worker while it saves the first pending marker. Verify that no PUT leaves the device.
+12. Hold a refresh PUT on the server being signed out. Verify that DELETE reaches the plugin before logout and the delayed PUT fails its version check.
+13. Confirm DELETE, delay the SQLite write past the deadline and refuse logout. Verify that sync waits for cleanup and then restores the surviving login. Repeat with a failed replacement sign-in.
 
 ### Android checks
 

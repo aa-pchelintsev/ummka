@@ -16,7 +16,8 @@ use std::{
     sync::{Arc, LazyLock, Mutex, Weak},
 };
 use tauri::AppHandle;
-use tokio::sync::RwLock as SyncLock;
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock as SyncLock};
+use tokio_util::sync::CancellationToken;
 
 fn owner(id: &str) -> Option<(Account, String)> {
     if !mobile_push::valid_registration(id) {
@@ -135,60 +136,81 @@ pub(crate) fn cards(
 // Registration is exclusive. A new login may supersede a pending logout
 // without waiting for its network response. Both exclude registration while
 // retiring the old binding. Other installations are independent.
-pub(super) fn sync_lock(base: &str) -> Arc<SyncLock<()>> {
-    type Locks = HashMap<String, Weak<SyncLock<()>>>;
-    static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
+#[derive(Default)]
+struct Slot {
+    gate: Weak<SyncLock<()>>,
+    active: Weak<CancellationToken>,
+}
+
+fn with_slot<T>(base: &str, action: impl FnOnce(Arc<SyncLock<()>>, &mut Slot) -> T) -> T {
+    static LOCKS: LazyLock<Mutex<HashMap<String, Slot>>> = LazyLock::new(Mutex::default);
     let mut locks = LOCKS.lock().expect("push lock registry poisoned");
-    if let Some(lock) = locks.get(base).and_then(Weak::upgrade) {
-        return lock;
-    }
-    locks.retain(|_, lock| lock.strong_count() > 0);
-    let lock = Arc::new(SyncLock::new(()));
-    locks.insert(base.to_owned(), Arc::downgrade(&lock));
-    lock
+    locks.retain(|_, slot| slot.gate.strong_count() > 0);
+    let slot = locks.entry(base.to_owned()).or_default();
+    let gate = slot.gate.upgrade().unwrap_or_else(|| {
+        let gate = Arc::new(SyncLock::new(()));
+        slot.gate = Arc::downgrade(&gate);
+        gate
+    });
+    action(gate, slot)
+}
+
+pub(super) fn sync_lock(base: &str) -> Arc<SyncLock<()>> {
+    with_slot(base, |gate, _| gate)
 }
 
 // Never queue an exclusive waiter behind sign-out. Tokio would then block
 // a replacement reader until the old logout completed. The scheduler retries.
-pub(crate) fn try_sync(base: &str) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
-    sync_lock(base).try_write_owned().ok()
+pub(crate) fn try_sync(base: &str) -> Option<(OwnedRwLockWriteGuard<()>, Arc<CancellationToken>)> {
+    with_slot(base, |gate, slot| {
+        let guard = gate.try_write_owned().ok()?;
+        let cancel = Arc::new(CancellationToken::new());
+        slot.active = Arc::downgrade(&cancel);
+        Some((guard, cancel))
+    })
 }
 
-// The plugin requires a live session. Limit cleanup so an unavailable plugin
-// cannot prevent logout. Serialize against token rotation through revocation.
+// Cancel the current request before waiting for its guard. The conditional
+// DELETE fences a PUT that the server might still be processing.
 pub(crate) async fn before_logout(
     http: &NativeHttp,
     account: &Account,
     login: &SessionToken,
-) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
+) -> Option<Arc<OwnedRwLockReadGuard<()>>> {
+    use tokio::time::{Instant, timeout_at};
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    let gate = with_slot(account.installation(), |gate, slot| {
+        if let Some(active) = slot.active.upgrade() {
+            active.cancel();
+        }
+        gate
+    });
+    let guard = Arc::new(timeout_at(deadline, gate.read_owned()).await.ok()?);
     let a = account.clone();
     let t = login.clone();
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        let guard = sync_lock(account.installation()).read_owned().await;
-        let Some(Binding { id, sealed }) =
-            tauri::async_runtime::spawn_blocking(move || binding(&a, &t))
-                .await
-                .ok()?
-                .ok()?
-        else {
-            return Some(guard);
-        };
-        if mobile_push::remove(http, account, login).await.is_ok() {
-            let a = account.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                if let Ok(db) = Store::for_app().and_then(|store| store.connect())
-                    && mobile_push::record(&db, &a, &sealed, None) == Ok(true)
-                {
-                    retire(id, None)
-                }
-            })
-            .await;
-        }
-        Some(guard)
+    let _ = timeout_at(deadline, async {
+        let Binding { id, sealed } = tauri::async_runtime::spawn_blocking(move || binding(&a, &t))
+            .await
+            .ok()?
+            .ok()??;
+        mobile_push::remove(http, account, login).await.ok()?;
+        let a = account.clone();
+        // Blocking work survives timeout. Retain the guard until the write
+        // ends so a retry after unconfirmed logout cannot race this cleanup.
+        let cleanup = guard.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || {
+            let _guard = cleanup;
+            if let Ok(db) = Store::for_app().and_then(|store| store.connect())
+                && mobile_push::record(&db, &a, &sealed, None) == Ok(true)
+            {
+                retire(id, None)
+            }
+        })
+        .await;
+        Some(())
     })
-    .await
-    .ok()
-    .flatten()
+    .await;
+    Some(guard)
 }
 
 pub(crate) fn retry() {
@@ -251,7 +273,7 @@ fn synchronize(
         let Ok(account) = Account::new(&base, &user) else {
             continue;
         };
-        let Some(_guard) = try_sync(&base) else {
+        let Some((_guard, cancel)) = try_sync(&base) else {
             success = false;
             continue;
         };
@@ -283,8 +305,17 @@ fn synchronize(
         // only after discovery succeeds, before sending the first PUT.
         let first_put = (!state.needs_delete())
             .then_some(|| mobile_push::begin(&db, &account, &sealed).unwrap_or(false));
-        let send = mobile_push::update_if(&http, &account, &login, token, first_put, &mut stopped);
-        let Ok(next) = tauri::async_runtime::block_on(send) else {
+        let send = mobile_push::update_if(&http, &account, &login, token, first_put, || {
+            cancel.is_cancelled() || stopped()
+        });
+        let result = tauri::async_runtime::block_on(async {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(()),
+                result = send => result,
+            }
+        });
+        let Ok(next) = result else {
             success = false;
             continue;
         };

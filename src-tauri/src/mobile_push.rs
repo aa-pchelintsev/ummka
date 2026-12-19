@@ -120,7 +120,11 @@ pub(crate) async fn update_if(
                 return discovery(current.status(), first_put.is_some());
             }
             let change = mutation(probe(account, session)?, token, current.headers())?;
-            if stopped() || first_put.as_ref().is_some_and(|begin| !begin()) {
+            if stopped()
+                || first_put
+                    .as_ref()
+                    .is_some_and(|begin| !begin() || stopped())
+            {
                 return Err(());
             }
             let response = http.send(change).await.map_err(|_| ())?;
