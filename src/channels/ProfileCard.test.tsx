@@ -82,12 +82,15 @@ test("the guest role follows the handle and respects the workspace policy", () =
   );
   const view = render(<HideGuestTags value={false}>{card}</HideGuestTags>);
   const ui = within(view.container);
-  expect(ui.getByRole("heading").textContent).toBe("Vera");
+  expect(ui.getByRole("heading", { name: "Vera Guest" }).textContent).toBe(
+    "Vera",
+  );
   expect(ui.getByText("Guest").previousElementSibling).toBe(
     ui.getByText("@vera"),
   );
   view.rerender(<HideGuestTags value>{card}</HideGuestTags>);
   expect(ui.queryByText("Guest")).toBeNull();
+  expect(ui.getByRole("heading", { name: "Vera" })).toBeTruthy();
   expect(ui.getByText("@vera")).toBeTruthy();
 });
 
