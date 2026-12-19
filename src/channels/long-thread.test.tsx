@@ -398,7 +398,7 @@ test.each([
     const pane = within(
       await screen.findByRole("complementary", { name: "Thread" }),
     );
-    const feed = pane.getByRole("region", { name: "Replies" });
+    const feed = await pane.findByRole("region", { name: "Replies" });
     vi.spyOn(feed, "getBoundingClientRect").mockImplementation(
       () => new DOMRect(0, 0, 400, feed.clientHeight),
     );
