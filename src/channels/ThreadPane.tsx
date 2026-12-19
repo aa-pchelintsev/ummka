@@ -2069,7 +2069,7 @@ type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
   jumpFocused: boolean;
   rootFocused: boolean;
-  followAppend: boolean;
+  followsReply: boolean;
   openingAnchor?: { id: string; offset: number };
   place: FeedPlace;
   edge?: Direction;
@@ -2443,28 +2443,6 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         previous.state.up.status === "loading",
     );
     if (!place || !pane) return null;
-    // A short window can show the root and the link target together.
-    // A control the reader focused takes precedence over the link.
-    let openingAnchor: FeedSnapshot["openingAnchor"];
-    if (
-      this.positionOpeningReply &&
-      previous.focusedId &&
-      previous.focusedId === this.props.focusedId &&
-      this.pageSettled(previous) &&
-      isReadingVisible(pane)
-    ) {
-      const row =
-        focused && focused !== pane && pane.contains(focused)
-          ? focused.closest<HTMLElement>("[data-post-id]")
-          : this.postRow(pane, previous.focusedId);
-      if (row?.dataset.postId) {
-        const bounds = pane.getBoundingClientRect();
-        const box = row.getBoundingClientRect();
-        const offset = box.top - threadReplyEntranceY(row) - bounds.top;
-        if (offset < bounds.height && offset + box.height > 0)
-          openingAnchor = { id: row.dataset.postId, offset };
-      }
-    }
     const append =
       previous.state.down.status === "end" &&
       this.props.state.down.status === "end"
@@ -2476,14 +2454,53 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
             targetPlatform === "darwin" ? this.followOnReturn : undefined,
           )
         : undefined;
+    const reading = append ? { ...place, atEnd: append === "end" } : place;
+    // A page can include an already committed tail before its live event.
+    const arrival = this.props.state.newReply;
+    const followsReply =
+      append === "end" ||
+      Boolean(
+        arrival && arrival.id !== previous.state.newReply?.id && reading.atEnd,
+      );
+    // Keep an explicitly focused post in view before following the tail.
+    // With focus in the editor or on the feed, only anchor a page arrival
+    // that does not append at the verified end.
+    let openingAnchor: FeedSnapshot["openingAnchor"];
+    if (
+      this.positionOpeningReply &&
+      previous.focusedId &&
+      previous.focusedId === this.props.focusedId &&
+      (previous.state.up.status === "loading" ||
+        previous.state.down.status === "loading") &&
+      isReadingVisible(pane)
+    ) {
+      // The linked article receives focus automatically on entry.
+      const explicitFocus =
+        focused &&
+        focused !== pane &&
+        pane.contains(focused) &&
+        focused.getAttribute("data-post-id") !== previous.focusedId;
+      const row = explicitFocus
+        ? focused.closest<HTMLElement>("[data-post-id]")
+        : !followsReply && this.pageSettled(previous)
+          ? this.postRow(pane, previous.focusedId)
+          : null;
+      if (row?.dataset.postId) {
+        const bounds = pane.getBoundingClientRect();
+        const box = row.getBoundingClientRect();
+        const offset = box.top - threadReplyEntranceY(row) - bounds.top;
+        if (offset < bounds.height && offset + box.height > 0)
+          openingAnchor = { id: row.dataset.postId, offset };
+      }
+    }
     return {
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
         focused && pane.contains(focused) && focused.closest(".thread-root"),
       ),
       openingAnchor,
-      followAppend: append === "end",
-      place: append ? { ...place, atEnd: append === "end" } : place,
+      followsReply,
+      place: reading,
       edge: edge === "up" || edge === "down" ? edge : undefined,
       postFocus:
         focused instanceof HTMLElement && pane.contains(focused)
@@ -2691,20 +2708,14 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       place.atEnd &&
       previous.state.down.status === "end" &&
       state.down.status === "end";
-    // A page can include an already committed tail before its live event.
-    const followsReply =
-      snapshot.followAppend ||
-      (state.newReply &&
-        state.newReply.id !== previous.state.newReply?.id &&
-        place.atEnd);
-    if (followsReply && this.props.focusedId) {
+    const { openingAnchor, followsReply } = snapshot;
+    if (followsReply && this.props.focusedId && !openingAnchor) {
       this.centering.cancel();
       this.positionOpeningReply = false;
     }
     if (isReadingVisible(pane)) {
-      const { openingAnchor } = snapshot;
       const row = openingAnchor && this.postRow(pane, openingAnchor.id);
-      if (openingAnchor && row && !followsReply) {
+      if (openingAnchor && row) {
         restoreTimelineAnchor(pane, row, {
           top: place.top,
           offset: openingAnchor.offset + threadReplyEntranceY(row),
@@ -2750,7 +2761,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.placeUnread();
     this.placeAcceptedReply();
     if (this.positionOpeningReply && this.pageSettled(previous)) {
-      this.centerOpeningReply(false);
+      if (!followsReply) this.centerOpeningReply(false);
       if (
         this.props.focusedId &&
         state.up.status !== "loading" &&

@@ -2330,7 +2330,7 @@ test("a short notification thread parks at its verified end", async () => {
 });
 
 test.each(["event", "page"] as const)(
-  "a notification at the verified end follows an append from a %s",
+  "a notification at the verified end follows an append (%s)",
   async (source) => {
     const { editor, feed, settle, append } = await openLinkedReply({
       short: true,
@@ -2382,3 +2382,22 @@ test("a complete live page clears a failed older request after notification arri
   expect(within(feed).getByText(root.message)).toBeTruthy();
   expect(feed.contains(document.activeElement)).toBe(true);
 });
+
+test.each(["event", "page"] as const)(
+  "a notification keeps a focused root control visible during an append (%s)",
+  async (source) => {
+    const { editor, start, settle, append } = await openLinkedReply({
+      short: true,
+    });
+    act(() => editor.focus());
+    await settle("down");
+    const control = start.querySelector("button");
+    if (!control) throw Error("Missing root control");
+    act(() => control.focus());
+    await append(source);
+    expect(document.activeElement).toBe(control);
+    expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+    if (source === "event") await settle("up");
+    expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+  },
+);
