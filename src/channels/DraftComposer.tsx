@@ -555,7 +555,11 @@ function DraftField({
     linkLabel: composerLinkLabel(language),
     submit: () => submit(),
   });
-  useComposerHeight(fieldRef, state.message, tools.preview);
+  useComposerHeight(
+    fieldRef,
+    deletedMessage ?? state.message,
+    !deletedRoot && tools.preview,
+  );
   const blockedByFiles = tools.readingPaste ? "waiting" : fileSendBlock(files);
   const checkingFiles = blockedByFiles === "checking";
   const sendActivation = useSendActivation(
@@ -884,6 +888,7 @@ function DraftField({
         <div className="draft-box" key="draft-box">
           <textarea
             key="draft-input"
+            ref={inactiveField}
             rows={1}
             aria-label={copy.reply}
             aria-describedby={id}

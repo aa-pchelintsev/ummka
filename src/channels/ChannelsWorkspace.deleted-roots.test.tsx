@@ -246,7 +246,8 @@ test("a signed deletion locks the open draft while history reconciliation is sti
 
 test("the current unsaved reply stays selectable after the signed root deletion", async () => {
   const { account, openThread, deliver } = liveWorkspace();
-  const pane = within(await openThread());
+  const thread = await openThread();
+  const pane = within(thread);
   const field = pane.getByRole<HTMLTextAreaElement>("textbox", {
     name: "Reply in thread…",
   });
@@ -257,7 +258,30 @@ test("the current unsaved reply stays selectable after the signed root deletion"
     await write.promise;
     return original(request);
   });
-  const message = "  What is left 🐻\n  ";
+  const message = "  What is left 🐻\n  ".repeat(60);
+  // jsdom supplies no layout. Simulate the space above a software keyboard.
+  let height = 840;
+  thread.style.paddingBottom = "0px";
+  field.style.lineHeight = "20px";
+  Object.defineProperty(thread, "clientHeight", { get: () => height });
+  Object.defineProperty(field, "clientWidth", { value: 390 });
+  vi.spyOn(CSS, "supports").mockReturnValue(false);
+  const resize = new Set<() => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: () => void) {}
+      observe(element: Element) {
+        if (element === thread) resize.add(this.callback);
+      }
+      unobserve(element: Element) {
+        if (element === thread) resize.delete(this.callback);
+      }
+      disconnect() {
+        resize.delete(this.callback);
+      }
+    },
+  );
   fireEvent.change(field, { target: { value: message } });
   fireEvent.blur(field);
   await waitFor(() =>
@@ -280,6 +304,12 @@ test("the current unsaved reply stays selectable after the signed root deletion"
     expect(locked === field).toBe(true);
     expect(locked.readOnly).toBe(true);
     expect(locked.disabled).toBe(false);
+    const limit = () =>
+      locked.parentElement?.style.getPropertyValue("--draft-text-limit");
+    expect(limit()).toBe("420px");
+    height = 300;
+    for (const fit of resize) fit();
+    await waitFor(() => expect(limit()).toBe("160px"));
     expect(document.activeElement).toBe(close);
     locked.focus();
     locked.select();
@@ -303,6 +333,7 @@ test("the current unsaved reply stays selectable after the signed root deletion"
     expect(locked.isConnected).toBe(false);
     expect(screen.queryByDisplayValue(message)).toBeNull();
   } finally {
+    vi.unstubAllGlobals();
     write.resolve();
   }
 });
