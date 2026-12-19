@@ -270,6 +270,7 @@ export type ImageSources = Omit<
   | "confirmMissingEmoji"
   | "onMissingEmoji"
 > & {
+  restoreListedEmoji?: (ids: string[]) => Promise<void>;
   onMissingEmoji?: (listener: (id: string) => void) => void;
   confirmMissingEmoji?: (id: string) => Promise<boolean>;
   prefetchEmoji?: (id: string) => Promise<void>;

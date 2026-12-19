@@ -253,7 +253,7 @@ impl RestConnection {
             _ = self.owner.cancelled() => Err(TransportError::OperationInterrupted.into()),
             reply = account.dispatch(|token| async move {
                 token.authorize(&mut request);
-                let response = self.http.send(request).await;
+                let response = self.send_signed(request, &token).await;
                 stop.cancel();
                 let completed = match source.try_recv() {
                     Ok(Err(error)) => return Ok(Err(FileUploadError::Source(error))),

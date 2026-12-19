@@ -18,6 +18,36 @@ use uuid::Uuid;
 mod emoji;
 pub(super) use emoji::EmojiCache;
 
+// A newer signed catalog page can correct an image miss from a lagging replica.
+#[tauri::command]
+pub(crate) async fn restore_listed_emoji<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    ids: Vec<String>,
+) -> Result<(), ExchangeError> {
+    if ids.len() > 200 || ids.iter().any(|id| !is_mattermost_id(id)) {
+        return Err(ExchangeError::InvalidExchangeState);
+    }
+    let owner = session(&webview, rid)?;
+    let state = owner
+        .http
+        .emoji_state()
+        .ok_or(ExchangeError::UnknownConnection)?;
+    let _guard = state.persistence.lock().await;
+    let listed = ids.clone();
+    owner
+        .with_history(
+            &webview.state::<crate::sessions::AccountSessions>(),
+            move |history| history.restore_listed_emoji(&listed),
+        )
+        .await?;
+    let mut missing = state.missing.lock().unwrap();
+    for id in ids {
+        missing.remove(&id);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub(crate) async fn confirm_missing_emoji<R: Runtime>(
     webview: Webview<R>,

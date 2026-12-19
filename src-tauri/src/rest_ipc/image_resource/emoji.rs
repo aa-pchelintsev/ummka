@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    history::emoji_cache::{EmojiImage, now},
+    history::emoji_cache::{EmojiImage, EmojiLookup, now},
     sessions::AccountSessions,
 };
 use std::collections::VecDeque;
@@ -117,6 +117,13 @@ pub(super) async fn discard(
         let retry = Session::new(login);
         let mut delay = std::time::Duration::from_millis(100);
         loop {
+            let Some(state) = retry.http.emoji_state() else {
+                return;
+            };
+            let guard = state.persistence.lock().await;
+            if !state.missing.lock().unwrap().contains(&id) {
+                return;
+            }
             let key = id.clone();
             if retry
                 .with_history(&sessions, move |history| history.discard_emoji(&key))
@@ -125,6 +132,7 @@ pub(super) async fn discard(
             {
                 break;
             }
+            drop(guard);
             tokio::select! {
                 _ = retry.lifetime.cancelled() => return,
                 _ = tokio::time::sleep(delay) => {}
@@ -177,14 +185,19 @@ pub(super) async fn read(
         {
             return Ok(None);
         }
-    } else if let Ok(Some(image)) = admission
-        .wait(owner.with_history(sessions, move |history| history.cached_emoji(&key)))
-        .await?
-        && super::emoji_mime(&image.mime)
-    {
-        let response = cached_response(&image);
-        cache.remember(id, Arc::new(image));
-        return Ok(Some(response));
+    } else {
+        match admission
+            .wait(owner.with_history(sessions, move |history| history.cached_emoji(&key)))
+            .await?
+        {
+            Ok(EmojiLookup::Deleted) => return Err(StatusCode::NOT_FOUND),
+            Ok(EmojiLookup::Fresh(image)) if super::emoji_mime(&image.mime) => {
+                let response = cached_response(&image);
+                cache.remember(id, Arc::new(image));
+                return Ok(Some(response));
+            }
+            _ => {}
+        }
     }
     let permit = match reserved {
         Some(permit) => permit,
@@ -345,13 +358,18 @@ mod tests {
                 .unwrap(),
         );
         let mut restored = login.http.open_history(&restarted).await.unwrap();
-        assert!(restored.cached_emoji(&id).unwrap().is_none());
+        assert!(matches!(
+            restored.cached_emoji(&id).unwrap(),
+            EmojiLookup::Deleted
+        ));
         assert!(!restored.can_warm_emoji(&id).unwrap());
         assert_eq!(
-            read(&login, &restarted, &id, false, offline())
-                .await
-                .unwrap_err(),
-            StatusCode::BAD_GATEWAY
+            read(&login, &restarted, &id, false, async {
+                Ok(Response::new(vec![7]))
+            })
+            .await
+            .unwrap_err(),
+            StatusCode::NOT_FOUND
         );
         assert_eq!(
             read(&reopened, &sessions, &id, false, offline())
@@ -485,6 +503,10 @@ mod tests {
         let mut reopened = login.open_history(&restarted).await.unwrap();
         assert!(reopened.read_recent_emoji().unwrap().is_empty());
         assert!(!reopened.can_warm_emoji(&id).unwrap());
+        reopened
+            .restore_listed_emoji(std::slice::from_ref(&id))
+            .unwrap();
+        assert!(reopened.can_warm_emoji(&id).unwrap());
     }
 
     #[tokio::test]

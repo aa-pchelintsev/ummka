@@ -18,6 +18,7 @@
     "allow-unwatch-file-image",
     "allow-grant-image-source",
     "allow-prefetch-emoji",
+    "allow-restore-listed-emoji",
     "allow-confirm-missing-emoji",
     "allow-image-source-result",
     "allow-revoke-image-source",

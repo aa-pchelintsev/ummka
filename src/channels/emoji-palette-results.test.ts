@@ -402,3 +402,38 @@ test("a visible tile can retire an ID returned by the catalog before deletion", 
   expect(next.getSnapshot().browse.missing?.has(row(0).id)).toBe(true);
   next.close();
 });
+
+test("a missing Recent ID survives disabled access until a newer page lists it again", async () => {
+  const api = account();
+  api.readCustomEmojiPage
+    .mockResolvedValueOnce(response(0, 1))
+    .mockResolvedValueOnce({ kind: "disabled" })
+    .mockResolvedValueOnce(response(0, 0))
+    .mockResolvedValueOnce(response(0, 1));
+  let missing!: (id: string) => void;
+  const restoreListedEmoji = vi.fn().mockResolvedValue(undefined);
+  const confirmMissingEmoji = vi.fn(() => new Promise<boolean>(() => {}));
+  const sources = {
+    onMissingEmoji(listener: (id: string) => void) {
+      missing = listener;
+    },
+    restoreListedEmoji,
+    confirmMissingEmoji,
+    peek: () => undefined,
+    acquire: vi.fn(),
+  };
+  const model = openEmojiPaletteResults({ ...api, imageSources: sources });
+  await model.refresh();
+  missing(row(0).id);
+  await model.refresh();
+  expect(model.getSnapshot().denied).toBe(true);
+  await model.refresh();
+  model.checkOmissions([row(0).id]);
+  expect(model.getSnapshot().browse.missing?.has(row(0).id)).toBe(true);
+  expect(confirmMissingEmoji).not.toHaveBeenCalled();
+  await model.refresh();
+  expect(restoreListedEmoji).toHaveBeenCalledExactlyOnceWith([row(0).id]);
+  expect(model.getSnapshot().browse.entries[0].id).toBe(row(0).id);
+  expect(model.getSnapshot().browse.missing?.has(row(0).id)).toBe(false);
+  model.close();
+});

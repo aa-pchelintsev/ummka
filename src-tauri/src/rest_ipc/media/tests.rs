@@ -1660,3 +1660,35 @@ async fn emoji_prefetch_observes_signed_deletions_and_other_windows_profile_cool
         Err(ExchangeError::EmojiRetryAfter(60000..=120000))
     ));
 }
+
+#[tokio::test]
+async fn signed_file_rate_limit_pauses_another_windows_emoji_prefetch() {
+    use crate::rest::file_transfer::FileRepresentation;
+    use crate::rest_ipc::{exchange::ExchangeError, image_resource::prefetch_emoji};
+    let (f, server) = network_fixture().await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let other = f
+        .view()
+        .resources_table()
+        .add(Session::new(owner.http.for_login_work().unwrap()));
+    let limit = async {
+        let mut socket = server.request(&format!("files/{FILE}/preview")).await;
+        socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        socket.shutdown().await.unwrap();
+    };
+    let cancel = CancellationToken::new();
+    let (result, ()) = tokio::join!(
+        owner.http.write_attachment(
+            FILE,
+            FileRepresentation::Preview,
+            tokio::io::sink(),
+            &cancel
+        ),
+        limit
+    );
+    assert!(result.is_err());
+    assert!(matches!(
+        prefetch_emoji(f.view(), other, POST.into()).await,
+        Err(ExchangeError::EmojiRetryAfter(60000..=120000))
+    ));
+}

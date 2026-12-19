@@ -30,6 +30,7 @@ const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
 // Shared by windows and reconnects for the lifetime of the signed account.
 #[derive(Default)]
 pub(crate) struct EmojiState {
+    pub(crate) persistence: tokio::sync::Mutex<()>,
     pub(crate) missing: std::sync::Mutex<std::collections::HashSet<String>>,
     resume: std::sync::Mutex<Option<std::time::Instant>>,
 }
@@ -628,6 +629,18 @@ impl RestConnection {
         self.exchange(request, |response, _, _| response).await
     }
 
+    async fn send_signed(
+        &self,
+        request: Request,
+        token: &SessionToken,
+    ) -> Result<Response, TransportError> {
+        let response = self.http.send(request).await?;
+        if let Some(state) = self.emoji_state() {
+            state.observe_limit(&response, token);
+        }
+        Ok(response)
+    }
+
     pub(crate) async fn exchange<T>(
         &self,
         mut request: Request,
@@ -653,8 +666,7 @@ impl RestConnection {
         account
             .dispatch(|token| async move {
                 token.authorize(&mut request);
-                let response = self.http.send(request).await?;
-                account.emoji.observe_limit(&response, &token);
+                let response = self.send_signed(request, &token).await?;
                 Ok(receive(response, Some((account, &token)), policy))
             })
             .await

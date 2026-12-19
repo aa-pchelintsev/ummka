@@ -73,7 +73,7 @@ function createCatalog(account: EmojiCatalogAccount) {
   }
 
   function markMissing(id: string) {
-    if (denied || browse.missing?.has(id)) return;
+    if (account.lifetime?.aborted || browse.missing?.has(id)) return;
     received.delete(id);
     pending.delete(id);
     checks.delete(id);
@@ -156,7 +156,7 @@ function createCatalog(account: EmojiCatalogAccount) {
     lastSearch = undefined;
     denied = true;
     revision++;
-    publish(retiredBrowse);
+    publish({ ...retiredBrowse, missing: browse.missing });
   }
 
   account.imageSources?.onMissingEmoji?.(markMissing);
@@ -177,6 +177,7 @@ function createCatalog(account: EmojiCatalogAccount) {
     publish({ ...browse, phase: "loading", nextPage: page });
     try {
       while (!owner.signal.aborted) {
+        const missingAtStart = browse.missing;
         const answer = await account.readCustomEmojiPage(
           { page, perPage: pageSize },
           owner.signal,
@@ -187,9 +188,24 @@ function createCatalog(account: EmojiCatalogAccount) {
           return;
         }
         denied = false;
+        const entries = entriesOf(answer);
+        // Only a page requested after the miss can correct a lagging replica.
+        const listedAgain = entries
+          .filter((entry) => missingAtStart?.has(entry.id))
+          .map((entry) => entry.id);
+        if (listedAgain.length) {
+          await account.imageSources?.restoreListedEmoji?.(listedAgain);
+          if (owner.signal.aborted) return;
+        }
+        let missing = browse.missing;
+        if (listedAgain.length) {
+          const retained = new Set(missing);
+          for (const id of listedAgain) retained.delete(id);
+          missing = retained;
+        }
         const before = received.size;
-        for (const entry of entriesOf(answer)) {
-          if (browse.missing?.has(entry.id)) continue;
+        for (const entry of entries) {
+          if (missing?.has(entry.id)) continue;
           if (prefetch && !received.has(entry.id) && !active.has(entry.id))
             pending.add(entry.id);
           received.set(entry.id, entry);
@@ -211,7 +227,7 @@ function createCatalog(account: EmojiCatalogAccount) {
           entries: [...merged.values()],
           phase: last ? "ready" : "loading",
           nextPage: last ? null : page + 1,
-          missing: browse.missing,
+          missing,
         });
         if (last) checkOmissions(merged.keys());
         pump();

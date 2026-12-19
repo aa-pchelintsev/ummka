@@ -197,7 +197,7 @@ impl RestConnection {
                     _ = cancel.cancelled() => Err(TransportError::OperationInterrupted),
                     result = async {
                         token.authorize(&mut request);
-                        let response = self.http.send(request).await?;
+                        let response = self.send_signed(request, &token).await?;
                         if matches!(response.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
                             && let Some(cleaned) = read.refuse() {
                             observe(TransferEvent::Refused(cleaned));

@@ -514,7 +514,7 @@ impl RestConnection {
                 } else {
                     token.authorize(&mut request);
                 }
-                let response = self.http.send(request).await?;
+                let response = self.send_signed(request, &token).await?;
                 if let Some((read, representation)) = file {
                     let status = response.status();
                     if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
@@ -557,11 +557,14 @@ impl RestConnection {
                 token.authorize(&mut request);
                 // The pool still never follows redirects. Only this exact signed route
                 // returns 302 to the caller for Camo or a separately checked file.
-                self.http
+                let response = self
+                    .http
                     .prepare(request)
                     .send()
                     .await
-                    .map_err(|_| TransportError::Network)
+                    .map_err(|_| TransportError::Network)?;
+                account.emoji.observe_limit(&response, &token);
+                Ok(response)
             })
             .await
     }

@@ -140,6 +140,13 @@ export function publishedCustomEmojiIds(lookup: Lookup, lifetime: AbortSignal) {
           if (isActiveCustomEmoji(emoji)) observe(emoji);
       }
     },
+    listedAgain(id: string) {
+      const previous = byId.get(id);
+      if (!previous?.retired) return;
+      byId.delete(id);
+      removeName(previous);
+      missing.delete(previous.name);
+    },
     missingImage(id: string) {
       if (lifetime.aborted) return;
       const emoji = byId.get(id);

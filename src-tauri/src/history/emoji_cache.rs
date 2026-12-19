@@ -6,6 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const DISK_BYTES: i64 = 128 * 1024 * 1024;
 
+pub(crate) enum EmojiLookup {
+    Deleted,
+    Absent,
+    Fresh(EmojiImage),
+}
+
 pub(crate) struct EmojiImage {
     pub mime: String,
     pub bytes: Vec<u8>,
@@ -88,11 +94,24 @@ impl AccountHistory {
         Ok(())
     }
 
-    pub(crate) fn cached_emoji(&mut self, id: &str) -> Result<Option<EmojiImage>, HistoryError> {
+    pub(crate) fn restore_listed_emoji(&mut self, ids: &[String]) -> Result<(), HistoryError> {
+        self.write(|tx| {
+            let mut restore = tx.prepare_cached("DELETE FROM deleted_emoji WHERE emoji_id=?")?;
+            for id in ids {
+                restore.execute([id])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn cached_emoji(&mut self, id: &str) -> Result<EmojiLookup, HistoryError> {
         let path = self.emoji_cache_path();
         self.read(|tx| {
-            if deleted(tx, id)? || !path.is_file() {
-                return Ok(None);
+            if deleted(tx, id)? {
+                return Ok(EmojiLookup::Deleted);
+            }
+            if !path.is_file() {
+                return Ok(EmojiLookup::Absent);
             }
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             db.query_row(
@@ -108,6 +127,7 @@ impl AccountHistory {
                 },
             )
             .optional()
+            .map(|value| value.map_or(EmojiLookup::Absent, EmojiLookup::Fresh))
         })
     }
 
@@ -177,14 +197,26 @@ mod tests {
         open().cache_emoji("a", &image, false).unwrap();
         let mut history = open();
         assert_eq!(
-            history.cached_emoji("a").unwrap().unwrap().bytes,
+            match history.cached_emoji("a").unwrap() {
+                EmojiLookup::Fresh(image) => image.bytes,
+                _ => panic!("expected image"),
+            },
             image.bytes
         );
-        assert!(history.cached_emoji("b").unwrap().is_none());
+        assert!(matches!(
+            history.cached_emoji("b").unwrap(),
+            EmojiLookup::Absent
+        ));
         image.expires = now();
         history.cache_emoji("b", &image, false).unwrap();
-        assert!(history.cached_emoji("b").unwrap().is_none());
+        assert!(matches!(
+            history.cached_emoji("b").unwrap(),
+            EmojiLookup::Absent
+        ));
         history.originals.purge().unwrap();
-        assert!(history.cached_emoji("a").unwrap().is_none());
+        assert!(matches!(
+            history.cached_emoji("a").unwrap(),
+            EmojiLookup::Absent
+        ));
     }
 }

@@ -89,7 +89,7 @@ impl RestConnection {
             _ = cancel.cancelled() => Err(Cancelled),
             result = account.dispatch(|token| async move {
                 token.authorize(&mut request);
-                let response = self.http.send(request).await?;
+                let response = self.send_signed(request, &token).await?;
                 Ok(read(response, &token).await)
             }) => result.map_err(Transport)?,
         }

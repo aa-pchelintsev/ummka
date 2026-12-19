@@ -525,7 +525,13 @@ export async function openAccountRestConnection(
       publishedEmoji.missingImage(id);
     },
   );
-  const imageSources: ImageSources = nativeImages;
+  const imageSources: ImageSources = {
+    ...nativeImages,
+    async restoreListedEmoji(ids) {
+      await invoke("restore_listed_emoji", { rid, ids });
+      for (const id of ids) publishedEmoji.listedAgain(id);
+    },
+  };
   const incomingTyping = createEditorTyping(accountLifetime.signal);
   let retired:
     | "unknown_connection"
