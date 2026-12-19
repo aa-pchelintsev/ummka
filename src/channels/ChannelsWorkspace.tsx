@@ -231,6 +231,7 @@ import { restrictedPage } from "./timeline-window-span.ts";
 import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import { useChannelArchiveDialog } from "./use-channel-archive-dialog.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
+import { shouldFocusChannel, useChannelFocus } from "./use-channel-focus.ts";
 import {
   type ChannelInfoEntry,
   type ChannelInfoSource,
@@ -265,7 +266,6 @@ import {
   useReactionActivity,
 } from "./use-reaction-activity.ts";
 import { useRenderedMentions } from "./use-rendered-mentions.ts";
-import { useReopenConversation } from "./use-reopen-conversation.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarActions } from "./use-sidebar-actions.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
@@ -435,7 +435,6 @@ export function ChannelsWorkspace({
   const accountButton = useRef<HTMLButtonElement>(null);
   const bearButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
-  const createdComposer = useRef<string | null>(null);
   const replyField = useRef<HTMLTextAreaElement>(null);
   const [channelQuote, setChannelQuote] = useState<QuoteDraft | null>(null);
   const [threadQuote, setThreadQuote] = useState<QuoteDraft | null>(null);
@@ -468,7 +467,7 @@ export function ChannelsWorkspace({
     },
     openEditor(root) {
       if (root) setThread({ post: root });
-      else focusConversation((turn) => turn + 1);
+      else focusConversation();
     },
   });
   const draftVisible = draftSection?.kind === "list";
@@ -507,7 +506,6 @@ export function ChannelsWorkspace({
       );
     },
   );
-  const [conversationFocus, focusConversation] = useState(0);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const savedButton = useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState<{
@@ -1730,32 +1728,19 @@ export function ChannelsWorkspace({
     roles.state.status,
   ]);
 
-  const reopenRetry = useRef<HTMLButtonElement>(null);
-  const reopenFocus = useRef<{
-    control: HTMLButtonElement;
-    route: object | null;
-  }>(null);
-  const reopen = useReopenConversation(workspace, (channelId) => {
-    const control = reopenRetry.current;
-    if (chosen === channelId && control && document.activeElement === control)
-      reopenFocus.current = { control, route: closeRoute.current };
-  });
-  useLayoutEffect(() => {
-    const settled = reopenFocus.current;
-    reopenFocus.current = null;
-    if (
-      settled &&
-      settled.route === closeRoute.current &&
-      !settled.control.isConnected &&
-      document.activeElement === document.body
-    ) {
-      const heading = host.current?.querySelector<HTMLElement>(
-        ".channels-conversation .channels-pane-head h1",
-      );
-      (compact ? heading : (draftField.current ?? heading))?.focus({
-        preventScroll: true,
-      });
-    }
+  const {
+    reopen,
+    reopenRetry,
+    conversationFocus,
+    focusConversation,
+    focusCreatedChannel,
+  } = useChannelFocus(workspace, {
+    chosen,
+    directoryOpen,
+    compact,
+    host,
+    draftField,
+    closeRoute,
   });
   const reopenLandedConversation = useEffectEvent((id: string) => {
     void reopen.open(id);
@@ -1793,7 +1778,7 @@ export function ChannelsWorkspace({
     function leaveSource() {
       dismissDrafts();
       channelLink?.stop("paused");
-      createdComposer.current = null;
+      focusCreatedChannel(null);
       if (archiveNotice) setArchiveNotice(null);
       inbox.close();
       info.onChannelChoice(id, returning);
@@ -1811,29 +1796,15 @@ export function ChannelsWorkspace({
     if (returning) leaveSource();
     chooseChannel(id, retained?.commit, {
       prepareRetained: retained?.prepare,
-      focusOnCommit: () =>
-        quick?.focusDestination === true ||
-        (quick?.origin != null && document.activeElement === quick.origin),
+      focusOnCommit: () => shouldFocusChannel(quick),
       afterSaved: quick?.afterSaved,
       leaveSource: returning ? undefined : leaveSource,
     });
   }
   function chooseCreated(id: string) {
     choose(id);
-    createdComposer.current = id;
+    focusCreatedChannel(id);
   }
-  useLayoutEffect(() => {
-    if (
-      !createdComposer.current ||
-      directoryOpen ||
-      createdComposer.current !== chosen ||
-      !draftField.current
-    )
-      return;
-    draftField.current.focus({ preventScroll: true });
-    if (document.activeElement === draftField.current)
-      createdComposer.current = null;
-  });
   async function prepareConversationClose(id: string) {
     const owner = active.current;
     const marker = closeRoute.current;
@@ -1952,7 +1923,7 @@ export function ChannelsWorkspace({
             setExplicitList(directoryScope);
             setEmptyConversationVisible(null);
             setPage("navigation");
-            focusConversation((request) => request + 1);
+            focusConversation();
           }
           return true;
         })
@@ -2245,7 +2216,7 @@ export function ChannelsWorkspace({
   ) {
     if (id === chosen) {
       closeThread();
-      focusConversation((request) => request + 1);
+      focusConversation();
     }
     choose(id, false, {
       origin,
