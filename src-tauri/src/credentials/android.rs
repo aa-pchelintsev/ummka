@@ -103,19 +103,19 @@ impl AndroidCredentialStore {
         {
             return Ok(Removal::Superseded);
         }
-        let id = push::registration(&tx, account)?;
-        let login = id
-            .as_ref()
-            .and_then(|_| Self::read_token(&tx, account).ok().flatten());
+        let state = push::registration(&tx, account)?;
+        let login = if state.needs_delete() {
+            Self::read_token(&tx, account).ok().flatten()
+        } else {
+            None
+        };
         super::files::remove(self.private_root()?, &self.cache, account)?;
         tx.execute(
             "DELETE FROM sessions WHERE installation=?1 AND user_id=?2",
             [account.installation(), account.user_id()],
         )?;
         tx.commit()?;
-        if let Some(id) = id {
-            push::retire(id, login.map(|token| (account.clone(), token)))
-        }
+        push::retire(state.id, login.map(|token| (account.clone(), token)));
         Ok(Removal::Removed)
     }
 
@@ -184,13 +184,11 @@ impl CredentialStore for AndroidCredentialStore {
         let sealed = keystore::seal(&associated_data(account), token.secret(), empty)?;
         tx.execute(
             "INSERT INTO sessions (installation, user_id, sealed) VALUES (?1, ?2, ?3)
-                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed,push_id=NULL",
+                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed,push_id=NULL,push_pending=0",
             params![account.installation(), account.user_id(), sealed],
         )?;
         tx.commit()?;
-        if let Some(id) = previous {
-            push::retire(id, None)
-        }
+        push::retire(previous.id, None);
         let _ = keystore::login_changed();
         Ok(None)
     }

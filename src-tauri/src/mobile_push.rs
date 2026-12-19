@@ -11,6 +11,7 @@ pub(crate) fn migrate(db: &mut Connection) -> rusqlite::Result<()> {
     if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 1 {
         tx.execute_batch(
             "ALTER TABLE sessions ADD COLUMN push_id TEXT;
+             ALTER TABLE sessions ADD COLUMN push_pending INTEGER NOT NULL DEFAULT 0;
              CREATE UNIQUE INDEX push_owner ON sessions(push_id) WHERE push_id IS NOT NULL;
              PRAGMA user_version = 2;",
         )?;
@@ -26,6 +27,15 @@ pub(crate) fn valid_registration(value: &str) -> bool {
 }
 
 // The encrypted record has a fresh nonce on every sign-in, even for the same account.
+// Persist uncertainty before the first PUT. A process death or lost response
+// must not look like a login that has never contacted the plugin.
+pub(crate) fn begin(db: &Connection, account: &Account, sealed: &[u8]) -> rusqlite::Result<bool> {
+    Ok(db.execute(
+        "UPDATE sessions SET push_pending=1 WHERE installation=?1 AND user_id=?2 AND sealed=?3",
+        params![account.installation(), account.user_id(), sealed],
+    )? == 1)
+}
+
 pub(crate) fn record(
     db: &Connection,
     account: &Account,
@@ -33,7 +43,7 @@ pub(crate) fn record(
     id: Option<&str>,
 ) -> rusqlite::Result<bool> {
     Ok(db.execute(
-        "UPDATE sessions SET push_id=?1 WHERE installation=?2 AND user_id=?3 AND sealed=?4",
+        "UPDATE sessions SET push_id=?1,push_pending=0 WHERE installation=?2 AND user_id=?3 AND sealed=?4",
         params![id, account.installation(), account.user_id(), sealed],
     )? == 1)
 }
@@ -207,7 +217,19 @@ mod tests {
         };
         assert_eq!(get(), None);
         let id = "b".repeat(64);
+        let pending = |db: &Connection| {
+            db.query_row("SELECT push_pending FROM sessions", [], |row| {
+                row.get::<_, bool>(0)
+            })
+            .unwrap()
+        };
+        assert!(!pending(&db));
+        assert!(!begin(&db, &a, &[2]).unwrap());
+        assert!(!pending(&db));
+        assert!(begin(&db, &a, &[1]).unwrap());
+        assert!(pending(&Connection::open(&file).unwrap()));
         assert!(record(&db, &a, &[1], Some(&id)).unwrap());
+        assert!(!pending(&db));
         assert_eq!(get(), Some(id));
         db.execute_batch("UPDATE sessions SET sealed=X'02',push_id=NULL")
             .unwrap();

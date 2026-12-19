@@ -33,18 +33,32 @@ fn owner(id: &str) -> Option<(Account, String)> {
     Some((Account::new(&base, &user).ok()?, revision(&sealed, id)))
 }
 
-pub(super) fn registration(
-    db: &Connection,
-    a: &Account,
-) -> Result<Option<String>, CredentialError> {
+#[derive(Default)]
+pub(super) struct Registration {
+    pub id: Option<String>,
+    pending: bool,
+}
+
+impl Registration {
+    pub fn needs_delete(&self) -> bool {
+        self.pending || self.id.is_some()
+    }
+}
+
+pub(super) fn registration(db: &Connection, a: &Account) -> Result<Registration, CredentialError> {
     Ok(db
         .query_row(
-            "SELECT push_id FROM sessions WHERE installation=?1 AND user_id=?2",
+            "SELECT push_id,push_pending FROM sessions WHERE installation=?1 AND user_id=?2",
             [a.installation(), a.user_id()],
-            |r| r.get(0),
+            |r| {
+                Ok(Registration {
+                    id: r.get(0)?,
+                    pending: r.get(1)?,
+                })
+            },
         )
         .optional()?
-        .flatten())
+        .unwrap_or_default())
 }
 
 // Carry the login through the blocking lookup. A later receipt must also match
@@ -57,7 +71,11 @@ struct Binding {
 fn binding(account: &Account, expected: &SessionToken) -> Result<Option<Binding>, CredentialError> {
     let mut db = Store::for_app()?.connect()?;
     let tx = db.transaction()?;
-    let id = registration(&tx, account)?;
+    let state = registration(&tx, account)?;
+    if !state.needs_delete() {
+        return Ok(None);
+    }
+    let id = state.id;
     if Store::read_token(&tx, account)?.is_none_or(|t| t.secret() != expected.secret()) {
         return Ok(None);
     }
@@ -139,18 +157,21 @@ pub(crate) async fn before_logout(
     let t = login.clone();
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
         let guard = sync_lock(account.installation()).lock_owned().await;
-        let Binding { id, sealed } = tauri::async_runtime::spawn_blocking(move || binding(&a, &t))
-            .await
-            .ok()?
-            .ok()??;
+        let Some(Binding { id, sealed }) =
+            tauri::async_runtime::spawn_blocking(move || binding(&a, &t))
+                .await
+                .ok()?
+                .ok()?
+        else {
+            return Some(guard);
+        };
         if mobile_push::update(http, account, login, None)
             .await
             .is_ok()
         {
             let a = account.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                if let Some(id) = id
-                    && let Ok(db) = Store::for_app().and_then(|store| store.connect())
+                if let Ok(db) = Store::for_app().and_then(|store| store.connect())
                     && mobile_push::record(&db, &a, &sealed, None) == Ok(true)
                 {
                     retire(id, None)
@@ -169,8 +190,10 @@ pub(crate) fn retry() {
     let _ = keystore::login_changed();
 }
 
-pub(super) fn retire(id: String, login: Option<(Account, SessionToken)>) {
-    let _ = keystore::cards(&id, "*");
+pub(super) fn retire(id: Option<String>, login: Option<(Account, SessionToken)>) {
+    if let Some(id) = id {
+        let _ = keystore::cards(&id, "*");
+    }
     if let Some((a, token)) = login {
         tauri::async_runtime::spawn(async move {
             if let Ok(http) = NativeHttp::new() {
@@ -184,30 +207,33 @@ pub(super) fn retire(id: String, login: Option<(Account, SessionToken)>) {
 fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
     let db = Store::for_app()?.connect()?;
     let rows = db
-        .prepare("SELECT installation,user_id,sealed,push_id FROM sessions")?
+        .prepare("SELECT installation,user_id FROM sessions")?
         .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Vec<u8>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let http = NativeHttp::new().map_err(|_| CredentialError::StorageUnavailable)?;
     let mut success = true;
-    for (base, user, sealed, old) in rows {
-        // An interrupted PUT may have committed even if we have no ID yet.
-        // DELETE is idempotent and identifies the registration by session.
-        let lock = sync_lock(&base);
-        let _guard = lock.blocking_lock();
-        if !db.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE installation=?1 AND user_id=?2 AND sealed=?3)",
-            rusqlite::params![base,user,sealed], |r| r.get::<_,bool>(0))? {
-            continue;
-        }
+    for (base, user) in rows {
         let Ok(account) = Account::new(&base, &user) else {
             continue;
         };
+        let lock = sync_lock(&base);
+        let _guard = lock.blocking_lock();
+        let Some((sealed, state)) = db.query_row(
+            "SELECT sealed,push_id,push_pending FROM sessions WHERE installation=?1 AND user_id=?2",
+            [&base, &user],
+            |r| {
+                let sealed: Vec<u8> = r.get(0)?;
+                let state = Registration { id: r.get(1)?, pending: r.get(2)? };
+                Ok((sealed, state))
+            },
+        ).optional()? else {
+            continue;
+        };
+        if token.is_none() && !state.needs_delete() {
+            continue;
+        }
         let Ok(Some(raw)) = keystore::open(&super::associated_data(&account), &sealed) else {
             success = false;
             continue;
@@ -218,6 +244,9 @@ fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
         else {
             continue;
         };
+        if !state.needs_delete() && !mobile_push::begin(&db, &account, &sealed)? {
+            continue;
+        }
         let send = mobile_push::update(&http, &account, &login, token);
         let Ok(next) = tauri::async_runtime::block_on(send) else {
             success = false;
@@ -225,10 +254,8 @@ fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
         };
         match mobile_push::record(&db, &account, &sealed, next.as_deref()) {
             Ok(true) => {
-                if old != next
-                    && let Some(id) = old
-                {
-                    retire(id, None)
+                if state.id != next {
+                    retire(state.id, None)
                 }
             }
             Ok(false) => {
