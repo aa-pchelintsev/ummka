@@ -175,7 +175,7 @@ impl CredentialStore for AndroidCredentialStore {
         // A worker already visiting another installation must never see the
         // new credential until the old session's bounded DELETE has finished.
         let lock = push::sync_lock(account.installation());
-        let _guard = lock.blocking_read();
+        let guard = lock.blocking_read();
         let mut db = self.connect()?;
         let mut same_session = false;
         if push::registration(&db, account)?.needs_delete()
@@ -211,6 +211,7 @@ impl CredentialStore for AndroidCredentialStore {
         if !same_session {
             push::retire(previous.id, None);
         }
+        drop(guard);
         let _ = keystore::login_changed();
         Ok(None)
     }

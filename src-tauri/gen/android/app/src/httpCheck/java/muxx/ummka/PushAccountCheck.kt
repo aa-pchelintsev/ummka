@@ -31,7 +31,10 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         if (mode != "timeout") vault("release:$port")
         check(!running.get(15, TimeUnit.SECONDS))
         if (mode == "stop") {
+            check(!PushAccounts.sync("")) // ETag conflict, then proxy rejects DELETE.
+            check(PushAccounts.registered(north))
             check(PushAccounts.sync(""))
+            check(!PushAccounts.registered(north))
         } else {
             vault("deleted:$port")
             vault("push:$port")

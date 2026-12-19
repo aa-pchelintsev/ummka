@@ -117,7 +117,7 @@ pub(crate) async fn update_if(
             }
             let current = http.send(probe(account, session)?).await.map_err(|_| ())?;
             if current.status() != StatusCode::NO_CONTENT {
-                return registration(current.status(), current.headers(), token.is_some());
+                return discovery(current.status(), token.is_some());
             }
             let change = mutation(probe(account, session)?, token, current.headers())?;
             if stopped() {
@@ -137,6 +137,22 @@ pub(crate) async fn update_if(
     .map_err(|_| ())?
 }
 
+// An unsupported plugin ends discovery for a fresh registration. It is not
+// evidence that an existing binding has been removed.
+fn discovery(status: StatusCode, registering: bool) -> Result<Option<String>, ()> {
+    match status {
+        StatusCode::NOT_FOUND
+        | StatusCode::UNAUTHORIZED
+        | StatusCode::FORBIDDEN
+        | StatusCode::METHOD_NOT_ALLOWED
+            if registering =>
+        {
+            Ok(None)
+        }
+        _ => Err(()),
+    }
+}
+
 fn registration(
     status: StatusCode,
     headers: &header::HeaderMap,
@@ -150,10 +166,6 @@ fn registration(
             .filter(|id| valid_registration(id))
             .map(|id| Some(id.to_owned()))
             .ok_or(()),
-        StatusCode::NOT_FOUND
-        | StatusCode::UNAUTHORIZED
-        | StatusCode::FORBIDDEN
-        | StatusCode::METHOD_NOT_ALLOWED => Ok(None),
         _ => Err(()),
     }
 }
@@ -218,10 +230,17 @@ mod tests {
     #[test]
     fn missing_plugins_are_terminal_but_temporary_errors_retry() {
         let mut headers = header::HeaderMap::new();
-        assert_eq!(
-            registration(StatusCode::NOT_FOUND, &headers, true),
-            Ok(None)
-        );
+        assert_eq!(discovery(StatusCode::NOT_FOUND, true), Ok(None));
+        for status in [
+            StatusCode::NOT_FOUND,
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::METHOD_NOT_ALLOWED,
+        ] {
+            assert_eq!(discovery(status, false), Err(()));
+            assert_eq!(registration(status, &headers, true), Err(()));
+            assert_eq!(registration(status, &headers, false), Err(()));
+        }
         assert_eq!(
             registration(StatusCode::SERVICE_UNAVAILABLE, &headers, true),
             Err(())

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { type Post, ResponseError } from "../../vendor/mattermost/index.js";
 import type { ChannelEventNotice } from "./account-channel-events.ts";
 import { releaseErrorBody } from "./account-directory-error.ts";
+import type { ThreadReadReceipt } from "./account-followed-threads.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
 // A tap can wait behind another link while the same user signs in again.
@@ -60,7 +61,7 @@ export async function clearAndroidReads(
   threads: boolean,
   signal: AbortSignal,
   read: Dependencies,
-  remote?: RemoteRead,
+  remote?: RemoteRead | ThreadReadReceipt,
 ) {
   const cards = (remove: string[], snapshot?: string) =>
     invoke<[string, string[]]>("android_push_cards", { rid, remove, snapshot });
@@ -85,7 +86,8 @@ export async function clearAndroidReads(
         continue;
       if (
         remote?.scope === "thread" &&
-        (remote.threadId !== rootId || remote.channelId !== channelId)
+        (remote.threadId !== rootId ||
+          (remote.channelId !== undefined && remote.channelId !== channelId))
       )
         continue;
       if (remote?.scope === "channelThreads" && remote.channelId !== channelId)
@@ -95,7 +97,7 @@ export async function clearAndroidReads(
         continue;
       }
       if (remote?.scope === "thread") {
-        // This signed event already identifies one root and its read boundary.
+        // The signed write or event identifies one root and its read boundary.
         if (
           isMattermostTime(remote.timestamp, 0) &&
           createAt <= remote.timestamp

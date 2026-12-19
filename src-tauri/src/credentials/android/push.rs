@@ -148,6 +148,12 @@ pub(super) fn sync_lock(base: &str) -> Arc<SyncLock<()>> {
     lock
 }
 
+// Never queue an exclusive waiter behind sign-out. Tokio would then block
+// a replacement reader until the old logout completed. The scheduler retries.
+pub(crate) fn try_sync(base: &str) -> Option<tokio::sync::OwnedRwLockWriteGuard<()>> {
+    sync_lock(base).try_write_owned().ok()
+}
+
 // The plugin requires a live session. Limit cleanup so an unavailable plugin
 // cannot prevent logout. Serialize against token rotation through revocation.
 pub(crate) async fn before_logout(
@@ -213,7 +219,7 @@ pub(super) fn retire(id: Option<String>, login: Option<(Account, SessionToken)>)
         tauri::async_runtime::spawn(async move {
             // The first PUT can still commit and lose its response after local
             // removal. Send DELETE only after that installation's request ends.
-            let _guard = sync_lock(a.installation()).write_owned().await;
+            let _guard = sync_lock(a.installation()).read_owned().await;
             let owner = a.clone();
             let current =
                 tauri::async_runtime::spawn_blocking(move || Store::for_app()?.read(&owner)).await;
@@ -248,8 +254,10 @@ fn synchronize(
         let Ok(account) = Account::new(&base, &user) else {
             continue;
         };
-        let lock = sync_lock(&base);
-        let _guard = lock.blocking_write();
+        let Some(_guard) = try_sync(&base) else {
+            success = false;
+            continue;
+        };
         let Some((sealed, state)) = db.query_row(
             "SELECT sealed,push_id,push_pending FROM sessions WHERE installation=?1 AND user_id=?2",
             [&base, &user],

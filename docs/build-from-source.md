@@ -134,6 +134,8 @@ Before a release, check the following on a test server.
 6. With two saved servers, hold the first registration request and disable notifications in Settings. Release the request. Verify the stopped job never registers on the second server and the next job reconciles both logins using the current permission.
 7. Replace a saved login while sync is visiting another server. Check that the bounded attempt to remove the previous registration finishes before the replacement can register with a different token.
 8. Hold a PUT beyond the client timeout. Confirm DELETE and let the delayed PUT finish. Check that the plugin refuses the stale revision and the device stays unregistered.
+9. Hold an old logout response, start sync on that server and replace the saved login. Verify that sign-in completes before releasing the old response and sync retries with the new login.
+10. Allow GET but reject DELETE with 405. After allowing writes, check that disabled sync retries and removes the registration.
 
 ### Android checks
 

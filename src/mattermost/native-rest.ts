@@ -60,7 +60,10 @@ import {
   readWorkingDraft,
   readWorkingDrafts,
 } from "./account-draft-files.ts";
-import { accountFollowedThreads } from "./account-followed-threads.ts";
+import {
+  accountFollowedThreads,
+  type ThreadReadReceipt,
+} from "./account-followed-threads.ts";
 import { accountHistorySync } from "./account-history-sync.ts";
 import {
   accountImageSources,
@@ -960,6 +963,7 @@ export async function openAccountRestConnection(
     channels: readonly string[],
     threads: boolean,
     viewed?: Record<string, number>,
+    receipt?: ThreadReadReceipt,
   ) => void;
   const readListeners = new Set<LocalReadChanged>();
   const androidReads: Parameters<typeof clearAndroidReads>[4] = {
@@ -991,7 +995,12 @@ export async function openAccountRestConnection(
       // A missed observation can be retried on the next connection.
     });
   }
-  const notifyLocalReads: LocalReadChanged = (channels, threads, viewed) => {
+  const notifyLocalReads: LocalReadChanged = (
+    channels,
+    threads,
+    viewed,
+    receipt,
+  ) => {
     for (const listener of readListeners) listener(channels, threads, viewed);
     if (isAndroid && (threads || viewed)) {
       void clearAndroidReads(
@@ -1000,13 +1009,16 @@ export async function openAccountRestConnection(
         threads,
         accountLifetime.signal,
         androidReads,
+        receipt,
       ).catch(() => {
         // Notification cleanup must not fail the confirmed read.
       });
     }
   };
-  const followedThreads = accountFollowedThreads(config, readWhileOpen, () =>
-    notifyLocalReads([], true),
+  const followedThreads = accountFollowedThreads(
+    config,
+    readWhileOpen,
+    (receipt) => notifyLocalReads([], true, undefined, receipt),
   );
   const desktopUnread = accountDesktopUnread(config, userId, followedThreads);
   async function readCheckedThreadPage(

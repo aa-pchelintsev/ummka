@@ -193,6 +193,7 @@ export async function startFixture(
   let held: (() => void) | undefined;
   let timedOut = false;
   let conflict = true;
+  let refuseRemoval = true;
   const versions = new Map<string, number>();
   const lostReplies = new Set<string>();
   const boundDevices = new Set<string>();
@@ -257,6 +258,11 @@ export async function startFixture(
         conflict = false;
         versions.set(account, version + 1);
         response.writeHead(412).end();
+        return;
+      }
+      if (request.method === "DELETE" && refuseRemoval) {
+        refuseRemoval = false;
+        response.writeHead(405).end();
         return;
       }
       if (nextLogin) {
