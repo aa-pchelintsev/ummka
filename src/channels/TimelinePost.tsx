@@ -396,10 +396,12 @@ export function TimelinePost({
   }
   const showHistory = !post.outgoing && own?.controls(post).history;
   const name = authorName || (post.outgoing && ownName) || text.unknown;
+  const userIcon = webhook ? post.webhookAuthor?.userIcon : undefined;
   const avatar =
     webhook &&
     policy?.allowPostIconOverride &&
-    !post.webhookAuthor?.useUserIcon ? (
+    userIcon !== "always" &&
+    (isMobile || userIcon !== "desktop") ? (
       <svg
         aria-hidden="true"
         width="20"

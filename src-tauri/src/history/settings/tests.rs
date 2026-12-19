@@ -25,6 +25,8 @@ fn policy() -> ServerPolicy {
         scheduled_posts_enabled: false,
         recurring_scheduled_posts_enabled: false,
         user_statuses_enabled: true,
+        allow_post_username_override: None,
+        allow_post_icon_override: None,
         hide_guest_tags: None,
         dm_recipient_scope: Some(RecipientScope::Team),
         collapsed_threads: ThreadMode::DefaultOn,
@@ -65,6 +67,35 @@ fn team() -> DirectoryTeam {
         roles: Some("team_user".into()),
         group_constrained: None,
         last_team_icon_update: None,
+    }
+}
+
+#[test]
+fn webhook_policy_survives_reopening_and_clears_disabled_overrides() {
+    let root = tempdir().unwrap();
+    let mut db = open(root.path());
+    let legacy = serde_json::to_value(policy()).unwrap();
+    for (name, icon) in [
+        (false, false),
+        (true, false),
+        (false, true),
+        (true, true),
+        (false, false),
+    ] {
+        let mut raw = legacy.clone();
+        if name {
+            raw["allowPostUsernameOverride"] = json!(true);
+        }
+        if icon {
+            raw["allowPostIconOverride"] = json!(true);
+        }
+        let confirmed = serde_json::from_value(raw.clone()).unwrap();
+        let load = db.begin_server_policy_load().unwrap();
+        assert!(db.store_server_policy(load, &confirmed).unwrap());
+        drop(db);
+        db = open(root.path());
+        let saved = db.read_workspace_settings().unwrap().server.unwrap();
+        assert_eq!(serde_json::to_value(saved).unwrap(), raw);
     }
 }
 

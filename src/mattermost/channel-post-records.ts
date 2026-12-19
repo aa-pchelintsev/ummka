@@ -29,7 +29,7 @@ type AiAttribution =
   | { kind: "none" }
   | { kind: "source"; userId: string; hasUsername: boolean };
 
-type WebhookAuthor = { username?: string; useUserIcon: boolean };
+type WebhookAuthor = { username?: string; userIcon?: "always" | "desktop" };
 
 type DisplayPriority = "standard" | "important" | "urgent" | "other";
 
@@ -359,9 +359,14 @@ function readWebhookAuthor(props: Post["props"]): WebhookAuthor {
   const prop = (key: string) =>
     props && Object.getOwnPropertyDescriptor(props, key)?.value;
   const name = prop("override_username");
+  const icon = prop("use_user_icon");
   return {
     ...(typeof name === "string" && name.trim() && { username: name.trim() }),
-    useUserIcon: prop("use_user_icon") === "true",
+    // Web accepts any nonempty string. Mobile requires the literal "true".
+    ...(typeof icon === "string" &&
+      icon && {
+        userIcon: icon === "true" ? "always" : "desktop",
+      }),
   };
 }
 

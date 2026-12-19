@@ -46,10 +46,10 @@ async function checkTypingRefresh(
   }
   const refresh = (signal?: AbortSignal) =>
     account.refreshWorkspaceServerPolicy(signal, receive);
-  for (const [guest, policy] of [
-    [undefined, disabled],
-    [false, null],
-    [true, enabled],
+  for (const [guest, policy, username, icon] of [
+    [undefined, disabled, true, undefined],
+    [false, null, undefined, true],
+    [true, enabled, undefined, undefined],
   ] as const) {
     const calls = callCount();
     if (
@@ -59,6 +59,11 @@ async function checkTypingRefresh(
     )
       throw Error("incorrect signed typing policy");
     const { server } = await account.readWorkspaceSettings();
+    if (
+      server?.allowPostUsernameOverride !== username ||
+      server?.allowPostIconOverride !== icon
+    )
+      throw Error("wrong saved webhook settings after signed policy refresh");
     if (
       server?.delayChannelAutocomplete !== (guest === false ? undefined : true)
     )

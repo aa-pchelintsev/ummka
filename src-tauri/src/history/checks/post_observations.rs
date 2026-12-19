@@ -306,7 +306,7 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
                 ai_attribution: Some(source()),
                 webhook_author: Some(crate::history::posts::WebhookAuthor {
                     username: Some("builder".into()),
-                    use_user_icon: true,
+                    user_icon: Some(crate::history::posts::UserIcon::Always),
                 }),
                 channel_mentions: None,
                 ..observation(DisplayPriority::Standard)

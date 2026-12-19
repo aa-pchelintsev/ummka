@@ -159,6 +159,10 @@ pub struct ServerPolicy {
     recurring_scheduled_posts_enabled: bool,
     #[serde(default = "user_statuses_enabled_by_default")]
     user_statuses_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allow_post_username_override: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allow_post_icon_override: Option<bool>,
     #[serde(
         default,
         deserialize_with = "deserialize_present_bool",

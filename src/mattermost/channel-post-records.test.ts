@@ -736,12 +736,24 @@ describe("channel post records", () => {
     );
     expect(read({ ...fields, from_webhook: "true" })).toMatchObject({
       userId: post.user_id,
-      webhookAuthor: { username: "kustomize-controller", useUserIcon: true },
+      webhookAuthor: { username: "kustomize-controller", userIcon: "always" },
     });
+    for (const use_user_icon of ["1", "false"]) {
+      expect(read({ from_webhook: "true", use_user_icon })).toHaveProperty(
+        "webhookAuthor",
+        { userIcon: "desktop" },
+      );
+    }
+    for (const use_user_icon of [null, true, ""]) {
+      expect(read({ from_webhook: "true", use_user_icon })).toHaveProperty(
+        "webhookAuthor",
+        {},
+      );
+    }
     for (const override_username of [null, 12, "  "]) {
       expect(read({ from_webhook: "true", override_username })).toHaveProperty(
         "webhookAuthor",
-        { useUserIcon: false },
+        {},
       );
     }
   });
@@ -752,14 +764,14 @@ describe("channel post records", () => {
       const prior = { updateAt: 10, fromWebhook: true };
       const named = {
         ...prior,
-        webhookAuthor: { username: "build", useUserIcon: false },
+        webhookAuthor: { username: "build" },
       };
       expect(mergePostObservation(prior, named, equal)).toMatchObject(named);
       expect(mergePostObservation(named, prior, equal)).toMatchObject(named);
       const cleared = {
         ...prior,
         updateAt: 11,
-        webhookAuthor: { useUserIcon: false },
+        webhookAuthor: {},
       };
       expect(mergePostObservation(named, cleared, equal)).toEqual(cleared);
       expect(mergePostObservation(cleared, named, equal)).toEqual(cleared);

@@ -99,7 +99,15 @@ type ChannelMentions = HashMap<String, PostChannelMention>;
 pub(super) struct WebhookAuthor {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) username: Option<String>,
-    pub(super) use_user_icon: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) user_icon: Option<UserIcon>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum UserIcon {
+    Always,
+    Desktop,
 }
 
 fn encode_json<T: Serialize>(value: &Option<T>) -> Result<Option<String>, HistoryError> {

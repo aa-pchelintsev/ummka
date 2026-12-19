@@ -449,7 +449,7 @@ test.each([false, true])(
       ...reply,
       type: "slack_attachment",
       fromWebhook: true,
-      webhookAuthor: { username: "kustomize-controller", useUserIcon: false },
+      webhookAuthor: { username: "kustomize-controller" },
     };
     const ui = render(view(hook));
     const check = (name: string, photo: boolean, bot = true) => {
@@ -472,10 +472,17 @@ test.each([false, true])(
     ui.rerender(
       view({
         ...hook,
-        webhookAuthor: { ...hook.webhookAuthor, useUserIcon: true },
+        webhookAuthor: { ...hook.webhookAuthor, userIcon: "always" },
       }),
     );
     check("kustomize-controller", true);
+    ui.rerender(
+      view({
+        ...hook,
+        webhookAuthor: { ...hook.webhookAuthor, userIcon: "desktop" },
+      }),
+    );
+    check("kustomize-controller", process.env.TAURI_ENV_PLATFORM !== "android");
     ui.rerender(view({ ...hook, webhookAuthor: undefined }));
     check("Vera", false);
     ui.rerender(view({ ...hook, fromWebhook: false }));
