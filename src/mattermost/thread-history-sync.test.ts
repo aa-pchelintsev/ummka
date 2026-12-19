@@ -767,3 +767,40 @@ test("an original saved by a page queued during Retry-After needs no quote GET",
     vi.useRealTimers();
   }
 });
+
+test("an opening and fresh replies get a turn ahead of archive pages without starving them", async () => {
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({
+      kind: "ready",
+      root: row(0),
+      replies: [row(19)],
+      up: { kind: "end" },
+      down: { kind: "end" },
+    }),
+    async ({ rootId, direction, cursor }) => {
+      calls.push(`${rootId} ${direction} ${cursor?.id ?? "head"}`);
+      return { kind: "page", next: null };
+    },
+  );
+  const thread = (rootId: string) => ({ ...address, rootId });
+  const archive = ["active", "older", "oldest"].map((id) =>
+    worker.ensure(thread(id), false, true),
+  );
+  const fresh = worker.ensure(thread("updated"));
+  expect(worker.ensure(thread("updated"))).toBe(fresh);
+  const alsoFresh = worker.ensure(thread("second"), false, true);
+  expect(worker.ensure(thread("second"))).toBe(alsoFresh);
+  const opening = worker.ensure(thread("opened"), true, false, true);
+  await Promise.all([...archive, fresh, alsoFresh, opening]);
+  expect(calls).toEqual([
+    "active up head",
+    "opened down 19",
+    "updated down 19",
+    "older up head",
+    "second up head",
+    "oldest up head",
+    "second down 19",
+  ]);
+});

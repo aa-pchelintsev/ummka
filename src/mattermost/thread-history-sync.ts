@@ -325,17 +325,33 @@ export function accountThreadHistorySync(
     return false;
   }
 
+  function canRefreshNow(job: Job) {
+    if (!job.refresh || job.readSummary || job.checkNext) return false;
+    // A queued verification starts at the latest page. Its subsequent
+    // pages walk the archive and must keep their signed cursor.
+    return job.verify ? !job.older : !job.forward && !job.olderTurn;
+  }
+
   async function drain() {
     if (running) return;
     running = true;
+    let ordinaryTurn = false;
     try {
       while (jobs.size) {
         const now = Date.now();
         const eligible = [...jobs.entries()].filter(
           ([, job]) => job.retryAt <= now,
         );
+        // Give a fresh tail one early turn. Leave the next ordinary turn
+        // in queue order so a busy account still fills older pages.
+        const visit = eligible.find(([key]) => key === opening);
+        const refreshTurn: [string, Job] | undefined =
+          visit || ordinaryTurn
+            ? undefined
+            : eligible.find(([, job]) => canRefreshNow(job));
         const first =
-          eligible.find(([key]) => key === opening) ??
+          visit ??
+          refreshTurn ??
           eligible.find(([, job]) => !job.readSummary) ??
           eligible[0];
         if (!first || resumeAt > now) {
@@ -352,6 +368,7 @@ export function accountThreadHistorySync(
         }
         const [key, job] = first;
         if (key === opening) opening = undefined;
+        else ordinaryTurn = Boolean(refreshTurn);
         const refresh = job.refresh;
         const olderTurn = job.olderTurn;
         let complete: boolean;
