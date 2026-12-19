@@ -415,7 +415,11 @@ fn migrates_v30_without_adding_cards_and_preserves_the_indexed_timeline() -> Res
     upgraded.read(|tx| {
         for (sql, values, index) in [
             (READ, vec![ROOT], "USING PRIMARY KEY"),
-            (QUOTE_DELETED, vec![CHANNEL, REPLY], "USING PRIMARY KEY"),
+            (
+                QUOTE_DELETED,
+                vec![CHANNEL, REPLY, ROOT],
+                "USING PRIMARY KEY",
+            ),
             (LATEST, vec!["1", "60"], "history_window_order"),
         ] {
             let plan = tx
@@ -532,6 +536,33 @@ fn only_a_current_visible_link_to_a_missing_original_can_start_a_read() -> Resul
     view.apply_channel_page(page, &[root(14, link)])?;
     assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
     view.revoke_deleted_bodies(&[(OTHER.into(), REPLY.into(), true)])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn deleted_root_blocks_a_quote_of_a_point_only_reply() -> Result<(), HistoryError> {
+    let temp = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(temp.path(), &identity)?;
+    let parent = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let ticket = view.begin_cached_post_observation(REPLY.into())?;
+    let mut reply = point(11, json!([]));
+    reply.root_id = Some(parent.into());
+    reply.user_id = Some(ALICE.into());
+    assert_eq!(
+        view.observe_cached_post(ticket, reply)?,
+        CachedPostRead::Uncached
+    );
+    let load = view.begin_team_directory_load()?;
+    assert!(view.store_team_directory(load, &[source_team()], None)?);
+    let link = json!([{"fields":[], "linkPreview":{"kind":"permalink","postId":REPLY,"channelId":CHANNEL,"team":"source","channelName":"releases","channelType":"P"}}]);
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(12, link.clone())])?;
+    assert!(view.missing_quote(CHANNEL, ROOT)?.is_some());
+    view.revoke_deleted_bodies(&[(CHANNEL.into(), parent.into(), true)])?;
+    let page = view.begin_channel_load(CHANNEL)?;
+    view.apply_channel_page(page, &[root(13, link)])?;
     assert!(view.missing_quote(CHANNEL, ROOT)?.is_none());
     Ok(())
 }

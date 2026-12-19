@@ -1393,6 +1393,7 @@ export function accountHistorySync(
     requested = true;
     if (running || !connection || retry) return;
     const signal = connection.signal;
+    quotes.pause();
     running = drain(signal)
       .then(
         () => {
@@ -1421,6 +1422,7 @@ export function accountHistorySync(
         viewsDuringCatalog = undefined;
         running = undefined;
         if (requested && connection && !retry) wake();
+        else if (connection && !retry) quotes.resume();
       });
   }
   function stopDrain() {

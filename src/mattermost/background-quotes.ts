@@ -13,6 +13,7 @@ export type QuoteLoad = (target: Target, signal: AbortSignal) => Promise<void>;
 // Only committed pages and events feed this queue. A point read of an
 // original never follows another link embedded in that original.
 export function backgroundQuotes(load: QuoteLoad) {
+  let paused = true;
   let channels: ReadonlyMap<string, string> | undefined;
   const waiting = new Map<string, Target>();
   let active: { target: Target; controller: AbortController } | undefined;
@@ -25,7 +26,7 @@ export function backgroundQuotes(load: QuoteLoad) {
   async function drain() {
     if (active) return;
     for (const [id, target] of waiting) {
-      if (!channels) return;
+      if (paused || !channels) return;
       waiting.delete(id);
       if (!eligible(target)) continue;
       const controller = new AbortController();
@@ -42,6 +43,19 @@ export function backgroundQuotes(load: QuoteLoad) {
   }
 
   return {
+    // A live post can require a second, ordered channel page before its
+    // receipt is complete. Yield our slot for the entire history turn.
+    pause() {
+      paused = true;
+      if (!active || active.controller.signal.aborted) return;
+      const { target, controller } = active;
+      if (!waiting.has(target.postId)) waiting.set(target.postId, target);
+      controller.abort();
+    },
+    resume() {
+      paused = false;
+      if (waiting.size) void drain();
+    },
     observe(changes: readonly ChannelPostChange[]) {
       // A committed event can precede the first signed catalog.
       for (const row of changes) {
@@ -65,14 +79,13 @@ export function backgroundQuotes(load: QuoteLoad) {
         // may disappear while a second post still links to the same original.
         waiting.set(row.id, target);
       }
-      if (channels && waiting.size) void drain();
+      if (!paused && waiting.size) void drain();
     },
     retain(joined: ReadonlyMap<string, string>) {
       channels = joined;
       if (active && !eligible(active.target)) active.controller.abort();
       for (const [id, target] of waiting)
         if (!eligible(target)) waiting.delete(id);
-      if (waiting.size) void drain();
     },
     clear() {
       channels = undefined;

@@ -3775,3 +3775,64 @@ test.each(["disconnect", "archive", "logout"])(
     lifetime.abort();
   },
 );
+
+test.each([true, false])(
+  "a live channel head and receipt precede a held original on the shared page queue (already running: %s)",
+  async (running) => {
+    const { accountBackgroundPages } = await import("./thread-history-sync.ts");
+    const { readEventReceipt } = await import("./channel-event-receipts.ts");
+    const { sync, owner, created, lifetime, channelId, store } = fixture(100);
+    const page = accountBackgroundPages("https://quotes.test", "a".repeat(26));
+    const held = pending<void>();
+    try {
+      sync.online(true);
+      await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+      const event = { ...created("7"), rootId: null };
+      const original = linkedPost(
+        channelId,
+        event.postId,
+        channelId,
+        "z".repeat(26),
+      );
+      const turns: string[] = [];
+      owner.quote.mockImplementation((_target, signal) =>
+        page(signal, async () => {
+          turns.push("original");
+          await waitForActiveRead(signal, held.promise);
+        }),
+      );
+      if (running) {
+        sync.observeQuotes([original]);
+        await vi.waitFor(() => expect(turns).toEqual(["original"]));
+        turns.length = 0;
+      }
+      owner.post.mockImplementationOnce(async () => {
+        if (!running) sync.observeQuotes([original]);
+        return { result: { kind: "applied" as const }, changes: [] };
+      });
+      owner.page.mockImplementationOnce((query, signal) =>
+        page(signal, async () => {
+          turns.push(query.kind);
+          return {
+            order: [],
+            changes: [],
+            oldest: 100,
+            updated: 100,
+            limited: false,
+          };
+        }),
+      );
+      await sync.notice({ kind: "posts", changes: [event] });
+      const receipt = readEventReceipt([event], lifetime.signal);
+      await vi.waitFor(() => expect(turns).toContain("original"));
+      expect(turns).toEqual(["latest", "original"]);
+      await expect(receipt).resolves.toMatchObject({
+        result: { kind: "applied" },
+      });
+      expect(store.finish).toHaveBeenCalledOnce();
+    } finally {
+      held.resolve();
+      lifetime.abort();
+    }
+  },
+);
