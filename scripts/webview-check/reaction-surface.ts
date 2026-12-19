@@ -1480,29 +1480,34 @@ try {
     await load("light", address.port, { profile: "bot" });
     await waitFor(() => point(author), "bot author");
     await openAuthor();
-    assert.ok(
-      await evaluate(() => {
-        const heading = document.querySelector(".profile-card-identity h3");
-        const login = document.querySelector(".profile-card-username bdi");
-        const role = document.querySelector(
-          ".profile-card-username .profile-card-badge",
-        );
-        if (!heading || !login || !role) return false;
-        const line = login.getBoundingClientRect();
-        const tag = role.getBoundingClientRect();
-        return (
-          heading.textContent === "AlertmanagerRelay" &&
-          login.textContent === "@alertmanager-relay" &&
-          login.scrollWidth <= login.clientWidth &&
-          role.textContent === "Bot" &&
-          getComputedStyle(role).backgroundColor !== "rgba(0, 0, 0, 0)" &&
-          tag.left > line.right &&
-          tag.top < line.bottom &&
-          tag.bottom > line.top
-        );
-      }, null),
-      "the bot label fits beside the full handle outside the clamped name",
-    );
+    for (const width of [1000, 220]) {
+      await viewport(width);
+      await painted();
+      assert.ok(
+        await evaluate((compact) => {
+          const heading = document.querySelector(".profile-card-identity h3");
+          const login = document.querySelector(".profile-card-username bdi");
+          const role = document.querySelector(
+            ".profile-card-username .profile-card-badge",
+          );
+          if (!heading || !login || !role) return false;
+          const line = login.getBoundingClientRect();
+          const tag = role.getBoundingClientRect();
+          return (
+            heading.textContent === "AlertmanagerRelay" &&
+            login.textContent === "@alertmanager-relay" &&
+            login.scrollWidth > login.clientWidth === compact &&
+            role.textContent === "Bot" &&
+            getComputedStyle(role).backgroundColor !== "rgba(0, 0, 0, 0)" &&
+            Math.abs(tag.left - line.right - 6) < 1 &&
+            getComputedStyle(login).marginRight === "6px" &&
+            tag.top < line.bottom &&
+            tag.bottom > line.top
+          );
+        }, width === 220),
+        `the bot badge stays 6px beside the handle at ${width}px without flex gap`,
+      );
+    }
     await viewport(900);
     await load("light", address.port, { menu: "topic" });
     await waitFor(() => point(".conversation-heading-topic"), "channel topic");

@@ -283,7 +283,10 @@ bdi + .profile-card-role::before {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 0 6px;
+}
+/* WebView 51 lacks flex gap. A wrapped role starts flush with the name. */
+.profile-card-username > :not(:last-child) {
+  margin-right: 6px;
 }
 .profile-card-dialog .profile-card-username bdi {
   /* Let long handles shrink before wrapping a badge to another line. */
@@ -314,7 +317,6 @@ bdi + .profile-card-role::before {
   padding: 8px;
   grid-template-columns: minmax(0, 1fr);
 }
-[data-profile-compact].profile-card-dialog .profile-card-username bdi,
 [data-profile-compact] .profile-card-role {
   flex: initial;
 }
