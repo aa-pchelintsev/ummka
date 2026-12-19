@@ -50,8 +50,9 @@ export function backgroundQuotes(load: QuoteLoad) {
       if (controller.signal.aborted) continue;
       // Try another parent only if this link disappeared before dispatch.
       // Even a failed GET covers all queued links to that original.
-      if (stale) parents.delete(target.postId);
-      else waiting.delete(source);
+      if (!stale) waiting.delete(source);
+      else if (parents.get(target.postId) === target)
+        parents.delete(target.postId);
     }
   }
 

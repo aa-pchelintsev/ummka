@@ -3880,3 +3880,23 @@ test("coalesce a failed original after checking alternate parents, then allow a 
     lifetime.abort();
   }
 });
+
+test("a stale snapshot cannot discard a restored link on the same parent", async () => {
+  const { sync, owner, channelId, rootId, store, lifetime } = fixture(200);
+  const first = pending<"stale">();
+  const link = linkedPost(channelId, rootId, channelId, "z".repeat(26));
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(store.pending).toHaveBeenCalled());
+    owner.quote.mockReturnValueOnce(first.promise);
+    sync.observeQuotes([link]);
+    expect(owner.quote).toHaveBeenCalledOnce();
+    sync.observeQuotes([link]);
+    first.resolve("stale");
+    await vi.waitFor(() => expect(owner.quote).toHaveBeenCalledTimes(2));
+    expect(owner.quote.mock.calls[1][0]).toEqual(owner.quote.mock.calls[0][0]);
+    await expect(owner.quote.mock.results[1].value).resolves.toBe("requested");
+  } finally {
+    lifetime.abort();
+  }
+});
