@@ -20,6 +20,8 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(manager.activeNotifications.size == count)
     }
     vault("push:$port")
+    check(!PushAccounts.sync("lost"))
+    check(PushAccounts.sync(""))
     check(PushAccounts.sync("initial"))
     check(PushAccounts.registered(north) && PushAccounts.registered(south))
     send(north)

@@ -50,6 +50,10 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
         if step == "logout" {
             let sessions = AccountSessions::for_application(String::new());
             tauri::async_runtime::block_on(async {
+                // Simulate a stalled sync while logging out on a different installation.
+                let _south = super::push::sync_lock(&format!("{base}/south"))
+                    .lock_owned()
+                    .await;
                 let connection = crate::rest::RestConnection::new(&format!("{base}/north"))?
                     .for_account(&sessions, FIRST)
                     .await?;

@@ -11,22 +11,26 @@ use jni::{
     objects::{JObject, JString},
 };
 use rusqlite::{Connection, OptionalExtension};
-use std::sync::Mutex;
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex, Weak},
+};
 use tauri::AppHandle;
+use tokio::sync::Mutex as SyncLock;
 
-fn owner(id: &str) -> Option<Account> {
+fn owner(id: &str) -> Option<(Account, String)> {
     if !mobile_push::valid_registration(id) {
         return None;
     }
     let db = Store::for_app().ok()?.connect().ok()?;
-    let (base, user): (String, String) = db
+    let (base, user, sealed): (String, String, Vec<u8>) = db
         .query_row(
-            "SELECT installation,user_id FROM sessions WHERE push_id=?1",
+            "SELECT installation,user_id,sealed FROM sessions WHERE push_id=?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .ok()?;
-    Account::new(&base, &user).ok()
+    Some((Account::new(&base, &user).ok()?, revision(&sealed, id)))
 }
 
 pub(super) fn registration(
@@ -45,15 +49,15 @@ pub(super) fn registration(
 
 // Carry the login through the blocking lookup. A later receipt must also match
 // the exact encrypted session and registration observed when listing cards.
-fn binding(
-    account: &Account,
-    expected: &SessionToken,
-) -> Result<Option<(String, Vec<u8>)>, CredentialError> {
+struct Binding {
+    id: Option<String>,
+    sealed: Vec<u8>,
+}
+
+fn binding(account: &Account, expected: &SessionToken) -> Result<Option<Binding>, CredentialError> {
     let mut db = Store::for_app()?.connect()?;
     let tx = db.transaction()?;
-    let Some(id) = registration(&tx, account)? else {
-        return Ok(None);
-    };
+    let id = registration(&tx, account)?;
     if Store::read_token(&tx, account)?.is_none_or(|t| t.secret() != expected.secret()) {
         return Ok(None);
     }
@@ -62,17 +66,11 @@ fn binding(
         [account.installation(), account.user_id()],
         |r| r.get(0),
     )?;
-    Ok(Some((id, sealed)))
+    Ok(Some(Binding { id, sealed }))
 }
 
-pub(crate) fn cards(
-    account: &Account,
-    expected: &SessionToken,
-    snapshot: Option<&str>,
-    remove: &[String],
-) -> Result<(String, Vec<String>), CredentialError> {
+fn revision(sealed: &[u8], id: &str) -> String {
     use sha2::{Digest, Sha256};
-    let (id, sealed) = binding(account, expected)?.ok_or(CredentialError::SessionUnavailable)?;
     use std::fmt::Write;
     let mut revision = String::with_capacity(64);
     for byte in Sha256::new()
@@ -82,6 +80,23 @@ pub(crate) fn cards(
     {
         write!(revision, "{byte:02x}").expect("writing to a string is infallible");
     }
+    revision
+}
+
+pub(crate) fn cards(
+    account: &Account,
+    expected: &SessionToken,
+    snapshot: Option<&str>,
+    remove: &[String],
+) -> Result<(String, Vec<String>), CredentialError> {
+    let Some(Binding {
+        id: Some(id),
+        sealed,
+    }) = binding(account, expected)?
+    else {
+        return Err(CredentialError::SessionUnavailable);
+    };
+    let revision = revision(&sealed, &id);
     if !remove.is_empty() && snapshot != Some(revision.as_str()) {
         return Err(CredentialError::SessionUnavailable);
     }
@@ -99,7 +114,19 @@ pub(crate) fn cards(
     ))
 }
 
-static SYNC: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+// Waiting for one installation must not delay logout on another one.
+pub(super) fn sync_lock(base: &str) -> Arc<SyncLock<()>> {
+    type Locks = HashMap<String, Weak<SyncLock<()>>>;
+    static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
+    let mut locks = LOCKS.lock().expect("push lock registry poisoned");
+    if let Some(lock) = locks.get(base).and_then(Weak::upgrade) {
+        return lock;
+    }
+    locks.retain(|_, lock| lock.strong_count() > 0);
+    let lock = Arc::new(SyncLock::new(()));
+    locks.insert(base.to_owned(), Arc::downgrade(&lock));
+    lock
+}
 
 // The plugin requires a live session. Limit cleanup so an unavailable plugin
 // cannot prevent logout. Serialize against token rotation through revocation.
@@ -107,12 +134,12 @@ pub(crate) async fn before_logout(
     http: &NativeHttp,
     account: &Account,
     login: &SessionToken,
-) -> Option<tokio::sync::MutexGuard<'static, ()>> {
+) -> Option<tokio::sync::OwnedMutexGuard<()>> {
     let a = account.clone();
     let t = login.clone();
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        let guard = SYNC.lock().await;
-        let (id, sealed) = tauri::async_runtime::spawn_blocking(move || binding(&a, &t))
+        let guard = sync_lock(account.installation()).lock_owned().await;
+        let Binding { id, sealed } = tauri::async_runtime::spawn_blocking(move || binding(&a, &t))
             .await
             .ok()?
             .ok()??;
@@ -122,7 +149,8 @@ pub(crate) async fn before_logout(
         {
             let a = account.clone();
             let _ = tauri::async_runtime::spawn_blocking(move || {
-                if let Ok(db) = Store::for_app().and_then(|store| store.connect())
+                if let Some(id) = id
+                    && let Ok(db) = Store::for_app().and_then(|store| store.connect())
                     && mobile_push::record(&db, &a, &sealed, None) == Ok(true)
                 {
                     retire(id, None)
@@ -154,7 +182,6 @@ pub(super) fn retire(id: String, login: Option<(Account, SessionToken)>) {
 
 // One worker owns all token changes. Never hold a SQLite transaction across the network.
 fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
-    let _guard = SYNC.blocking_lock();
     let db = Store::for_app()?.connect()?;
     let rows = db
         .prepare("SELECT installation,user_id,sealed,push_id FROM sessions")?
@@ -170,7 +197,12 @@ fn synchronize(token: Option<&str>) -> Result<bool, CredentialError> {
     let http = NativeHttp::new().map_err(|_| CredentialError::StorageUnavailable)?;
     let mut success = true;
     for (base, user, sealed, old) in rows {
-        if token.is_none() && old.is_none() {
+        // An interrupted PUT may have committed even if we have no ID yet.
+        // DELETE is idempotent and identifies the registration by session.
+        let lock = sync_lock(&base);
+        let _guard = lock.blocking_lock();
+        if !db.query_row("SELECT EXISTS(SELECT 1 FROM sessions WHERE installation=?1 AND user_id=?2 AND sealed=?3)",
+            rusqlite::params![base,user,sealed], |r| r.get::<_,bool>(0))? {
             continue;
         }
         let Ok(account) = Account::new(&base, &user) else {
@@ -251,17 +283,13 @@ static LAUNCHES: std::sync::LazyLock<Mutex<Launches>> = std::sync::LazyLock::new
 
 fn deliver(app: AppHandle, id: String, post: String) {
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(a) = owner(&id)
+        if let Some((a, snapshot)) = owner(&id)
             && crate::rest::is_mattermost_id(&post)
         {
             let href = format!("{}/_redirect/pl/{post}", a.installation());
-            crate::channels_links::open_notification(
-                &app,
-                a.installation(),
-                a.user_id(),
-                &href,
-                || {},
-            );
+            if let Ok(url) = tauri::Url::parse(&href) {
+                crate::channels_links::deliver(&app, [url], Some((&a, Some(&snapshot))), || {});
+            }
         }
     });
 }

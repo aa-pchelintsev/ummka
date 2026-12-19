@@ -11,6 +11,7 @@ const teamId = "t".repeat(26);
 const other = "e".repeat(26);
 const newer = "n".repeat(26);
 const read = {
+  channel: vi.fn(async (id: string) => (id === channelId ? 100 : undefined)),
   post: async (id: string) => ({
     id,
     channelId: id === other ? other : channelId,
@@ -26,6 +27,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue(["snapshot", [rootId, reply, other, newer]]);
   read.thread.mockClear();
+  read.channel.mockClear();
 });
 
 it("clears only confirmed posts of this login through the channel view", async () => {
@@ -135,5 +137,22 @@ it("bounds a cross-device thread receipt by its timestamp and root", async () =>
     rid: 12,
     snapshot: "snapshot",
     remove: [reply],
+  });
+});
+
+it("recovers reads missed while detached without visiting a channel or clearing newer cards", async () => {
+  await clearAndroidReads(
+    12,
+    "latest",
+    true,
+    new AbortController().signal,
+    read,
+  );
+  expect(read.channel.mock.calls).toEqual([[channelId], [other]]);
+  expect(read.thread).toHaveBeenCalledWith({ teamId, channelId, rootId });
+  expect(invoke).toHaveBeenLastCalledWith("android_push_cards", {
+    rid: 12,
+    snapshot: "snapshot",
+    remove: [rootId, reply],
   });
 });

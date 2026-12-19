@@ -4,7 +4,22 @@ import type { ChannelEventNotice } from "./account-channel-events.ts";
 import { releaseErrorBody } from "./account-directory-error.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 
+// A tap can wait behind another link while the same user signs in again.
+export async function matchesAndroidPush(rid: number, expected: string) {
+  try {
+    const [current] = await invoke<[string, string[]]>("android_push_cards", {
+      rid,
+      remove: [],
+      snapshot: expected,
+    });
+    return current === expected;
+  } catch {
+    return false;
+  }
+}
+
 type Dependencies = {
+  channel: (id: string) => Promise<number | undefined>;
   post: (id: string) => Promise<Post>;
   context: (
     channel: string,
@@ -39,7 +54,7 @@ export function clearRemoteAndroidReads(
 // active cards with signed post data and a confirmed Mattermost receipt.
 export async function clearAndroidReads(
   rid: number,
-  views: Record<string, number> | undefined,
+  views: Record<string, number> | "latest" | undefined,
   threads: boolean,
   signal: AbortSignal,
   read: Dependencies,
@@ -49,6 +64,7 @@ export async function clearAndroidReads(
     invoke<[string, string[]]>("android_push_cards", { rid, remove, snapshot });
   const [snapshot, posts] = await cards([]);
   const remove: string[] = [];
+  const latest = new Map<string, number | undefined>();
   const contexts = new Map<
     string,
     Awaited<ReturnType<Dependencies["context"]>>
@@ -76,7 +92,8 @@ export async function clearAndroidReads(
         remove.push(id);
         continue;
       }
-      let through = views?.[channelId];
+      let through = views === "latest" ? undefined : views?.[channelId];
+      let channelReceipt = views === "latest";
       if (rootId) {
         if (!isMattermostId(rootId) || (!threads && through === undefined))
           continue;
@@ -85,6 +102,7 @@ export async function clearAndroidReads(
         const context = contexts.get(channelId);
         if (!context) continue;
         if (context.collapsed) {
+          channelReceipt = false;
           if (!threads) continue;
           if (
             remote?.scope === "teamThreads" &&
@@ -97,6 +115,11 @@ export async function clearAndroidReads(
           if (remote && "timestamp" in remote && remote.timestamp !== null)
             through = Math.min(through, remote.timestamp);
         }
+      }
+      if (channelReceipt) {
+        if (!latest.has(channelId))
+          latest.set(channelId, await read.channel(channelId));
+        through = latest.get(channelId);
       }
       if (isMattermostTime(through, 0) && createAt <= through) remove.push(id);
     } catch (error) {

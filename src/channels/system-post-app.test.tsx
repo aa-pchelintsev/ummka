@@ -7195,11 +7195,47 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
   expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
 });
 
+test("a queued Android tap cannot transfer to a replacement login of the same user", async () => {
+  const inbox = holdSystemInbox();
+  const native = vi.mocked(invoke);
+  const original = native.getMockImplementation();
+  if (!original) throw Error("missing inbox fixture");
+  let login = "previous";
+  native.mockImplementation(async (command, args) =>
+    command === "android_push_cards" ? [login, []] : original(command, args),
+  );
+  queue.push({
+    id: "old-tap",
+    href: href(reply.id),
+    recipient: { serverUrl: base, userId: user, pushSnapshot: login },
+  });
+  const { account } = boot();
+  await waitFor(() =>
+    expect(native).toHaveBeenCalledWith("pending_channels_link"),
+  );
+  login = "replacement";
+  await act(async () => inbox.resolve());
+  await screen.findByText("This message is unavailable.");
+  expect(native).toHaveBeenCalledWith(
+    "android_push_cards",
+    expect.objectContaining({ snapshot: "previous" }),
+  );
+  expect(account.readPostAnchor).not.toHaveBeenCalled();
+});
+
 test("an Android push opens the reply through the signed thread on cold start", async () => {
+  const native = vi.mocked(invoke);
+  const original = native.getMockImplementation();
+  if (!original) throw Error("missing inbox fixture");
+  native.mockImplementation(async (command, args) =>
+    command === "android_push_cards"
+      ? ["current", []]
+      : original(command, args),
+  );
   queue.push({
     id: "cold-push",
     href: base + "/_redirect/pl/" + reply.id,
-    recipient: { serverUrl: base, userId: user },
+    recipient: { serverUrl: base, userId: user, pushSnapshot: "current" },
   });
   const { account } = boot();
   await waitFor(() =>

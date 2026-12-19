@@ -190,6 +190,7 @@ export async function startFixture(
   const originals = originalCacheFixture();
   const uploads = fileUploadFixture();
   const draftUploads = draftFileUploadFixture();
+  const lostReplies = new Set<string>();
   const boundDevices = new Set<string>();
   const revokedDevices = new Set<string>();
   const tls = https.createServer(certs.trusted, (request, response) => {
@@ -219,6 +220,7 @@ export async function startFixture(
         return;
       }
       if (request.method === "DELETE") {
+        lostReplies.delete(account);
         boundDevices.delete(account);
         response.writeHead(204).end();
         return;
@@ -232,8 +234,17 @@ export async function startFixture(
       request.on("end", () => {
         const { platform, token } = JSON.parse(body);
         assert.equal(platform, "android");
-        assert(token === "initial" || token === "renewed");
+        assert(
+          !lostReplies.has(account),
+          "Expected DELETE after losing the registration response",
+        );
         boundDevices.add(account);
+        if (token === "lost") {
+          lostReplies.add(account);
+          response.destroy();
+          return;
+        }
+        assert(token === "initial" || token === "renewed");
         const id = account === "north" ? "a" : "b";
         response
           .writeHead(204, {

@@ -963,12 +963,34 @@ export async function openAccountRestConnection(
   ) => void;
   const readListeners = new Set<LocalReadChanged>();
   const androidReads: Parameters<typeof clearAndroidReads>[4] = {
+    async channel(channelId) {
+      const row = await channels.getChannelMember(
+        { userId, channelId },
+        { signal: accountLifetime.signal },
+      );
+      return row.userId === userId && row.channelId === channelId
+        ? row.lastViewedAt
+        : undefined;
+    },
     post: (postId) =>
       posts.getPost({ postId }, { signal: accountLifetime.signal }),
     context: (id) => desktopUnread.context(id, accountLifetime.signal),
     thread: (target) =>
       followedThreads.readFollowedThreadState(target, accountLifetime.signal),
   };
+  function reconcileAndroidCards() {
+    // While the observer was detached the plugin could post a card and another
+    // client could read it. Inspect only conversations with outstanding cards.
+    void clearAndroidReads(
+      rid,
+      "latest",
+      true,
+      accountLifetime.signal,
+      androidReads,
+    ).catch(() => {
+      // A missed observation can be retried on the next connection.
+    });
+  }
   const notifyLocalReads: LocalReadChanged = (channels, threads, viewed) => {
     for (const listener of readListeners) listener(channels, threads, viewed);
     if (isAndroid && (threads || viewed)) {
@@ -2449,6 +2471,7 @@ export async function openAccountRestConnection(
       owner?: "desktop" | "workspace",
     ) {
       const observesHistory = owner !== undefined;
+      if (isAndroid && !signal.aborted) reconcileAndroidCards();
       let readerActive = false;
       let foregroundSince = -Infinity;
       const visibilityChanged = () => {
@@ -2490,6 +2513,7 @@ export async function openAccountRestConnection(
                   notice.collapsed,
                 );
               } else if (notice.kind === "reconcile") {
+                if (isAndroid) reconcileAndroidCards();
                 // The ordered departure follows the early audience change. A
                 // buffered reply may have reached the account in between.
                 if (notice.joinedTeams && !notice.replayedMembership)

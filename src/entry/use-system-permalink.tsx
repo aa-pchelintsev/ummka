@@ -72,6 +72,7 @@ export type SystemPostRequest = {
   deliveryId: string;
   target: Target | ChannelTarget;
   readonly expectedUserId?: string;
+  readonly pushSnapshot?: string;
   published?: true;
   publishedFromTeam?: string;
   signal: AbortSignal;
@@ -576,6 +577,7 @@ export function useSystemPermalink(
           deliveryId: gate.deliveryId,
           target,
           expectedUserId: userId,
+          pushSnapshot: recipient?.pushSnapshot,
           ...(gate.source && { published: true }),
           publishedFromTeam: sameAccount?.sourceTeam,
           signal,
