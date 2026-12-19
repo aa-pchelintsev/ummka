@@ -1123,3 +1123,45 @@ test("leaving the source aborts a pending author lookup after the retry obtained
     vi.useRealTimers();
   }
 });
+
+test.each([true, false])(
+  "a cutoff recheck respects connectivity at completion (offline: %s)",
+  async (offline) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader();
+      const rootId = "r".repeat(26);
+      const reply = { ...source, rootId, createAt: 20 };
+      const local = pendingQuote();
+      const remote = pendingQuote();
+      reader.remote
+        .mockReturnValueOnce(pendingQuote().promise)
+        .mockReturnValueOnce(remote.promise);
+      reader.local
+        .mockResolvedValueOnce(reply)
+        .mockReturnValueOnce(local.promise);
+      const { view, rerender } = connectedQuote(reader);
+      await tick();
+      expect(screen.getByText("Private release")).toBeTruthy();
+      act(() =>
+        reader.notify(undefined, [], undefined, undefined, undefined, [
+          { kind: "cutoff", rootId, time: 1 },
+        ]),
+      );
+      rerender(view(false));
+      if (!offline) rerender(view(true));
+      await act(async () => local.resolve(reply));
+      expect(screen.getByText("Private release")).toBeTruthy();
+      expect(reader.remote).toHaveBeenCalledTimes(offline ? 1 : 2);
+      if (offline) rerender(view(true));
+      await act(async () =>
+        remote.resolve({ ...reply, message: "Updated quote" }),
+      );
+      expect(reader.remote).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Updated quote")).toBeTruthy();
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);

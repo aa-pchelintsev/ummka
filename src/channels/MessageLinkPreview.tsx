@@ -253,13 +253,14 @@ function Permalink({
           invalidate();
           return;
         }
-        if (recheck?.interrupted) read(true);
+        if (recheck?.interrupted && !checking) read(true);
         await project(post, current);
       } catch {
         if (current()) setQuoted(undefined);
       }
     }
     async function check() {
+      if (!online) return;
       if (backoff.current.at) return scheduleRetry();
       checking?.controller.abort();
       const attempt = {
