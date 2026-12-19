@@ -2238,9 +2238,10 @@ async function openLinkedReply(
     editor,
     start,
     settle: (edge: "up" | "down") => act(async () => gates[edge].resolve()),
-    async append() {
+    async append(source: "event" | "page") {
       live = true;
-      await deliver(liveReply);
+      if (source === "event") await deliver(liveReply);
+      else await act(async () => gates.up.resolve());
       await within(feed).findByText(later.message);
     },
     parked: () =>
@@ -2305,14 +2306,18 @@ test("a short notification thread parks at its verified end", async () => {
   expect(parked()?.place.atEnd).toBe(true);
 });
 
-test("a notification at the verified end follows a live reply while the older page is pending", async () => {
-  const { editor, feed, settle, append } = await openLinkedReply();
-  act(() => editor.focus());
-  await settle("down");
-  await append();
-  expect(document.activeElement).toBe(editor);
-  expect(feed.scrollTop).toBeGreaterThanOrEqual(
-    feed.scrollHeight - feed.clientHeight,
-  );
-  await settle("up");
-});
+test.each(["event", "page"] as const)(
+  "a notification at the verified end follows an append from a %s",
+  async (source) => {
+    const { editor, feed, settle, append } = await openLinkedReply({
+      short: true,
+    });
+    act(() => editor.focus());
+    await settle("down");
+    await append(source);
+    expect(document.activeElement).toBe(editor);
+    expect(feed.scrollHeight - feed.clientHeight).toBe(250);
+    expect(feed.scrollTop).toBeGreaterThanOrEqual(250);
+    if (source === "event") await settle("up");
+  },
+);

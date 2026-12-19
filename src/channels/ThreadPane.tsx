@@ -2069,6 +2069,7 @@ type FeedPlace = ThreadReadingPlace & { fragment?: ReadingFragment };
 type FeedSnapshot = {
   jumpFocused: boolean;
   rootFocused: boolean;
+  followAppend: boolean;
   openingAnchor?: { id: string; offset: number };
   place: FeedPlace;
   edge?: Direction;
@@ -2481,6 +2482,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         focused && pane.contains(focused) && focused.closest(".thread-root"),
       ),
       openingAnchor,
+      followAppend: append === "end",
       place: append ? { ...place, atEnd: append === "end" } : place,
       edge: edge === "up" || edge === "down" ? edge : undefined,
       postFocus:
@@ -2689,15 +2691,19 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
       place.atEnd &&
       previous.state.down.status === "end" &&
       state.down.status === "end";
+    // A page can include an already committed tail before its live event.
     const followsReply =
-      state.newReply &&
-      state.newReply.id !== previous.state.newReply?.id &&
-      place.atEnd;
+      snapshot.followAppend ||
+      (state.newReply &&
+        state.newReply.id !== previous.state.newReply?.id &&
+        place.atEnd);
+    if (followsReply && this.props.focusedId) {
+      this.centering.cancel();
+      this.positionOpeningReply = false;
+    }
     if (isReadingVisible(pane)) {
       const { openingAnchor } = snapshot;
       const row = openingAnchor && this.postRow(pane, openingAnchor.id);
-      // A live projection can settle the older edge and append a reply
-      // in the same commit. Preserve the verified end in that case.
       if (openingAnchor && row && !followsReply) {
         restoreTimelineAnchor(pane, row, {
           top: place.top,
@@ -2744,7 +2750,7 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.placeUnread();
     this.placeAcceptedReply();
     if (this.positionOpeningReply && this.pageSettled(previous)) {
-      if (!followsReply) this.centerOpeningReply(false);
+      this.centerOpeningReply(false);
       if (
         this.props.focusedId &&
         state.up.status !== "loading" &&
