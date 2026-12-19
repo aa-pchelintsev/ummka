@@ -182,6 +182,7 @@ import {
   capturePublishedReadingOrigin,
   type PublishedLinkLanding,
   type PublishedReadingOrigin,
+  readingCollection,
 } from "./published-reading-history.ts";
 import { ActivityTabs, ReactionsPane, reactionCopy } from "./ReactionsPane.tsx";
 import { ResultTraversalBar } from "./ResultTraversalBar.tsx";
@@ -2016,7 +2017,7 @@ export function ChannelsWorkspace({
       ? measureTimeline(pane, timeline.latest)
       : null;
   }
-  const originalSelection = collections.origin.current;
+  const originalSelection = collections.getOrigin();
   const collectionOrigin = useMemo(() => {
     if (!originalSelection || !reactionItems) return originalSelection;
     const available = new Set(reactionItems.map((post) => post.id));
@@ -3960,39 +3961,6 @@ export function ChannelsWorkspace({
           ) === "visible"
         )
           request.shown(request.target.postId);
-        let collection: PublishedReadingOrigin["collection"];
-        if (position?.saved && focusRequest) {
-          collection = {
-            kind: "saved-team",
-            postId: focusRequest.post.id,
-            source: position.saved,
-          };
-        } else if (collectionDestination && collectionOrigin) {
-          const source = collectionDestination;
-          collection = {
-            kind: "workspace",
-            row: {
-              ...collectionOrigin,
-              id: focusRequest?.post.id ?? collectionOrigin.id,
-            },
-            source:
-              source.kind === "all"
-                ? { kind: "all" }
-                : source.kind === "pins"
-                  ? { kind: "pins", channelId: source.channelId }
-                  : source.kind === "reactions"
-                    ? {
-                        kind: "reactions",
-                        standalone: source.standalone,
-                        teamId: team.id,
-                      }
-                    : {
-                        kind: "mentions",
-                        archivedChannels: source.archivedChannels,
-                        standalone: source.standalone,
-                      },
-          };
-        }
         const origin = scene?.contains(anchor)
           ? capturePublishedReadingOrigin(anchor, {
               teamId: team.id,
@@ -4001,7 +3969,12 @@ export function ChannelsWorkspace({
               threadChannelId: panePost?.channelId,
               label: roomTitle,
               threadLabel,
-              collection,
+              collection: readingCollection(
+                position?.saved,
+                focusRequest?.post.id,
+                collectionDestination,
+                collectionOrigin,
+              ),
               inbox:
                 selection && inboxMain.current && inboxList.current
                   ? { ...inboxMain.current, list: inboxList.current }
@@ -4076,9 +4049,11 @@ export function ChannelsWorkspace({
     setPage("conversation");
     const collection = linkPlacement.origin.collection;
     if (collection?.kind !== "workspace" || !savedButton.current) return;
-    if (collections.view?.kind !== collection.source.kind)
-      collections.open(collection.source, savedButton.current);
-    collections.origin.current = collection.row;
+    collections.resumeRow(
+      collection.source,
+      collection.row,
+      savedButton.current,
+    );
   });
   const lastReadingNotice = useRef(readingReturn?.notice);
   useLayoutEffect(() => {
@@ -4221,7 +4196,7 @@ export function ChannelsWorkspace({
         if (
           savedLinkReturn.source.teamId === team.id &&
           collections.view?.kind === "all" &&
-          collections.origin.current
+          collections.getOrigin()
         )
           restoreCollection(savedLinkReturn.postId);
         else void workspace.messages.returnToSaved(event.currentTarget);

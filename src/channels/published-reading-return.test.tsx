@@ -49,6 +49,39 @@ import {
   winter,
 } from "./navigation-app.test-utils.tsx";
 
+import { readingCollection } from "./published-reading-history.ts";
+
+test.each([
+  { kind: "all" },
+  { kind: "pins", channelId: "channel" },
+  { kind: "mentions", archivedChannels: false, standalone: true },
+  { kind: "reactions", teamId: "team", standalone: false },
+] as const)(
+  "link history keeps only the $kind source and the current row",
+  (source) => {
+    const view = {
+      ...source,
+      opener: document.createElement("button"),
+      model: {},
+    };
+    const row = {
+      id: "first",
+      ids: ["first", "next"],
+      partial: true,
+      channelId: "channel",
+      scroll: 120,
+      offset: 15,
+      reading: null,
+    };
+    expect(readingCollection(undefined, "next", view, row)).toStrictEqual({
+      kind: "workspace",
+      source,
+      row: { ...row, id: "next" },
+    });
+    expect(row.id).toBe("first");
+  },
+);
+
 const readingBack = () =>
   screen.findByRole("button", { name: /^Back to link/ });
 

@@ -39,7 +39,7 @@ export function workspaceResultOpening({
       Parameters<MessageNavigation["open"]>[0]["result"]
     > = {},
   ) {
-    const from = collections.origin.current;
+    const from = collections.getOrigin();
     const saved =
       kind === "saved" && from && collections.view?.kind === "all"
         ? {
@@ -126,8 +126,7 @@ export function workspaceResultOpening({
           ? null
           : (readChannelPlace() ?? collectionReading.current),
     };
-    collections.origin.current = from;
-    if (view.kind === "reactions") view.model.retainTraversal(ids);
+    collections.rememberRow(from);
     if (view.kind === "mentions" || view.kind === "reactions") {
       openCollectionPost(id, origin);
       return;
