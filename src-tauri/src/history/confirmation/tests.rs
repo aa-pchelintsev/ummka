@@ -66,6 +66,7 @@ fn saved(post: DeliveryPost) -> PostChange {
         channel_event: None,
         has_saved_event_reply: None,
         from_webhook: None,
+        webhook_author: None,
         display_priority: None,
         ai_attribution: None,
         channel_mentions: None,

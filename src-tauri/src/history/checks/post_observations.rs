@@ -273,6 +273,7 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
     let sample_root = |priority| sample(ROOT, CHANNEL, VERSION, priority, None);
     let observation = |priority| PostObservation {
         focused_reply: None,
+        webhook_author: None,
         event_reply_count: None,
         channel_event: None,
         create_at: VERSION,
@@ -303,6 +304,10 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
             point,
             PostObservation {
                 ai_attribution: Some(source()),
+                webhook_author: Some(crate::history::posts::WebhookAuthor {
+                    username: Some("builder".into()),
+                    use_user_icon: true,
+                }),
                 channel_mentions: None,
                 ..observation(DisplayPriority::Standard)
             }
@@ -342,6 +347,11 @@ fn cached_point_observations_share_page_order_and_respect_owner_and_removal()
     let confirmed = second.read_post(ROOT)?.unwrap();
     assert_eq!(confirmed.display_priority, Some(DisplayPriority::Standard));
     assert_eq!(confirmed.ai_attribution, Some(source()));
+    assert_eq!(confirmed.from_webhook, Some(true));
+    assert_eq!(
+        confirmed.webhook_author.unwrap().username.as_deref(),
+        Some("builder")
+    );
 
     let removed = second.begin_cached_post_observation(ROOT.into())?;
     apply(

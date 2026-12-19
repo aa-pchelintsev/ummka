@@ -65,6 +65,8 @@ pub struct StoredPost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_webhook: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) webhook_author: Option<WebhookAuthor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_priority: Option<DisplayPriority>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ai_attribution: Option<AiAttribution>,
@@ -92,20 +94,26 @@ pub struct StoredPost {
 
 type ChannelMentions = HashMap<String, PostChannelMention>;
 
-fn encode_channel_mentions(
-    mentions: &Option<ChannelMentions>,
-) -> Result<Option<String>, HistoryError> {
-    mentions
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct WebhookAuthor {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) username: Option<String>,
+    pub(super) use_user_icon: bool,
+}
+
+fn encode_json<T: Serialize>(value: &Option<T>) -> Result<Option<String>, HistoryError> {
+    value
         .as_ref()
         .map(serde_json::to_string)
         .transpose()
         .map_err(|_| HistoryError::InvalidPost)
 }
 
-fn read_channel_mentions(
+fn read_json<T: serde::de::DeserializeOwned>(
     row: &Row<'_>,
     column: usize,
-) -> rusqlite::Result<Option<ChannelMentions>> {
+) -> rusqlite::Result<Option<T>> {
     row.get::<_, Option<String>>(column)?
         .map(|raw| {
             serde_json::from_str(&raw).map_err(|error| {
@@ -135,7 +143,7 @@ pub struct StoredChannelMentions {
 
 impl StoredChannelMentions {
     fn from_row(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Self>> {
-        read_channel_mentions(row, column)?
+        read_json(row, column)?
             .map(|channel_mentions| {
                 Ok(Self {
                     channel_mentions,
@@ -423,6 +431,7 @@ pub(crate) struct CachedPostObservation {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PostObservation {
     pub(super) focused_reply: Option<Box<StoredPost>>,
+    pub(super) webhook_author: Option<WebhookAuthor>,
     pub event_reply_count: Option<i64>,
     pub channel_event: Option<Box<ChannelEventDetails>>,
     pub(super) channel_mentions: Option<ChannelMentions>,
@@ -578,7 +587,7 @@ macro_rules! post_projection {
                      AND EXISTS (SELECT 1 FROM history_visible_post visible
                                  WHERE visible.id=reply.id AND visible.channel_id=p.channel_id)) END,
               p.channel_mentions, CAST(p.channel_mentions_observation AS TEXT), s.point_reply_count,
-              p.card_update_at, p.card_observation", $extra, "
+              p.card_update_at, p.card_observation, p.webhook_author", $extra, "
        FROM history_post p LEFT JOIN history_thread_summary s ON s.post_id=p.id AND p.root_id IS NULL
        LEFT JOIN history_post_attachment a ON a.post_id=p.id
        LEFT JOIN post_confirmation c ON c.post_id=p.id
@@ -599,8 +608,8 @@ pub(super) const REMOVE: &str = "DELETE FROM history_post WHERE channel_id = ?1 
 const SAVE: &str = "INSERT INTO history_post
     (id, channel_id, user_id, root_id, create_at, update_at, edit_at, type, message, message_source, hashtags, is_pinned,
      from_webhook, display_priority, priority_observation, ai_source, ai_has_username, channel_event,
-     channel_mentions, channel_mentions_observation)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+     channel_mentions, channel_mentions_observation, webhook_author)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
     ON CONFLICT(id) DO UPDATE SET user_id=excluded.user_id, root_id=excluded.root_id,
     create_at=excluded.create_at, update_at=excluded.update_at, edit_at=excluded.edit_at,
     type=excluded.type, message=excluded.message, message_source=excluded.message_source,
@@ -609,6 +618,8 @@ const SAVE: &str = "INSERT INTO history_post
     channel_mentions=CASE WHEN excluded.channel_mentions IS NULL AND history_post.message=excluded.message THEN history_post.channel_mentions ELSE excluded.channel_mentions END,
     channel_mentions_observation=CASE WHEN excluded.channel_mentions IS NULL AND history_post.message=excluded.message THEN history_post.channel_mentions_observation ELSE excluded.channel_mentions_observation END,
     from_webhook=COALESCE(excluded.from_webhook,history_post.from_webhook),
+    webhook_author=CASE WHEN excluded.from_webhook=0 THEN NULL
+                        ELSE COALESCE(excluded.webhook_author,history_post.webhook_author) END,
     display_priority=COALESCE(excluded.display_priority,history_post.display_priority),
     priority_observation=COALESCE(excluded.priority_observation,history_post.priority_observation),
     ai_source=COALESCE(excluded.ai_source,history_post.ai_source),
@@ -619,6 +630,7 @@ const SAVE: &str = "INSERT INTO history_post
 const CONFIRM_OBSERVATIONS: &str = "UPDATE history_post SET
     channel_event=COALESCE(channel_event,?9),
     from_webhook=COALESCE(from_webhook,?2),
+    webhook_author=CASE WHEN COALESCE(from_webhook,?2)=1 THEN COALESCE(webhook_author,?12) END,
     display_priority=CASE WHEN COALESCE(priority_observation,0) < ?4
                               THEN ?3 ELSE display_priority END,
     priority_observation=CASE WHEN COALESCE(priority_observation,0) < ?4
@@ -630,6 +642,7 @@ const CONFIRM_OBSERVATIONS: &str = "UPDATE history_post SET
     WHERE id=?1 AND channel_id=?7 AND update_at=?8 AND
       (COALESCE(priority_observation,0) < ?4 OR
        (from_webhook IS NULL AND ?2 IS NOT NULL) OR
+       (webhook_author IS NULL AND ?12 IS NOT NULL AND from_webhook=1) OR
        (ai_source IS NULL AND ?5 IS NOT NULL) OR (channel_event IS NULL AND ?9 IS NOT NULL) OR
        COALESCE(channel_mentions_observation,0) < ?11)";
 const ADVANCE_POST_OBSERVATION: &str =
@@ -679,19 +692,8 @@ impl StoredPost {
         Ok(Self {
             pending_post_id: row.get(28)?,
             has_saved_event_reply: row.get::<_, Option<bool>>(30)?.filter(|known| *known),
-            channel_event: row
-                .get::<_, Option<String>>(29)?
-                .map(|raw| {
-                    serde_json::from_str(&raw).map_err(|error| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            29,
-                            rusqlite::types::Type::Text,
-                            Box::new(error),
-                        )
-                    })
-                })
-                .transpose()?,
-            channel_mentions: read_channel_mentions(row, 31)?,
+            channel_event: read_json(row, 29)?,
+            channel_mentions: read_json(row, 31)?,
             channel_mentions_observation: row.get(32)?,
             thread_summary_observation: if row.get::<_, Option<String>>(3)?.is_none() {
                 row.get(22)?
@@ -711,6 +713,7 @@ impl StoredPost {
             hashtags: row.get(10)?,
             is_pinned: row.get(11)?,
             from_webhook: row.get(16)?,
+            webhook_author: read_json(row, 36)?,
             display_priority: row.get(17)?,
             ai_attribution,
             thread_summary: ThreadSummary::from_row(row, 12)?.map(Box::new),
@@ -1533,7 +1536,7 @@ impl AccountHistory {
         }
         let focused_reply = observation.focused_reply.take();
         let ai = observation.ai_attribution.as_ref();
-        let channel_mentions = encode_channel_mentions(&observation.channel_mentions)?;
+        let channel_mentions = encode_json(&observation.channel_mentions)?;
         let cards = observation
             .cards
             .as_deref()
@@ -1637,7 +1640,7 @@ impl AccountHistory {
                 let (ai_source, ai_has_username) = ai.map(AiAttribution::columns).unzip();
                 let count = tx.prepare_cached(CONFIRM_OBSERVATIONS)?.execute(params![
                     ticket.post_id,
-                    None::<bool>,
+                    observation.webhook_author.as_ref().map(|_| true),
                     observation.display_priority,
                     observation
                         .display_priority
@@ -1646,14 +1649,10 @@ impl AccountHistory {
                     ai_has_username,
                     channel_id,
                     observation.update_at,
-                    observation
-                        .channel_event
-                        .as_ref()
-                        .map(serde_json::to_string)
-                        .transpose()
-                        .map_err(|_| HistoryError::InvalidPost)?,
+                    encode_json(&observation.channel_event)?,
                     channel_mentions,
                     channel_mentions.as_ref().map(|_| ticket.observation_order),
+                    encode_json(&observation.webhook_author)?,
                 ])?;
                 let counted = if let Some(reply_count) = observation.event_reply_count {
                     ThreadSummary {
@@ -2384,13 +2383,13 @@ fn write_changes<'a>(
                     store_reminder()?;
                     continue;
                 }
-                let event = p
-                    .channel_event
-                    .as_ref()
-                    .map(serde_json::to_string)
-                    .transpose()
-                    .map_err(|_| HistoryError::InvalidPost)?;
-                let channel_mentions = encode_channel_mentions(&p.channel_mentions)?;
+                let event = encode_json(&p.channel_event)?;
+                let webhook_author = if p.from_webhook == Some(true) {
+                    encode_json(&p.webhook_author)?
+                } else {
+                    None
+                };
+                let channel_mentions = encode_json(&p.channel_mentions)?;
                 let mention_stamp = channel_mentions.as_ref().map(|_| load.observation_order);
                 let newer = old_version != Some(p.update_at);
                 let priority = p.display_priority;
@@ -2451,6 +2450,7 @@ fn write_changes<'a>(
                         event,
                         channel_mentions,
                         mention_stamp,
+                        webhook_author,
                     ])?;
                 } else if event.is_some()
                     || priority.is_some()
@@ -2470,6 +2470,7 @@ fn write_changes<'a>(
                         event,
                         channel_mentions,
                         mention_stamp,
+                        webhook_author,
                     ])?;
                 }
                 if let Some(payload) = cards {

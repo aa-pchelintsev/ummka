@@ -14,6 +14,7 @@
     "hashtags": "",
     "isPinned": true,
     "fromWebhook": true,
+    "webhookAuthor": { "username": "fixture", "useUserIcon": false },
     "displayPriority": "important",
     "aiAttribution": {
       "kind": "source",

@@ -56,6 +56,7 @@ export function historyRefreshFixture(userId: string, onHold: () => void) {
     ...record(root, 200),
     props: {
       from_webhook: "true",
+      override_username: "build-controller",
       ai_generated_by_username: "fixture-unresolved-ai",
       attachments: [card("Channel release"), card("Build notes")],
     },

@@ -365,6 +365,7 @@ export async function checkRefreshedAfterRestart(origin: string) {
     )
       throw Error("Saved post lost received attachment data after restart");
     if (
+      saved.webhookAuthor?.username !== "build-controller" ||
       saved.displayPriority !== "important" ||
       saved.aiAttribution?.kind !== "source" ||
       saved.aiAttribution.userId !== saved.userId ||
