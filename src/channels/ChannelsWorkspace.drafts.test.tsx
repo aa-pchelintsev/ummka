@@ -850,9 +850,9 @@ test.skipIf(!buildPlatform.targetPlatform)(
   },
 );
 
-test.skipIf(!buildPlatform.targetPlatform)(
-  "a late draft thread lookup cannot replace a manually opened channel",
-  async () => {
+test.skipIf(!buildPlatform.targetPlatform).each([true, false])(
+  "a late draft thread lookup cannot replace a manually opened channel (cached: %s)",
+  async (cached) => {
     const message = "Stay with the old draft";
     const stored = deferred<LocalPost | null>();
     const account = mount(true, true, {
@@ -903,7 +903,9 @@ test.skipIf(!buildPlatform.targetPlatform)(
     );
     fireEvent.click(screen.getByRole("button", { name: "Design" }));
     await act(async () =>
-      stored.resolve({ ...root, rootId: null, messageSource: null }),
+      stored.resolve(
+        cached ? { ...root, rootId: null, messageSource: null } : null,
+      ),
     );
     expect(
       await screen.findByRole("textbox", { name: "Message #Design…" }),
@@ -915,6 +917,7 @@ test.skipIf(!buildPlatform.targetPlatform)(
     expect(
       screen.queryByRole("textbox", { name: "Reply in thread…" }),
     ).toBeNull();
+    expect(account.readPostAnchor).not.toHaveBeenCalled();
     expect(entry.textContent).toBe("Drafts1");
   },
 );

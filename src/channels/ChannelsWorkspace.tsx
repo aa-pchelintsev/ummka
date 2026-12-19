@@ -35,7 +35,6 @@ import {
 } from "../entry/team-settings-verifications.ts";
 import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
 import { resolveAccountDisplayTimezone } from "../mattermost/account-display-timezone.ts";
-import type { WorkingPersonalChannel } from "../mattermost/account-draft-files.ts";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
 import {
@@ -52,7 +51,6 @@ import type {
 } from "../mattermost/local-history.ts";
 import { hidePost, isPostHidden } from "../mattermost/local-history.ts";
 import { isMattermostId } from "../mattermost/model-fields.ts";
-import type { DraftLocation } from "../mattermost/native-rest.ts";
 import { reconcileTeamCatalog } from "../mattermost/reconcile-team-catalog.ts";
 import { sidebarReadsFor } from "../mattermost/sidebar-read-queue.ts";
 import {
@@ -91,10 +89,6 @@ import {
   CollectionReturnBar,
   CollectionReturnButton,
 } from "./CollectionReturnBar.tsx";
-import {
-  type CollectionReadingPlace,
-  collectionReadingPlace,
-} from "./CollectionScroll.tsx";
 import { ComposerAccessNotice } from "./ComposerAccessNotice.tsx";
 import {
   ConversationTimeline,
@@ -279,10 +273,10 @@ import { useThreadReadAction } from "./use-thread-read-action.tsx";
 import {
   useObserveWorkingDrafts,
   useSidebarDrafts,
-  useWorkingDraftList,
 } from "./use-working-draft-list.ts";
 import { useWorkspaceBack } from "./use-workspace-back.ts";
 import { useWorkspaceCollections } from "./use-workspace-collections.ts";
+import { useWorkspaceDrafts } from "./use-workspace-drafts.ts";
 import {
   useWorkspaceEventTarget,
   useWorkspaceEventVisit,
@@ -308,10 +302,7 @@ import {
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
 import { authorsFor } from "./warm-author-profiles.ts";
-import type {
-  WorkingDraftRow,
-  WorkingDraftSelection,
-} from "./working-draft-selection.ts";
+import type { WorkingDraftRow } from "./working-draft-selection.ts";
 import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import {
@@ -448,27 +439,42 @@ export function ChannelsWorkspace({
   const replyField = useRef<HTMLTextAreaElement>(null);
   const [channelQuote, setChannelQuote] = useState<QuoteDraft | null>(null);
   const [threadQuote, setThreadQuote] = useState<QuoteDraft | null>(null);
-  const workingDraftsView = useWorkingDraftList(connection, team.id);
   const draftsText = workingDraftPaneCopy[language];
-  const [draftSection, setDraftSection] = useState<
-    | { kind: "list"; place?: CollectionReadingPlace }
-    | {
-        kind: "editor";
-        address: DraftLocation;
-        personalChannel?: WorkingPersonalChannel;
-        place: CollectionReadingPlace;
-      }
-    | null
-  >(null);
+  const {
+    workingDraftsView,
+    draftSection,
+    draftViewport,
+    cancelDraftChoice,
+    showDrafts,
+    returnToDrafts,
+    dismissDrafts,
+    resetDrafts,
+    openWorkingDraft,
+  } = useWorkspaceDrafts(workspace, {
+    owner: () => active.current,
+    channel: (id) => snapshot?.data.channels.find((room) => room.id === id),
+    showConversation: () => setPage("conversation"),
+    closeEditor: () => closeThread(),
+    leaveSource() {
+      rememberChannelReading();
+      search.dismiss();
+      workspace.messages.clear();
+      collections.close(false);
+      inbox.close();
+      closeThread();
+      info.discard();
+      setChannelMenuOpen(null);
+      setDirectoryOpen(false);
+    },
+    openEditor(root) {
+      if (root) setThread({ post: root });
+      else focusConversation((turn) => turn + 1);
+    },
+  });
   const draftVisible = draftSection?.kind === "list";
   const openedDraft = draftSection?.kind === "editor" ? draftSection : null;
   const draftAddress = openedDraft?.address ?? null;
-  const draftPlace = useRef<CollectionReadingPlace | undefined>(undefined);
-  const draftViewport = useRef<HTMLDivElement>(null);
   const refreshMembers = useRef<((id: string) => void) | null>(null);
-  const cancelDraftChoice = useRef<((mode?: "pending") => boolean) | null>(
-    null,
-  );
   const [threadActionStatus, setThreadActionStatus] = useState("");
   const [threadControls, setThreadControls] = useState<HTMLDivElement | null>(
     null,
@@ -783,8 +789,8 @@ export function ChannelsWorkspace({
     language,
   );
   useLayoutEffect(() => {
-    if (requestedPosition) setDraftSection(null);
-  }, [requestedPosition]);
+    if (requestedPosition) resetDrafts();
+  }, [requestedPosition, resetDrafts]);
   const [confirmedThread, setConfirmedThread] =
     useState<TeamWorkspace["systemPost"]>();
   const [closedRequest, setClosedRequest] = useState<number | null>(null);
@@ -1105,8 +1111,7 @@ export function ChannelsWorkspace({
       positionRequest?.requestId === workspace.messages.requestId
     )
       workspace.messages.clear();
-    if (draftAddress && departed.has(draftAddress.channelId))
-      setDraftSection(null);
+    if (draftAddress && departed.has(draftAddress.channelId)) resetDrafts();
     const previous = selectedChannelId ?? storedSnapshot?.selectedChannel;
     if (!snapshot || !previous || !departed.has(previous)) return;
     if (!selectedChannelId && explicitList === directoryScope) return;
@@ -1121,6 +1126,7 @@ export function ChannelsWorkspace({
     explicitList,
     language,
     positionRequest,
+    resetDrafts,
     selectedChannelId,
     setExplicitList,
     setSelected,
@@ -1828,86 +1834,6 @@ export function ChannelsWorkspace({
     if (document.activeElement === draftField.current)
       createdComposer.current = null;
   });
-  function dismissDrafts() {
-    if (draftViewport.current)
-      draftPlace.current = collectionReadingPlace(draftViewport.current);
-    cancelDraftChoice.current?.();
-    setDraftSection(null);
-  }
-
-  function showDrafts() {
-    if (draftSection?.kind === "editor") return returnToDrafts();
-    if (draftVisible) {
-      setPage("conversation");
-      return;
-    }
-    rememberChannelReading();
-    search.dismiss();
-    workspace.messages.clear();
-    collections.close(false);
-    inbox.close();
-    closeThread();
-    info.discard();
-    setChannelMenuOpen(null);
-    setDirectoryOpen(false);
-    setDraftSection({ kind: "list", place: draftPlace.current });
-    setPage("conversation");
-    workingDraftsView.reopen();
-  }
-
-  function returnToDrafts() {
-    if (draftSection?.kind !== "editor") return;
-    closeThread();
-    setDraftSection({ kind: "list", place: draftSection.place });
-    setPage("conversation");
-    workingDraftsView.reopen();
-  }
-
-  async function openWorkingDraft(
-    prepared: Extract<WorkingDraftSelection, { kind: "ready" }>,
-    place: CollectionReadingPlace,
-  ) {
-    const { signal, address } = prepared;
-    if (prepared.teamId !== team.id || signal.aborted) return false;
-    const owner = active.current;
-    const personalChannel =
-      prepared.personalChannel?.id === address.channelId &&
-      (prepared.personalChannel.kind === "D" ||
-        prepared.personalChannel.kind === "G")
-        ? prepared.personalChannel
-        : undefined;
-    const room =
-      snapshot?.data.channels.find(({ id }) => id === address.channelId) ??
-      personalChannel;
-    if (!owner || !room || room.deleteAt) return false;
-    let root: LocalPost | null = null;
-    if (address.rootId) {
-      try {
-        root = await connection.readSavedPost(room.id, address.rootId);
-        if (!root && online && !signal.aborted)
-          root = (await connection.readPostAnchor(address.rootId, signal)).post;
-      } catch (error) {
-        if (signal.aborted) return false;
-        const issue = workspaceFailure(error, "storage");
-        if (issue === "session" || issue === "unauthorized")
-          sessionIssue(issue);
-        return false;
-      }
-      if (
-        root?.id !== address.rootId ||
-        root.channelId !== room.id ||
-        root.rootId !== null
-      )
-        return false;
-    }
-    if (signal.aborted || active.current !== owner) return false;
-    draftPlace.current = place;
-    setDraftSection({ kind: "editor", address, personalChannel, place });
-    if (root) setThread({ post: root });
-    else focusConversation((turn) => turn + 1);
-    return true;
-  }
-
   async function prepareConversationClose(id: string) {
     const owner = active.current;
     const marker = closeRoute.current;
