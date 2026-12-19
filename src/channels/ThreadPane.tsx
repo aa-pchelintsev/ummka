@@ -51,6 +51,7 @@ import {
   usePrivateMessageWindow,
 } from "./PrivateSystemMessages.tsx";
 import { PublishedMentionChannel } from "./PublishedMention.tsx";
+import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
 import { PostActionScope } from "./post-action-scope.ts";
 import { PostCentering, showPostArrival } from "./post-arrival.ts";
 import {
@@ -1233,10 +1234,10 @@ function ThreadContent({
   const own = useContext(OwnPublishedPost);
   const menu = useContext(PostActionScope);
   const reactions = useContext(PublishedReactions);
+  const readerOpener = useContext(PublishedReaderWindow)?.opener;
+  const formOrigin = own?.form?.kind === "edit" ? undefined : own?.form?.origin;
   const dialogOrigin =
-    own?.form && own.form.kind !== "edit"
-      ? own.form.origin
-      : (menu?.anchor ?? reactions?.overlay?.anchor);
+    readerOpener ?? formOrigin ?? menu?.anchor ?? reactions?.overlay?.anchor;
   const ownRoot = own?.readings.get(reader.rootId);
   const hidePublished = ownRoot?.kind === "unavailable";
   const inaccessible =

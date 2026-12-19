@@ -2128,6 +2128,7 @@ test.each(["inbox", "channel"] as const)(
 async function openLinkedReply(
   options: {
     more?: "up" | "down";
+    rootMessage?: string;
     short?: boolean;
     earlierCommitted?: boolean;
     shortAppend?: boolean;
@@ -2144,12 +2145,10 @@ async function openLinkedReply(
   };
   const continuation: { id: string; createAt: number } | null =
     options.more === "down" ? { id: later.id, createAt: later.createAt } : null;
-  const { account, deliver } = liveWorkspace(
-    true,
-    false,
-    undefined,
-    ownPostRights,
-  );
+  const { account, deliver } = liveWorkspace(true, false, undefined, {
+    directoryPermissions: ownPostRights,
+    rootMessage: options.rootMessage,
+  });
   let live = false;
   const incoming = { ...reply, userId: foreign };
   const earlier = {
@@ -2164,6 +2163,7 @@ async function openLinkedReply(
       ? { id: earlier.id, createAt: earlier.createAt }
       : null;
   const post = localRoot();
+  post.message = options.rootMessage ?? root.message;
   const { state } = notificationMembership(
     account,
     post,
@@ -2202,7 +2202,7 @@ async function openLinkedReply(
     if (!cursor)
       return {
         ...page,
-        root: { ...root, isFollowing: true },
+        root: { ...root, message: post.message, isFollowing: true },
         replies: live ? [incoming, later] : [incoming],
       };
     await gates[direction].promise;
@@ -2210,7 +2210,7 @@ async function openLinkedReply(
     else down = true;
     return {
       ...page,
-      root: { ...root, isFollowing: true },
+      root: { ...root, message: post.message, isFollowing: true },
       replies:
         direction === "up" ? [earlier] : continuation || live ? [later] : [],
       next: direction === "up" ? older : continuation,
@@ -2440,17 +2440,21 @@ test("an opening still honors root focus after a short live reply", async () => 
   expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
 });
 
-test.each(["menu", "confirmation"])(
-  "a notification keeps the message actions opener visible during %s",
+test.each(["menu", "confirmation", "confirmation without root"])(
+  "a notification returns focus to the visible opener or feed after %s",
   async (step) => {
-    const { start, settle } = await openLinkedReply();
+    const removed = step === "confirmation without root";
+    const { feed, start, settle } = await openLinkedReply(
+      removed ? { more: "up" } : {},
+    );
+    if (removed) await settle("down");
     const control = within(start).getByRole("button", {
       name: /Message actions/,
     });
     act(() => control.focus());
     await userEvent.keyboard("{Enter}");
     let dialog = screen.getByRole("dialog", { name: "Message actions" });
-    if (step === "confirmation") {
+    if (step !== "menu") {
       const remove = within(dialog).getByRole("button", { name: "Delete" });
       act(() => remove.focus());
       await userEvent.keyboard("{Enter}");
@@ -2458,10 +2462,34 @@ test.each(["menu", "confirmation"])(
     }
     expect(dialog.contains(document.activeElement)).toBe(true);
     await settle("up");
+    expect(dialog.contains(document.activeElement)).toBe(true);
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    if (removed) {
+      expect(feed.contains(start)).toBe(false);
+      await waitFor(() => expect(document.activeElement === feed).toBe(true));
+      return;
+    }
     await waitFor(() => expect(document.activeElement === control).toBe(true));
     expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
     await settle("down");
     expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+  },
+);
+
+test.runIf(isMobile)(
+  "a notification keeps the code reader opener visible on the root",
+  async () => {
+    const { start, settle } = await openLinkedReply({
+      rootMessage: root.message + "\n\n```js\nconst a = 1;\n```",
+    });
+    const control = within(start).getByRole("button", { name: /Open code/ });
+    fireEvent.click(control);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await settle("up");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(document.activeElement === control).toBe(true));
+    expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+    await settle("down");
   },
 );

@@ -81,6 +81,7 @@ export const PublishedReaderWindow = createContext<{
   limit: number;
   open: (opening: Request) => () => void;
   table?: TableViewport;
+  opener?: HTMLButtonElement;
 } | null>(null);
 
 function visibleTableSize() {
@@ -127,6 +128,7 @@ export function usePublishedReaderWindow(scope: string, roomTitle: string) {
     () => ({
       roomTitle,
       limit,
+      opener: opening?.button,
       open(selection: Request) {
         const next = { ...selection, scope };
         select(next);
@@ -134,7 +136,7 @@ export function usePublishedReaderWindow(scope: string, roomTitle: string) {
       },
       table,
     }),
-    [limit, scope, table, roomTitle],
+    [limit, scope, table, roomTitle, opening?.button],
   );
   const close = useCallback(() => select(null), []);
   return { value, opening, close, activeScope, roomTitle, setTableElement };
