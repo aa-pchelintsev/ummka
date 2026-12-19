@@ -165,6 +165,24 @@ fn slice(
     })
 }
 
+fn window_tail(
+    tx: &Transaction<'_>,
+    lookup: &mut rusqlite::Statement<'_>,
+    channel: &str,
+    collapsed: bool,
+    limit: u16,
+) -> rusqlite::Result<Option<WindowSlice>> {
+    let Some(window) = lookup
+        .query_row(params![channel, collapsed], |r| r.get::<_, i64>(0))
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let mut order = ids(tx, LATEST, params![window, u32::from(limit) + 1])?;
+    let older = continuation(&mut order, limit);
+    slice(tx, (window, window), order, None, older).map(Some)
+}
+
 impl AccountHistory {
     pub fn read_latest_window(
         &mut self,
@@ -195,16 +213,31 @@ impl AccountHistory {
             return Err(HistoryError::InvalidPost);
         }
         self.read(|tx| {
-            let window: Option<i64> = tx
-                .prepare_cached(find_window)?
-                .query_row(params![channel, collapsed], |r| r.get(0))
-                .optional()?;
-            let Some(window) = window else {
-                return Ok(None);
-            };
-            let mut order = ids(tx, LATEST, params![window, u32::from(limit) + 1])?;
-            let older = continuation(&mut order, limit);
-            slice(tx, (window, window), order, None, older).map(Some)
+            let mut lookup = tx.prepare_cached(find_window)?;
+            window_tail(tx, &mut lookup, channel, collapsed, limit)
+        })
+    }
+
+    pub(crate) fn first_readable_channel(
+        &mut self,
+        channels: &[String],
+        collapsed: bool,
+    ) -> Result<Option<String>, HistoryError> {
+        self.read(|tx| {
+            let mut lookup = tx.prepare_cached(RECENT_ID)?;
+            // Preserve sidebar order and stop on the first readable page, even an empty one.
+            // A missing or unreadable page must not hide a later destination.
+            for channel in channels {
+                if is_mattermost_id(channel)
+                    && matches!(
+                        window_tail(tx, &mut lookup, channel, collapsed, 1),
+                        Ok(Some(_))
+                    )
+                {
+                    return Ok(Some(channel.clone()));
+                }
+            }
+            Ok(None)
         })
     }
 

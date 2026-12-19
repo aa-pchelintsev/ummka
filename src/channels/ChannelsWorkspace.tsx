@@ -122,6 +122,7 @@ import {
   draftFileAnnouncement,
 } from "./composer-file-copy.ts";
 import { composerMentionSource } from "./composer-mention-source.ts";
+import { prepareCloseSelection } from "./conversation-close-selection.ts";
 import { conversationLabels, roomHeading } from "./conversation-labels.ts";
 import { createTeamChannelCopy } from "./create-team-channel-copy.ts";
 import { DirectoryHeading, directoryCopy } from "./DirectorySurface.tsx";
@@ -231,7 +232,11 @@ import { restrictedPage } from "./timeline-window-span.ts";
 import { ChannelEventTargetContext } from "./use-account-post-observer.ts";
 import { useChannelArchiveDialog } from "./use-channel-archive-dialog.ts";
 import { useChannelFavorites } from "./use-channel-favorites.ts";
-import { shouldFocusChannel, useChannelFocus } from "./use-channel-focus.ts";
+import {
+  shouldFocusChannel,
+  useChannelFocus,
+  useClosedFavoriteFocus,
+} from "./use-channel-focus.ts";
 import {
   type ChannelInfoEntry,
   type ChannelInfoSource,
@@ -684,10 +689,9 @@ export function ChannelsWorkspace({
     explicitList,
     setExplicitList,
     choiceFailed,
-    setChoiceFailed,
     active,
-    choice,
-    invalidateChoice,
+    captureChoice,
+    selectAfterClose,
     chooseChannel,
   } = useChannelSelection(workspace, compact, () => ({
     channelId: chosen,
@@ -720,7 +724,6 @@ export function ChannelsWorkspace({
     back: () => void;
   } | null>(null);
   const closeRoute = useRef<object>(null);
-  const closeFocus = useRef<HTMLButtonElement>(null);
   const selectedChannelId = selected?.id;
   const [channelThread, setThread] = useState<{
     post: LocalPost;
@@ -1638,17 +1641,7 @@ export function ChannelsWorkspace({
     collections.view?.kind,
     search.panel,
   ]);
-  useLayoutEffect(() => {
-    const opener = closeFocus.current;
-    if (!opener || (opener.isConnected && document.activeElement === opener))
-      return;
-    closeFocus.current = null;
-    if (!opener.isConnected && document.activeElement === document.body)
-      (
-        host.current?.querySelector<HTMLElement>('[aria-current="page"]') ??
-        host.current?.querySelector<HTMLElement>(".channels-team")
-      )?.focus({ preventScroll: true });
-  });
+  const rememberClosedFavorite = useClosedFavoriteFocus(host);
   const knownRoomName = useCallback(
     (room: Conversation) =>
       conversationName(
@@ -1806,131 +1799,42 @@ export function ChannelsWorkspace({
     focusCreatedChannel(id);
   }
   async function prepareConversationClose(id: string) {
-    const owner = active.current;
     const marker = closeRoute.current;
-    const userChoice = choice.current;
-    const wasSelected =
+    const sameChoice = captureChoice();
+    const selected =
       chosen === id &&
       !directoryOpen &&
       !inbox.visible &&
       !collections.view &&
       !visibleSearchPanel;
     const current = () =>
-      owner &&
-      active.current === owner &&
-      closeRoute.current === marker &&
-      choice.current === userChoice;
-    const fromDrafts = openedDraft?.address.channelId === id && wasSelected;
-    const stored =
-      wasSelected && owner
-        ? await workspace.messages
-            .enqueue(() => connection.readTeamSidebar(team.id))
-            .catch(() => null)
-        : null;
-    const prior = stored?.selection;
-    if (wasSelected && current() && !prior) return null;
-    const commitSelection = async () => {
-      const focus = document.activeElement;
-      if (
-        focus instanceof HTMLButtonElement &&
-        focus.dataset.sidebarFavorite === id
-      )
-        closeFocus.current = focus;
-      if (
-        !current() ||
-        !prior ||
-        (fromDrafts && prior.kind === "initial") ||
-        prior.kind === "list" ||
-        (prior.kind === "channel" && prior.channelId !== id)
-      )
-        return true;
-      const available =
-        stored?.data.channels.filter(
-          (room) => !room.deleteAt && room.id !== id,
-        ) ?? [];
-      const first =
-        !compact &&
-        stored &&
-        openingChannel(
-          {
-            ...stored,
-            selectedChannel: null,
-            data: { ...stored.data, channels: available },
-          },
-          language,
-        );
-      let target = first ? first.id : null;
-      if (!target && !compact) {
-        const workspaceSettings = await connection
-          .readWorkspaceSettings()
-          .catch(() => null);
-        if (!current()) return true;
-        const recentPreferences = workspaceSettings?.preferences;
-        const precise = workspaceSettings?.conversationVisibility;
-        for (const room of available) {
-          const peer = room.kind === "D" && directPartnerId(room.name, userId);
-          const shown = peer
-            ? (precise?.directShown[peer] ??
-              recentPreferences?.directShown[peer])
-            : room.kind === "G" &&
-              (precise?.groupShown[room.id] ??
-                recentPreferences?.groupShown[room.id]);
-          if (!shown) continue;
-          const saved = await connection
-            .readChannelWindow({
-              kind: "latest",
-              channelId: room.id,
-              limit: 1,
-              collapsedThreads: settings?.collapsedThreads ?? false,
-            })
-            .catch(() => null);
-          if (!current()) return true;
-          if (saved) {
-            target = room.id;
-            break;
-          }
+      selected && sameChoice() && closeRoute.current === marker;
+    const fromDrafts = selected && openedDraft?.address.channelId === id;
+    const commit = await prepareCloseSelection(workspace, {
+      id,
+      fromDrafts,
+      current,
+      compact,
+      language,
+      collapsedThreads: settings?.collapsedThreads ?? false,
+      apply(target) {
+        selectAfterClose(target, directoryScope, fromDrafts);
+        if (fromDrafts) return;
+        rememberChannelReading();
+        closeThread();
+        workspace.messages.clear();
+        info.discard();
+        setChannelMenuOpen(null);
+        if (!target) {
+          setEmptyConversationVisible(null);
+          focusConversation();
         }
-      }
-      const destination = target
-        ? { kind: "channel" as const, channelId: target }
-        : { kind: "list" as const };
-      return workspace.messages
-        .enqueue(async () => {
-          if (!current()) return true;
-          const applied = await connection.replaceSidebarSelection(
-            team.id,
-            prior.version,
-            destination,
-          );
-          if (!applied || !current()) return true;
-          if (fromDrafts) {
-            setSelected(target ? { id: target, focus: "heading" } : null);
-            setExplicitList(target ? null : directoryScope);
-            return true;
-          }
-          invalidateChoice();
-          rememberChannelReading();
-          closeThread();
-          workspace.messages.clear();
-          info.discard();
-          setChannelMenuOpen(null);
-          setChoiceFailed(null);
-          if (target) {
-            setSelected({ id: target, focus: "heading" });
-            setPage("conversation");
-          } else {
-            setSelected(null);
-            setExplicitList(directoryScope);
-            setEmptyConversationVisible(null);
-            setPage("navigation");
-            focusConversation();
-          }
-          return true;
-        })
-        .catch(() => !current());
-    };
+      },
+    });
+    if (!commit) return null;
     return async () => {
-      const kept = await commitSelection();
+      rememberClosedFavorite(id);
+      const kept = await commit();
       if (fromDrafts && current()) returnToDrafts();
       return kept;
     };

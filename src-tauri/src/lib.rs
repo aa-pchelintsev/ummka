@@ -367,6 +367,7 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::history::read_saved_quotes,
             rest_ipc::history::begin_live_reaction_load,
             rest_ipc::history::store_live_reactions,
+            rest_ipc::history::first_readable_channel,
             rest_ipc::history::read_channel_window,
             rest_ipc::history::read_thread_window,
             rest_ipc::history::history_sync,

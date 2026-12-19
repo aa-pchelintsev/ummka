@@ -280,6 +280,7 @@ fn main() {
         "reaction_activity",
         "read_received_reactions",
         "check_thread_previews",
+        "first_readable_channel",
         "read_channel_window",
         "read_thread_window",
         "history_sync",

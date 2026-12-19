@@ -156,6 +156,14 @@ function start(width = 1180, last = false) {
     return { previous, version: selection.version };
   });
   const operations = {
+    firstReadableChannel: vi
+      .fn<
+        (
+          channels: string[],
+          collapsedThreads: boolean,
+        ) => Promise<string | null>
+      >()
+      .mockResolvedValue(null),
     closeKnownConversation: vi.fn(
       async (
         _team: string,
@@ -614,6 +622,7 @@ test("the selected mobile group asks for confirmation and opens the explicit lis
     "v0",
     { kind: "list" },
   );
+  expect(account.firstReadableChannel).not.toHaveBeenCalled();
   const list = screen.getByRole("button", { name: "Close channels" });
   expect(document.activeElement).toBe(list);
   const panes = list.closest(".channels-panes");
@@ -832,6 +841,7 @@ test("closing a personal notes conversation focuses the next available channel h
   );
   fireEvent.click(item(close));
   await screen.findByText("Conversation closed");
+  expect(account.firstReadableChannel).not.toHaveBeenCalled();
   const nextHeading = await screen.findByRole("heading", {
     name: /^#?\s*Third channel$/,
     level: 1,
@@ -1150,7 +1160,8 @@ test("desktop without a replacement channel opens the existing quick switch from
   expect(screen.getByRole("dialog")).toBeTruthy();
 });
 
-test("a proven open conversation and a stored empty feed can be the desktop destination without whole-account preferences", async () => {
+function startWithPersonalDestinations() {
+  const peer = "z".repeat(26);
   const account = start();
   const read = account.account.readTeamSidebar.getMockImplementation();
   account.account.readTeamSidebar.mockImplementation(async (team) => {
@@ -1160,10 +1171,15 @@ test("a proven open conversation and a stored empty feed can be the desktop dest
       ...sidebar,
       data: {
         ...sidebar.data,
-        channels: sidebar.data.channels
-          .filter(({ id }) => id === home || id === other)
-          .map((row) =>
-            row.id === other
+        channels: sidebar.data.channels.map((row) =>
+          row.id === design
+            ? {
+                ...row,
+                kind: "D",
+                name: `${accountId}__${peer}`,
+                displayName: "",
+              }
+            : row.id === other
               ? {
                   ...row,
                   kind: "G",
@@ -1171,7 +1187,7 @@ test("a proven open conversation and a stored empty feed can be the desktop dest
                   displayName: "Next group",
                 }
               : row,
-          ),
+        ),
       },
     };
   });
@@ -1183,13 +1199,19 @@ test("a proven open conversation and a stored empty feed can be the desktop dest
       ...saved,
       preferences: null,
       conversationVisibility: {
-        directShown: {},
+        directShown: { [peer]: true },
         groupShown: { [home]: false, [other]: true },
         viewTimes: {},
       },
     });
     return "confirmed";
   });
+  return account;
+}
+
+test("a proven open conversation and a stored empty feed can be the desktop destination without whole-account preferences", async () => {
+  const account = startWithPersonalDestinations();
+  account.firstReadableChannel.mockResolvedValue(other);
   await closeFromRow();
   await screen.findByText("Conversation closed");
   expect(account.replaceSidebarSelection).toHaveBeenCalledExactlyOnceWith(
@@ -1197,8 +1219,30 @@ test("a proven open conversation and a stored empty feed can be the desktop dest
     "v0",
     { kind: "channel", channelId: other },
   );
-  expect(account.account.readChannelWindow).toHaveBeenCalledWith(
+  expect(account.firstReadableChannel).toHaveBeenCalledExactlyOnceWith(
+    [other, design],
+    true,
+  );
+  expect(account.account.readChannelWindow).not.toHaveBeenCalledWith(
     expect.objectContaining({ kind: "latest", channelId: other, limit: 1 }),
   );
   await screen.findByRole("heading", { name: "Next group", level: 1 });
+});
+
+test("a late close destination cannot replace a newly opened collection", async () => {
+  const account = startWithPersonalDestinations();
+  const lookup = deferred<string | null>();
+  account.firstReadableChannel.mockReturnValueOnce(lookup.promise);
+  await closeFromRow();
+  await waitFor(() =>
+    expect(account.firstReadableChannel).toHaveBeenCalledOnce(),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Saved messages" }),
+  );
+  const saved = await screen.findByRole("heading", { name: "Saved messages" });
+  await act(async () => lookup.resolve(other));
+  await screen.findByText("Conversation closed");
+  expect(account.replaceSidebarSelection).not.toHaveBeenCalled();
+  expect(saved.isConnected).toBe(true);
 });

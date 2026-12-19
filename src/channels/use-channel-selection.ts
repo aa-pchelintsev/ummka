@@ -87,6 +87,27 @@ export function useChannelSelection(
     };
   }, [connection, team.id, invalidateChoice]);
 
+  function captureChoice() {
+    const owner = active.current;
+    const version = choice.current;
+    return () =>
+      owner !== null && active.current === owner && version === choice.current;
+  }
+
+  function selectAfterClose(
+    target: string | null,
+    directoryScope: string,
+    fromDrafts: boolean,
+  ) {
+    if (!fromDrafts) {
+      invalidateChoice();
+      setChoiceFailed(null);
+      setPage(target ? "conversation" : "navigation");
+    }
+    setSelected(target ? { id: target, focus: "heading" } : null);
+    if (fromDrafts || !target) setExplicitList(target ? null : directoryScope);
+  }
+
   function claimPage() {
     const current = latestPage.current;
     if (typeof current !== "string" && "from" in current && current.choice)
@@ -126,6 +147,7 @@ export function useChannelSelection(
     const { channelId, editKey, retry } = readSource();
     const version = invalidateChoice();
     const owner = active.current;
+    const isCurrent = captureChoice();
     const deferredSwitch =
       isAndroid && compact && outcome && channelId !== id
         ? {
@@ -146,8 +168,6 @@ export function useChannelSelection(
     if (!outcome) setSelected({ id, focus: true, switchRequest });
     setPage(deferredSwitch ?? "conversation");
     setChoiceFailed(null);
-    const isCurrent = () =>
-      active.current === owner && version === choice.current;
     function lostSource() {
       if (!deferredSwitch?.choice) return false;
       if (latestPage.current !== deferredSwitch) return true;
@@ -157,7 +177,7 @@ export function useChannelSelection(
       return true;
     }
     void workspace.messages.enqueue(async () => {
-      if (!owner || !isCurrent() || lostSource()) return false;
+      if (!isCurrent() || lostSource()) return false;
       let receipt: Awaited<ReturnType<typeof connection.selectSidebarChannel>> =
         null;
       const controller = prepareRetained ? new AbortController() : null;
@@ -227,10 +247,9 @@ export function useChannelSelection(
     explicitList,
     setExplicitList,
     choiceFailed,
-    setChoiceFailed,
     active,
-    choice,
-    invalidateChoice,
+    captureChoice,
+    selectAfterClose,
     chooseChannel,
   };
 }

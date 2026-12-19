@@ -154,6 +154,7 @@
     "allow-reaction-activity",
     "allow-read-received-reactions",
     "allow-check-thread-previews",
+    "allow-first-readable-channel",
     "allow-read-channel-window",
     "allow-read-thread-window",
     "allow-history-sync",

@@ -3,6 +3,8 @@ mod attachments;
 mod cards;
 pub(crate) mod departure;
 mod departure_schema;
+#[cfg(test)]
+mod first_readable_channel;
 pub(crate) mod migrations;
 mod pending_files;
 #[cfg(test)]
