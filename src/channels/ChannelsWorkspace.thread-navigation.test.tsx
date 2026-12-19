@@ -25,6 +25,7 @@ import {
 import * as scrollRange from "./timeline-scroll-range.ts";
 import { fixtureClipboard } from "./workspace-dom.test-utils.ts";
 import {
+  design,
   foreign,
   general,
   inboxItem,
@@ -268,6 +269,35 @@ test("two thread drafts and the channel stay separate when the platform sends a 
   expect((await open(secondRoot.message)).value).toBe("Second reply");
 });
 
+test("closing an archived channel opens the first joined channel when public joins are denied", async () => {
+  const account = mount(true, true, { archived: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Close channel" }));
+  await waitFor(() =>
+    expect(account.selectSidebarChannel).toHaveBeenCalledWith(team.id, design),
+  );
+  expect(
+    await screen.findByRole("heading", { name: "Design", level: 1 }),
+  ).toBeTruthy();
+});
+
+test("closing a deactivated DM offers teams when Town Square is missing and public joins are allowed", async () => {
+  const account = mount(true, true, {
+    direct: "D",
+    directProfile: channelProfile({
+      id: "v".repeat(26),
+      username: "former",
+      deleteAt: 1,
+    }),
+    directoryPermissions: ["join_public_channels"],
+  });
+  await screen.findByText("This account has been deactivated.");
+  fireEvent.click(screen.getByRole("button", { name: "Close channel" }));
+  expect(
+    await screen.findByRole("dialog", { name: "Teams and servers" }),
+  ).toBeTruthy();
+  expect(account.selectSidebarChannel).not.toHaveBeenCalled();
+});
+
 test.each([
   [{ writable: false }, "This channel is read-only."],
   [{ archived: true }, "You’re viewing an archived channel."],
@@ -280,6 +310,13 @@ test.each([
     );
     const pane = await screen.findByRole("complementary", { name: "Thread" });
     expect(await within(pane).findByText(reason)).toBeTruthy();
+    expect(
+      within(pane).queryByRole("button", { name: "Close channel" }),
+    ).toBeNull();
+    if ("writable" in options)
+      expect(
+        screen.queryByRole("button", { name: "Close channel" }),
+      ).toBeNull();
     expect(within(pane).queryByRole("textbox")).toBeNull();
     expect(connection.submitDraft).not.toHaveBeenCalled();
   },

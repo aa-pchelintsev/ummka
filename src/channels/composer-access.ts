@@ -1,7 +1,7 @@
 import type { ChannelPermission } from "../mattermost/channel-permissions.ts";
 import {
   type ChannelProfile,
-  directPartnerId,
+  hasDeactivatedPartner,
 } from "../mattermost/channel-profiles.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 
@@ -25,10 +25,7 @@ export function channelComposerAccess({
   sharedChannelDMs,
 }: AccessContext) {
   if (!channel) return "absent";
-  if (channel.kind === "D") {
-    const partner = directPartnerId(channel.name, userId);
-    if (partner && profiles.get(partner)?.deleteAt) return "deactivated";
-  }
+  if (hasDeactivatedPartner(channel, userId, profiles)) return "deactivated";
   if (channel.deleteAt > 0) return "archived";
   if (permission === "denied") return "readOnly";
   if (channel.kind === "D" || channel.kind === "G") {
