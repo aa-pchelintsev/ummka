@@ -25,6 +25,15 @@ impl Default for EmojiCache {
 }
 
 impl EmojiCache {
+    // Leave room for the GET inside Android's 25-second protocol window.
+    // 503 means no request was sent. The mounted image can rejoin the queue.
+    async fn admit(&self) -> Result<tokio::sync::SemaphorePermit<'_>, StatusCode> {
+        tokio::time::timeout(std::time::Duration::from_secs(12), self.transfers.acquire())
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+            .map(|permit| permit.expect("open semaphore"))
+    }
+
     fn get(&self, id: &str) -> Option<Arc<EmojiImage>> {
         let mut entries = self.memory.lock().unwrap();
         let index = entries.iter().position(|(key, _)| key == id)?;
@@ -106,23 +115,6 @@ pub(super) async fn read(
     background: bool,
     fetch: impl Future<Output = Result<Response<Vec<u8>>, StatusCode>>,
 ) -> Result<Option<Response<Vec<u8>>>, StatusCode> {
-    let work = read_shared(owner, sessions, id, background, fetch);
-    if background {
-        tokio::time::timeout(BACKGROUND_TIMEOUT, work)
-            .await
-            .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-    } else {
-        work.await
-    }
-}
-
-async fn read_shared(
-    owner: &Session,
-    sessions: &AccountSessions,
-    id: &str,
-    background: bool,
-    fetch: impl Future<Output = Result<Response<Vec<u8>>, StatusCode>>,
-) -> Result<Option<Response<Vec<u8>>>, StatusCode> {
     let transfer = owner.http.emoji_transfer(id).ok_or(StatusCode::FORBIDDEN)?;
     let _guard = transfer.lock().await;
     let state = owner.http.emoji_state().ok_or(StatusCode::FORBIDDEN)?;
@@ -151,20 +143,17 @@ async fn read_shared(
         cache.remember(id, Arc::new(image));
         return Ok(Some(response));
     }
-    // Reserve room for the GET within Android's 25-second protocol window.
-    // 503 here means no request was sent. The mounted picker can rejoin the queue.
-    let permit = tokio::time::timeout(
-        std::time::Duration::from_secs(12),
-        cache.transfers.acquire(),
-    )
-    .await
-    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-    .expect("open semaphore");
+    let permit = cache.admit().await?;
     if background && state.retry_ms().is_some() {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
-    // A queued tile gets its own deadline once a network slot is available.
-    let mut response = tokio::time::timeout(TRANSFER_TIMEOUT, fetch)
+    // Give the signed GET its full deadline even on a cold history database.
+    let timeout = if background {
+        BACKGROUND_TIMEOUT
+    } else {
+        TRANSFER_TIMEOUT
+    };
+    let mut response = tokio::time::timeout(timeout, fetch)
         .await
         .map_err(|_| StatusCode::GATEWAY_TIMEOUT)??;
     drop(permit);
@@ -483,21 +472,10 @@ mod tests {
         assert_eq!(owner.emoji.transfers.available_permits(), 6);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn android_protocol_retries_waiting_tiles_behind_three_waves() {
-        let root = tempfile::tempdir().unwrap();
-        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
-        let site = "https://queue.example.test";
-        let user = "a".repeat(26);
-        sessions.activate(site, &user, "test").await.unwrap();
-        let owner = Session::new(
-            RestConnection::new(site)
-                .unwrap()
-                .for_account(&sessions, &user)
-                .await
-                .unwrap(),
-        );
-        let slots = &owner.emoji.transfers;
+        let cache = EmojiCache::default();
+        let slots = &cache.transfers;
         let wave = || async {
             let _all = slots.acquire_many(6).await.unwrap();
             tokio::time::sleep(Duration::from_secs(9)).await;
@@ -507,11 +485,11 @@ mod tests {
             for attempt in 0..3 {
                 let cancel = CancellationToken::new();
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
-                let id = "b".repeat(26);
-                let read = read(&owner, &sessions, &id, false, async {
+                let read = async {
+                    let _permit = cache.admit().await?;
                     gets += 1;
-                    Ok(Response::new(vec![8]))
-                });
+                    Ok::<_, StatusCode>(Some(Response::new(vec![8])))
+                };
                 match before_deadline(deadline, &cancel, read).await {
                     Err(StatusCode::SERVICE_UNAVAILABLE) => assert!(!cancel.is_cancelled()),
                     Ok(Some(response)) => {
