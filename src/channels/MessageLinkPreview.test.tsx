@@ -1,4 +1,3 @@
-import "./workspace-dom.test-utils.ts";
 import {
   act,
   cleanup,
@@ -21,6 +20,7 @@ import { MessageLinkPreview, PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
+import { observePageMarkers } from "./workspace-dom.test-utils.ts";
 
 afterEach(cleanup);
 
@@ -944,6 +944,84 @@ test.each(["deletion", "thread cutoff"])(
       await tick(1);
       expect(screen.getByText("Updated quote")).toBeTruthy();
       expect(reader.remote).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("reconnecting a mounted quote keeps the original Retry-After deadline", async () => {
+  vi.useFakeTimers();
+  try {
+    const reader = quoteReader();
+    reader.remote.mockRejectedValueOnce(
+      new ResponseError(
+        new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+        "Busy",
+      ),
+    );
+    const open = vi.fn();
+    const view = (online: boolean) => (
+      <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
+        <PermalinkAccount
+          value={{
+            connection: reader.connection,
+            online,
+            nameFormat: "username",
+            team: "sever",
+          }}
+        >
+          <MessageLinkPreview
+            card={{ fields: [], linkPreview: reference }}
+            images={null}
+            language="en"
+            post={post}
+          />
+        </PermalinkAccount>
+      </PublishedLinkNavigation>
+    );
+    const { rerender } = render(view(true));
+    await tick(1000);
+    rerender(view(false));
+    await tick(1000);
+    rerender(view(true));
+    await tick(2999);
+    expect(reader.remote).toHaveBeenCalledOnce();
+    await tick(1);
+    expect(screen.getByText("Updated quote")).toBeTruthy();
+    expect(reader.remote).toHaveBeenCalledTimes(2);
+  } finally {
+    cleanup();
+    vi.useRealTimers();
+  }
+});
+
+test.each(["prepared", "missing"])(
+  "an offscreen %s quote retries only when nearby again",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      const intersections = observePageMarkers();
+      const reader = quoteReader();
+      reader.remote.mockRejectedValueOnce("network");
+      renderQuote(
+        reader.connection,
+        undefined,
+        mode === "prepared" ? await preparedQuote() : reference,
+      );
+      await tick(1000);
+      expect(reader.remote).toHaveBeenCalledOnce();
+      expect(intersections.size).toBe(1);
+      const [intersect] = intersections.values();
+      act(() => intersect(false));
+      await tick(30000);
+      expect(reader.remote).toHaveBeenCalledOnce();
+      act(() => intersect(true));
+      await tick();
+      expect(reader.remote).toHaveBeenCalledTimes(2);
+      expect(intersections.size).toBe(0);
+      expect(screen.getByText("Updated quote")).toBeTruthy();
     } finally {
       cleanup();
       vi.useRealTimers();

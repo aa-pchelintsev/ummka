@@ -70,6 +70,50 @@ function openingQuote(reference: Reference, format: NameFormat | undefined) {
     author: saved.profile ? teammateName(saved.profile, format) : "",
   };
 }
+// Wait for the deadline first. Only failed quotes need an observer, and
+// offscreen quotes do not keep waking up during a prolonged outage.
+function waitForQuoteRetry(
+  deadline: number,
+  element: () => HTMLElement | null,
+  retry: () => void,
+) {
+  let observer: IntersectionObserver | undefined;
+  let stopped = false;
+  function cancel() {
+    stopped = true;
+    clearTimeout(timer);
+    observer?.disconnect();
+  }
+  function resume() {
+    if (stopped) return;
+    cancel();
+    retry();
+  }
+  const timer = setTimeout(
+    () => {
+      const node = element();
+      if (!node || typeof IntersectionObserver === "undefined") {
+        resume();
+        return;
+      }
+      // The host survives transitions between a placeholder and a card.
+      const host = node.closest(".published-post-cards") ?? node;
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.at(-1)?.isIntersecting) resume();
+        },
+        {
+          root: host.closest(".thread-feed, .timeline-scroll"),
+          rootMargin: "240px 0px",
+        },
+      );
+      observer.observe(host);
+    },
+    Math.max(0, deadline - Date.now()),
+  );
+  return cancel;
+}
+
 function Permalink({
   reference,
   language,
@@ -91,6 +135,9 @@ function Permalink({
     | undefined
   >(() => openingQuote(reference, account?.nameFormat));
   const placeholder = useRef<HTMLSpanElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  // Permalink is keyed by account and source, not network connectivity.
+  const backoff = useRef({ at: 0, delay: 1000 });
   const reveal = useRef(false);
   const { channelId, postId, channelType, team } = reference;
   useLayoutEffect(() => {
@@ -106,12 +153,18 @@ function Permalink({
     let checking:
       | { controller: AbortController; localChanged: boolean }
       | undefined;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    let delay = 1000;
-    function cancelRetry() {
-      clearTimeout(retry);
-      retry = undefined;
-      delay = 1000;
+    let cancelRetry: (() => void) | undefined;
+    function scheduleRetry() {
+      if (cancelRetry || !online) return;
+      cancelRetry = waitForQuoteRetry(
+        backoff.current.at,
+        () => card.current ?? placeholder.current,
+        () => {
+          cancelRetry = undefined;
+          backoff.current.at = 0;
+          read(true);
+        },
+      );
     }
     let sourcePost = seed?.post;
     function getPost(remote: boolean, signal = owner.signal) {
@@ -185,7 +238,7 @@ function Permalink({
       }
     }
     async function check() {
-      if (retry !== undefined) return;
+      if (backoff.current.at) return scheduleRetry();
       checking?.controller.abort();
       const attempt = {
         controller: new AbortController(),
@@ -203,21 +256,19 @@ function Permalink({
           return;
         }
         checking = undefined;
-        retry = setTimeout(
-          () => {
-            retry = undefined;
-            void check();
-          },
-          retryDelay(error, delay),
-        );
-        delay = Math.min(30000, delay * 2);
+        const { delay } = backoff.current;
+        backoff.current = {
+          at: Date.now() + retryDelay(error, delay),
+          delay: Math.min(30000, delay * 2),
+        };
+        scheduleRetry();
         // A commit received during the GET may already have the new body.
         if (attempt.localChanged) void saved();
         return;
       }
       if (checking !== attempt || owner.signal.aborted) return;
       checking = undefined;
-      delay = 1000;
+      backoff.current.delay = 1000;
       const current = projection();
       try {
         await project(post, true, current);
@@ -238,7 +289,9 @@ function Permalink({
       setQuoted(undefined);
     }
     function invalidate() {
-      cancelRetry();
+      cancelRetry?.();
+      cancelRetry = undefined;
+      backoff.current = { at: 0, delay: 1000 };
       clearProjection();
     }
     function removed(ids: string[]) {
@@ -330,7 +383,7 @@ function Permalink({
     if (online) read(true);
     if (!seed && teamVisible) void saved();
     return () => {
-      cancelRetry();
+      cancelRetry?.();
       checking?.controller.abort();
       unsubscribe();
       owner.abort();
@@ -361,6 +414,7 @@ function Permalink({
     reference.postId;
   return (
     <div
+      ref={card}
       className="message-link-card message-quote"
       data-quote-enter={reveal.current || undefined}
     >
