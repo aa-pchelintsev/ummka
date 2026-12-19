@@ -7195,7 +7195,24 @@ test("adding a favorite after a cross-team system reply link preserves the ancho
   expect(acks).toEqual([{ id: "favorite-link", row: reply.id, thread: true }]);
 });
 
-test("a desktop banner received in another open account fetches the post only for its recipient", async () => {
+test("an Android push opens the reply through the signed thread on cold start", async () => {
+  queue.push({
+    id: "cold-push",
+    href: base + "/_redirect/pl/" + reply.id,
+    recipient: { serverUrl: base, userId: user },
+  });
+  const { account } = boot();
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "cold-push", row: reply.id, thread: true }]),
+  );
+  expect(account.readPostAnchor).toHaveBeenCalledWith(
+    reply.id,
+    expect.anything(),
+    reply.channelId,
+  );
+});
+
+test("a system banner received in another open account fetches the post only for its recipient", async () => {
   const { account } = boot();
   const readAnchor = account.readPostAnchor.getMockImplementation();
   if (!readAnchor) throw Error("missing post fixture");
@@ -7221,7 +7238,9 @@ test("a desktop banner received in another open account fetches the post only fo
   act(() => {
     queue.push({
       id: "peer-card",
-      href: href(root.id, nested),
+      href: isAndroid
+        ? nested + "/_redirect/pl/" + root.id
+        : href(root.id, nested),
       recipient: { serverUrl: nested, userId: otherUser },
     });
     wake?.();
@@ -7254,7 +7273,7 @@ test("a desktop banner opens the post under the recorded login when the team pat
     root.channelId,
   );
 });
-test("a desktop banner for a former login is rejected before fetching a post", async () => {
+test("a system banner for a former login is rejected before fetching a post", async () => {
   queue.push({
     id: "stale",
     href: href(root.id),

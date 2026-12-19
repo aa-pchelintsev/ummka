@@ -20,6 +20,23 @@ internal class SessionVault(private val context: Context) {
 
     fun revokeOriginalViewers(scope: String) = OriginalViewerProvider.revoke(context, scope)
 
+    fun pushLoginChanged() = PushAccounts.schedule(context)
+
+    fun pushCards(registration: String, remove: String): String {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        val posts = mutableSetOf<String>()
+        val removing = remove.split(',').toSet()
+        for (card in manager.activeNotifications) {
+            val tag = card.tag ?: continue
+            val extras = card.notification.extras
+            if (card.id != 1 || extras.getString("ummka.registration") != registration) continue
+            val post = extras.getString("ummka.post") ?: continue
+            if (remove == "*" || post in removing) manager.cancel(tag, card.id)
+            else posts.add(post)
+        }
+        return posts.joinToString(",")
+    }
+
     fun cachePath(): String = context.cacheDir.absolutePath
 
     fun databasePath(): String = File(context.noBackupFilesDir, "account-sessions.sqlite").absolutePath

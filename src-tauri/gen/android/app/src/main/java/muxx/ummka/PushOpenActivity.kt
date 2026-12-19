@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import muxx.ummka.push.destination
 
 internal fun pushOpenIntent(context: Context) =
     Intent(context, PushOpenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -13,6 +14,9 @@ internal fun pushOpenIntent(context: Context) =
 class PushOpenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        destination(intent.getStringExtra("registration"), intent.getStringExtra("post"))?.let {
+            PushAccounts.open(it.registration, it.post)
+        }
         if (isTaskRoot) startActivity(Intent(this, MainActivity::class.java))
         finish()
     }

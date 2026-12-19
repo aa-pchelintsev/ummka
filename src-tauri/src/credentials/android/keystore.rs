@@ -104,3 +104,31 @@ pub(super) fn open(aad: &[u8], sealed: &[u8]) -> Result<Option<Vec<u8>>, Credent
         env.convert_byte_array(bytes).map(Some)
     })
 }
+
+pub(super) fn login_changed() -> Result<(), CredentialError> {
+    with_vault(|env, vault| {
+        env.call_method(
+            vault,
+            jni_str!("pushLoginChanged"),
+            jni_sig!(() -> void),
+            &[],
+        )?;
+        Ok(())
+    })
+}
+
+pub(super) fn cards(id: &str, remove: &str) -> Result<String, CredentialError> {
+    with_vault(|env, vault| {
+        let id = env.new_string(id)?;
+        let remove = env.new_string(remove)?;
+        let value = env
+            .call_method(
+                vault,
+                jni_str!("pushCards"),
+                jni_sig!((JString,JString) -> JString),
+                &[JValue::Object(id.as_ref()), JValue::Object(remove.as_ref())],
+            )?
+            .l()?;
+        JString::cast_local(env, value)?.try_to_string(env)
+    })
+}

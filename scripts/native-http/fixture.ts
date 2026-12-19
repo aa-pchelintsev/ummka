@@ -193,6 +193,40 @@ export async function startFixture(
   const tls = https.createServer(certs.trusted, (request, response) => {
     const path = request.url;
     observe("https", path);
+    const device = path?.match(
+      /^\/(north|south)\/plugins\/app\.ummka\.push\/v1\/device$/u,
+    );
+    if (device) {
+      const account = device[1];
+      assert.equal(request.headers.authorization, `Bearer ${account}`);
+      if (request.method === "DELETE") {
+        response.writeHead(204).end();
+        return;
+      }
+      assert.equal(request.method, "PUT");
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        const { platform, token } = JSON.parse(body);
+        assert.equal(platform, "android");
+        assert(token === "initial" || token === "renewed");
+        const id = account === "north" ? "a" : "b";
+        response
+          .writeHead(204, {
+            "Ummka-Push-Registration": (token === "initial"
+              ? id
+              : account === "north"
+                ? "c"
+                : "d"
+            ).repeat(64),
+          })
+          .end();
+      });
+      return;
+    }
     if (eventStream.control(request, response)) return;
     if (uploads.handle(request, response)) return;
     if (draftUploads.handle(request, response)) return;

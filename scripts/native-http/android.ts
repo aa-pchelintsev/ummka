@@ -397,6 +397,13 @@ export async function checkAndroid(
       );
     }
     assert.equal(vaultProcesses.size, 4);
+    await adb(
+      "shell",
+      "pm",
+      "grant",
+      `${app}.httpcheck`,
+      "android.permission.POST_NOTIFICATIONS",
+    );
     await checkNativeInstrumentation(
       () =>
         adb(

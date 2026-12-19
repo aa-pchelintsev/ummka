@@ -125,7 +125,12 @@ pub(crate) fn deliver<R: Runtime>(
 }
 
 // A system notification carries its original login even when the main window has switched accounts.
-#[cfg(any(target_os = "macos", target_os = "linux", all(test, desktop)))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "android",
+    all(test, desktop)
+))]
 pub(crate) fn open_notification<R: Runtime>(
     app: &AppHandle<R>,
     server: &str,

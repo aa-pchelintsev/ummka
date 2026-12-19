@@ -26,7 +26,7 @@ internal object PushVisibility : DefaultLifecycleObserver {
 
 internal class PushRegistration(private val activity: ComponentActivity) {
     private val request = activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) enable()
+        if (allowed) enable() else PushAccounts.schedule(activity)
     }
 
     private var launcherEntry = false
@@ -49,12 +49,14 @@ internal class PushRegistration(private val activity: ComponentActivity) {
                 prefs.edit { putBoolean("asked", true) }
                 request.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+            PushAccounts.schedule(activity, force = false)
             return
         }
         enable()
     }
 
     private fun enable() {
+        PushAccounts.schedule(activity, force = false)
         if (!NotificationManagerCompat.from(activity).areNotificationsEnabled()) return
         // The SDK keeps the current installation token and refreshes it even after process death.
         val messaging = FirebaseMessaging.getInstance()

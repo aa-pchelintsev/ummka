@@ -45,6 +45,20 @@ pub(crate) fn reject_webview_account_removal(port: u16) -> Result<(), Credential
 
 fn run(phase: &str) -> Result<(), Box<dyn Error>> {
     let store = AndroidCredentialStore::for_app()?;
+    if let Some((step, port)) = phase.split_once(':') {
+        let base = format!("https://127.0.0.1:{}", port.parse::<u16>()?);
+        for name in ["north", "south"] {
+            let login = Account::new(&format!("{base}/{name}"), FIRST)?;
+            match step {
+                "push" => {
+                    store.save(&login, &SessionToken::new(name)?)?;
+                }
+                "unpush" => store.remove(&login)?,
+                _ => return Err("unknown push fixture phase".into()),
+            }
+        }
+        return Ok(());
+    }
     let first = Account::new(BASE, FIRST)?;
     let second = Account::new(PEER, SECOND)?;
     let neighbor = Account::new(NEIGHBOR, FIRST)?;

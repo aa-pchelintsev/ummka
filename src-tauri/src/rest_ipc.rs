@@ -663,3 +663,24 @@ pub(crate) async fn update_own_notification<R: Runtime>(
 
 #[cfg(all(test, desktop))]
 mod tests;
+
+#[cfg(target_os = "android")]
+#[tauri::command]
+pub(crate) async fn android_push_cards<R: Runtime>(
+    webview: Webview<R>,
+    rid: ResourceId,
+    remove: Vec<String>,
+) -> Result<Vec<String>, &'static str> {
+    let source = session(&webview, rid).map_err(|_| "unknown_connection")?;
+    let owner = source
+        .http
+        .account()
+        .cloned()
+        .ok_or("unsigned_connection")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::credentials::android::push::cards(&owner, &remove)
+    })
+    .await
+    .map_err(|_| "cancelled")?
+    .map_err(|_| "unavailable")
+}

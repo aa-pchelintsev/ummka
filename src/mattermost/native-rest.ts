@@ -98,6 +98,7 @@ import { accountSyncedDrafts } from "./account-synced-drafts.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
 import { readTeamImage, type TeamImageIdentity } from "./account-team-image.ts";
 import { openAndroidOriginal } from "./android-original-viewer.ts";
+import { clearAndroidReads } from "./android-push.ts";
 import {
   type AttachmentImageRequest,
   readAttachmentImage,
@@ -961,11 +962,22 @@ export async function openAccountRestConnection(
     viewed?: Record<string, number>,
   ) => void;
   const readListeners = new Set<LocalReadChanged>();
-  const notifyDesktopReads: LocalReadChanged = (channels, threads, viewed) => {
+  const notifyLocalReads: LocalReadChanged = (channels, threads, viewed) => {
     for (const listener of readListeners) listener(channels, threads, viewed);
+    if (isAndroid && (threads || viewed)) {
+      const signal = accountLifetime.signal;
+      void clearAndroidReads(rid, viewed, threads, signal, {
+        post: (postId) => posts.getPost({ postId }, { signal }),
+        context: (id) => desktopUnread.context(id, signal),
+        thread: (target) =>
+          followedThreads.readFollowedThreadState(target, signal),
+      }).catch(() => {
+        // Notification cleanup must not fail the confirmed read.
+      });
+    }
   };
   const followedThreads = accountFollowedThreads(config, readWhileOpen, () =>
-    notifyDesktopReads([], true),
+    notifyLocalReads([], true),
   );
   const desktopUnread = accountDesktopUnread(config, userId, followedThreads);
   async function readCheckedThreadPage(
@@ -3265,7 +3277,7 @@ export async function openAccountRestConnection(
           onNativeSend,
         );
         active.throwIfAborted();
-        notifyDesktopReads(channelIds, false, times);
+        notifyLocalReads(channelIds, false, times);
         return { order, times };
       }, signal);
     },
@@ -3285,7 +3297,7 @@ export async function openAccountRestConnection(
               collapsedThreads,
             ),
         });
-        notifyDesktopReads([channelId], true);
+        notifyLocalReads([channelId], true);
         return result;
       });
     },
@@ -3306,7 +3318,7 @@ export async function openAccountRestConnection(
         if (!isMattermostId(teamId))
           throw new TypeError("Invalid channel visit team.");
         const times = await channelReads.viewChannel(channelId, signal);
-        if (channelId) notifyDesktopReads([channelId], false, times);
+        if (channelId) notifyLocalReads([channelId], false, times);
         return channelId ? loadChannelMember(teamId, channelId, signal) : null;
       });
     },
@@ -3345,7 +3357,7 @@ export async function openAccountRestConnection(
           changes,
           signal,
         );
-        notifyDesktopReads([channelId], false);
+        notifyLocalReads([channelId], false);
         return updated;
       }, signal);
     },

@@ -1,5 +1,6 @@
 //! Android Keystore protects the key. SQLite commits the encrypted value and its account together.
 mod keystore;
+pub(crate) mod push;
 pub(super) use keystore::revoke_viewers;
 
 use super::{CredentialError, CredentialStore, Removal};
@@ -102,12 +103,19 @@ impl AndroidCredentialStore {
         {
             return Ok(Removal::Superseded);
         }
+        let id = push::registration(&tx, account)?;
+        let login = id
+            .as_ref()
+            .and_then(|_| Self::read_token(&tx, account).ok().flatten());
         super::files::remove(self.private_root()?, &self.cache, account)?;
         tx.execute(
             "DELETE FROM sessions WHERE installation=?1 AND user_id=?2",
             [account.installation(), account.user_id()],
         )?;
         tx.commit()?;
+        if let Some(id) = id {
+            push::retire(id, login.map(|token| (account.clone(), token)))
+        }
         Ok(Removal::Removed)
     }
 
@@ -138,7 +146,10 @@ impl AndroidCredentialStore {
             }
             tx.commit()?;
         }
-        if version(&db)? != 1 {
+        if version(&db)? == 1 {
+            crate::mobile_push::migrate(&mut db)?;
+        }
+        if version(&db)? != 2 {
             return Err(CredentialError::InvalidEntry);
         }
         Ok(db)
@@ -169,13 +180,18 @@ impl CredentialStore for AndroidCredentialStore {
         let empty = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sessions)", [], |r| {
             r.get(0)
         })?;
+        let previous = push::registration(&tx, account)?;
         let sealed = keystore::seal(&associated_data(account), token.secret(), empty)?;
         tx.execute(
             "INSERT INTO sessions (installation, user_id, sealed) VALUES (?1, ?2, ?3)
-                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed",
+                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed,push_id=NULL",
             params![account.installation(), account.user_id(), sealed],
         )?;
         tx.commit()?;
+        if let Some(id) = previous {
+            push::retire(id, None)
+        }
+        let _ = keystore::login_changed();
         Ok(None)
     }
 
