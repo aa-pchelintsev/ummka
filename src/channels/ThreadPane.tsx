@@ -2761,10 +2761,14 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     this.rememberPlace();
     this.observeUnread();
     if (document.activeElement === document.body) {
-      // The first older page can replace the temporary root with a continuation.
+      // A page can remove a focused root or supersede a failed edge.
       if (
         (snapshot.jumpFocused && !this.jumpButton.current) ||
-        (snapshot.rootFocused && !pane.querySelector(".thread-root"))
+        (snapshot.rootFocused && !pane.querySelector(".thread-root")) ||
+        (edge &&
+          previous.state[edge].status === "error" &&
+          state[edge].status !== "error" &&
+          state[edge].status !== "loading")
       )
         pane.focus({ preventScroll: true });
       else postFocus?.(pane);

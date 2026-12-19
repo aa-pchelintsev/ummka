@@ -2190,11 +2190,11 @@ async function openLinkedReply(
     down: boundary(down, continuation),
   }));
   account.readThreadPage.mockImplementation(async ({ direction, cursor }) => {
-    if (!cursor && live)
+    if (!cursor)
       return {
         ...page,
         root: { ...root, isFollowing: true },
-        replies: [incoming, later],
+        replies: live ? [incoming, later] : [incoming],
       };
     await gates[direction].promise;
     if (direction === "up") up = true;
@@ -2243,6 +2243,12 @@ async function openLinkedReply(
     editor,
     start,
     settle: (edge: "up" | "down") => act(async () => gates[edge].resolve()),
+    async failOlder() {
+      await act(async () =>
+        gates.up.reject(new ResponseError(new Response(null, { status: 503 }))),
+      );
+      up = true;
+    },
     async append(source: "event" | "page") {
       live = true;
       if (source === "event") await deliver(liveReply);
@@ -2358,4 +2364,21 @@ test("a forward page that projects earlier replies keeps the focused root until 
   await settle("up");
   expect(feed.contains(start)).toBe(false);
   expect(document.activeElement).toBe(feed);
+});
+
+test("a complete live page clears a failed older request after notification arrival", async () => {
+  const { feed, settle, failOlder, append } = await openLinkedReply({
+    short: true,
+  });
+  await settle("down");
+  await failOlder();
+  const retry = await within(feed).findByRole("button", {
+    name: /load earlier replies.*Try again/i,
+  });
+  act(() => retry.focus());
+  await append("event");
+  expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+  expect(feed.contains(retry)).toBe(false);
+  expect(within(feed).getByText(root.message)).toBeTruthy();
+  expect(feed.contains(document.activeElement)).toBe(true);
 });

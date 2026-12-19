@@ -848,18 +848,18 @@ export function openThreadReplyWindow(
   }
   function storedView(
     seed: StoredThreadSeed,
-    direction: Direction,
+    source: Direction | "live" | "jump",
     observed: LocalPost,
     projected: readonly LocalPost[],
-    replace = false,
   ) {
-    const other = direction === "up" ? "down" : "up";
+    const other = source === "up" ? "down" : "up";
     const opposite = state[other];
-    // The other opening request owns its retry cursor and keyboard control.
+    // Live reads start at the tail. They cannot retire an in-flight older
+    // request, but can replace a failed edge with a new signed boundary.
     const preserve =
-      !replace &&
+      source !== "jump" &&
       ((opposite.status === "loading" && !pendingLocal.has(other)) ||
-        opposite.status === "error");
+        (opposite.status === "error" && source !== "live"));
     for (const side of ["up", "down"] as const) {
       if (side === other && preserve) continue;
       setLocalEdge(side, seed[side]);
@@ -1489,9 +1489,8 @@ export function openThreadReplyWindow(
       down: extendsEnd
         ? { status: reconcile && page.next ? "ready" : "end" }
         : state.down,
-      // Live reads fetch newest first, but project the tail just like a
-      // reconciliation. The pending older request still owns its edge.
-      ...(page.stored && storedView(page.stored, "down", newestRoot, rows)),
+      ...(page.stored &&
+        storedView(page.stored, reconcile ? "down" : "live", newestRoot, rows)),
     });
   }
   function cancelPages() {
@@ -1579,7 +1578,7 @@ export function openThreadReplyWindow(
           current.set(row.id, merge(current.get(row.id), row, "keep", stamp));
         }
       }
-      const view = storedView(seed, "up", root, [...current.values()], true);
+      const view = storedView(seed, "jump", root, [...current.values()]);
       const end = view.replies.at(-1);
       const supersededEnd =
         signed &&
