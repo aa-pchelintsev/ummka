@@ -41,7 +41,10 @@ import {
   team,
   visitReadThread,
 } from "./workspace-thread.test-utils.ts";
-import { liveWorkspace } from "./workspace-thread-actions.test-utils.tsx";
+import {
+  liveWorkspace,
+  ownPostRights,
+} from "./workspace-thread-actions.test-utils.tsx";
 
 test("returning to a retained channel applies a body receipt before SQLite responds", async () => {
   const account = mount(false);
@@ -2141,7 +2144,12 @@ async function openLinkedReply(
   };
   const continuation: { id: string; createAt: number } | null =
     options.more === "down" ? { id: later.id, createAt: later.createAt } : null;
-  const { account, deliver } = liveWorkspace();
+  const { account, deliver } = liveWorkspace(
+    true,
+    false,
+    undefined,
+    ownPostRights,
+  );
   let live = false;
   const incoming = { ...reply, userId: foreign };
   const earlier = {
@@ -2432,19 +2440,28 @@ test("an opening still honors root focus after a short live reply", async () => 
   expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
 });
 
-test("a notification keeps the message actions opener visible while its dialog is open", async () => {
-  const { start, settle } = await openLinkedReply();
-  const control = within(start).getByRole("button", {
-    name: /Message actions/,
-  });
-  act(() => control.focus());
-  await userEvent.keyboard("{Enter}");
-  const dialog = screen.getByRole("dialog", { name: "Message actions" });
-  expect(dialog.contains(document.activeElement)).toBe(true);
-  await settle("up");
-  fireEvent(dialog, new Event("cancel", { cancelable: true }));
-  await waitFor(() => expect(document.activeElement === control).toBe(true));
-  expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
-  await settle("down");
-  expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
-});
+test.each(["menu", "confirmation"])(
+  "a notification keeps the message actions opener visible during %s",
+  async (step) => {
+    const { start, settle } = await openLinkedReply();
+    const control = within(start).getByRole("button", {
+      name: /Message actions/,
+    });
+    act(() => control.focus());
+    await userEvent.keyboard("{Enter}");
+    let dialog = screen.getByRole("dialog", { name: "Message actions" });
+    if (step === "confirmation") {
+      const remove = within(dialog).getByRole("button", { name: "Delete" });
+      act(() => remove.focus());
+      await userEvent.keyboard("{Enter}");
+      dialog = await screen.findByRole("dialog", { name: "Delete message?" });
+    }
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await settle("up");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    await waitFor(() => expect(document.activeElement === control).toBe(true));
+    expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+    await settle("down");
+    expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+  },
+);

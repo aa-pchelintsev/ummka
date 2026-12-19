@@ -123,6 +123,7 @@ import {
 import { useConversationOutgoing } from "./use-conversation-outgoing.tsx";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import { OwnPublishedPost, retainPostRows } from "./use-own-published-post.ts";
+import { PublishedReactions } from "./use-published-reactions.ts";
 import { useThreadPaneRead } from "./use-thread-pane-read.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -1230,6 +1231,12 @@ function ThreadContent({
       ? localFailure
       : undefined;
   const own = useContext(OwnPublishedPost);
+  const menu = useContext(PostActionScope);
+  const reactions = useContext(PublishedReactions);
+  const dialogOrigin =
+    own?.form && own.form.kind !== "edit"
+      ? own.form.origin
+      : (menu?.anchor ?? reactions?.overlay?.anchor);
   const ownRoot = own?.readings.get(reader.rootId);
   const hidePublished = ownRoot?.kind === "unavailable";
   const inaccessible =
@@ -1579,6 +1586,7 @@ function ThreadContent({
             outgoingState === "sending" || outgoingState === "delivered"
           }
           timeZone={time.timeZone}
+          dialogOrigin={dialogOrigin}
           focusedId={post.rootId && !returningToLink ? post.id : undefined}
           arrivalRequest={arrivalRequest}
           firstUnread={firstUnread}
@@ -2053,6 +2061,7 @@ type FeedProps = {
   timeZone?: string;
   state: WindowState;
   focusedId?: string;
+  dialogOrigin?: HTMLElement;
   arrivalRequest?: number;
   firstUnread?: string;
   placeOpeningAtEnd: boolean;
@@ -2474,11 +2483,10 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
         previous.state.down.status === "loading") &&
       isReadingVisible(pane);
     // Portaled dialogs restore focus to their opener without scrolling.
-    const dialogId = opening && focused?.closest("dialog[open][id]")?.id;
-    const focusOwner = dialogId
-      ? (pane.querySelector(`[aria-controls~="${CSS.escape(dialogId)}"]`) ??
-        focused)
-      : focused;
+    const focusOwner =
+      opening && previous.dialogOrigin && focused?.closest("dialog[open]")
+        ? previous.dialogOrigin
+        : focused;
     let openingAnchor: FeedSnapshot["openingAnchor"];
     if (opening) {
       // The linked article receives focus automatically on entry.
