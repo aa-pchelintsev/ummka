@@ -109,6 +109,7 @@ check-android-package:
 		/^launchable-activity:/ { launcher = / label=\047Ummka\047 / } \
 		END { if (!(id && app && launcher)) { print "Expected application ID muxx.ummka and Ummka labels." > "/dev/stderr"; exit 1 } }'
 	sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64-debug.apk arm64-v8a
+	cd src-tauri/gen/android && ./gradlew :app:testUniversalDebugUnitTest --max-workers=2
 
 check-android-unit:
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/system-post-app.test.tsx -t "cancels a slow saved server|an Android saved server resumes language confirmation|keeps the team icon check|a system reply still needs a signed thread page"

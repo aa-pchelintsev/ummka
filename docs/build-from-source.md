@@ -114,6 +114,10 @@ Gradle downloads the pinned GitHub CLI verifier and the selected PDFium archives
 
 The APK uses Gradle's local debug signing key. Open **Ummka** from the launcher on an ARM64 device or emulator.
 
+**Optional Android push.** Before building, put the Firebase Android configuration for `muxx.ummka` in `src-tauri/gen/android/app/google-services.json`. This file is ignored. Never place service account credentials in the client. A normal source build without the file skips registration and the permission prompt. The native HTTP fixture always skips Firebase configuration.
+
+On a device with Google Play services, open a configured build from the launcher and allow notifications. Test with a data message from [Ummka Push](https://github.com/muxx/ummka-push) while the app is in the background. A tap opens the app. Registration with individual Mattermost servers and routing to a conversation are separate steps.
+
 `make check-android` builds the APK and verifies the native HTTP client on a disposable Android API 36 emulator. The network tests use the system OpenSSL CLI to generate temporary certificates. Install the emulator and its system image, replacing `arm64-v8a` with `x86_64` on an x86_64 host. The check packages all four Android ABIs in one release APK and verifies its PDFium libraries and licenses before installing it on the selected emulator.
 
 ```sh

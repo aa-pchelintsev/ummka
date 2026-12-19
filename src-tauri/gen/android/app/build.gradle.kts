@@ -15,6 +15,10 @@ val tauriProperties = Properties().apply {
 }
 
 val httpCheck = providers.gradleProperty("ummkaNativeHttpCheck").orNull == "true"
+// Source builds and the isolated HTTP fixture need no Firebase project.
+if (!httpCheck && file("google-services.json").isFile) {
+    apply(plugin = "com.google.gms.google-services")
+}
 if (httpCheck) {
     layout.buildDirectory.set(layout.projectDirectory.dir("build/native-http-check"))
 }
@@ -210,11 +214,14 @@ dependencies {
     implementation(platform("com.fasterxml.jackson:jackson-bom:2.18.12"))
     add(androidToolVersions.name, platform("io.netty:netty-bom:4.1.141.Final"))
     constraints {
+        // DataStore's old Okio resolves a separate stdlib-common outside the JVM lock.
+        implementation("com.squareup.okio:okio:3.18.2")
         add(androidToolVersions.name, "com.google.guava:guava:33.8.0-jre")
         add(androidToolVersions.name, "org.bouncycastle:bcpkix-jdk18on:1.87")
         add(androidToolVersions.name, "org.apache.commons:commons-lang3:3.20.0")
         add(androidToolVersions.name, "org.apache.httpcomponents:httpclient:4.5.14")
     }
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
     implementation("androidx.browser:browser:1.10.0")
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.exifinterface:exifinterface:1.4.2")

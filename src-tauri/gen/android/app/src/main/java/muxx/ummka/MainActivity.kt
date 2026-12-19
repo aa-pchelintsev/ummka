@@ -21,6 +21,7 @@ import androidx.lifecycle.LifecycleOwner
 class MainActivity : TauriActivity() {
   private var content: WebView? = null
   internal var publishNavigationInsets: ((WindowInsetsCompat) -> Unit)? = null
+  private val push = PushRegistration(this)
   private val documents = DocumentPicker(this)
   private val saveDocument = SaveDocument(this)
 
@@ -127,6 +128,11 @@ class MainActivity : TauriActivity() {
     documents.restore(savedInstanceState)
     saveDocument.restore(savedInstanceState)
     if (browserLink != null && savedInstanceState == null) openBrowserLink(browserLink)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    push.resume()
   }
 
   private fun handleKeyboardInsetsAndBack() {
