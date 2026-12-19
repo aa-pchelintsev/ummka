@@ -8,6 +8,7 @@ export async function checkOwnPresenceMenu(
   controlPort: string,
 ) {
   const ui = within(host);
+  const signedResult = { container: host, timeout: 7000 };
   const original = draft.value;
   const avatar = await ui
     .findByRole("button", { name: "Account", description: "Out of office" })
@@ -105,7 +106,12 @@ export async function checkOwnPresenceMenu(
   flushSync(() =>
     fireEvent.click(warning.getByRole("button", { name: "Change to “Away”" })),
   );
-  const check = await warning.findByRole("button", { name: "Check" });
+  const check = await waitFor(() => {
+    const button = warning.getByRole("button", { name: "Check" });
+    if (button.getAttribute("aria-disabled") === "true")
+      throw Error("The status result check is still disabled");
+    return button;
+  }, signedResult);
   if (
     !warning.getByRole("alert").textContent?.includes("unclear") ||
     !avatar.dataset.tooltip?.includes("Out of office")
@@ -114,41 +120,41 @@ export async function checkOwnPresenceMenu(
       "The lost status reply was treated as a refusal or confirmation",
     );
   flushSync(() => fireEvent.click(check));
-  await waitFor(
-    () => {
-      if (
-        ui.queryByRole("dialog") ||
-        ui.getByRole("button", { name: "Account", description: "Away" }) !==
-          avatar ||
-        document.activeElement !== avatar ||
-        !ui.queryByText("Status is “Away”. Automatic replies turned off.") ||
-        draft.value !== original ||
-        ui.getByRole("textbox", { name: "Message #Town Square…" }) !== draft
-      )
-        throw Error(
-          "The confirmed status change lost the account control, focus or channel draft",
-        );
-    },
-    { container: host },
-  );
+  await waitFor(() => {
+    if (ui.queryByRole("dialog"))
+      throw Error("The status confirmation did not close after checking Away");
+    if (
+      ui.getByRole("button", { name: "Account", description: "Away" }) !==
+      avatar
+    )
+      throw Error("The confirmed status change replaced the account control");
+    if (document.activeElement !== avatar)
+      throw Error("The confirmed status change did not restore account focus");
+    if (
+      draft.value !== original ||
+      ui.getByRole("textbox", { name: "Message #Town Square…" }) !== draft
+    )
+      throw Error(
+        "The confirmed status change did not retain the channel draft",
+      );
+    if (!ui.queryByText("Status is “Away”. Automatic replies turned off."))
+      throw Error("The confirmed status change did not announce Away");
+  }, signedResult);
 
   const dnd = await openDuration(await openPresence("Away"));
   click(dnd.getByRole("button", { name: "Until I turn it off" }));
-  await waitFor(
-    () => {
-      if (
-        ui.queryByRole("dialog") ||
-        ui.getByRole("button", {
-          name: "Account",
-          description: "Do not disturb",
-        }) !== avatar ||
-        document.activeElement !== avatar ||
-        draft.value !== original
-      )
-        throw Error(
-          "The signed DND change lost the account focus or original draft",
-        );
-    },
-    { container: host },
-  );
+  await waitFor(() => {
+    if (
+      ui.queryByRole("dialog") ||
+      ui.getByRole("button", {
+        name: "Account",
+        description: "Do not disturb",
+      }) !== avatar ||
+      document.activeElement !== avatar ||
+      draft.value !== original
+    )
+      throw Error(
+        "The signed DND change lost the account focus or original draft",
+      );
+  }, signedResult);
 }

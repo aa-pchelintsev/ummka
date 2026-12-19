@@ -88,6 +88,32 @@ async function withViewerAutomation<T>(
   const ready = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
   let pid: string | undefined;
   let samples = 0;
+  let failure: { error: unknown } | undefined;
+  async function stop(pid: string) {
+    // Stop tears down the receiver process. Only the instrumentation stream acknowledges completion.
+    await command("stop");
+    const result = output(await completion);
+    const lines = result.split(/\r?\n/u);
+    const stopping = lines.indexOf(
+      `INSTRUMENTATION_STATUS: viewerAutomation=stopping:${pid}`,
+    );
+    assert(
+      stopping >= 0 &&
+        lines[stopping + 1] === "INSTRUMENTATION_STATUS_CODE: -1",
+      `Viewer instrumentation did not acknowledge stop:\n${result}`,
+    );
+    const finished = lines.indexOf(
+      `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}`,
+    );
+    assert(
+      finished > stopping + 1 &&
+        lines[finished + 1] === "INSTRUMENTATION_CODE: -1",
+      `Viewer instrumentation did not finish cleanly:\n${result}`,
+    );
+    console.log(
+      `Android viewer accessibility process ${pid} captured ${samples} complete XML snapshots.`,
+    );
+  }
   try {
     while (pid === undefined) {
       ready.throwIfAborted();
@@ -127,32 +153,22 @@ async function withViewerAutomation<T>(
       return nodes;
     };
     return await run(read);
+  } catch (error) {
+    failure = { error };
+    throw error;
   } finally {
-    if (pid !== undefined) {
-      // Stop tears down the receiver process. Only the instrumentation stream acknowledges completion.
-      await command("stop");
-      const result = output(await completion);
-      const lines = result.split(/\r?\n/u);
-      const stopping = lines.indexOf(
-        `INSTRUMENTATION_STATUS: viewerAutomation=stopping:${pid}`,
-      );
-      assert(
-        stopping >= 0 &&
-          lines[stopping + 1] === "INSTRUMENTATION_STATUS_CODE: -1",
-        `Viewer instrumentation did not acknowledge stop:\n${result}`,
-      );
-      const finished = lines.indexOf(
-        `INSTRUMENTATION_RESULT: viewerAutomation=finished:${pid}`,
-      );
-      assert(
-        finished > stopping + 1 &&
-          lines[finished + 1] === "INSTRUMENTATION_CODE: -1",
-        `Viewer instrumentation did not finish cleanly:\n${result}`,
-      );
-      console.log(
-        `Android viewer accessibility process ${pid} captured ${samples} complete XML snapshots.`,
-      );
-    }
+    if (pid !== undefined)
+      await stop(pid).catch((error: unknown) => {
+        if (failure) {
+          // Both paths can observe the same rejected instrumentation stream.
+          if (error === failure.error) return;
+          throw new AggregateError(
+            [failure.error, error],
+            "Android viewer check and instrumentation cleanup both failed",
+          );
+        }
+        throw error;
+      });
   }
 }
 
