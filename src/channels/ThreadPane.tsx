@@ -1484,8 +1484,8 @@ function ThreadContent({
       state.up.status === "restricted" ||
       (!reader.hasStoredWindow &&
         (!reader.hasReadPage() ||
-          (state.up.status === "loading" &&
-            state.replies[0]?.id === post.id))));
+          // A forward page can already project older rows from SQLite.
+          (post.rootId && state.up.status === "loading" && state.up.initial))));
   // The summary covers unloaded replies and can lag behind visible replies.
   const shownReplyCount = Math.max(replyCount ?? 0, visibleReplyCount);
   const waitingForReplies =

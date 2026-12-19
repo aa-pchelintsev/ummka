@@ -2123,7 +2123,11 @@ test.each(["inbox", "channel"] as const)(
 );
 
 async function openLinkedReply(
-  options: { more?: "up" | "down"; short?: boolean } = {},
+  options: {
+    more?: "up" | "down";
+    short?: boolean;
+    earlierCommitted?: boolean;
+  } = {},
 ) {
   const openInbox = vi.spyOn(threadInbox, "openThreadInbox");
   const later = {
@@ -2160,7 +2164,7 @@ async function openLinkedReply(
   state.unreadReplies = 1;
   account.refreshChannelHistory.mockResolvedValue({ kind: "applied" });
   const gates = { up: deferred<void>(), down: deferred<void>() };
-  let up = false;
+  let up = options.earlierCommitted ?? false;
   let down = false;
   account.readThreadWindow.mockResolvedValueOnce({ kind: "missing" });
   const boundary = (loaded: boolean, next: typeof continuation) => {
@@ -2334,3 +2338,20 @@ test.each(["event", "page"] as const)(
     if (source === "event") await settle("up");
   },
 );
+
+test("a forward page that projects earlier replies keeps the focused root until the older request settles", async () => {
+  const { feed, start, settle } = await openLinkedReply({
+    more: "up",
+    earlierCommitted: true,
+  });
+  const control = start.querySelector("button");
+  if (!control) throw Error("Missing root control");
+  act(() => control.focus());
+  await settle("down");
+  expect(within(feed).getByText("Earlier reply")).toBeTruthy();
+  expect(feed.contains(start)).toBe(true);
+  expect(document.activeElement).toBe(control);
+  await settle("up");
+  expect(feed.contains(start)).toBe(false);
+  expect(document.activeElement).toBe(feed);
+});
