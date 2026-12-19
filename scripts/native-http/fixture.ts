@@ -191,6 +191,9 @@ export async function startFixture(
   const uploads = fileUploadFixture();
   const draftUploads = draftFileUploadFixture();
   let held: (() => void) | undefined;
+  let timedOut = false;
+  let conflict = true;
+  const versions = new Map<string, number>();
   const lostReplies = new Set<string>();
   const boundDevices = new Set<string>();
   const revokedDevices = new Set<string>();
@@ -231,22 +234,48 @@ export async function startFixture(
     );
     if (device) {
       const account = device[1];
-      if (
+      const nextLogin =
         account === "north" &&
-        request.headers.authorization === "Bearer next-login"
-      ) {
-        assert.equal(request.method, "DELETE");
-        response.writeHead(204).end();
-        return;
-      }
-      assert.equal(request.headers.authorization, `Bearer ${account}`);
+        request.headers.authorization === "Bearer next-login";
+      const replacement =
+        account === "south" &&
+        request.headers.authorization === "Bearer replacement";
+      if (!replacement && !nextLogin)
+        assert.equal(request.headers.authorization, `Bearer ${account}`);
       if (revokedDevices.has(account)) {
         response.writeHead(401).end();
         return;
       }
+      const version = versions.get(account) ?? 0;
+      const tag = (v: number) => `"${v.toString(16).padStart(64, "0")}"`;
+      if (request.method === "GET") {
+        response.writeHead(204, { ETag: tag(version) }).end();
+        return;
+      }
+      assert.equal(request.headers["if-match"], tag(version));
+      if (request.method === "DELETE" && conflict) {
+        conflict = false;
+        versions.set(account, version + 1);
+        response.writeHead(412).end();
+        return;
+      }
+      if (nextLogin) {
+        assert.equal(request.method, "DELETE");
+        versions.set(account, version + 1);
+        response.writeHead(204).end();
+        return;
+      }
       if (request.method === "DELETE") {
+        versions.set(account, version + 1);
+        if (account === "north" && timedOut) {
+          assert(held);
+          held();
+          held = undefined;
+          timedOut = false;
+        }
         lostReplies.delete(account);
-        assert(!held, "A session DELETE must follow the in-flight PUT");
+        if (account === "north")
+          assert(!held, "A session DELETE must follow the in-flight PUT");
         boundDevices.delete(account);
         if (account === "north") events.emit("/push-check/deleted");
         response.writeHead(204).end();
@@ -265,7 +294,33 @@ export async function startFixture(
           !lostReplies.has(account),
           "Expected DELETE after losing the registration response",
         );
-        if (token === "stop" || token === "late") {
+        if (token === "timeout") {
+          assert.equal(account, "north");
+          timedOut = true;
+          held = () => {
+            assert.notEqual(
+              request.headers["if-match"],
+              tag(versions.get(account) ?? 0),
+            );
+            response.writeHead(412).end();
+          };
+          events.emit("/push-check/held");
+          return;
+        }
+        versions.set(account, version + 1);
+        if (token === "handoff" && account === "south") {
+          assert(replacement);
+          assert(
+            !boundDevices.has(account),
+            "previous DELETE must precede replacement PUT",
+          );
+          boundDevices.add(account);
+          response
+            .writeHead(204, { "Ummka-Push-Registration": "e".repeat(64) })
+            .end();
+          return;
+        }
+        if (token === "stop" || token === "late" || token === "handoff") {
           assert.equal(
             account,
             "north",

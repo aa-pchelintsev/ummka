@@ -118,9 +118,11 @@ The APK uses Gradle's local debug signing key. Open **Ummka** from the launcher 
 
 Before building, put the Firebase Android configuration for `muxx.ummka` in `src-tauri/gen/android/app/google-services.json`. This file is ignored. Never place service account credentials in the client. A normal source build without the file skips registration and the permission prompt. The native HTTP fixture always skips Firebase configuration.
 
-Run [Ummka Push 0.1.0](https://github.com/muxx/ummka-push/tree/v0.1.0/service) behind HTTPS with credentials for the same Firebase project. Install its [Mattermost plugin](https://github.com/muxx/ummka-push/tree/v0.1.0/plugin), set the gateway URL and matching delivery secret, then enable it. Keep mobile push enabled and leave the official Mattermost push server URL unchanged.
+Run [Ummka Push 0.1.0](https://github.com/muxx/ummka-push/tree/v0.1.0/service) behind HTTPS with credentials for the same Firebase project. Install [Mattermost plugin 0.2.0](https://github.com/muxx/ummka-push/tree/829ad08674c9e031b26fd4dae8b110d396583668/plugin), set the gateway URL and matching delivery secret, then enable it. Keep mobile push enabled and leave the official Mattermost push server URL unchanged.
 
 On a device with Google Play services, open Ummka from the launcher, allow notifications and sign in to each server. Ummka registers the installation with each plugin using the current login. It retries temporary failures. The plugin and service use FCM registration tokens. The token stays out of the WebView.
+
+Each change reads the registry ETag and sends it back in If-Match. A confirmed DELETE prevents older requests from restoring a binding. A timeout alone leaves the result unknown. The client keeps a pending flag until it reconciles the registration or removes the local login. It never keeps old credentials on disk for cleanup after sign-out. Local removal without connectivity can leave a remote registration active.
 
 Before a release, check the following on a test server.
 
@@ -130,6 +132,8 @@ Before a release, check the following on a test server.
 4. Interrupt local sign-out just after the credential transaction commits. Restart Ummka and verify that the signed-out login’s previews disappear while another login’s cards remain.
 5. Keep the app closed and change notification permission while offline. Reboot and reconnect. Verify the registration matches the new permission without launching the UI. The network job uses Android’s boot permission to survive the reboot.
 6. With two saved servers, hold the first registration request and disable notifications in Settings. Release the request. Verify the stopped job never registers on the second server and the next job reconciles both logins using the current permission.
+7. Replace a saved login while sync is visiting another server. Check that the bounded attempt to remove the previous registration finishes before the replacement can register with a different token.
+8. Hold a PUT beyond the client timeout. Confirm DELETE and let the delayed PUT finish. Check that the plugin refuses the stale revision and the device stays unregistered.
 
 ### Android checks
 

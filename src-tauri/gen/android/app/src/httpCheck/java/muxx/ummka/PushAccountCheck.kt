@@ -22,14 +22,14 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
         check(manager.activeNotifications.size == count)
     }
     vault("push:$port")
-    for (mode in listOf("stop", "late")) {
+    for (mode in listOf("stop", "late", "timeout")) {
         stage("push-$mode")
         val stopped = AtomicBoolean()
         val running = PushAccounts.worker.submit<Boolean> { PushAccounts.sync(mode, stopped) }
         vault("held:$port")
         if (mode == "stop") stopped.set(true) else vault("unpush:$port")
-        vault("release:$port")
-        check(!running.get(10, TimeUnit.SECONDS))
+        if (mode != "timeout") vault("release:$port")
+        check(!running.get(15, TimeUnit.SECONDS))
         if (mode == "stop") {
             check(PushAccounts.sync(""))
         } else {
@@ -77,6 +77,14 @@ internal fun checkPushAccounts(app: Context, port: String, vault: (String) -> Un
     check(PushAccounts.sync(""))
     check(!PushAccounts.registered("c".repeat(64)))
     check(PushAccounts.sync("initial"))
+    stage("push-handoff")
+    val changing = PushAccounts.worker.submit<Boolean> { PushAccounts.sync("handoff") }
+    vault("held:$port")
+    vault("replace:$port")
+    vault("release:$port")
+    check(changing.get(10, TimeUnit.SECONDS))
+    check(PushAccounts.registered("e".repeat(64)))
+    vault("original:$port")
     vault("stale:$port")
     check(PushAccounts.sync("initial"))
     vault("logout:$port")

@@ -61,6 +61,16 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
         if matches!(step, "held" | "release" | "deleted") {
             return control(step);
         }
+        if matches!(step, "replace" | "original") {
+            let login = Account::new(&format!("{base}/south"), FIRST)?;
+            let session = if step == "replace" {
+                "replacement"
+            } else {
+                "south"
+            };
+            store.save(&login, &SessionToken::new(session)?)?;
+            return Ok(());
+        }
         if step == "interrupted" {
             // Simulate process death at the commit boundary, before retire().
             assert_eq!(
@@ -77,7 +87,7 @@ fn run(phase: &str) -> Result<(), Box<dyn Error>> {
             tauri::async_runtime::block_on(async {
                 // Simulate a stalled sync while logging out on a different installation.
                 let _south = super::push::sync_lock(&format!("{base}/south"))
-                    .lock_owned()
+                    .write_owned()
                     .await;
                 let connection = crate::rest::RestConnection::new(&format!("{base}/north"))?
                     .for_account(&sessions, FIRST)

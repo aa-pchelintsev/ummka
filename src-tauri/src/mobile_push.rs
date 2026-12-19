@@ -48,34 +48,48 @@ pub(crate) fn record(
     )? == 1)
 }
 
-fn request(account: &Account, session: &SessionToken, token: Option<&str>) -> Result<Request, ()> {
+fn probe(account: &Account, session: &SessionToken) -> Result<Request, ()> {
     let url = Url::parse(&format!(
         "{}/plugins/app.ummka.push/v1/device",
         account.installation()
     ))
     .map_err(|_| ())?;
-    let mut request = Request::new(
-        if token.is_some() {
-            Method::PUT
-        } else {
-            Method::DELETE
-        },
-        url,
-    );
+    let mut request = Request::new(Method::GET, url);
     *request.timeout_mut() = Some(Duration::from_secs(8));
     session.authorize(&mut request);
+    Ok(request)
+}
+
+fn mutation(
+    mut request: Request,
+    token: Option<&str>,
+    headers: &header::HeaderMap,
+) -> Result<Request, ()> {
+    let mut values = headers.get_all(header::ETAG).iter();
+    let tag = values.next().ok_or(())?;
+    let value = tag.to_str().map_err(|_| ())?;
+    let inner = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .ok_or(())?;
+    if values.next().is_some() || !valid_registration(inner) {
+        return Err(());
+    }
+    request.headers_mut().insert(header::IF_MATCH, tag.clone());
     if let Some(token) = token {
+        *request.method_mut() = Method::PUT;
         let body = serde_json::json!({"platform":"android","token":token});
         request.headers_mut().insert(
             header::CONTENT_TYPE,
             header::HeaderValue::from_static("application/json"),
         );
         *request.body_mut() = Some(body.to_string().into());
+    } else {
+        *request.method_mut() = Method::DELETE;
     }
     Ok(request)
 }
 
-// No plugin or a revoked session is terminal for this sync. Never follow a redirect with credentials.
 #[cfg(target_os = "android")]
 pub(crate) async fn update(
     http: &NativeHttp,
@@ -83,11 +97,44 @@ pub(crate) async fn update(
     session: &SessionToken,
     token: Option<&str>,
 ) -> Result<Option<String>, ()> {
-    let response = http
-        .send(request(account, session, token)?)
-        .await
-        .map_err(|_| ())?;
-    registration(response.status(), response.headers(), token.is_some())
+    update_if(http, account, session, token, || false).await
+}
+
+// The installation lock covers the probe and mutation. A stopped job must not
+// turn a completed GET into a write. Never rebase a stale PUT on a newer tag.
+#[cfg(target_os = "android")]
+pub(crate) async fn update_if(
+    http: &NativeHttp,
+    account: &Account,
+    session: &SessionToken,
+    token: Option<&str>,
+    mut stopped: impl FnMut() -> bool,
+) -> Result<Option<String>, ()> {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        for _ in 0..3 {
+            if stopped() {
+                return Err(());
+            }
+            let current = http.send(probe(account, session)?).await.map_err(|_| ())?;
+            if current.status() != StatusCode::NO_CONTENT {
+                return registration(current.status(), current.headers(), token.is_some());
+            }
+            let change = mutation(probe(account, session)?, token, current.headers())?;
+            if stopped() {
+                return Err(());
+            }
+            let response = http.send(change).await.map_err(|_| ())?;
+            // Another device or the old PUT can win between GET and DELETE.
+            // Only a still-current removal may repeat under this lock.
+            if response.status() == StatusCode::PRECONDITION_FAILED && token.is_none() {
+                continue;
+            }
+            return registration(response.status(), response.headers(), token.is_some());
+        }
+        Err(())
+    })
+    .await
+    .map_err(|_| ())?
 }
 
 fn registration(
@@ -120,7 +167,14 @@ mod tests {
     #[test]
     fn only_the_plugin_receives_the_android_token() {
         let login = SessionToken::new("login").unwrap();
-        let put = request(&account(), &login, Some("install:1")).unwrap();
+        let get = probe(&account(), &login).unwrap();
+        assert_eq!(get.method(), Method::GET);
+        assert!(get.body().is_none());
+        let mut headers = header::HeaderMap::new();
+        let tag = format!("\"{}\"", "a".repeat(64));
+        headers.insert(header::ETAG, tag.parse().unwrap());
+        let put = mutation(get, Some("install:1"), &headers).unwrap();
+        assert_eq!(put.headers()[header::IF_MATCH], tag);
         assert_eq!(put.method(), Method::PUT);
         assert_eq!(
             put.url().as_str(),
@@ -132,7 +186,8 @@ mod tests {
                 .unwrap(),
             serde_json::json!({"platform":"android","token":"install:1"})
         );
-        let delete = request(&account(), &login, None).unwrap();
+        let delete = mutation(probe(&account(), &login).unwrap(), None, &headers).unwrap();
+        assert_eq!(delete.headers()[header::IF_MATCH], tag);
         assert_eq!(delete.method(), Method::DELETE);
         assert!(delete.body().is_none());
         assert_eq!(delete.url(), put.url());
@@ -140,6 +195,24 @@ mod tests {
         for invalid in ["A".repeat(64), "1".repeat(63), "g".repeat(64)] {
             assert!(!valid_registration(&invalid));
         }
+    }
+
+    #[test]
+    fn refuses_unconditional_or_ambiguous_writes() {
+        let session = SessionToken::new("login").unwrap();
+        let mut headers = header::HeaderMap::new();
+        let attempt = |h: &header::HeaderMap| {
+            mutation(probe(&account(), &session).unwrap(), Some("token"), h)
+        };
+        assert!(attempt(&headers).is_err());
+        let tag = format!("\"{}\"", "c".repeat(64));
+        for bad in ["*".to_owned(), format!("W/{tag}"), "f".repeat(64)] {
+            headers.insert(header::ETAG, bad.parse().unwrap());
+            assert!(attempt(&headers).is_err());
+        }
+        headers.insert(header::ETAG, tag.parse().unwrap());
+        headers.append(header::ETAG, tag.parse().unwrap());
+        assert!(attempt(&headers).is_err());
     }
 
     #[test]

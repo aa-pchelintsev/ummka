@@ -172,7 +172,20 @@ impl CredentialStore for AndroidCredentialStore {
         token: &SessionToken,
         _history: super::LoginHistory,
     ) -> Result<Option<[u8; 16]>, CredentialError> {
+        // A worker already visiting another installation must never see the
+        // new credential until the old session's bounded DELETE has finished.
+        let lock = push::sync_lock(account.installation());
+        let _guard = lock.blocking_read();
         let mut db = self.connect()?;
+        let mut same_session = false;
+        if push::registration(&db, account)?.needs_delete()
+            && let Ok(Some(old)) = Self::read_token(&db, account)
+        {
+            same_session = old.secret() == token.secret();
+            if !same_session {
+                push::remove_previous(account, &old);
+            }
+        }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ids = Self::stored_ids(&tx, account.installation())?;
         super::allow_account(account, &ids)?;
@@ -181,22 +194,23 @@ impl CredentialStore for AndroidCredentialStore {
             r.get(0)
         })?;
         let previous = push::registration(&tx, account)?;
-        let retired = if previous.needs_delete() {
-            Self::read_token(&tx, account)
-                .ok()
-                .flatten()
-                .filter(|old| old.secret() != token.secret())
-        } else {
-            None
-        };
         let sealed = keystore::seal(&associated_data(account), token.secret(), empty)?;
         tx.execute(
             "INSERT INTO sessions (installation, user_id, sealed) VALUES (?1, ?2, ?3)
-                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed,push_id=NULL,push_pending=0",
-            params![account.installation(), account.user_id(), sealed],
+                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed,
+                    push_id=CASE WHEN ?4 THEN sessions.push_id END,
+                    push_pending=CASE WHEN ?4 THEN sessions.push_pending ELSE 0 END",
+            params![
+                account.installation(),
+                account.user_id(),
+                sealed,
+                same_session
+            ],
         )?;
         tx.commit()?;
-        push::retire(previous.id, retired.map(|old| (account.clone(), old)));
+        if !same_session {
+            push::retire(previous.id, None);
+        }
         let _ = keystore::login_changed();
         Ok(None)
     }

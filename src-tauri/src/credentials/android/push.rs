@@ -16,7 +16,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, Weak},
 };
 use tauri::AppHandle;
-use tokio::sync::Mutex as SyncLock;
+use tokio::sync::RwLock as SyncLock;
 
 fn owner(id: &str) -> Option<(Account, String)> {
     if !mobile_push::valid_registration(id) {
@@ -132,7 +132,9 @@ pub(crate) fn cards(
     ))
 }
 
-// Waiting for one installation must not delay logout on another one.
+// Registration is exclusive. A new login may supersede a pending logout
+// without waiting for its network response. Both exclude registration while
+// retiring the old binding. Other installations are independent.
 pub(super) fn sync_lock(base: &str) -> Arc<SyncLock<()>> {
     type Locks = HashMap<String, Weak<SyncLock<()>>>;
     static LOCKS: LazyLock<Mutex<Locks>> = LazyLock::new(Mutex::default);
@@ -152,11 +154,11 @@ pub(crate) async fn before_logout(
     http: &NativeHttp,
     account: &Account,
     login: &SessionToken,
-) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
     let a = account.clone();
     let t = login.clone();
     tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        let guard = sync_lock(account.installation()).lock_owned().await;
+        let guard = sync_lock(account.installation()).read_owned().await;
         let Some(Binding { id, sealed }) =
             tauri::async_runtime::spawn_blocking(move || binding(&a, &t))
                 .await
@@ -190,6 +192,19 @@ pub(crate) fn retry() {
     let _ = keystore::login_changed();
 }
 
+// Called on the credential worker, outside any database transaction.
+pub(super) fn remove_previous(account: &Account, login: &SessionToken) {
+    if let Ok(http) = NativeHttp::new() {
+        tauri::async_runtime::block_on(async {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                mobile_push::update(&http, account, login, None),
+            )
+            .await;
+        });
+    }
+}
+
 pub(super) fn retire(id: Option<String>, login: Option<(Account, SessionToken)>) {
     if let Some(id) = id {
         let _ = keystore::cards(&id, "*");
@@ -198,7 +213,7 @@ pub(super) fn retire(id: Option<String>, login: Option<(Account, SessionToken)>)
         tauri::async_runtime::spawn(async move {
             // The first PUT can still commit and lose its response after local
             // removal. Send DELETE only after that installation's request ends.
-            let _guard = sync_lock(a.installation()).lock_owned().await;
+            let _guard = sync_lock(a.installation()).write_owned().await;
             let owner = a.clone();
             let current =
                 tauri::async_runtime::spawn_blocking(move || Store::for_app()?.read(&owner)).await;
@@ -234,7 +249,7 @@ fn synchronize(
             continue;
         };
         let lock = sync_lock(&base);
-        let _guard = lock.blocking_lock();
+        let _guard = lock.blocking_write();
         let Some((sealed, state)) = db.query_row(
             "SELECT sealed,push_id,push_pending FROM sessions WHERE installation=?1 AND user_id=?2",
             [&base, &user],
@@ -265,7 +280,7 @@ fn synchronize(
         if stopped() {
             return Ok(false);
         }
-        let send = mobile_push::update(&http, &account, &login, token);
+        let send = mobile_push::update_if(&http, &account, &login, token, &mut stopped);
         let Ok(next) = tauri::async_runtime::block_on(send) else {
             success = false;
             continue;
