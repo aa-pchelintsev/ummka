@@ -12,6 +12,7 @@ import {
   type NameFormat,
   teammateName,
 } from "../mattermost/channel-profiles.ts";
+import { temporaryHistoryFailure } from "../mattermost/history-read-failure.ts";
 import type {
   IntegrationCard,
   LinkPreview,
@@ -43,6 +44,7 @@ import { initials } from "./profile-initials.ts";
 import { publishedLinkTarget } from "./published-link-target.ts";
 import { publishedPostDocument } from "./published-post-document.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
+import { retryDelay } from "./read-state-checks.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import "./message-media.css";
 
@@ -101,8 +103,15 @@ function Permalink({
     const owner = new AbortController();
     let revision = 0;
     let teamVisible = true;
-    let signedRead: number | undefined;
-    let sourceRoot: string | null | undefined = seed?.post.rootId;
+    let checking: { localChanged: boolean } | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let delay = 1000;
+    function cancelRetry() {
+      clearTimeout(retry);
+      retry = undefined;
+      delay = 1000;
+    }
+    let sourcePost = seed?.post;
     function getPost(remote: boolean) {
       return connection.readPermalinkPost(
         channelId,
@@ -122,7 +131,7 @@ function Permalink({
         setQuoted(undefined);
         return;
       }
-      sourceRoot = post.rootId;
+      sourcePost = post;
       const query = { ids: [post.userId], usernames: [] };
       const saved = await connection.readSavedProfiles(query);
       if (!current()) return;
@@ -155,45 +164,84 @@ function Permalink({
           });
       } catch (error) {
         if (error instanceof ResponseError) await releaseErrorBody(error);
-        if (!author) throw error;
+        // The post was already authorized independently of its author.
+        if (!author && !temporaryHistoryFailure(error)) throw error;
       }
     }
-    async function read(remote: boolean, warm = false) {
-      if (!teamVisible || (!remote && signedRead === revision)) return;
+    // A signed check supersedes local reads when it returns a decision,
+    // not when it starts. A slow SQLite opening can outlive a network retry.
+    function projection() {
       const version = ++revision;
-      const current = () => version === revision && !owner.signal.aborted;
-      if (remote) signedRead = version;
-      let confirmed = false;
+      return () => version === revision && !owner.signal.aborted;
+    }
+    async function saved() {
+      const current = projection();
       try {
-        const result = getPost(remote);
-        if (warm && remote && !seed) {
-          void getPost(false)
-            .then((post) => project(post, false, () => current() && !confirmed))
-            .catch(() => {});
-        }
-        const post = await result;
-        confirmed = true;
-        if (signedRead === version) signedRead = undefined;
-        await project(post, remote, current);
+        await project(await getPost(false), false, current);
       } catch {
-        confirmed = true;
         if (current()) setQuoted(undefined);
-      } finally {
-        if (signedRead === version) signedRead = undefined;
       }
+    }
+    async function check() {
+      if (retry !== undefined) return;
+      const attempt = { localChanged: false };
+      checking = attempt;
+      let post: LocalPost | null;
+      try {
+        post = await getPost(true);
+      } catch (error) {
+        if (error instanceof ResponseError) void releaseErrorBody(error);
+        if (checking !== attempt || owner.signal.aborted) return;
+        if (!temporaryHistoryFailure(error)) {
+          invalidate();
+          return;
+        }
+        checking = undefined;
+        retry = setTimeout(
+          () => {
+            retry = undefined;
+            void check();
+          },
+          retryDelay(error, delay),
+        );
+        delay = Math.min(30000, delay * 2);
+        // A commit received during the GET may already have the new body.
+        if (attempt.localChanged) void saved();
+        return;
+      }
+      if (checking !== attempt || owner.signal.aborted) return;
+      checking = undefined;
+      delay = 1000;
+      const current = projection();
+      try {
+        await project(post, true, current);
+      } catch {
+        if (current()) setQuoted(undefined);
+      }
+    }
+    function read(remote: boolean) {
+      if (!teamVisible || owner.signal.aborted) return;
+      if (remote) void check();
+      else if (checking) checking.localChanged = true;
+      else void saved();
     }
     function invalidate() {
+      checking = undefined;
+      cancelRetry();
       revision++;
       setQuoted(undefined);
     }
     function removed(ids: string[]) {
-      if (ids.includes(postId) || (sourceRoot && ids.includes(sourceRoot))) {
+      if (
+        ids.includes(postId) ||
+        (sourcePost?.rootId && ids.includes(sourcePost.rootId))
+      ) {
         invalidate();
         return true;
       }
-      if (ids.length && sourceRoot === undefined) {
+      if (ids.length && !sourcePost) {
         invalidate();
-        void read(online);
+        read(online);
         return true;
       }
       return false;
@@ -211,19 +259,34 @@ function Permalink({
         )
           return;
         if (
-          access?.some((item) => "postId" in item && item.postId === postId)
+          access?.some(
+            (item) =>
+              "postId" in item &&
+              (item.postId === postId ||
+                (item.kind === "unavailable" &&
+                  item.postId === sourcePost?.rootId)),
+          )
         ) {
-          revision++;
-          setQuoted(undefined);
+          invalidate();
+          return;
+        }
+        if (
+          access?.some(
+            (item) =>
+              item.kind === "cutoff" &&
+              (!sourcePost ||
+                (sourcePost.createAt <= item.time &&
+                  (!item.rootId ||
+                    item.rootId === sourcePost.rootId ||
+                    item.rootId === postId))),
+          )
+        ) {
+          invalidate();
+          read(false);
           return;
         }
         if (source === owner.signal) return;
-        if (
-          !changes ||
-          changes.some((row) => row.id === postId) ||
-          access?.some((item) => !("postId" in item) || item.postId === postId)
-        )
-          void read(false);
+        if (!changes || changes.some((row) => row.id === postId)) read(false);
       },
       undefined,
       (change) => {
@@ -232,7 +295,7 @@ function Permalink({
           const previous = teamVisible;
           teamVisible = change.teams.has(team);
           if (!teamVisible) invalidate();
-          else if (!previous) void read(online);
+          else if (!previous) read(online);
         } else if (change.kind === "deleted") {
           removed([change.postId]);
         } else if (change.kind === "left") {
@@ -242,12 +305,14 @@ function Permalink({
           change.kind === "reconcile" ||
           (change.kind === "edited" && change.postId === postId)
         ) {
-          void read(online);
+          read(online);
         }
       },
     );
-    if (online || !seed) void read(online, true);
+    if (online) read(true);
+    if (!seed && teamVisible) void saved();
     return () => {
+      cancelRetry();
       unsubscribe();
       owner.abort();
     };
