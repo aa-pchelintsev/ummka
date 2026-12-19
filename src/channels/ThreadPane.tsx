@@ -2465,25 +2465,32 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     // Keep an explicitly focused post in view before following the tail.
     // With focus in the editor or on the feed, only anchor a page arrival
     // that does not append at the verified end.
-    let openingAnchor: FeedSnapshot["openingAnchor"];
-    if (
+    const { focusedId } = previous;
+    const opening =
       this.positionOpeningReply &&
-      previous.focusedId &&
-      previous.focusedId === this.props.focusedId &&
+      focusedId &&
+      focusedId === this.props.focusedId &&
       (previous.state.up.status === "loading" ||
         previous.state.down.status === "loading") &&
-      isReadingVisible(pane)
-    ) {
+      isReadingVisible(pane);
+    // Portaled dialogs restore focus to their opener without scrolling.
+    const dialogId = opening && focused?.closest("dialog[open][id]")?.id;
+    const focusOwner = dialogId
+      ? (pane.querySelector(`[aria-controls~="${CSS.escape(dialogId)}"]`) ??
+        focused)
+      : focused;
+    let openingAnchor: FeedSnapshot["openingAnchor"];
+    if (opening) {
       // The linked article receives focus automatically on entry.
       const explicitFocus =
-        focused &&
-        focused !== pane &&
-        pane.contains(focused) &&
-        focused.getAttribute("data-post-id") !== previous.focusedId;
+        focusOwner &&
+        focusOwner !== pane &&
+        pane.contains(focusOwner) &&
+        focusOwner.getAttribute("data-post-id") !== focusedId;
       const row = explicitFocus
-        ? focused.closest<HTMLElement>("[data-post-id]")
+        ? focusOwner.closest<HTMLElement>("[data-post-id]")
         : !followsReply && this.pageSettled(previous)
-          ? this.postRow(pane, previous.focusedId)
+          ? this.postRow(pane, focusedId)
           : null;
       if (row?.dataset.postId) {
         const bounds = pane.getBoundingClientRect();
@@ -2496,7 +2503,9 @@ class ThreadFeed extends Component<FeedProps, JumpState> {
     return {
       jumpFocused: focused === this.jumpButton.current,
       rootFocused: Boolean(
-        focused && pane.contains(focused) && focused.closest(".thread-root"),
+        focusOwner &&
+          pane.contains(focusOwner) &&
+          focusOwner.closest(".thread-root"),
       ),
       openingAnchor,
       followsReply,

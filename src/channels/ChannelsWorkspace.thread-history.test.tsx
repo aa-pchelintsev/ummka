@@ -2431,3 +2431,20 @@ test("an opening still honors root focus after a short live reply", async () => 
   expect(document.activeElement).toBe(control);
   expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
 });
+
+test("a notification keeps the message actions opener visible while its dialog is open", async () => {
+  const { start, settle } = await openLinkedReply();
+  const control = within(start).getByRole("button", {
+    name: /Message actions/,
+  });
+  act(() => control.focus());
+  await userEvent.keyboard("{Enter}");
+  const dialog = screen.getByRole("dialog", { name: "Message actions" });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  await settle("up");
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(document.activeElement === control).toBe(true));
+  expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+  await settle("down");
+  expect(start.getBoundingClientRect().bottom).toBeGreaterThan(0);
+});
