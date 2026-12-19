@@ -257,7 +257,7 @@ import {
 } from "./named-channel-destination.ts";
 import { nativeComposerPreferences } from "./native-composer-preferences.ts";
 import { nativeDisplayLanguage } from "./native-display-language.ts";
-import { nativeFetch } from "./native-fetch.ts";
+import { type NativeRequestInit, nativeFetch } from "./native-fetch.ts";
 import {
   loadAccountDirectory,
   loadTeamDirectory,
@@ -1429,10 +1429,12 @@ export async function openAccountRestConnection(
       requestedFile,
       reactionProbe,
       beforeDispatch,
+      validateBeforeSend,
     }: {
       requestedFile?: string;
       reactionProbe?: "ownership" | "snapshot";
       beforeDispatch?: () => void;
+      validateBeforeSend?: NativeRequestInit["validateBeforeSend"];
     } = {},
   ) {
     const load = await historyWriter.begin(channelId);
@@ -1441,7 +1443,10 @@ export async function openAccountRestConnection(
     try {
       active.throwIfAborted();
       beforeDispatch?.();
-      const post = await posts.getPost({ postId }, { signal: active });
+      const options: NativeRequestInit = { signal: active };
+      if (validateBeforeSend) options.validateBeforeSend = validateBeforeSend;
+      if (beforeDispatch) options.onNativeSend = beforeDispatch;
+      const post = await posts.getPost({ postId }, options);
       if (
         reactionProbe === "ownership" &&
         post.userId !== userId &&
@@ -4788,24 +4793,35 @@ export async function openAccountRestConnection(
       quote(target, signal) {
         return backgroundPage.quote(signal, async (beforeDispatch) => {
           const { channelId, postId, sourceChannelId, sourcePostId } = target;
-          const source = await syncState<{
-            channelId: string;
-            postId: string;
-          } | null>({
-            kind: "missingQuote",
-            channelId,
-            postId,
-          });
-          signal.throwIfAborted();
-          if (
-            source?.channelId !== sourceChannelId ||
-            source.postId !== sourcePostId
-          )
-            return "stale" as const;
-          beforeDispatch();
-          await refreshStoredPost(sourceChannelId, sourcePostId, signal, {
-            beforeDispatch,
-          });
+          const stale = Symbol("stale permalink");
+          const validateBeforeSend = async () => {
+            beforeDispatch();
+            const source = await syncState<{
+              channelId: string;
+              postId: string;
+            } | null>({
+              kind: "missingQuote",
+              channelId,
+              postId,
+            });
+            signal.throwIfAborted();
+            if (
+              source?.channelId !== sourceChannelId ||
+              source.postId !== sourcePostId
+            )
+              throw stale;
+          };
+          try {
+            // Avoid preparing a native request for an already stored original.
+            await validateBeforeSend();
+            await refreshStoredPost(sourceChannelId, sourcePostId, signal, {
+              beforeDispatch,
+              validateBeforeSend,
+            });
+          } catch (error) {
+            if (error === stale) return "stale" as const;
+            throw error;
+          }
           return "requested" as const;
         });
       },

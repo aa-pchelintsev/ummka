@@ -118,9 +118,13 @@ export function accountBackgroundPages(server: string, user: string) {
     return enqueue(quoteReads, signal, async () => {
       // A concurrent page can install a deadline while SQLite is reading
       // the parent or reserving the history ticket. Repeat both after waiting.
-      const deferred = new Error("Quote deferred by the account rate limit");
+      // The generated client wraps dispatch failures. Track deferral on
+      // this attempt independently of the transport's error representation.
+      let deferred = false;
       function beforeDispatch() {
-        if (rateLimits.has(account)) throw deferred;
+        if (!rateLimits.has(account)) return;
+        deferred = true;
+        throw new Error("Quote deferred by the account rate limit");
       }
       for (;;) {
         for (
@@ -130,9 +134,10 @@ export function accountBackgroundPages(server: string, user: string) {
         )
           await waitForActiveRead(signal, pending);
         try {
+          deferred = false;
           return await concurrent(signal, () => read(beforeDispatch));
         } catch (error) {
-          if (error !== deferred) throw error;
+          if (!deferred) throw error;
         }
       }
     });

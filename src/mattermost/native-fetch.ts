@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 type Head = { status: number; headers: [string, string][]; hasBody: boolean };
 export type NativeRequestInit = RequestInit & {
+  validateBeforeSend?: () => Promise<void>;
   onNativeSend?: () => void;
   composerPreferenceReservation?: number;
 };
@@ -107,9 +108,17 @@ export async function nativeFetch(
     );
     return cancelling;
   }
-  if (signal.aborted) {
+  // An optional read can become obsolete while the native exchange is
+  // being prepared. Release it before propagating the caller's decision.
+  try {
+    signal.throwIfAborted();
+    if (init?.validateBeforeSend) {
+      await init.validateBeforeSend();
+      signal.throwIfAborted();
+    }
+  } catch (error) {
     await cancelNative();
-    throw signal.reason;
+    throw error;
   }
 
   let finished = false;

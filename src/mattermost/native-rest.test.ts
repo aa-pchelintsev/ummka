@@ -9503,7 +9503,7 @@ test.each([200, 403, 404])(
       await read();
       expect(get).toHaveBeenCalledExactlyOnceWith(
         { postId: sourcePostId },
-        { signal: account.lifetime },
+        expect.objectContaining({ signal: account.lifetime }),
       );
       expect(ipc).toHaveBeenCalledWith("store_channel_history_changes", {
         rid: 41,
@@ -9527,7 +9527,11 @@ test.each([200, 403, 404])(
   },
 );
 
-test.each(["history_sync", "begin_channel_history_load"])(
+test.each([
+  "history_sync",
+  "begin_channel_history_load",
+  "prepare_rest_request",
+])(
   "a concurrent 429 during %s defers the original and rechecks the link before dispatch",
   async (stage) => {
     vi.useFakeTimers();
@@ -9544,11 +9548,6 @@ test.each(["history_sync", "begin_channel_history_load"])(
     const account = await openAccountRestConnection(server, userId);
     const owner = factory.mock.calls[0][1];
     factory.mockRestore();
-    const get = vi
-      .spyOn(PostsApi.prototype, "getPost")
-      .mockRejectedValue(
-        new ResponseError(new Response(null, { status: 404 })),
-      );
     const { accountBackgroundPages } = await import("./thread-history-sync.ts");
     const page = accountBackgroundPages(server, userId);
     let release!: () => void;
@@ -9563,6 +9562,9 @@ test.each(["history_sync", "begin_channel_history_load"])(
           ? { channelId: target.sourceChannelId, postId: target.sourcePostId }
           : null;
       if (command === "begin_channel_history_load") return 7;
+      if (command === "prepare_rest_request") return 8;
+      if (command === "send_rest_request")
+        return { status: 404, headers: [], hasBody: false };
       if (command === "store_channel_history_changes")
         return { kind: "applied", confirmed: [], changes: [] };
     });
@@ -9580,13 +9582,22 @@ test.each(["history_sync", "begin_channel_history_load"])(
       ).rejects.toBe(limit);
       release();
       await vi.advanceTimersByTimeAsync(29999);
-      expect(get).not.toHaveBeenCalled();
+      expect(ipc.mock.calls.map(([cmd]) => cmd)).not.toContain(
+        "send_rest_request",
+      );
       expect(checks).toBe(1);
       await vi.advanceTimersByTimeAsync(1);
       await expect(original).resolves.toBe("stale");
       expect(checks).toBe(2);
-      expect(get).not.toHaveBeenCalled();
-      if (stage === "begin_channel_history_load")
+      expect(ipc.mock.calls.map(([cmd]) => cmd)).not.toContain(
+        "send_rest_request",
+      );
+      if (stage === "prepare_rest_request")
+        expect(ipc).toHaveBeenCalledWith("cancel_rest_request", {
+          connection: 41,
+          exchange: 8,
+        });
+      if (stage !== "history_sync")
         expect(ipc).toHaveBeenCalledWith(
           "cancel_channel_history_load",
           expect.anything(),
@@ -9594,9 +9605,62 @@ test.each(["history_sync", "begin_channel_history_load"])(
     } finally {
       release();
       await vi.advanceTimersByTimeAsync(30000);
-      get.mockRestore();
+
       await account.close();
       vi.useRealTimers();
+    }
+  },
+);
+
+test.each(["missing", "changed", "valid"])(
+  "a prepared original rechecks a %s link at native dispatch",
+  async (state) => {
+    const factory = vi.spyOn(history, "accountHistorySync");
+    ipc.mockResolvedValueOnce(41);
+    const account = await openAccountRestConnection(
+      "https://quote-dispatch.test",
+      "u".repeat(26),
+    );
+    const owner = factory.mock.calls[0][1];
+    factory.mockRestore();
+    const target = {
+      channelId: "c".repeat(26),
+      postId: "p".repeat(26),
+      sourceChannelId: "s".repeat(26),
+      sourcePostId: "r".repeat(26),
+    };
+    const source = {
+      channelId: target.sourceChannelId,
+      postId: target.sourcePostId,
+    };
+    let saved: typeof source | null = source;
+    ipc.mockImplementation(async (command) => {
+      if (command === "history_sync") return saved;
+      if (command === "begin_channel_history_load") {
+        if (state === "missing") saved = null;
+        if (state === "changed") saved = { ...source, postId: "x".repeat(26) };
+        return 7;
+      }
+      if (command === "prepare_rest_request") return 8;
+      if (command === "send_rest_request")
+        return { status: 404, headers: [], hasBody: false };
+      if (command === "store_channel_history_changes")
+        return { kind: "applied", confirmed: [], changes: [] };
+    });
+    try {
+      const outcome = await owner.quote(target, account.lifetime);
+      const commands = ipc.mock.calls.map(([cmd]) => cmd);
+      if (state === "valid") {
+        expect(outcome).toBe("requested");
+        expect(commands).toContain("send_rest_request");
+      } else {
+        expect(commands).not.toContain("send_rest_request");
+        expect(outcome).toBe("stale");
+        expect(commands).toContain("cancel_channel_history_load");
+        expect(commands).toContain("cancel_rest_request");
+      }
+    } finally {
+      await account.close();
     }
   },
 );
