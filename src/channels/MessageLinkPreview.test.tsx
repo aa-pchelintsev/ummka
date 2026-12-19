@@ -682,8 +682,12 @@ function quoteReader() {
     .mockResolvedValue(null);
   const connection = {
     readPermalinkPost: vi.fn(
-      (_channel: string, _post: string, online: boolean) =>
-        online ? remote() : local(),
+      (
+        _channel: string,
+        _post: string,
+        online: boolean,
+        _signal: AbortSignal,
+      ) => (online ? remote() : local()),
     ),
     readSavedProfiles: vi
       .fn()
@@ -875,7 +879,10 @@ test("a local quote can finish during backoff and an in-flight retry cannot cros
     expect(reader.remote).toHaveBeenCalledTimes(3);
     await act(async () => local.resolve(source));
     expect(screen.getByText("Private release")).toBeTruthy();
+    const signal = reader.connection.readPermalinkPost.mock.calls.at(-1)?.[3];
+    expect(signal?.aborted).toBe(false);
     act(() => reader.change({ kind: "left" }));
+    expect(signal?.aborted).toBe(true);
     await act(async () => remote.resolve(source));
     expect(screen.queryByText("Private release")).toBeNull();
   } finally {
@@ -904,3 +911,42 @@ test("a local commit during a failed quote check appears before retry", async ()
     vi.useRealTimers();
   }
 });
+
+test.each(["deletion", "thread cutoff"])(
+  "an unrelated %s fences a late local read without changing Retry-After",
+  async (event) => {
+    vi.useFakeTimers();
+    try {
+      const reader = quoteReader();
+      const local = pendingQuote();
+      reader.local.mockReturnValueOnce(local.promise);
+      reader.remote.mockRejectedValueOnce(
+        new ResponseError(
+          new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
+          "Busy",
+        ),
+      );
+      renderQuote(reader.connection);
+      await tick(1000);
+      const other = "z".repeat(26);
+      act(() => {
+        if (event === "deletion")
+          reader.change({ kind: "deleted", postId: other });
+        else
+          reader.notify(undefined, [], undefined, undefined, undefined, [
+            { kind: "cutoff", rootId: other, time: source.createAt },
+          ]);
+      });
+      await act(async () => local.resolve(source));
+      await tick(3999);
+      expect(screen.queryByText("Private release")).toBeNull();
+      expect(reader.remote).toHaveBeenCalledOnce();
+      await tick(1);
+      expect(screen.getByText("Updated quote")).toBeTruthy();
+      expect(reader.remote).toHaveBeenCalledTimes(2);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  },
+);

@@ -103,7 +103,9 @@ function Permalink({
     const owner = new AbortController();
     let revision = 0;
     let teamVisible = true;
-    let checking: { localChanged: boolean } | undefined;
+    let checking:
+      | { controller: AbortController; localChanged: boolean }
+      | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let delay = 1000;
     function cancelRetry() {
@@ -112,12 +114,12 @@ function Permalink({
       delay = 1000;
     }
     let sourcePost = seed?.post;
-    function getPost(remote: boolean) {
+    function getPost(remote: boolean, signal = owner.signal) {
       return connection.readPermalinkPost(
         channelId,
         postId,
         remote,
-        owner.signal,
+        signal,
         ["O", "P"].includes(channelType) ? team : undefined,
       );
     }
@@ -184,11 +186,15 @@ function Permalink({
     }
     async function check() {
       if (retry !== undefined) return;
-      const attempt = { localChanged: false };
+      checking?.controller.abort();
+      const attempt = {
+        controller: new AbortController(),
+        localChanged: false,
+      };
       checking = attempt;
       let post: LocalPost | null;
       try {
-        post = await getPost(true);
+        post = await getPost(true, attempt.controller.signal);
       } catch (error) {
         if (error instanceof ResponseError) void releaseErrorBody(error);
         if (checking !== attempt || owner.signal.aborted) return;
@@ -225,11 +231,15 @@ function Permalink({
       else if (checking) checking.localChanged = true;
       else void saved();
     }
-    function invalidate() {
+    function clearProjection() {
+      checking?.controller.abort();
       checking = undefined;
-      cancelRetry();
       revision++;
       setQuoted(undefined);
+    }
+    function invalidate() {
+      cancelRetry();
+      clearProjection();
     }
     function removed(ids: string[]) {
       if (
@@ -240,7 +250,9 @@ function Permalink({
         return true;
       }
       if (ids.length && !sourcePost) {
-        invalidate();
+        // The deleted post might be the unknown root. Fence old reads
+        // without skipping the server's deadline for the next check.
+        clearProjection();
         read(online);
         return true;
       }
@@ -281,11 +293,17 @@ function Permalink({
                     item.rootId === postId))),
           )
         ) {
-          invalidate();
-          read(false);
+          const interrupted = !sourcePost && !!checking;
+          if (sourcePost) invalidate();
+          else clearProjection();
+          read(interrupted);
           return;
         }
-        if (source === owner.signal) return;
+        if (
+          source === owner.signal ||
+          (source && source === checking?.controller.signal)
+        )
+          return;
         if (!changes || changes.some((row) => row.id === postId)) read(false);
       },
       undefined,
@@ -313,6 +331,7 @@ function Permalink({
     if (!seed && teamVisible) void saved();
     return () => {
       cancelRetry();
+      checking?.controller.abort();
       unsubscribe();
       owner.abort();
     };
