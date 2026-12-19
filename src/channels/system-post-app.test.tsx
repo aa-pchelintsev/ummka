@@ -168,6 +168,46 @@ test("cold root waits until the focused row enters the actual viewport; the next
     reply.id,
   ]);
 });
+test("a scroll burst rechecks the linked post before acknowledging it", async () => {
+  device.visible = false;
+  queue.push({ id: "burst", href: href(root.id) });
+  boot();
+  await waitFor(() =>
+    expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+      root.id,
+    ),
+  );
+  const row = document.activeElement as HTMLElement;
+  let reads = 0;
+  Object.defineProperty(row, "getBoundingClientRect", {
+    configurable: true,
+    value: () => {
+      reads++;
+      return new DOMRect(0, device.visible ? 20 : 550, 400, 45);
+    },
+  });
+  const scroll = () => row.dispatchEvent(new Event("scroll"));
+  device.visible = true;
+  act(() => {
+    for (let i = 0; i < 100; ++i) scroll();
+    device.visible = false;
+    scroll();
+  });
+  expect(reads).toBe(1);
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(reads).toBeGreaterThan(1);
+  expect(acks).toEqual([]);
+  device.visible = true;
+  fireEvent.scroll(row);
+  await waitFor(() =>
+    expect(acks).toEqual([{ id: "burst", row: root.id, thread: false }]),
+  );
+});
+
 const hasBackgroundAccounts =
   targetPlatform === "darwin" || targetPlatform === "linux";
 

@@ -33,7 +33,6 @@ import {
   isClosingTeamAccess,
   type TeamSettingsVerifications,
 } from "../entry/team-settings-verifications.ts";
-import type { SystemPostRequest } from "../entry/use-system-permalink.tsx";
 import { resolveAccountDisplayTimezone } from "../mattermost/account-display-timezone.ts";
 import { savedChannelPermissions } from "../mattermost/channel-permissions.ts";
 import type { ChannelPostChange } from "../mattermost/channel-post-records.ts";
@@ -221,12 +220,7 @@ import type {
   openThreadReplyWindow,
   RemovedThreadRoot,
 } from "./thread-reply-window.ts";
-import {
-  channelPositionVisible,
-  focusedPostPosition,
-  type LinkDestinationPosition,
-  timelinePostPosition,
-} from "./timeline-link-position.ts";
+import { focusedPostPosition } from "./timeline-link-position.ts";
 import {
   type ChannelHistoryAccess,
   confirmHistoryBodies,
@@ -260,6 +254,7 @@ import {
   useCustomSidebarCategories,
 } from "./use-custom-sidebar-categories.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
+import { useLinkDestination } from "./use-link-destination.ts";
 import { useLiveChannelAudience } from "./use-live-channel-audience.ts";
 import {
   OwnPublishedPost,
@@ -436,10 +431,6 @@ export function ChannelsWorkspace({
   const retryEvents = events?.retry;
   const eventThread = useRef<OpenThreadSession | null>(null);
   const host = useRef<HTMLDivElement>(null);
-  const linkDestination = useRef<{
-    request: SystemPostRequest;
-    position: LinkDestinationPosition;
-  }>(null);
   const accountButton = useRef<HTMLButtonElement>(null);
   const bearButton = useRef<HTMLButtonElement>(null);
   const draftField = useRef<HTMLTextAreaElement>(null);
@@ -1733,9 +1724,6 @@ export function ChannelsWorkspace({
     host,
     draftField,
     closeRoute,
-  });
-  const reopenLandedConversation = useEffectEvent((id: string) => {
-    void reopen.open(id);
   });
   function choose(
     id: string,
@@ -3678,213 +3666,22 @@ export function ChannelsWorkspace({
         }
       : back.native,
   );
-  useEffect(() => {
-    const request = position?.system;
-    if (
-      !request ||
-      request !== workspace.systemPost ||
-      request.signal.aborted
-    ) {
-      const previous = linkDestination.current;
-      if (previous && previous.request === workspace.systemPost)
-        previous.request.showPendingActions();
-      linkDestination.current = null;
-      return;
-    }
-    const destination =
-      linkDestination.current?.request === request
-        ? linkDestination.current
-        : { request, position: "absent" as LinkDestinationPosition };
-    linkDestination.current = destination;
-    if (
-      ["unavailable", "forbidden", "inaccessible"].includes(timeline.status)
-    ) {
-      request.stop(
-        timeline.status === "inaccessible" ? "archived" : "unavailable",
-      );
-      return;
-    }
-    if (
-      ["offline", "network", "storage", "superseded", "positionLost"].includes(
-        timeline.status,
-      )
-    ) {
-      request.stop("failed");
-      return;
-    }
-    if (
-      !settings &&
-      (policyIssue || (channelRequest && status === "network"))
-    ) {
-      request.stop("failed");
-      return;
-    }
-    if (channelRequest) {
-      if (directoryDenied || (status === "ready" && !chosen)) {
-        request.stop("unavailable");
-        return;
-      }
-      if (
-        (timeline.status === "ready" && !timeline.page) ||
-        status === "storage"
-      ) {
-        request.stop("failed");
-        return;
-      }
-    }
-    const scene = host.current;
-    const panes = scene?.querySelector<HTMLElement>(".channels-panes");
-    if (!scene || !panes) return;
-    const inThread = Boolean(timeline.focus?.focusedReply);
-    const expectsThread =
-      inThread ||
-      (settings?.collapsedThreads &&
-        position.request.kind === "focus" &&
-        Boolean(position.request.post.rootId));
-    const targetChannel =
-      channelRequest?.channelId ??
-      (position.request.kind === "focus"
-        ? position.request.post.channelId
-        : null);
-    const destinationId = channelRequest?.channelId ?? request.target.postId;
-    if (!destinationId) return;
-
-    const destinationPosition = (): LinkDestinationPosition => {
-      if (channelRequest) {
-        return timeline.status === "ready" &&
-          chosen === channelRequest.channelId &&
-          (!compact || panes.dataset.page === "conversation") &&
-          !overlayOpen &&
-          !search.dialog &&
-          !settingsOpen &&
-          channelPositionVisible(scene, channelRequest.channelId)
-          ? "visible"
-          : "absent";
-      }
-      if (
-        !timeline.focus ||
-        timeline.focus.requestId !== position.request.requestId
-      )
-        return "absent";
-      // Focus can move to the composer before the thread check finishes.
-      if (!request.published) {
-        if (
-          chosen !== targetChannel ||
-          (inThread && timeline.focus.focusedReply !== panePost)
-        )
-          return "absent";
-        return timelinePostPosition(scene, destinationId, inThread);
-      }
-      return focusedPostPosition(scene, destinationId, inThread);
-    };
-    const check = () => {
-      if (
-        request.signal.aborted ||
-        document.visibilityState !== "visible" ||
-        !document.hasFocus() ||
-        document.querySelector("dialog[open]")
-      )
-        return;
-      const page = panes.dataset.page;
-      const covered =
-        (page === "details" && (compact || expectsThread)) ||
-        (compact &&
-          (page === "navigation" || (channelRequest && page === "thread")));
-      if (covered && chosen && chosen === targetChannel) {
-        request.showPendingActions();
-        return;
-      }
-      const location = destinationPosition();
-      if (location === "visible") {
-        if (inThread && confirmedThread !== request) return;
-        if (position.reopenConversation && chosen)
-          reopenLandedConversation(chosen);
-        request.shown(destinationId);
-        return;
-      }
-      if (
-        destination.position === "visible" ||
-        (destination.position === "positioned" && location === "absent")
-      )
-        request.showPendingActions();
-    };
-    let frame: number | null = null;
-    function cancel() {
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-        frame = null;
-      }
-    }
-    const schedule = () => {
-      if (request.signal.aborted) {
-        cancel();
-        return;
-      }
-      // The WebView can position the destination before its window has focus.
-      const location = destinationPosition();
-      if (location === "visible") destination.position = location;
-      else if (destination.position === "absent") {
-        // A modal can have intercepted the ready row's only focus attempt.
-        destination.position =
-          timeline.focus && document.querySelector("dialog[open]")
-            ? "positioned"
-            : location;
-      }
-      if (document.visibilityState !== "visible" || !document.hasFocus()) {
-        cancel();
-        return;
-      }
-      if (frame === null)
-        frame = requestAnimationFrame(() => {
-          frame = null;
-          check();
-        });
-    };
-    window.addEventListener("focus", schedule);
-    window.addEventListener("blur", cancel);
-    document.addEventListener("visibilitychange", schedule);
-    document.addEventListener("close", schedule, true);
-    scene.addEventListener("focusin", schedule);
-    scene.addEventListener("focusout", schedule);
-    scene.addEventListener("scroll", schedule, true);
-    const observer = new ResizeObserver(schedule);
-    observer.observe(scene);
-    for (const viewport of panes.querySelectorAll(".timeline-frame"))
-      observer.observe(viewport);
-    const pageObserver = new MutationObserver(schedule);
-    pageObserver.observe(panes, { attributeFilter: ["data-page"] });
-    schedule();
-    return () => {
-      window.removeEventListener("focus", schedule);
-      window.removeEventListener("blur", cancel);
-      document.removeEventListener("visibilitychange", schedule);
-      document.removeEventListener("close", schedule, true);
-      scene.removeEventListener("focusin", schedule);
-      scene.removeEventListener("focusout", schedule);
-      scene.removeEventListener("scroll", schedule, true);
-      observer.disconnect();
-      pageObserver.disconnect();
-      cancel();
-    };
-  }, [
+  useLinkDestination({
+    host,
     position,
-    workspace.systemPost,
-    timeline.focus,
+    systemPost: workspace.systemPost,
+    timeline,
     panePost,
-    timeline.status,
     confirmedThread,
-    channelRequest,
     compact,
     chosen,
     directoryDenied,
-    status,
-    timeline.page,
+    directoryStatus: status,
     settings,
-    policyIssue,
-    overlayOpen,
-    search.dialog,
-    settingsOpen,
-  ]);
+    policyFailed: Boolean(policyIssue),
+    channelCovered: overlayOpen || Boolean(search.dialog || settingsOpen),
+    onReopen: (id) => void reopen.open(id),
+  });
   const threadRootId = panePost?.rootId ?? panePost?.id ?? null;
   const threadRoom = snapshot?.data.channels.find(
     (room) => room.id === panePost?.channelId,
