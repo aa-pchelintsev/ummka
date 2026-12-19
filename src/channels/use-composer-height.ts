@@ -2,12 +2,12 @@ import { type RefObject, useLayoutEffect, useRef } from "react";
 
 // Older WKWebViews ignore field-sizing. Shrinking the live textarea to
 // measure it also expands the timeline and can move the reader off the end.
-function measureText(field: HTMLTextAreaElement) {
+function measureText(box: HTMLElement, field: HTMLTextAreaElement) {
   const copy = document.createElement("textarea");
   copy.rows = 1;
   copy.value = field.value;
   copy.style.cssText = "position:absolute;visibility:hidden;overflow:hidden";
-  field.after(copy);
+  box.insertBefore(copy, field.nextSibling);
   const height = copy.scrollHeight;
   copy.remove();
   field.style.height = `${height}px`;
@@ -49,7 +49,7 @@ export function useComposerHeight(
         width = body.clientWidth;
         text = field.value;
         line = nextLine;
-        if (!nativeSize && !preview) measureText(field);
+        if (!nativeSize && !preview) measureText(box, field);
       }
       const height =
         pane.clientHeight - parseFloat(getComputedStyle(pane).paddingBottom);

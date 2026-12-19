@@ -312,18 +312,31 @@ test.each([
     type Fit = (
       entries: Pick<ResizeObserverEntry, "target" | "contentRect">[],
     ) => void;
-    const fits = new Map<Element, Fit>();
+    // The viewport and the composer can watch the same frame.
+    const observers = new Map<Element, Set<Fit>>();
+    function resize(target: Element): Fit | undefined {
+      const callbacks = observers.get(target);
+      if (!callbacks?.size) return;
+      return (entries) => {
+        for (const fit of callbacks) fit(entries);
+      };
+    }
     vi.stubGlobal(
       "ResizeObserver",
       class {
         constructor(private readonly fit: Fit) {}
         observe(target: Element) {
-          fits.set(target, this.fit);
+          const callbacks = observers.get(target) ?? new Set<Fit>();
+          callbacks.add(this.fit);
+          observers.set(target, callbacks);
         }
         unobserve(target: Element) {
-          fits.delete(target);
+          observers.get(target)?.delete(this.fit);
         }
-        disconnect() {}
+        disconnect() {
+          for (const callbacks of observers.values())
+            callbacks.delete(this.fit);
+        }
       },
     );
     const connection = mount(true);
@@ -345,7 +358,7 @@ test.each([
     const pane = thread.getByRole("region", { name: "Replies" });
     const row = (await thread.findByText(reply.message)).closest("article");
     if (!row) throw Error("Missing reply row");
-    const fit = pane.parentElement && fits.get(pane.parentElement);
+    const fit = pane.parentElement && resize(pane.parentElement);
     if (!fit) throw Error("The thread viewport should observe its frame");
     let top = before;
     let quoteHeight = 0;
@@ -401,7 +414,7 @@ test.each([
       before === 400 ? delivered + quoteHeight : delivered,
     );
     const group = row.closest(".timeline-day-group");
-    const resizeGroup = group && fits.get(group);
+    const resizeGroup = group && resize(group);
     if (!group || !resizeGroup) throw Error("Missing reply size observer");
     fireEvent.scroll(pane);
     quoteHeight += 37;
@@ -416,7 +429,7 @@ test.each([
     if (before === 160) {
       // The visible reply moves while two cards in one day exchange height.
       const nested = row.closest(".thread-reply");
-      const resizeRow = nested && fits.get(nested);
+      const resizeRow = nested && resize(nested);
       if (!nested || !resizeRow)
         throw Error("Missing nested reply size observer");
       replyOffset += 30;

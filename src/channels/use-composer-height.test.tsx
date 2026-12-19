@@ -56,6 +56,9 @@ function Composer({
 }
 
 test("a restored draft grows and shrinks without field-sizing or ResizeObserver", () => {
+  vi.spyOn(Element.prototype, "after").mockImplementation(() => {
+    throw Error("Element.after is unavailable in Chrome 51");
+  });
   vi.spyOn(CSS, "supports").mockReturnValue(false);
   vi.stubGlobal("ResizeObserver", undefined);
   vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(320);
