@@ -1448,7 +1448,10 @@ fn upgrades_populated_history_and_refreshes_only_confirmed_origin() -> Result<()
 
 #[test]
 fn webhook_author_backfills_on_equal_revision_and_clears_on_edit() -> Result<(), HistoryError> {
-    use crate::history::{posts::WebhookAuthor, schema::MIGRATIONS};
+    use crate::history::{
+        posts::{UserIcon, WebhookAuthor},
+        schema::MIGRATIONS,
+    };
     let root = tempfile::tempdir().unwrap();
     let alice = account(URL, ALICE);
     let prior = &MIGRATIONS[..105];
@@ -1473,7 +1476,7 @@ fn webhook_author_backfills_on_equal_revision_and_clears_on_edit() -> Result<(),
         post.from_webhook = Some(true);
         post.webhook_author = Some(WebhookAuthor {
             username: name.map(str::to_owned),
-            use_user_icon: false,
+            user_icon: Some(UserIcon::Desktop),
         });
         PostChange::Save(post)
     };
@@ -1491,10 +1494,9 @@ fn webhook_author_backfills_on_equal_revision_and_clears_on_edit() -> Result<(),
     let post = view.read_post(ROOT)?.unwrap();
     assert_eq!(post.user_id, ALICE);
     assert_eq!(post.message, "cached");
-    assert_eq!(
-        post.webhook_author.unwrap().username.as_deref(),
-        Some("controller")
-    );
+    let author = post.webhook_author.unwrap();
+    assert_eq!(author.username.as_deref(), Some("controller"));
+    assert_eq!(author.user_icon, Some(UserIcon::Desktop));
     apply(&mut view, CHANNEL, &[observed(52, None)])?;
     apply(&mut view, CHANNEL, &[observed(51, Some("late"))])?;
     assert_eq!(
