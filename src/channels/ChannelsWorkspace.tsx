@@ -97,6 +97,7 @@ import {
 import { CreateTeamChannelDialog } from "./CreateTeamChannelDialog.tsx";
 import { cardCommandsFor } from "./card-commands.ts";
 import { channelBookmarkAccess } from "./channel-bookmark-access.ts";
+import { firstTeamChannel, openingChannel } from "./channel-destination.ts";
 import { channelDraftActions } from "./channel-draft-actions.ts";
 import {
   createListReadings,
@@ -310,11 +311,7 @@ import { authorsFor } from "./warm-author-profiles.ts";
 import type { WorkingDraftRow } from "./working-draft-selection.ts";
 import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
-import {
-  openingChannel,
-  workspaceFailure,
-  workspaceProfileQuery,
-} from "./workspace-data.ts";
+import { workspaceFailure, workspaceProfileQuery } from "./workspace-data.ts";
 import { workspaceResultOpening } from "./workspace-result-opening.ts";
 import "./workspace.css";
 
@@ -1865,13 +1862,7 @@ export function ChannelsWorkspace({
     const target =
       previous ??
       (canJoin === "denied"
-        ? openingChannel(
-            {
-              selectedChannel: null,
-              data: { ...sidebar.data, channels: available },
-            },
-            language,
-          )?.id
+        ? firstTeamChannel(available, language)?.id
         : available.find(
             (room) => room.kind === "O" && room.name === "town-square",
           )?.id);

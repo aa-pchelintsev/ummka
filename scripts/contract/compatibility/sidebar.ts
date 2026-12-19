@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import {
-  openingChannel,
-  workspaceProfileQuery,
-} from "../../../src/channels/workspace-data.ts";
+import { openingChannel } from "../../../src/channels/channel-destination.ts";
+import { workspaceProfileQuery } from "../../../src/channels/workspace-data.ts";
 import { accountSidebarCategories } from "../../../src/mattermost/account-sidebar-categories.ts";
 import { indexChannelProfiles } from "../../../src/mattermost/channel-profiles.ts";
 import { prepareKnownConversationSearch } from "../../../src/mattermost/known-conversation-search.ts";

@@ -2,7 +2,7 @@ import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import { directPartnerId } from "../mattermost/channel-profiles.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
-import { openingChannel } from "./workspace-data.ts";
+import { firstTeamChannel } from "./channel-destination.ts";
 
 type CloseContext = {
   id: string;
@@ -19,13 +19,7 @@ async function desktopCloseDestination(
   const channels = sidebar.data.channels.filter(
     (room) => !room.deleteAt && room.id !== closedId,
   );
-  const first = openingChannel(
-    {
-      selectedChannel: null,
-      data: { ...sidebar.data, channels },
-    },
-    language,
-  );
+  const first = firstTeamChannel(channels, language);
   if (first) return first.id;
   if (!channels.length) return null;
 

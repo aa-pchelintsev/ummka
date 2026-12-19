@@ -6,12 +6,12 @@ import type {
 } from "../mattermost/local-history.ts";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import { workspacePreferences } from "../mattermost/workspace-preferences.ts";
+import { openingChannel } from "./channel-destination.ts";
 import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 import { readingPosition } from "./timeline-viewport.ts";
 import {
   observeWorkspaceRead,
-  openingChannel,
   readTimelineEdge,
   type WorkspaceRead,
   workspaceFailure,
