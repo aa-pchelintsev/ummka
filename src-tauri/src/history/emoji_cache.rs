@@ -51,6 +51,9 @@ impl AccountHistory {
             if !path.is_file() {
                 return Ok(true);
             }
+            if path.metadata().is_ok_and(|meta| meta.permissions().readonly()) {
+                return Ok(false);
+            }
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let fresh: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM emoji WHERE id=? AND expires>?)",
@@ -95,6 +98,15 @@ impl AccountHistory {
     }
 
     pub(crate) fn restore_listed_emoji(&mut self, ids: &[String]) -> Result<(), HistoryError> {
+        // The normal case is a read on an empty table, even on a fresh login.
+        let listed = serde_json::to_string(ids).expect("emoji ids");
+        let matches = self.read(|tx| {
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM deleted_emoji WHERE emoji_id IN (SELECT value FROM json_each(?)))",
+                [listed], |row| row.get::<_,bool>(0))
+        })?;
+        if !matches {
+            return Ok(());
+        }
         self.write(|tx| {
             let mut restore = tx.prepare_cached("DELETE FROM deleted_emoji WHERE emoji_id=?")?;
             for id in ids {

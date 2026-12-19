@@ -189,18 +189,26 @@ function createCatalog(account: EmojiCatalogAccount) {
         }
         denied = false;
         const entries = entriesOf(answer);
-        // Only a page requested after the miss can correct a lagging replica.
-        const listedAgain = entries
-          .filter((entry) => missingAtStart?.has(entry.id))
-          .map((entry) => entry.id);
-        if (listedAgain.length) {
-          await account.imageSources?.restoreListedEmoji?.(listedAgain);
+        // A first page may also correct a persisted miss from an earlier login.
+        // Exclude any ID that disappeared while this page was in flight.
+        const listed = entries
+          .map(({ id }) => id)
+          .filter((id) => !browse.missing?.has(id) || missingAtStart?.has(id));
+        if (listed.length && account.imageSources?.restoreListedEmoji) {
+          try {
+            await account.imageSources.restoreListedEmoji(listed);
+          } catch {
+            // An unavailable local store must not interrupt remote paging.
+            listed.length = 0;
+          }
           if (owner.signal.aborted) return;
         }
         let missing = browse.missing;
-        if (listedAgain.length) {
+        if (missingAtStart?.size && listed.length) {
           const retained = new Set(missing);
-          for (const id of listedAgain) retained.delete(id);
+          for (const id of listed) {
+            if (missingAtStart.has(id)) retained.delete(id);
+          }
           missing = retained;
         }
         const before = received.size;

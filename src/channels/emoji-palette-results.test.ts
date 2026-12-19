@@ -432,8 +432,31 @@ test("a missing Recent ID survives disabled access until a newer page lists it a
   expect(model.getSnapshot().browse.missing?.has(row(0).id)).toBe(true);
   expect(confirmMissingEmoji).not.toHaveBeenCalled();
   await model.refresh();
-  expect(restoreListedEmoji).toHaveBeenCalledExactlyOnceWith([row(0).id]);
+  expect(restoreListedEmoji.mock.calls).toEqual([[[row(0).id]], [[row(0).id]]]);
   expect(model.getSnapshot().browse.entries[0].id).toBe(row(0).id);
   expect(model.getSnapshot().browse.missing?.has(row(0).id)).toBe(false);
+  model.close();
+});
+
+test("the first signed page after reconnect restores a persisted replica miss before warming", async () => {
+  const api = account();
+  api.readCustomEmojiPage.mockResolvedValue(response(0, 2));
+  const order: string[] = [];
+  const model = openEmojiPaletteResults({
+    ...api,
+    imageSources: {
+      peek: () => undefined,
+      acquire: vi.fn(),
+      async restoreListedEmoji(ids) {
+        expect(ids).toEqual([row(0).id, row(1).id]);
+        order.push("listed");
+      },
+      async prefetchEmoji(id) {
+        order.push(id);
+      },
+    },
+  });
+  await model.refresh();
+  expect(order).toEqual(["listed", row(0).id, row(1).id]);
   model.close();
 });

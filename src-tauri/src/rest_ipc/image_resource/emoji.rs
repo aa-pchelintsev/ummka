@@ -4,6 +4,7 @@ use crate::{
     sessions::AccountSessions,
 };
 use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
 use tokio::sync::Semaphore;
 
 pub(super) const BACKGROUND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -11,7 +12,7 @@ const TRANSFER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10)
 const MEMORY_BYTES: usize = 12 * 1024 * 1024;
 
 pub(in crate::rest_ipc) struct EmojiCache {
-    pub(super) transfers: Semaphore,
+    pub(in crate::rest_ipc) transfers: Semaphore,
     memory: Mutex<VecDeque<(String, Arc<EmojiImage>)>>,
 }
 
@@ -178,10 +179,14 @@ pub(super) async fn read(
     }
     let key = id.to_owned();
     if background {
-        if !owner
-            .with_history(sessions, move |history| history.can_warm_emoji(&key))
-            .await
-            .unwrap_or(false)
+        if state.retry_ms().is_some() {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        if state.cache_unwritable.load(Ordering::Relaxed)
+            || !owner
+                .with_history(sessions, move |history| history.can_warm_emoji(&key))
+                .await
+                .unwrap_or(false)
         {
             return Ok(None);
         }
@@ -226,6 +231,9 @@ pub(super) async fn read(
             .map_err(|_| StatusCode::FORBIDDEN)?;
     }
     let mut response = result?;
+    if state.missing.lock().unwrap().contains(id) {
+        return Err(StatusCode::NOT_FOUND);
+    }
     if let Some(expires) = response
         .extensions_mut()
         .remove::<std::time::SystemTime>()
@@ -251,12 +259,20 @@ pub(super) async fn read(
             history.cache_emoji(&key, &saved, background)
         });
         if background {
-            let _ = save.await;
+            if save.await.is_err() {
+                state.cache_unwritable.store(true, Ordering::Relaxed);
+            }
         } else {
             cache.remember(id, image);
-            // A busy cache must not turn a completed transfer into a protocol timeout.
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), save).await;
+            // A successful foreground write can resume warming after a storage failure.
+            let stored = tokio::time::timeout(std::time::Duration::from_secs(2), save).await;
+            state
+                .cache_unwritable
+                .store(!matches!(stored, Ok(Ok(()))), Ordering::Relaxed);
         }
+    }
+    if state.missing.lock().unwrap().contains(id) {
+        return Err(StatusCode::NOT_FOUND);
     }
     Ok((!background).then_some(response))
 }
@@ -670,6 +686,99 @@ mod tests {
         };
         tokio::join!(biased; background,wave(),wave(),wave(),tile);
         assert_eq!(gets, 1);
+    }
+
+    #[tokio::test]
+    async fn confirmed_deletion_wins_over_a_held_foreground_body() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
+        let site = "https://held.example.test";
+        let user = "a".repeat(26);
+        sessions.activate(site, &user, "test").await.unwrap();
+        let owner = Session::new(
+            RestConnection::new(site)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap(),
+        );
+        let id = "b".repeat(26);
+        let held = tokio::sync::Notify::new();
+        let release = tokio::sync::Notify::new();
+        let tile = read(&owner, &sessions, &id, false, async {
+            held.notify_one();
+            release.notified().await;
+            Ok(Response::builder()
+                .header("Content-Type", "image/png")
+                .extension(SystemTime::now() + Duration::from_secs(60))
+                .body(vec![7])
+                .unwrap())
+        });
+        let remove = async {
+            held.notified().await;
+            discard(&owner, &sessions, id.clone()).await.unwrap();
+            release.notify_one();
+        };
+        let (response, ()) = tokio::join!(tile, remove);
+        assert_eq!(response.unwrap_err(), StatusCode::NOT_FOUND);
+        assert!(owner.emoji.get(&id).is_none());
+    }
+
+    #[tokio::test]
+    async fn unwritable_emoji_cache_pauses_prefetch_but_keeps_tiles_available() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = using(Arc::new(TestVault::with_history(root.path().to_owned())));
+        let site = "https://storage.example.test";
+        let user = "a".repeat(26);
+        sessions.activate(site, &user, "test").await.unwrap();
+        let owner = Session::new(
+            RestConnection::new(site)
+                .unwrap()
+                .for_account(&sessions, &user)
+                .await
+                .unwrap(),
+        );
+        let fetch = || async {
+            Ok(Response::builder()
+                .header("Content-Type", "image/png")
+                .extension(SystemTime::now() + Duration::from_secs(60))
+                .body(vec![7])
+                .unwrap())
+        };
+        read(&owner, &sessions, &"a".repeat(26), true, fetch())
+            .await
+            .unwrap();
+        let history = owner.http.open_history(&sessions).await.unwrap();
+        let db = rusqlite::Connection::open(history.emoji_cache_path()).unwrap();
+        db.execute_batch("CREATE TRIGGER blocked BEFORE INSERT ON emoji BEGIN SELECT RAISE(ABORT,'readonly'); END;").unwrap();
+        let mut gets = 0;
+        for _ in 0..2 {
+            for n in 0..10 {
+                read(&owner, &sessions, &format!("{n:026}"), true, async {
+                    gets += 1;
+                    fetch().await
+                })
+                .await
+                .unwrap();
+            }
+        }
+        assert_eq!(gets, 1);
+        let tile = read(&owner, &sessions, &"c".repeat(26), false, fetch())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(tile.body(), &[7]);
+        db.execute_batch("DROP TRIGGER blocked").unwrap();
+        read(&owner, &sessions, &"d".repeat(26), false, fetch())
+            .await
+            .unwrap();
+        read(&owner, &sessions, &"e".repeat(26), true, async {
+            gets += 1;
+            fetch().await
+        })
+        .await
+        .unwrap();
+        assert_eq!(gets, 2);
     }
 
     #[tokio::test]

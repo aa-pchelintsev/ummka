@@ -1692,3 +1692,27 @@ async fn signed_file_rate_limit_pauses_another_windows_emoji_prefetch() {
         Err(ExchangeError::EmojiRetryAfter(60000..=120000))
     ));
 }
+
+#[tokio::test]
+async fn omitted_emoji_is_checked_after_all_slots_were_busy_past_the_transfer_timeout() {
+    use crate::rest_ipc::image_resource::confirm_missing_emoji;
+    let (f, server) = network_fixture().await;
+    let owner = session(&f.view(), f.rid).unwrap();
+    let held = owner.emoji.transfers.acquire_many(6).await.unwrap();
+    let release = async {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        drop(held);
+        let mut socket = server.request(&format!("emoji/{POST}/image")).await;
+        let body = r#"{"id":"app.emoji.get.no_result","status_code":404}"#;
+        socket.write_all(format!(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()
+        ).as_bytes()).await.unwrap();
+        socket.shutdown().await.unwrap();
+    };
+    let (result, ()) = tokio::time::timeout(Duration::from_secs(20), async {
+        tokio::join!(confirm_missing_emoji(f.view(), f.rid, POST.into()), release)
+    })
+    .await
+    .unwrap();
+    assert!(result.unwrap());
+}

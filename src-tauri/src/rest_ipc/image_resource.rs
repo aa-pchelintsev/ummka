@@ -61,28 +61,42 @@ pub(crate) async fn confirm_missing_emoji<R: Runtime>(
     // Only the signed missing-image error identifies a deleted ID. A name can
     // change and page offsets can shift while the picker reads the catalog.
     let verify = async {
-        let _permit = owner
-            .emoji
-            .transfers
-            .acquire()
-            .await
-            .expect("open semaphore");
-        if owner
-            .http
-            .emoji_state()
-            .and_then(|state| state.retry_ms())
-            .is_some()
-        {
-            return false;
+        // Waiting for a fair slot is not evidence that the ID still exists.
+        // Start the transfer deadline at admission and retry a stalled check once.
+        for _ in 0..2 {
+            let _permit = owner
+                .emoji
+                .transfers
+                .acquire()
+                .await
+                .expect("open semaphore");
+            let state = owner
+                .http
+                .emoji_state()
+                .ok_or(ExchangeError::UnknownConnection)?;
+            if let Some(ms) = state.retry_ms() {
+                return Err(ExchangeError::EmojiRetryAfter(ms));
+            }
+            let fetch = request_image(&owner.http, &route, &source, ImageRead::CheckMissing);
+            match tokio::time::timeout(emoji::BACKGROUND_TIMEOUT, fetch).await {
+                Ok(Err(StatusCode::NOT_FOUND)) => return Ok(true),
+                Ok(Ok(_)) => return Ok(false),
+                Ok(Err(_)) => {
+                    if let Some(ms) = state.retry_ms() {
+                        return Err(ExchangeError::EmojiRetryAfter(ms));
+                    }
+                    break;
+                }
+                Err(_) => continue,
+            }
         }
-        matches!(
-            request_image(&owner.http, &route, &source, ImageRead::CheckMissing).await,
-            Err(StatusCode::NOT_FOUND)
-        )
+        Err(ExchangeError::Transport(
+            crate::rest::TransportError::Network,
+        ))
     };
     let missing = tokio::select! {
         _ = owner.lifetime.cancelled() => return Err(ExchangeError::Cancelled),
-        result = tokio::time::timeout(emoji::BACKGROUND_TIMEOUT,verify) => result.unwrap_or(false),
+        result = verify => result?,
     };
     if missing {
         emoji::discard(&owner, &sessions, id).await?;
@@ -489,6 +503,16 @@ pub(crate) fn serve<R: Runtime>(
                 );
             let generation = owner.http.hold_image_delivery();
             let live = owner.open_resources();
+            let missing = match &grant.content {
+                Content::Remote {
+                    source: ImageSource::Emoji { id },
+                    ..
+                } => owner
+                    .http
+                    .emoji_state()
+                    .is_some_and(|state| state.missing.lock().unwrap().contains(id)),
+                _ => false,
+            };
             let response = if withdrawn
                 || denied
                 || generation.is_none()
@@ -496,6 +520,8 @@ pub(crate) fn serve<R: Runtime>(
                 || grant.lifetime.is_cancelled()
             {
                 Err(ImageFailure::Status(StatusCode::FORBIDDEN))
+            } else if missing {
+                Err(ImageFailure::Status(StatusCode::NOT_FOUND))
             } else {
                 response
             };
@@ -654,7 +680,11 @@ async fn image_response(
 ) -> Result<Response<Vec<u8>>, StatusCode> {
     // Only the signed Mattermost 404 below can retire an omitted ID.
     if mode == ImageRead::CheckMissing && raw.status() != StatusCode::NOT_FOUND {
-        return Ok(Response::new(Vec::new()));
+        return if raw.status() == StatusCode::OK {
+            Ok(Response::new(Vec::new()))
+        } else {
+            Err(StatusCode::BAD_GATEWAY)
+        };
     }
     let expiry = matches!(source, ImageSource::Emoji { .. })
         .then(|| {

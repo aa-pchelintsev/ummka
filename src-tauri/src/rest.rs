@@ -31,6 +31,7 @@ const MAX_POST_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Default)]
 pub(crate) struct EmojiState {
     pub(crate) persistence: tokio::sync::Mutex<()>,
+    pub(crate) cache_unwritable: std::sync::atomic::AtomicBool,
     pub(crate) missing: std::sync::Mutex<std::collections::HashSet<String>>,
     resume: std::sync::Mutex<Option<std::time::Instant>>,
 }
