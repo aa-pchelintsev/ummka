@@ -178,7 +178,9 @@ test("a growing thread notice reveals Send even after the feed has collapsed", a
       }
     },
   );
-  const { container } = render(<Composer thread files format text={long} />);
+  const { container, rerender } = render(
+    <Composer thread files format text={long} />,
+  );
 
   const wrap = container.querySelector(".draft-wrap");
   if (!wrap) throw Error("missing composer");
@@ -202,6 +204,11 @@ test("a growing thread notice reveals Send even after the feed has collapsed", a
   if (!refit) throw Error("The composer must observe the mounted notice");
   refit();
   await waitFor(() => expect(pane.scrollTop).toBeGreaterThan(0));
+  // Scroll back to Check and continue typing without changing the layout.
+  container.querySelector("textarea")?.focus();
+  pane.scrollTop = 0;
+  rerender(<Composer thread files format text={long + "a"} />);
+  expect(pane.scrollTop).toBe(0);
   notice.remove();
   await waitFor(() => expect(observed.has(notice)).toBe(false));
 });

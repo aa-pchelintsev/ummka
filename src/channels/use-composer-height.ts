@@ -41,6 +41,7 @@ export function useComposerHeight(
     let text: string | undefined;
     let line = 0;
     let lastOverflow = 0;
+    let lastThreadOverflow = 0;
     const fit = () => {
       if (!pane.clientHeight || !body.clientWidth) return;
       const nextLine = parseFloat(getComputedStyle(field).lineHeight);
@@ -98,9 +99,14 @@ export function useComposerHeight(
             : overflow;
       }
       lastOverflow = overflow;
-      // A tall notice can also require scrolling the outer thread pane.
-      if (thread && content && wrap.offsetHeight > space)
-        content.scrollTop = content.scrollHeight;
+      // Reveal the draft when the notice pushes it down. Allow scrolling
+      // back to the notice while typing if the layout stays the same.
+      if (thread && content) {
+        const threadOverflow = Math.max(0, wrap.offsetHeight - space);
+        if (threadOverflow > lastThreadOverflow)
+          content.scrollTop = content.scrollHeight;
+        lastThreadOverflow = threadOverflow;
+      }
       if (
         !preview &&
         (changed || resized) &&
