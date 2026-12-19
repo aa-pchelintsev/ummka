@@ -3927,8 +3927,9 @@ test("the channel heading can receive WebKit's pointer focus before a pin-menu c
 });
 
 test.each(
-  ["Mentions", "Saved messages", "Pinned messages"].flatMap((source) =>
-    ["header", "keyboard", "bar"].map((control) => [control, source]),
+  ["Reactions", "Mentions", "Saved messages", "Pinned messages"].flatMap(
+    (source) =>
+      ["header", "keyboard", "bar"].map((control) => [control, source]),
   ),
 )(
   "%s Back cancels a pending %s step before restoring the selected row",
@@ -3964,8 +3965,16 @@ test.each(
             firstInaccessiblePostTime: 0,
           }),
         });
+      } else if (source === "Reactions") {
+        account.readReceivedReactions.mockResolvedValue({
+          membership: "0",
+          items: items.map((post, index) => ({ post, at: 100 - index })),
+          next: null,
+        });
       }
-      const trigger = await screen.findByRole("button", { name: source });
+      const trigger = await screen.findByRole("button", {
+        name: source === "Reactions" ? "Reactions to my messages" : source,
+      });
       await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
       fireEvent.click(trigger);
     }

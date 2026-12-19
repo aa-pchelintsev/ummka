@@ -458,6 +458,7 @@ export function useWorkspaceCollections(
   }
   return {
     view,
+    activity: mentions ?? reactions,
     state,
     mentionState,
     reactionState,
