@@ -242,10 +242,19 @@ function Permalink({
       // body still waiting for its local profile. Revocations bump revision.
       return () => version === revision && !owner.signal.aborted;
     }
-    async function saved() {
+    async function saved(recheck?: { interrupted: boolean }) {
       const current = projection();
       try {
-        await project(await getPost(false), current);
+        const post = await getPost(false);
+        if (!current()) return;
+        // A missing opening body can still arrive. Losing a previously
+        // readable body after a cutoff is a confirmed restriction.
+        if (recheck && !post) {
+          invalidate();
+          return;
+        }
+        if (recheck?.interrupted) read(true);
+        await project(post, current);
       } catch {
         if (current()) setQuoted(undefined);
       }
@@ -311,6 +320,15 @@ function Permalink({
       backoff.current = { at: 0, delay: 1000 };
       clearProjection();
     }
+    function recheckAccess() {
+      const interrupted = !!checking;
+      clearProjection();
+      if (!teamVisible || owner.signal.aborted) return;
+      // Fence any captured snapshot, but preserve Retry-After. A new
+      // membership-checked read can restore the body during backoff.
+      if (!sourcePost && interrupted) read(true);
+      void saved(sourcePost ? { interrupted } : undefined);
+    }
     function removed(ids: string[]) {
       if (
         ids.includes(postId) ||
@@ -320,10 +338,7 @@ function Permalink({
         return true;
       }
       if (ids.length && !sourcePost) {
-        // The deleted post might be the unknown root. Fence old reads
-        // without skipping the server's deadline for the next check.
-        clearProjection();
-        read(online);
+        recheckAccess();
         return true;
       }
       return false;
@@ -332,14 +347,6 @@ function Permalink({
       channelId,
       (source, changes, _order, _started, reaction, access) => {
         if (reaction && !changes?.length && !access?.length) return;
-        if (
-          removed(
-            changes
-              ?.filter((row) => row.kind === "remove")
-              .map((row) => row.id) ?? [],
-          )
-        )
-          return;
         if (
           access?.some(
             (item) =>
@@ -352,6 +359,14 @@ function Permalink({
           invalidate();
           return;
         }
+        if (
+          removed(
+            changes
+              ?.filter((row) => row.kind === "remove")
+              .map((row) => row.id) ?? [],
+          )
+        )
+          return;
         if (
           access?.some((item) => {
             if (item.kind === "unavailable") return !sourcePost;
@@ -366,11 +381,7 @@ function Permalink({
             );
           })
         ) {
-          const interrupted = !sourcePost && !!checking;
-          if (sourcePost) invalidate();
-          else clearProjection();
-          if (interrupted) read(true);
-          if (teamVisible) void saved();
+          recheckAccess();
           return;
         }
         if (

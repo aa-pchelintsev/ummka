@@ -912,21 +912,34 @@ test("a local commit during a failed quote check appears before retry", async ()
   }
 });
 
-test.each(["deletion", "thread cutoff"])(
-  "an unrelated %s fences a late local read without changing Retry-After",
+test.each(["deletion", "thread cutoff", "readable cutoff"])(
+  "recheck saved access after %s without changing Retry-After",
   async (event) => {
     vi.useFakeTimers();
     try {
       const reader = quoteReader();
       const local = pendingQuote();
-      reader.local.mockReturnValueOnce(local.promise);
+      const rootId = "r".repeat(26);
+      const readable = {
+        ...source,
+        rootId,
+        createAt: 300,
+        message: "Still readable",
+      };
+      if (event !== "readable cutoff")
+        reader.local.mockReturnValueOnce(local.promise);
+      if (event !== "thread cutoff") reader.local.mockResolvedValue(readable);
       reader.remote.mockRejectedValueOnce(
         new ResponseError(
           new Response(null, { status: 429, headers: { "Retry-After": "5" } }),
           "Busy",
         ),
       );
-      renderQuote(reader.connection);
+      renderQuote(
+        reader.connection,
+        undefined,
+        event === "readable cutoff" ? await preparedQuote(readable) : reference,
+      );
       await tick(1000);
       const other = "z".repeat(26);
       act(() => {
@@ -934,12 +947,18 @@ test.each(["deletion", "thread cutoff"])(
           reader.change({ kind: "deleted", postId: other });
         else
           reader.notify(undefined, [], undefined, undefined, undefined, [
-            { kind: "cutoff", rootId: other, time: source.createAt },
+            {
+              kind: "cutoff",
+              rootId: event === "readable cutoff" ? rootId : other,
+              time: 100,
+            },
           ]);
       });
       await act(async () => local.resolve(source));
       await tick(3999);
       expect(screen.queryByText("Private release")).toBeNull();
+      if (event !== "thread cutoff")
+        expect(screen.getByText("Still readable")).toBeTruthy();
       expect(reader.remote).toHaveBeenCalledOnce();
       await tick(1);
       expect(screen.getByText("Updated quote")).toBeTruthy();
