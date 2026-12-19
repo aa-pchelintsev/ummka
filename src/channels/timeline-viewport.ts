@@ -297,35 +297,82 @@ export function appendedMessagePosition(
   return follow ? "end" : "anchor";
 }
 
+export function firstVisibleTimelineRow(
+  rows: ArrayLike<HTMLElement>,
+  bounds: DOMRect,
+  entranceY?: (row: HTMLElement) => number,
+) {
+  let start = 0;
+  let end = rows.length;
+  let first:
+    | { index: number; row: HTMLElement; top: number; shift: number }
+    | undefined;
+  let scan = false;
+  while (start < end) {
+    // Check the first row before splitting the range.
+    const index = start === 0 || scan ? start : Math.floor((start + end) / 2);
+    const row = rows[index];
+    const box = row.getBoundingClientRect();
+    if (
+      index !== start &&
+      (!box.height || row.parentElement?.hasAttribute("data-post-id"))
+    ) {
+      // A missing box or a nested system event cannot rule out earlier rows.
+      scan = true;
+      continue;
+    }
+    // Thread anchors follow layout position throughout the entrance animation.
+    const shift = entranceY?.(row) ?? 0;
+    if (box.bottom - shift <= bounds.top) {
+      start = index + 1;
+    } else {
+      end = index;
+      const top = box.top - shift;
+      first = top < bounds.bottom ? { index, row, top, shift } : undefined;
+    }
+  }
+  return first;
+}
+
 export function measureTimeline(
   pane: HTMLElement,
   followEnd = false,
   row?: HTMLElement,
 ) {
   const atBottom = isReadingVisible(pane) && isTimelineAtEnd(pane);
-  if (followEnd && atBottom)
-    return { atBottom, top: pane.scrollTop, anchors: [] };
-  const bounds = pane.getBoundingClientRect();
   const anchors: Anchor[] = [];
+  const place = { atBottom, top: pane.scrollTop, anchors };
+  if (followEnd && atBottom) return place;
+  const bounds = pane.getBoundingClientRect();
+  if (bounds.bottom <= bounds.top) return place;
   const rows = row
     ? [row]
     : pane.querySelectorAll<HTMLElement>("[data-post-id]");
-  for (const row of rows) {
-    const box = row.getBoundingClientRect();
-    if (box.top >= bounds.bottom) break;
+  function addAnchor(row: HTMLElement, top: number) {
     const id = row.dataset.postId;
-    if (id && box.bottom > bounds.top)
+    if (id)
       anchors.push({
         id,
-        offset: box.top - bounds.top,
+        offset: top - bounds.top,
         published: !row.hasAttribute("data-outgoing"),
       });
   }
-  return {
-    atBottom,
-    top: pane.scrollTop,
-    anchors,
-  };
+  let start = 0;
+  // Reaction and history reads use painted coordinates. While replies slide
+  // into place these can be out of order, so retain the forward scan.
+  if (!row && !pane.hasAttribute("data-selection-motion")) {
+    const first = firstVisibleTimelineRow(rows, bounds);
+    if (!first) return place;
+    addAnchor(first.row, first.top);
+    start = first.index + 1;
+  }
+  for (let i = start; i < rows.length; i++) {
+    const current = rows[i];
+    const box = current.getBoundingClientRect();
+    if (box.top >= bounds.bottom) break;
+    if (box.bottom > bounds.top) addAnchor(current, box.top);
+  }
+  return place;
 }
 
 export type TimelinePlace = ReturnType<typeof measureTimeline>;
