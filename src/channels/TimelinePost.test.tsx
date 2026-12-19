@@ -412,3 +412,73 @@ test.each([
     );
   },
 );
+
+test.each([false, true])(
+  "uses the webhook identity only on its post (thread %s)",
+  (inThread) => {
+    const time = new Intl.DateTimeFormat("en", { timeZone: "UTC" });
+    const view = (post: LocalPost, name = true, icon = true, owner = true) => (
+      <ProfileCardSettings
+        value={{
+          workspace: {
+            connection: {},
+            policy: {
+              server: {
+                value: {
+                  allowPostUsernameOverride: name,
+                  allowPostIconOverride: icon,
+                },
+              },
+            },
+          } as TeamWorkspace,
+        }}
+      >
+        <TimelinePost
+          post={post}
+          author={() =>
+            owner ? { name: "Vera", avatar: <span>Photo</span> } : undefined
+          }
+          inThread={inThread}
+          locale="en"
+          time={time}
+          titleDate={time}
+        />
+      </ProfileCardSettings>
+    );
+    const hook = {
+      ...reply,
+      type: "slack_attachment",
+      fromWebhook: true,
+      webhookAuthor: { username: "kustomize-controller", useUserIcon: false },
+    };
+    const ui = render(view(hook));
+    const check = (name: string, photo: boolean, bot = true) => {
+      expect(ui.container.querySelector("header strong")?.textContent).toBe(
+        name,
+      );
+      expect(ui.container.querySelectorAll(".timeline-bot")).toHaveLength(
+        bot ? 1 : 0,
+      );
+      expect(!!ui.queryByText("Photo")).toBe(photo);
+      expect(!!ui.container.querySelector(".timeline-avatar svg")).toBe(!photo);
+    };
+    check("kustomize-controller", false);
+    ui.rerender(view(hook, true, true, false));
+    check("kustomize-controller", false);
+    ui.rerender(view(hook, false, true));
+    check("Vera", false);
+    ui.rerender(view(hook, true, false));
+    check("kustomize-controller", true);
+    ui.rerender(
+      view({
+        ...hook,
+        webhookAuthor: { ...hook.webhookAuthor, useUserIcon: true },
+      }),
+    );
+    check("kustomize-controller", true);
+    ui.rerender(view({ ...hook, webhookAuthor: undefined }));
+    check("Vera", false);
+    ui.rerender(view({ ...hook, fromWebhook: false }));
+    check("Vera", true, false);
+  },
+);

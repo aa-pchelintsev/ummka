@@ -29,6 +29,8 @@ type Settings = {
   EnableEmailInvitations?: string;
   EnableGuestAccounts?: string;
   EnableUserStatuses?: string;
+  EnablePostUsernameOverride?: unknown;
+  EnablePostIconOverride?: unknown;
   EnableCustomUserStatuses?: string;
   EnableLastActiveTime?: string;
   HideGuestTags?: string;
@@ -330,6 +332,8 @@ export type ServerPolicy = {
   recurringScheduledPostsEnabled?: boolean;
   syncedDraftsAllowed?: boolean;
   userStatusesEnabled: boolean;
+  allowPostUsernameOverride?: true;
+  allowPostIconOverride?: true;
   lastActiveTimeEnabled?: boolean;
   customUserStatusesEnabled?: boolean;
   hideGuestTags?: boolean;
@@ -433,6 +437,12 @@ export function workspaceServerPolicy(
         guestInvitationsEnabled: true,
       }),
     userStatusesEnabled: config.EnableUserStatuses !== "false",
+    ...(config.EnablePostUsernameOverride === "true" && {
+      allowPostUsernameOverride: true,
+    }),
+    ...(config.EnablePostIconOverride === "true" && {
+      allowPostIconOverride: true,
+    }),
     ...(config.EnableCustomUserStatuses === "true" && {
       customUserStatusesEnabled: true,
     }),
