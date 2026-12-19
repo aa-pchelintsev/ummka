@@ -153,7 +153,7 @@ fn launch_installer(path: &Path) -> Result<(), String> {
             .split(':')
             .any(|name| name.eq_ignore_ascii_case("KDE"))
     }) {
-        gio::DesktopAppInfo::new("org.kde.discover.desktop")
+        gio_unix::DesktopAppInfo::new("org.kde.discover.desktop")
             .ok_or("KDE Discover is not available")?
             .launch(&[file], context)
     } else {

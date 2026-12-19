@@ -155,17 +155,29 @@ impl Page {
             .build();
         let fit = |width: i32| (width - 48).clamp(1, 440);
         card.set_width_request(fit(window.size().0));
-        let on_resize = window.connect_configure_event(
-            glib::clone!(@weak card => @default-return false, move |w,_| {
-                let width=fit(w.size().0);
-                if card.width_request()!=width {card.set_width_request(width);}
+        let on_resize = window.connect_configure_event(glib::clone!(
+            #[weak]
+            card,
+            #[upgrade_or]
+            false,
+            move |w, _| {
+                let width = fit(w.size().0);
+                if card.width_request() != width {
+                    card.set_width_request(width);
+                }
                 false
-            }),
-        );
+            }
+        ));
         let handler = RefCell::new(Some(on_resize));
-        root.connect_destroy(glib::clone!(@weak window => move |_| {
-            if let Some(id)=handler.take(){window.disconnect(id);}
-        }));
+        root.connect_destroy(glib::clone!(
+            #[weak]
+            window,
+            move |_| {
+                if let Some(id) = handler.take() {
+                    window.disconnect(id);
+                }
+            }
+        ));
         let panel = GtkBox::builder()
             .orientation(Orientation::Vertical)
             .spacing(10)
@@ -378,32 +390,80 @@ impl Page {
     pub(super) async fn present(self: &Rc<Self>) -> Result<Outcome, OpenError> {
         let (send, recv) = oneshot::channel();
         self.done.replace(Some(send));
-        self.reveal.connect_toggled(glib::clone!(@weak self as this => move |button| this.password.set_visibility(button.is_active())));
+        self.reveal.connect_toggled(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |button| this.password.set_visibility(button.is_active())
+        ));
         for entry in [&self.login, &self.password, &self.code] {
-            entry.connect_changed(glib::clone!(@weak self as this => move |_| this.clear_error()));
+            entry.connect_changed(glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_| this.clear_error()
+            ));
         }
-        self.login.connect_activate(glib::clone!(@weak self as this => move |_| {
-            if !this.busy.get() && !this.login.text().trim().is_empty() && this.password.text().is_empty() {this.password.grab_focus();} else {this.send();}
-        }));
+        self.login.connect_activate(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| {
+                if !this.busy.get()
+                    && !this.login.text().trim().is_empty()
+                    && this.password.text().is_empty()
+                {
+                    this.password.grab_focus();
+                } else {
+                    this.send();
+                }
+            }
+        ));
         for entry in [&self.code, &self.password] {
-            entry.connect_activate(glib::clone!(@weak self as this => move |_| this.send()));
+            entry.connect_activate(glib::clone!(
+                #[weak(rename_to = this)]
+                self,
+                move |_| this.send()
+            ));
         }
-        self.submit
-            .connect_clicked(glib::clone!(@weak self as this => move |_| this.send()));
-        self.back
-            .connect_clicked(glib::clone!(@weak self as this => move |_| this.back()));
-        self.cancel
-            .connect_clicked(glib::clone!(@weak self as this => move |_| {
-                if this.form.cancel() {this.finish(Outcome::Cancelled);}
-            }));
-        self.root.connect_key_press_event(glib::clone!(@weak self as this => @default-return glib::Propagation::Proceed, move |_,event| {
-            if event.keyval() == gdk::keys::constants::Escape {this.back(); glib::Propagation::Stop} else {glib::Propagation::Proceed}
-        }));
-        self.root
-            .connect_destroy(glib::clone!(@weak self as this => move |_| {
+        self.submit.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| this.send()
+        ));
+        self.back.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| this.back()
+        ));
+        self.cancel.connect_clicked(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| {
+                if this.form.cancel() {
+                    this.finish(Outcome::Cancelled);
+                }
+            }
+        ));
+        self.root.connect_key_press_event(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, event| {
+                if event.keyval() == gdk::keys::constants::Escape {
+                    this.back();
+                    glib::Propagation::Stop
+                } else {
+                    glib::Propagation::Proceed
+                }
+            }
+        ));
+        self.root.connect_destroy(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| {
                 this.form.cancel();
                 this.done.take();
-            }));
+            }
+        ));
         self.root.show_all();
         self.stage(false);
         if let Some(message) = &self.initial_message {

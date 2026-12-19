@@ -31,6 +31,8 @@ check-linux: check-scripts build-linux
 	xvfb-run -a sh scripts/check-linux-notifications.sh
 	sh scripts/check-linux-export.sh
 	sh scripts/check-linux-keyring.sh
+	cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --features tauri/custom-protocol --no-run
+	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --features tauri/custom-protocol registry_ipc::tests::parallel_installation_reads_in_wry -- --exact --ignored
 	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D clippy::all
 
 package-linux-preview: build-linux

@@ -101,3 +101,48 @@ fn only_local_main_can_open_and_change_the_private_registry() {
     std::fs::write(root, b"not a directory").unwrap();
     assert_eq!(list().unwrap_err(), "storage");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the built Linux frontend, tauri/custom-protocol and an isolated X11 desktop"]
+fn parallel_installation_reads_in_wry() {
+    use tauri::{Manager, Wry, webview::PageLoadEvent};
+
+    assert!(
+        !tauri::is_dev(),
+        "run with --features tauri/custom-protocol"
+    );
+    let profile = tempfile::tempdir().unwrap();
+    let mut context = crate::context();
+    context.config_mut().identifier =
+        format!("io.github.muxx.ummka.check.{}", uuid::Uuid::new_v4());
+    context.config_mut().app.app_directories_override =
+        Some(AppDirectoriesOverride::Root(profile.path().into()));
+
+    let (send, receive) = std::sync::mpsc::channel();
+    let check = tauri::plugin::Builder::<Wry>::new("ipc-check")
+        .on_page_load(|view, load| {
+            if load.event() == PageLoadEvent::Finished && load.url().as_str() == LOCAL {
+                view.eval(include_str!("linux_parallel_reads.js")).unwrap();
+            }
+        })
+        .on_navigation(move |view, url| {
+            if url.path() != "/ipc-result" {
+                return url.as_str() == LOCAL;
+            }
+            send.send(
+                url.query_pairs()
+                    .find(|(k, _)| k == "result")
+                    .map(|(_, v)| v.into_owned()),
+            )
+            .unwrap();
+            view.app_handle().exit(0);
+            false
+        })
+        .build();
+    let builder = tauri::Builder::<Wry>::default().any_thread().plugin(check);
+    crate::build(builder, context)
+        .unwrap()
+        .run_return(|_, _| {});
+    assert_eq!(receive.try_recv().unwrap().as_deref(), Some("ok"));
+}

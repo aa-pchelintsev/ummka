@@ -514,7 +514,7 @@ pub fn run() {
             .map(|id| uuid::Uuid::parse_str(id).expect("fixture WebKit store identifier"));
         if let Some(store) = store {
             // Share this run's WebKit profile across fresh application processes.
-            config.config_mut().app.windows[0].data_store_identifier = Some(*store.as_bytes());
+            config.config_mut().app.windows[0].profile_identifier = Some(*store.as_bytes());
         }
         if check_picker {
             let main = &mut config.config_mut().app.windows[0];

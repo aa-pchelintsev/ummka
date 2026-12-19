@@ -3,6 +3,7 @@
     "includes": [
       "contracts/mattermost/**",
       "src/**",
+      "src-tauri/src/registry_ipc/linux_parallel_reads.js",
       "src-tauri/src/rest_ipc/tests/linux_draft_picker.js",
       "scripts/contract/**",
       "scripts/check-linux-*.js",

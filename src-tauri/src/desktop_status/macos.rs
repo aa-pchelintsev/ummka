@@ -43,13 +43,12 @@ pub(super) fn publish<R: Runtime>(
     );
     let icon = Image::new_owned(data, size, size);
     if let Some(tray) = app.tray_by_id(ID) {
-        tray.set_icon_with_as_template(Some(icon), true)?;
+        tray.set_icon_templated(Some(icon))?;
         tray.set_tooltip(Some(status.title))?;
         tray.set_menu(Some(menu))?;
     } else {
         TrayIconBuilder::with_id(ID)
-            .icon(icon)
-            .icon_as_template(true)
+            .icon_templated(icon)
             .tooltip(status.title)
             .menu(&menu)
             .build(app)?;

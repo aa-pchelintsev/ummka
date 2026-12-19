@@ -141,9 +141,11 @@ fn protect_return_page(web: &WebView, start: &Url, complete: &Url) {
             .and_then(|uri| Url::parse(&uri).ok())
             .is_some_and(|url| url.origin() == complete.origin() && url.path() == complete.path())
     };
-    web.connect_context_menu(
-        gtk::glib::clone!(@strong on_return => move |web, _, _, _| on_return(web)),
-    );
+    web.connect_context_menu(gtk::glib::clone!(
+        #[strong]
+        on_return,
+        move |web, _, _, _| on_return(web)
+    ));
     web.connect_key_press_event(move |web, event| {
         if exports_selection(event.keyval(), event.state()) && on_return(web) {
             gtk::glib::Propagation::Stop

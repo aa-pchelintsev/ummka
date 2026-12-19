@@ -15,6 +15,7 @@
       "scripts/check-linux-panel.js",
       "scripts/check-linux-entry-form.js",
       "scripts/check-linux-notification-stall.js",
+      "src-tauri/src/registry_ipc/linux_parallel_reads.js",
       "src-tauri/src/rest_ipc/tests/linux_draft_picker.js",
       "scripts/webview-check/check.ts",
       "scripts/webview-check/linux-brand/check.js",
@@ -46,7 +47,7 @@
   },
   "dependencies": {
     "@stablelib/sha256": "2.0.3",
-    "@tauri-apps/api": "2.12.5",
+    "@tauri-apps/api": "2.13.0",
     "entities": "9.0.0",
     "highlight.js": "11.11.2",
     "katex": "0.19.1",
@@ -59,7 +60,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.8",
-    "@tauri-apps/cli": "2.12.6",
+    "@tauri-apps/cli": "2.13.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.13",
