@@ -804,3 +804,65 @@ test("an opening and fresh replies get a turn ahead of archive pages without sta
     "second down 19",
   ]);
 });
+
+test("a promoted refresh leaves an ordinary turn after the account retry deadline", async () => {
+  vi.useFakeTimers();
+  const lifetime = new AbortController();
+  try {
+    const calls: string[] = [];
+    const worker = accountThreadHistorySync(
+      lifetime.signal,
+      async () => ({ kind: "missing" }),
+      async ({ rootId }) => {
+        calls.push(rootId);
+        if (rootId === "fresh" && calls.length === 2)
+          throw new ResponseError(
+            new Response(null, {
+              status: 429,
+              headers: { "retry-after": "3" },
+            }),
+          );
+        return { kind: "inaccessible" };
+      },
+    );
+    const active = worker.ensure(address, false, true);
+    const archive = worker.ensure(
+      { ...address, rootId: "archive" },
+      false,
+      true,
+    );
+    const refresh = worker.ensure({ ...address, rootId: "fresh" });
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(calls).toEqual([address.rootId, "fresh"]);
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.all([active, archive, refresh]);
+    expect(calls).toEqual([address.rootId, "fresh", "archive", "fresh"]);
+  } finally {
+    lifetime.abort();
+    vi.useRealTimers();
+  }
+});
+
+test("a superseded visit delta does not take a ready reply refresh turn", async () => {
+  const calls: string[] = [];
+  const worker = accountThreadHistorySync(
+    new AbortController().signal,
+    async () => ({ kind: "missing" }),
+    async ({ rootId }) => {
+      calls.push(rootId);
+      return { kind: "inaccessible" };
+    },
+    async ({ rootId }) => {
+      calls.push(`visit ${rootId}`);
+      return { verify: false };
+    },
+  );
+  await Promise.all([
+    worker.ensure(address, false, true),
+    worker.ensure({ ...address, rootId: "previous" }, true, false, true),
+    worker.ensure({ ...address, rootId: "fresh" }),
+    worker.ensure({ ...address, rootId: "current" }, true, false, true),
+  ]);
+  expect(calls.slice(0, 3)).toEqual([address.rootId, "visit current", "fresh"]);
+  expect(calls).toContain("visit previous");
+});

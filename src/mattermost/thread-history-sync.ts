@@ -161,6 +161,8 @@ export function accountThreadHistorySync(
   let resumeAt = 0;
   let resumeTimer: ReturnType<typeof setTimeout> | undefined;
   let opening: string | undefined;
+  // A rate-limit pause ends the drain, but not the queue's turn.
+  let ordinaryTurn = false;
   // Direct and group conversations can appear under multiple teams.
   const keyOf = (a: ThreadHistoryAddress) =>
     JSON.stringify([a.channelId, a.rootId, a.collapsedThreads]);
@@ -326,7 +328,13 @@ export function accountThreadHistorySync(
   }
 
   function canRefreshNow(job: Job) {
-    if (!job.refresh || job.readSummary || job.checkNext) return false;
+    if (
+      !job.refresh ||
+      job.readSummary ||
+      job.checkNext ||
+      (job.checkVisit && reconcileVisit)
+    )
+      return false;
     // A queued verification starts at the latest page. Its subsequent
     // pages walk the archive and must keep their signed cursor.
     return job.verify ? !job.older : !job.forward && !job.olderTurn;
@@ -335,7 +343,6 @@ export function accountThreadHistorySync(
   async function drain() {
     if (running) return;
     running = true;
-    let ordinaryTurn = false;
     try {
       while (jobs.size) {
         const now = Date.now();
@@ -488,6 +495,7 @@ export function accountThreadHistorySync(
       if (promoted) void drain();
       return existing.promise;
     }
+    if (!jobs.size) ordinaryTurn = false;
     const promise: Promise<void> = new Promise<void>((resolve, reject) => {
       jobs.set(key, {
         address,
