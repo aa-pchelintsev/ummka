@@ -22,35 +22,41 @@ function Composer({
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useComposerHeight(ref, text, false);
-  return (
-    <main
-      className={
-        thread ? "channels-thread thread-window" : "channels-conversation"
-      }
-      style={{ paddingBottom: 0 }}
-    >
-      {thread && <div className="timeline-frame" />}
-      <div className="draft-wrap">
-        <div className="draft-box">
-          {format && <div className="composer-format-row" />}
-          <textarea
-            ref={ref}
-            readOnly
-            value={text}
-            style={{ lineHeight: "20px", minHeight: "27px" }}
-          />
-          {files && (
-            <ul className="draft-attachments">
-              {["a", "b", "c", "d", "e"].map((name) => (
-                <li key={name}>{name}</li>
-              ))}
-            </ul>
-          )}
-          <button type="button" className="draft-send">
-            Send
-          </button>
+  const draft = (
+    <div className="draft-wrap">
+      <div className="draft-box">
+        {format && <div className="composer-format-row" />}
+        <textarea
+          ref={ref}
+          readOnly
+          value={text}
+          style={{ lineHeight: "20px", minHeight: "27px" }}
+        />
+        {files && (
+          <ul className="draft-attachments">
+            {["a", "b", "c", "d", "e"].map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+        )}
+        <button type="button" className="draft-send">
+          Send
+        </button>
+      </div>
+    </div>
+  );
+  return thread ? (
+    <main className="channels-thread" style={{ paddingBottom: 0 }}>
+      <div className="channels-pane-body">
+        <div className="thread-window">
+          <div className="timeline-frame" />
+          {draft}
         </div>
       </div>
+    </main>
+  ) : (
+    <main className="channels-conversation" style={{ paddingBottom: 0 }}>
+      {draft}
     </main>
   );
 }
@@ -120,19 +126,45 @@ test("without ResizeObserver, adding files and opening formatting refits the sam
 });
 
 test("a thread read notice takes space from files even when the feed has collapsed", async () => {
-  shortViewport(300);
+  shortViewport(348);
+  const observed = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: () => void) {}
+      observe(node: Element) {
+        observed.set(node, this.callback);
+      }
+      disconnect() {
+        observed.clear();
+      }
+    },
+  );
   const { container } = render(<Composer thread files format text={long} />);
   const files = container.querySelector<HTMLElement>(".draft-attachments");
   expect(files?.style.maxHeight).toBe("58px");
   const wrap = container.querySelector(".draft-wrap");
   if (!wrap) throw Error("missing composer");
+  const pane = wrap.closest<HTMLElement>(".channels-pane-body");
+  if (!pane) throw Error("missing pane");
+  Object.defineProperty(pane, "scrollHeight", { value: 263 });
   const notice = document.createElement("div");
   notice.className = "thread-view-status";
+  notice.textContent = "Checking…";
+  let height = 52;
   vi.spyOn(wrap, "getBoundingClientRect").mockImplementation(
-    () => new DOMRect(0, notice.isConnected ? 44 : 0, 390, 140),
+    () => new DOMRect(0, notice.isConnected ? height : 0, 390, 140),
   );
   wrap.before(notice);
-  await waitFor(() => expect(files?.style.maxHeight).toBe("14px"));
+  await waitFor(() => expect(files?.style.maxHeight).toBe("54px"));
+  notice.textContent =
+    "Checked. An earlier request may still mark the thread as read.";
+  height = 98;
+  const refit = observed.get(notice);
+  if (!refit) throw Error("The composer must observe the mounted notice");
+  refit();
+  await waitFor(() => expect(files?.style.maxHeight).toBe("20px"));
+  expect(pane.scrollTop).toBeGreaterThan(0);
   notice.remove();
   await waitFor(() => expect(files?.style.maxHeight).toBe("58px"));
 });

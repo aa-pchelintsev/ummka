@@ -87,8 +87,10 @@ export function useComposerHeight(
                     getComputedStyle(document.documentElement).fontSize,
                   ),
               );
+        // The outer thread pane can scroll past a tall notice. Keep at
+        // least one line of the file list visible next to the draft.
         const cap = Math.max(
-          0,
+          thread && content && notices ? Math.ceil(line) : 0,
           Math.floor(Math.min(preferred, space - controls - minimum)),
         );
         files.style.maxHeight = `${cap}px`;
@@ -103,6 +105,10 @@ export function useComposerHeight(
       const resized =
         box.style.getPropertyValue("--draft-text-limit") !== limit;
       if (resized) box.style.setProperty("--draft-text-limit", limit);
+      // The toolbar can wrap on narrow phones. If even one line no longer
+      // fits below the notice, reveal Send in the outer pane, not the feed.
+      if (thread && content && wrap.offsetHeight > space)
+        content.scrollTop = content.scrollHeight;
       if (
         !preview &&
         (changed || resized) &&
@@ -121,11 +127,29 @@ export function useComposerHeight(
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(schedule);
-    // A notice can appear when the feed already has zero height. On
-    // older WebViews, DOM changes also cover tool and file list toggles.
-    const mutations = new MutationObserver(schedule);
-    if (thread) mutations.observe(thread, { childList: true });
-    if (!observer) {
+    // When the feed is already collapsed, a growing notice can move the
+    // draft without resizing it. Track the fixed rows as they come and go.
+    const watchRows = () => {
+      if (!observer) return;
+      observer.disconnect();
+      observer.observe(pane);
+      for (const row of pane.children) observer.observe(row);
+      if (thread) {
+        for (const row of thread.children) observer.observe(row);
+      }
+      observer.observe(wrap);
+      observer.observe(box);
+      observer.observe(body);
+    };
+    watchRows();
+    const mutations = new MutationObserver(() => {
+      watchRows();
+      schedule();
+    });
+    if (observer) {
+      mutations.observe(pane, { childList: true });
+      if (thread) mutations.observe(thread, { childList: true });
+    } else {
       window.addEventListener("resize", schedule);
       mutations.observe(pane, {
         childList: true,
@@ -133,12 +157,6 @@ export function useComposerHeight(
         characterData: true,
       });
     }
-    if (feed) observer?.observe(feed);
-    observer?.observe(pane);
-    observer?.observe(wrap);
-    observer?.observe(box);
-    observer?.observe(body);
-    if (content) observer?.observe(content);
     return () => {
       mutations.disconnect();
       observer?.disconnect();
