@@ -48,9 +48,7 @@ export const pagePaths = {
   ] as const,
   visibility: ["one hidden reply", "all replies visible"] as const,
 };
-export const endPaths = [
-  "scroll",
-  "failed older page",
+export const jumpPaths = [
   "jump",
   "lost jump",
   "lost jump with another reply",
@@ -61,17 +59,22 @@ export const endPaths = [
   "deleted last reply",
   "two deletions",
   "restricted slice",
-  "repeat after error",
   "newer root",
   "empty destination",
   "restricted edge",
   "own last reply",
-  "offline gap",
-  "delayed opening",
+] as const;
+export const scrollPaths = [
+  "scroll",
+  "failed older page",
+  "repeat after error",
 ] as const;
 type Path =
   | (typeof pagePaths)[keyof typeof pagePaths][number]
-  | (typeof endPaths)[number];
+  | (typeof jumpPaths)[number]
+  | (typeof scrollPaths)[number]
+  | "offline gap"
+  | "delayed opening";
 type Account = ReturnType<typeof fixture>["account"];
 
 function observeEdges(path: Path) {
@@ -468,5 +471,5 @@ export async function openLongThread(path: Path) {
     );
     expect(pane.queryByText(last.message)).toBeNull();
   }
-  return { ...history, account, pane, feed, marker, layouts };
+  return { ...history, path, account, pane, feed, marker, layouts };
 }
