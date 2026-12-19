@@ -2466,6 +2466,10 @@ export function ChannelsWorkspace({
   const statusProfiles = policy.server.value?.customUserStatusesEnabled
     ? authorsFor(connection)
     : undefined;
+  const profileCardSettings = useMemo(
+    () => ({ workspace, readerZone: timeZone, statusProfiles }),
+    [workspace, timeZone, statusProfiles],
+  );
   const accountName = own
     ? teammateName(own, settings?.nameFormat ?? "full_name")
     : "";
@@ -7289,9 +7293,7 @@ export function ChannelsWorkspace({
   );
   const view = (
     <ProfileAvatars account={connection} online={online}>
-      <ProfileCardSettings
-        value={{ workspace, readerZone: timeZone, statusProfiles }}
-      >
+      <ProfileCardSettings value={profileCardSettings}>
         <PublishedMentionProfiles value={mentionProfiles}>
           <PublishedLinkNavigation.Provider value={linkNavigation}>
             <PublishedEmojiAccount value={connection}>

@@ -41,6 +41,7 @@ import {
 } from "./navigation-app.test-utils.tsx";
 import * as conversationRows from "./SidebarConversationRow.tsx";
 import { workspaceFeedbackDuration } from "./WorkspaceFeedback.tsx";
+import * as sidebar from "./WorkspaceSidebar.tsx";
 
 vi.mock("@tauri-apps/api/app", () => ({
   onBackButtonPress: vi.fn(async () => ({ unregister: vi.fn() })),
@@ -342,6 +343,47 @@ test("validates UTF-16, preserves a refused name, and waits for the signed catal
   expect(await draft()).toBe(existing);
   expect(existing.value).toBe("Locally unsent text");
   expect(feed.scrollTop).toBe(137);
+});
+
+test("switching channels keeps unrelated sidebar rows mounted without rendering them", async () => {
+  const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
+  onTestFinished(() => renderRow.mockRestore());
+  start();
+  await draft();
+  const third = screen.getByRole("button", { name: "Third channel" });
+  renderRow.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Design" }));
+  await screen.findByRole("textbox", { name: "Message #Design…" });
+  expect(screen.getByRole("button", { name: "Third channel" })).toBe(third);
+  const rendered = renderRow.mock.calls.map(([props]) => props.row.title);
+  expect(rendered).toContain("Design");
+  expect(rendered).not.toContain("Third channel");
+});
+
+test("unchanged sidebar rows skip selection renders and still use the latest selection", async () => {
+  const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
+  onTestFinished(() => renderRow.mockRestore());
+  start();
+  await draft();
+  const homeRow = within(
+    screen.getByRole("region", { name: "Studio" }),
+  ).getByRole("button", { name: "Home" });
+  const designRow = screen.getByRole("button", { name: "Design" });
+  const third = within(
+    screen.getByRole("region", { name: "Favorites" }),
+  ).getByRole("button", { name: "Third channel" });
+  const toggle = { key: "Enter", ctrlKey: true, metaKey: true };
+  renderRow.mockClear();
+  fireEvent.keyDown(designRow, toggle);
+  expect(homeRow.getAttribute("aria-pressed")).toBe("true");
+  expect(designRow.getAttribute("aria-pressed")).toBe("true");
+  expect(renderRow.mock.calls.map(([props]) => props.row.title)).not.toContain(
+    "Third channel",
+  );
+  fireEvent.keyDown(third, toggle);
+  expect(third.getAttribute("aria-pressed")).toBe("true");
+  expect(designRow.getAttribute("aria-pressed")).toBe("true");
+  expect(homeRow.getAttribute("aria-pressed")).toBe("true");
 });
 
 test("selected channels are sent in panel order, and only the accepted selection leaves its section", async () => {
@@ -1420,14 +1462,15 @@ test.each([
 test.runIf(!isMobile)(
   "a category follows the pointer inside one slot and drops at the latest line",
   async () => {
-    const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
-    onTestFinished(() => renderRow.mockRestore());
+    const renderSidebar = vi.spyOn(sidebar, "WorkspaceSidebar");
+    onTestFinished(() => renderSidebar.mockRestore());
     const { move } = categoryOrderFixture();
     const source = await screen.findByRole("button", {
       name: "Collapse category · Studio",
     });
     source.scrollIntoView = vi.fn();
     const scroll = categoryDragBounds(source);
+    renderSidebar.mockClear();
     dragPointer(source, "pointerdown", 170);
     dragPointer(scroll, "pointermove", 32);
     const ghost = document.querySelector<HTMLElement>(".sidebar-drag-ghost");
@@ -1435,10 +1478,10 @@ test.runIf(!isMobile)(
       document.querySelector<HTMLElement>(".sidebar-drop-line")?.style.top;
     expect(ghost?.style.top).toBe("42px");
     expect(line()).toBe("-1px");
-    expect(renderRow).toHaveBeenCalled();
-    renderRow.mockClear();
+    expect(renderSidebar).toHaveBeenCalled();
+    renderSidebar.mockClear();
     dragPointer(scroll, "pointermove", 37);
-    expect(renderRow).not.toHaveBeenCalled();
+    expect(renderSidebar).not.toHaveBeenCalled();
     expect(ghost?.style.top).toBe("47px");
     expect(line()).toBe("-1px");
     dragPointer(scroll, "pointermove", 90);

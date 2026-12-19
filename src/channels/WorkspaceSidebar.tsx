@@ -14,11 +14,7 @@ import { isAndroid, isMobile, usesCommandKey } from "../build-platform.ts";
 import { guardButtonActivation } from "../controls/button-activation.ts";
 import type { EntryLanguage } from "../entry/language.ts";
 import type { visibleSidebar } from "../mattermost/sidebar-rows.ts";
-import {
-  ChannelFavoriteItem,
-  FavoriteMenuStatus,
-  SidebarFavoriteTrigger,
-} from "./ChannelFavorite.tsx";
+import { ChannelFavoriteItem, FavoriteMenuStatus } from "./ChannelFavorite.tsx";
 import { CloseConversationItem } from "./CloseConversation.tsx";
 import { SidebarActionIcon } from "./SidebarActionMenu.tsx";
 import { SidebarCategoryEditor } from "./SidebarCategoryEditor.tsx";
@@ -27,6 +23,7 @@ import {
   SidebarCommands,
 } from "./SidebarCommands.tsx";
 import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
+import { type RoomEvents, SidebarRoomItem } from "./SidebarRoomItem.tsx";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
 import type { useChannelFavorites } from "./use-channel-favorites.ts";
@@ -47,12 +44,6 @@ type Menu = {
   opener: HTMLButtonElement;
 } & ({ kind: "category" | "row" } | { kind: "move"; rooms: readonly string[] });
 type MoveMenu = Extract<Menu, { kind: "move" }>;
-
-// Removing a focused trigger on resize does not dispatch React's blur event.
-function clearMenuFocus(row: HTMLLIElement | null) {
-  if (row?.dataset.sidebarFocus === "menu")
-    row.removeAttribute("data-sidebar-focus");
-}
 
 export function WorkspaceSidebar({
   sections,
@@ -516,6 +507,27 @@ export function WorkspaceSidebar({
     return true;
   }
 
+  // A reused row must act on the latest committed selection, order and menu.
+  const handlers: RoomEvents = {
+    syncFocus: syncSidebarFocus,
+    choose(id, event) {
+      if (modified(event, id)) return;
+      setPicked([]);
+      lastPicked.current = null;
+      choose(id);
+    },
+    pick: (id, event) => modified(event, id),
+    menu(id, section, opener, canFavorite) {
+      lastRowMenu.current = id;
+      setMenu({ id, section, kind: "row", opener });
+      if (canFavorite) favorite.openMenu();
+    },
+  };
+  const roomEvents = useRef(handlers);
+  useLayoutEffect(() => {
+    roomEvents.current = handlers;
+  });
+
   function openForm(kind: "create" | "delete") {
     if (!menu) return;
     const origin = menu.opener;
@@ -695,61 +707,24 @@ export function WorkspaceSidebar({
                   menu?.id === item.id &&
                   (menu.section === section.id || !menu.opener.isConnected);
                 return (
-                  <li
+                  <SidebarRoomItem
                     key={item.id}
-                    ref={nativeFocus || hasActions ? undefined : clearMenuFocus}
-                    data-sidebar-menu-open={expanded || undefined}
-                    onFocus={nativeFocus ? undefined : syncSidebarFocus}
-                    onKeyDown={nativeFocus ? undefined : syncSidebarFocus}
-                    onBlur={(event) => {
-                      event.currentTarget.removeAttribute("data-sidebar-focus");
-                    }}
-                    data-sidebar-drag-source={
+                    {...item}
+                    language={language}
+                    section={section.id}
+                    nativeFocus={nativeFocus}
+                    hasActions={Boolean(hasActions)}
+                    favorite={Boolean(action)}
+                    expanded={expanded}
+                    menuId={`${prefix}-menu`}
+                    picked={!compact && picked.includes(item.id)}
+                    drag={
                       drag?.source.rooms.includes(item.id)
                         ? drag.kind
                         : undefined
                     }
-                    className={
-                      hasActions ? "sidebar-conversation-actions" : undefined
-                    }
-                  >
-                    <SidebarConversationRow
-                      row={item}
-                      language={language}
-                      picked={!compact && picked.includes(item.id)}
-                      moveHandle
-                      choose={(id, event) => {
-                        if (!modified(event, id)) {
-                          setPicked([]);
-                          lastPicked.current = null;
-                          choose(id);
-                        }
-                      }}
-                      pick={(event) => {
-                        if (event.key === "Enter") modified(event, item.id);
-                      }}
-                    />
-                    {hasActions && (
-                      <SidebarFavoriteTrigger
-                        channelId={item.id}
-                        title={item.title}
-                        kind={item.kind}
-                        language={language}
-                        expanded={expanded}
-                        menuId={`${prefix}-menu`}
-                        show={(opener) => {
-                          lastRowMenu.current = item.id;
-                          setMenu({
-                            id: item.id,
-                            section: section.id,
-                            kind: "row",
-                            opener,
-                          });
-                          if (action) favorite.openMenu();
-                        }}
-                      />
-                    )}
-                  </li>
+                    events={roomEvents}
+                  />
                 );
               })}
             </ul>
