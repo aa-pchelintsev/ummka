@@ -15,6 +15,7 @@ import {
 import { useModalDialog, WindowDialog } from "../controls/WindowDialog.tsx";
 import type { EntryLanguage } from "../entry/language.ts";
 import {
+  addGroupUsernames,
   directPartnerId,
   indexChannelProfiles,
 } from "../mattermost/channel-profiles.ts";
@@ -183,8 +184,7 @@ function QuickSwitchDialog({
         const peer = directPartnerId(row.name, userId);
         if (peer) ids.add(peer);
       } else if (row.kind === "G" && row.displayName !== row.name) {
-        for (const name of row.displayName.split(", "))
-          if (name.trim()) usernames.add(name);
+        addGroupUsernames(usernames, row.displayName);
       }
     }
     return ids.size || usernames.size

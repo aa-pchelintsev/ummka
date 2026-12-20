@@ -1,4 +1,5 @@
-import { expect, test, vi } from "vitest";
+import { cleanup, renderHook } from "@testing-library/react";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { FetchError, ResponseError } from "../../vendor/mattermost/index.js";
 import type {
   ChannelWindowQuery,
@@ -10,6 +11,7 @@ import { channelAfterClose, openingChannel } from "./channel-destination.ts";
 import { readCommittedTimeline } from "./timeline-reprojection.ts";
 import * as scrollRange from "./timeline-scroll-range.ts";
 import { readingPosition } from "./timeline-viewport.ts";
+import { useWorkspaceProfileQuery } from "./use-workspace-profile-query.ts";
 import {
   observeWorkspaceRead,
   readTimelineEdge,
@@ -233,6 +235,124 @@ test("looks up the account, visible direct partners, group names and visible aut
       null,
     ),
   ).toEqual({ ids: [user], usernames: [] });
+});
+
+function profileSources(): Parameters<typeof useWorkspaceProfileQuery>[0] {
+  return {
+    userId: user,
+    sidebar: snapshot([]),
+    policy: workspacePreferences(
+      user,
+      [],
+      { CollapsedThreads: "always_on" },
+      {},
+    ),
+    page: null,
+    resultChannels: new Set(),
+    missingRooms: new Set(),
+    extraRooms: new Map(),
+  };
+}
+
+test("outside channel responses update profiles without reading the sidebar again", () => {
+  onTestFinished(cleanup);
+  const local = room(30, "G", { displayName: "alex, ada" });
+  const kind = vi.spyOn(local, "kind", "get").mockReturnValue("G");
+  const direct = room(31, "D", { name: `${user}__${id(5)}` });
+  const group = room(32, "G", { displayName: "ada, , jo" });
+  const input = {
+    ...profileSources(),
+    sidebar: snapshot([local], local.id),
+    missingRooms: new Set([direct.id, group.id]),
+    searchItems: [{ userId: id(6) }, { userId: "missing" }],
+  };
+  const hook = renderHook(useWorkspaceProfileQuery, { initialProps: input });
+  expect(hook.result.current).toEqual({
+    ids: [user, id(6)],
+    usernames: ["alex", "ada"],
+  });
+  expect(kind).toHaveBeenCalled();
+  kind.mockClear();
+  const extraRooms = new Map([
+    [group.id, group],
+    [direct.id, direct],
+  ]);
+  hook.rerender({ ...input, extraRooms });
+  expect(hook.result.current).toEqual({
+    ids: [user, id(5), id(6)],
+    usernames: ["alex", "ada", "jo"],
+  });
+  hook.rerender({ ...input, extraRooms, missingRooms: new Set() });
+  expect(hook.result.current).toEqual({
+    ids: [user, id(6)],
+    usernames: ["alex", "ada"],
+  });
+  expect(kind).not.toHaveBeenCalled();
+  hook.rerender({ ...input, sidebar: snapshot([local]) });
+  expect(hook.result.current.usernames).toEqual([]);
+});
+
+test("a draft can reveal a hidden conversation without overriding a newer sidebar entry", () => {
+  onTestFinished(cleanup);
+  const group = room(30, "G", { displayName: "alex, ada", deleteAt: 10 });
+  const direct = room(31, "D", { name: `${user}__${id(5)}` });
+  const input = { ...profileSources(), sidebar: snapshot([group]) };
+  const hook = renderHook(useWorkspaceProfileQuery, { initialProps: input });
+  expect(hook.result.current.usernames).toEqual([]);
+  hook.rerender({ ...input, drafts: [{ channelId: group.id }] });
+  expect(hook.result.current.usernames).toEqual(["alex", "ada"]);
+  hook.rerender({
+    ...input,
+    personalChannel: direct,
+    draftChannelId: direct.id,
+  });
+  expect(hook.result.current).toEqual({ ids: [user, id(5)], usernames: [] });
+  hook.rerender({
+    ...input,
+    personalChannel: { ...group, displayName: "stale" },
+    draftChannelId: group.id,
+  });
+  expect(hook.result.current).toEqual({
+    ids: [user],
+    usernames: ["alex", "ada"],
+  });
+  hook.rerender(input);
+  expect(hook.result.current).toEqual({ ids: [user], usernames: [] });
+});
+
+test("visible authors retain lookup order across threads, collections, reactions and search", () => {
+  onTestFinished(cleanup);
+  const timeline = page([10]);
+  timeline.posts[0].userId = id(2);
+  timeline.posts[0].threadSummary = {
+    replyCount: 4,
+    lastReplyAt: 100,
+    participantIds: [3, 4, 5, 99].map(id),
+  };
+  const input = {
+    ...profileSources(),
+    page: timeline,
+    inboxRows: [
+      { post: null, participantIds: [id(99)] },
+      { post: { userId: id(6) }, participantIds: [7, 8, 2, 99].map(id) },
+    ],
+    searchItems: [{ userId: id(15) }, { userId: id(6) }],
+  };
+  const hook = renderHook(useWorkspaceProfileQuery, { initialProps: input });
+  hook.rerender({
+    ...input,
+    collectionItems: [{ userId: id(9) }, { userId: "invalid" }],
+  });
+  expect(hook.result.current.ids).toEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 15].map(id),
+  );
+  hook.rerender({
+    ...input,
+    reactionItems: [{ userId: id(10), reactions: [{ userId: id(11) }] }],
+  });
+  expect(hook.result.current.ids).toEqual(
+    [1, 2, 3, 4, 5, 6, 7, 8, 11, 10, 15].map(id),
+  );
 });
 
 test("publishes local content before the network and rereads an externally superseded write", async () => {
