@@ -2,6 +2,7 @@ import {
   type ContextType,
   type KeyboardEvent,
   type MouseEvent,
+  memo,
   type PointerEvent,
   useCallback,
   useContext,
@@ -73,14 +74,13 @@ function useReactionScope(post: Post) {
 }
 
 function useAcknowledgedReactions(
-  scope: Reactions | null,
+  userId: string,
   post: Post,
-  access: PostReactionAccess,
+  access: Pick<PostReactionAccess, "archived" | "add" | "remove">,
+  activities: ReturnType<Reactions["badges"]>,
 ) {
   const { id, reactions } = post;
-  const userId = scope?.userId ?? "";
   const { archived, add, remove } = access;
-  const activities = scope?.badges(id);
   return useMemo(() => {
     let rows = reactions ?? empty;
     if (!archived) {
@@ -271,7 +271,7 @@ function ReactionFace({
   customId,
   badge = false,
 }: {
-  scope: Reactions;
+  scope: Pick<Reactions, "account" | "customEmojiId">;
   name: string;
   customId?: string;
   badge?: boolean;
@@ -342,8 +342,18 @@ export function PostReactionToolbar({
     return null;
   return (
     <ReactionToolbar
-      scope={scope}
-      access={access}
+      scope={scope.toolbar}
+      add={access.add}
+      remove={access.remove}
+      activities={scope.badges(post.id)}
+      blocked={scope.operation(post.id)?.kind}
+      paletteAnchor={
+        scope.overlay?.kind === "palette" &&
+        scope.overlay.post.id === post.id &&
+        scope.overlay.surface === surface
+          ? scope.overlay.anchor.id
+          : undefined
+      }
       post={post}
       surface={surface}
       menuAnchor={menuAnchor}
@@ -351,31 +361,42 @@ export function PostReactionToolbar({
     />
   );
 }
-function ReactionToolbar({
+const ReactionToolbar = memo(function ReactionToolbar({
   scope,
-  access,
+  add,
+  remove,
+  activities,
+  blocked,
+  paletteAnchor,
   post,
   surface,
   menuAnchor,
   dismiss,
 }: Source & {
-  scope: Reactions;
-  access: PostReactionAccess;
+  scope: Reactions["toolbar"];
+  add: PostReactionAccess["add"];
+  remove: PostReactionAccess["remove"];
+  activities: ReturnType<Reactions["badges"]>;
+  blocked?: NonNullable<ReturnType<Reactions["operation"]>>["kind"];
+  paletteAnchor?: string;
   menuAnchor?: HTMLButtonElement;
   dismiss?: () => void;
 }) {
   const paletteId = useId();
-  const paletteOpen =
-    scope.overlay?.kind === "palette" && scope.overlay.anchor.id === paletteId;
+  const paletteOpen = paletteAnchor === paletteId;
   const history = composerEmojiHistory(scope.account);
   const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const standard = useStandardEmojiLookup();
   const showQuick =
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
-  const blocked = scope.operation(post.id);
-  const { badges } = useAcknowledgedReactions(scope, post, access);
+  const access = { archived: false, add, remove };
+  const { badges } = useAcknowledgedReactions(
+    scope.userId,
+    post,
+    access,
+    activities,
+  );
   const allowPalette = access.add === "allowed";
-  const activities = scope.badges(post.id);
   const quick = showQuick
     ? recent.slice(0, 3).flatMap((entry) => {
         const target =
@@ -423,7 +444,7 @@ function ReactionToolbar({
             className="post-reaction-quick"
             aria-pressed={mine}
             aria-disabled={unavailable || undefined}
-            aria-busy={blocked?.kind === "pending" || undefined}
+            aria-busy={blocked === "pending" || undefined}
             aria-label={`${scope.text[action]} :${name}:`}
             data-tooltip={`:${name}:`}
             onClick={(event) => {
@@ -469,7 +490,7 @@ function ReactionToolbar({
       )}
     </div>
   );
-}
+});
 
 export function PostReactionPeopleAction({
   post,
@@ -479,7 +500,12 @@ export function PostReactionPeopleAction({
 }: Source & { anchor: HTMLButtonElement; dismiss: () => void }) {
   const scope = useReactionScope(post);
   const access = scope?.getAccess(post.channelId) ?? unavailableAccess;
-  const { rows } = useAcknowledgedReactions(scope, post, access);
+  const { rows } = useAcknowledgedReactions(
+    scope?.userId ?? "",
+    post,
+    access,
+    scope?.badges(post.id),
+  );
   if (!scope || !rows.length) return null;
   return (
     <button
@@ -718,9 +744,14 @@ function ReactionDetails({
 }: Source & { scope: Reactions }) {
   const paletteId = useId();
   const access = scope.getAccess(post.channelId) ?? unavailableAccess;
-  const { badges, rows } = useAcknowledgedReactions(scope, post, access);
-  const shownPost = { ...post, reactions: rows };
   const activities = scope.badges(post.id);
+  const { badges, rows } = useAcknowledgedReactions(
+    scope.userId,
+    post,
+    access,
+    activities,
+  );
+  const shownPost = { ...post, reactions: rows };
   const operation = scope.operation(post.id);
   const changes = [...(activities?.values() ?? [])];
   const recovery = changes.find(

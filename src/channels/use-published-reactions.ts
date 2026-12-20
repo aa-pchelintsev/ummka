@@ -27,6 +27,7 @@ import {
   checkSelectedReaction,
   submitSelectedPostReaction,
 } from "./submit-selected-post-reaction.ts";
+import { useCommittedCallback } from "./use-committed-callback.ts";
 import type { PostSurface } from "./use-own-published-post.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { authorsFor, prepareSavedAuthors } from "./warm-author-profiles.ts";
@@ -896,8 +897,23 @@ export function usePublishedReactions({
     [account, connectivity, sessionIssue],
   );
 
+  const openFromToolbar = useCommittedCallback(open);
+  const submitFromToolbar = useCommittedCallback(submit);
+  const toolbar = useMemo(
+    () => ({
+      account,
+      userId,
+      text,
+      customEmojiId,
+      open: openFromToolbar,
+      submit: submitFromToolbar,
+    }),
+    [account, userId, text, customEmojiId, openFromToolbar, submitFromToolbar],
+  );
+
   return {
     userId,
+    toolbar,
     connectivity,
     language,
     text,

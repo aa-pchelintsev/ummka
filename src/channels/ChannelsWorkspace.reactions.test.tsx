@@ -311,6 +311,35 @@ test.each([true, false])(
   },
 );
 
+test("a mounted quick reaction follows connectivity without changing the post", async () => {
+  const account = mount(true, true, {
+    directoryPermissions: ["add_reaction", "remove_reaction"],
+    reactions: [],
+  });
+  account.readRecentEmoji.mockResolvedValue([
+    { kind: "standard", name: "eyes" },
+  ]);
+  account.addOwnReaction.mockResolvedValue(fixtureReaction(root.id, "eyes"));
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  const quick = await within(row).findByRole("button", {
+    name: "Add reaction :eyes:",
+  });
+  account.setOnline(false);
+  fireEvent.click(quick);
+  await screen.findByText("Offline. The reaction won’t change.");
+  expect(account.addOwnReaction).not.toHaveBeenCalled();
+  account.setOnline(true);
+  fireEvent.click(quick);
+  await waitFor(() =>
+    expect(account.addOwnReaction).toHaveBeenCalledExactlyOnceWith(
+      root.id,
+      "eyes",
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
 test("the first reaction can be picked before any badges exist", async () => {
   mount(true, true, {
     directoryPermissions: ["add_reaction"],
