@@ -3,6 +3,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type Ref,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -367,6 +368,10 @@ function ActionDialog({
       ? attachmentExcerpt(attachments, language)
       : preview?.text;
   const { close, deleteScrollTop, ownsRoute, text } = scope;
+  const dismiss = useCallback(() => {
+    dismissed.current = true;
+    close(anchor);
+  }, [anchor, close]);
   const stamp = postTime ? `${postTime.dayLabel}, ${postTime.label}` : "";
   useLayoutEffect(() => {
     const modal = dialog.current;
@@ -475,10 +480,6 @@ function ActionDialog({
       event.pointerType === "mouse"
         ? { x: event.clientX, y: event.clientY }
         : undefined;
-  }
-  function dismiss() {
-    dismissed.current = true;
-    close(anchor);
   }
   async function copy() {
     if (copying.current) return;
