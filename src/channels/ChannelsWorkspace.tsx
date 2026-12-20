@@ -277,6 +277,7 @@ import { useRenderedMentions } from "./use-rendered-mentions.ts";
 import { useResultChannelIdentities } from "./use-result-channel-identities.ts";
 import { useSidebarActions } from "./use-sidebar-actions.ts";
 import { useSidebarCategoryCatalog } from "./use-sidebar-category-catalog.ts";
+import { useSidebarChannel } from "./use-sidebar-channel.ts";
 import { useThreadReadAction } from "./use-thread-read-action.tsx";
 import {
   useObserveWorkingDrafts,
@@ -1626,10 +1627,15 @@ export function ChannelsWorkspace({
       workspace.teamChoice.teams,
     ],
   );
+  const selectedSidebarRow = useMemo(() => {
+    if (chosen === null) return;
+    for (const section of sections) {
+      const match = section.rows.find((row) => row.id === chosen);
+      if (match) return match;
+    }
+  }, [sections, chosen]);
   const selectedRow =
-    sections
-      .flatMap((section) => section.rows)
-      .find((row) => row.id === chosen) ??
+    selectedSidebarRow ??
     (channel && settings
       ? conversationRow(channel, chosen, {
           userId,
@@ -2078,9 +2084,7 @@ export function ChannelsWorkspace({
     setDirectoryOpen(true);
   }
   const sidebarChannel =
-    channel &&
-    (displaySidebar?.data.channels.find((room) => room.id === channel.id) ??
-      channel);
+    useSidebarChannel(displaySidebar?.data.channels, chosen) ?? channel;
   const teamIcon = {
     account: connection,
     id: team.id,
@@ -2103,14 +2107,23 @@ export function ChannelsWorkspace({
     limit: visibleConversationLimit(settings, compact),
     report: reportFeedback,
   };
-  const headingCommands =
+  const menuChannelId =
     sidebarContext &&
     sidebarChannel &&
     (sidebarChannel.kind === "O" || sidebarChannel.kind === "P") &&
-    sidebarChannel.deleteAt === 0 &&
-    publishedChannels?.some(
-      (room) => room.id === sidebarChannel.id && room.deleteAt === 0,
-    )
+    sidebarChannel.deleteAt === 0
+      ? sidebarChannel.id
+      : undefined;
+  const menuMember = useMemo(
+    () =>
+      menuChannelId !== undefined &&
+      publishedChannels?.some(
+        (room) => room.id === menuChannelId && room.deleteAt === 0,
+      ),
+    [publishedChannels, menuChannelId],
+  );
+  const headingCommands =
+    sidebarContext && sidebarChannel && menuMember
       ? channelMenuCommands(sidebarContext, sidebarChannel)
       : undefined;
   const leaveCommand = useComposerLeave(
@@ -2510,9 +2523,7 @@ export function ChannelsWorkspace({
   }
   const pinsSource =
     collections.view?.kind === "pins" ? collections.view.channelId : null;
-  const pinsRoom = pinsSource
-    ? channels?.find((room) => room.id === pinsSource)
-    : undefined;
+  const pinsRoom = useSidebarChannel(channels, pinsSource);
   const pinsAvailable =
     !pinsSource ||
     (!directoryDenied &&
@@ -3623,9 +3634,7 @@ export function ChannelsWorkspace({
     onReopen: (id) => void reopen.open(id),
   });
   const threadRootId = panePost?.rootId ?? panePost?.id ?? null;
-  const threadRoom = snapshot?.data.channels.find(
-    (room) => room.id === panePost?.channelId,
-  );
+  const threadRoom = useSidebarChannel(channels, panePost?.channelId);
   const threadLabel =
     threadRoom && (selection ? inboxRoomName(threadRoom.id) : roomTitle);
   const linkNavigation = useMemo(() => {
@@ -3860,12 +3869,11 @@ export function ChannelsWorkspace({
       page === "conversation",
   );
   const readingSource = readingReturn?.previous;
-  const readingLabel =
-    readingSource &&
-    readingSource.teamId === team.id &&
-    snapshot?.data.channels.some(({ id }) => id === readingSource.channelId)
-      ? readingSource.label
-      : undefined;
+  const readingRoom = useSidebarChannel(
+    channels,
+    readingSource?.teamId === team.id ? readingSource.channelId : undefined,
+  );
+  const readingLabel = readingRoom ? readingSource?.label : undefined;
   const statusInCollection =
     readingShown &&
     !readingSource &&
@@ -5687,11 +5695,7 @@ export function ChannelsWorkspace({
       {closePrompt && channel && (
         <CloseConversationPrompt
           language={language}
-          unread={Boolean(
-            sections
-              .flatMap(({ rows }) => rows)
-              .find(({ id }) => id === channel.id)?.unread,
-          )}
+          unread={Boolean(selectedSidebarRow?.unread)}
           dismiss={() => {
             setConfirmClose(null);
             quickMenuReturn.current?.focus({ preventScroll: true });

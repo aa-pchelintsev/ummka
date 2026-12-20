@@ -69,3 +69,20 @@ test("archive dialog checks fresh access using the original archive state", () =
   rerender({ ...archived, archivePolicy: false });
   expect(result.current.action).toBeNull();
 });
+
+test("an archive confirmation keeps checking the original channel kind", () => {
+  const initialProps = options();
+  const { result, rerender } = renderHook(useChannelArchiveDialog, {
+    initialProps,
+  });
+  act(() => result.current.open(document.createElement("button")));
+  if (!initialProps.channel) throw Error("Missing test channel");
+  const changed = { ...initialProps.channel, kind: "O" as const };
+  const members = [changed];
+  rerender({ ...initialProps, members });
+  expect(result.current.action).toBeNull();
+  expect(result.current.allowed).toBe(false);
+  rerender({ ...initialProps, members, channel: changed });
+  expect(result.current.action).toBe("archive");
+  expect(result.current.allowed).toBe(false);
+});
