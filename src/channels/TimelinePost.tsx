@@ -381,9 +381,11 @@ export function TimelinePost({
     actionScope &&
       (post.outgoing || canUsePublishedPostActions(post, actionScope.userId)),
   );
-  const createdAt = post.createAt;
-  const { today, dayKey, date } = (hasMenu && menuDate) || {};
+  const placeholder = reading?.kind === "post" ? undefined : reading?.kind;
+  const createdAt = placeholder ? undefined : post.createAt;
+  const { today, dayKey, date } = (hasMenu && !post.outgoing && menuDate) || {};
   const stamp = useMemo(() => {
+    if (createdAt === undefined) return;
     const when = new Date(createdAt);
     if (!Number.isFinite(when.getTime())) return;
     const clock = { dateTime: when.toISOString(), label: time.format(when) };
@@ -402,8 +404,8 @@ export function TimelinePost({
           : undefined,
     };
   }, [createdAt, time, titleDate, today, dayKey, date, text.today]);
-  if (reading?.kind === "removed") return null;
-  if (reading?.kind === "deleted" || reading?.kind === "unavailable") {
+  if (placeholder === "removed") return null;
+  if (placeholder) {
     return (
       <article
         className="timeline-post own-post-unavailable"
@@ -412,7 +414,7 @@ export function TimelinePost({
       >
         <div className="timeline-post-body">
           <p className="own-post-removed" role="status">
-            {reading.kind === "deleted" ? ownText.deleted : ownText.unavailable}
+            {placeholder === "deleted" ? ownText.deleted : ownText.unavailable}
           </p>
           {editor}
         </div>
