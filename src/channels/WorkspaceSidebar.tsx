@@ -6,6 +6,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -26,7 +27,10 @@ import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
 import { type RoomEvents, SidebarRoomItem } from "./SidebarRoomItem.tsx";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
-import type { useChannelFavorites } from "./use-channel-favorites.ts";
+import {
+  supportsChannelFavorite,
+  type useChannelFavorites,
+} from "./use-channel-favorites.ts";
 import type { CloseConversationControl } from "./use-close-conversations.ts";
 import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
 import { previewCategory } from "./use-sidebar-actions.ts";
@@ -123,6 +127,7 @@ export function WorkspaceSidebar({
   }, [menuOpen, onMenuOpenChange]);
   const lastRowMenu = useRef<string>(null);
   const [picked, setPicked] = useState<string[]>([]);
+  const pickedIds = useMemo(() => new Set(picked), [picked]);
   const [announcement, announce] = useState("");
   const lastPicked = useRef<string>(null);
   const shown = sections.filter(
@@ -144,17 +149,31 @@ export function WorkspaceSidebar({
     menu && menu.kind !== "category"
       ? rows.find((item) => item.id === menu.id && !item.archived)
       : undefined;
-  const rowAction = row && favorite.action(row.id, row.kind, row.archived);
+  const actionRow =
+    menu?.kind === "row" && !categories.editor ? row : undefined;
+  const rowAction =
+    actionRow &&
+    favorite.action(actionRow.id, actionRow.kind, actionRow.archived);
   const closeAction =
-    row && closeConversation?.(row.id, row.kind, row.archived);
+    actionRow &&
+    closeConversation?.(actionRow.id, actionRow.kind, actionRow.archived);
+  const showMenu =
+    menu?.kind === "category"
+      ? section
+      : menu?.kind === "move"
+        ? row && supportsChannelFavorite(row.kind, row.archived)
+        : rowAction;
+  function roomsFor(id: string) {
+    return pickedIds.has(id)
+      ? rows.filter((item) => pickedIds.has(item.id)).map((item) => item.id)
+      : [id];
+  }
+  function unpick(ids: readonly string[]) {
+    const moved = new Set(ids);
+    setPicked((before) => before.filter((id) => !moved.has(id)));
+  }
   const targetIds =
-    menu?.kind === "move"
-      ? menu.rooms
-      : row && picked.includes(row.id)
-        ? rows.filter((item) => picked.includes(item.id)).map(({ id }) => id)
-        : row
-          ? [row.id]
-          : [];
+    menu?.kind === "move" ? menu.rooms : row ? roomsFor(row.id) : [];
   const movement = targetIds.length ? catalog.movement(targetIds) : "allowed";
   const destinations =
     menu?.kind === "move" && row
@@ -187,16 +206,11 @@ export function WorkspaceSidebar({
         kind: "rooms",
         id,
         node,
-        rooms:
-          !compact && picked.includes(id)
-            ? rows
-                .filter((item) => picked.includes(item.id))
-                .map(({ id }) => id)
-            : [id],
+        rooms: compact ? [id] : roomsFor(id),
       };
     },
     didLift(source) {
-      if (source.kind === "rooms" && !picked.includes(source.id)) {
+      if (source.kind === "rooms" && !pickedIds.has(source.id)) {
         setPicked([]);
         lastPicked.current = null;
       }
@@ -251,7 +265,7 @@ export function WorkspaceSidebar({
               room: source.id,
             };
           }
-          setPicked((before) => before.filter((id) => !ids.includes(id)));
+          unpick(ids);
           announce("");
         },
         { after: destination.after },
@@ -268,9 +282,8 @@ export function WorkspaceSidebar({
       const area = shown.find(({ id }) => id === target?.category);
       if (cancelled) announce(text.moveCancelled);
       else if (target && area) {
-        const remaining = area.rows.filter(
-          ({ id }) => !target.rooms.includes(id),
-        );
+        const moving = new Set(target.rooms);
+        const remaining = area.rows.filter(({ id }) => !moving.has(id));
         const position =
           target.after === null
             ? 1
@@ -287,6 +300,7 @@ export function WorkspaceSidebar({
       } else announce(text.moveLifted(room.title, source.rooms.length));
     },
   });
+  const draggedIds = drag && new Set(drag.source.rooms);
   const dragRoom =
     drag?.source.kind === "rooms" &&
     rows.find(({ id }) => id === drag.source.id);
@@ -495,11 +509,12 @@ export function WorkspaceSidebar({
         .slice(Math.min(first, last), Math.max(first, last) + 1)
         .map((row) => row.id);
     }
+    const selected = new Set(next);
     setPicked(next);
     announce(
       next.length
         ? `${text.selected(next.length)} — ${rows
-            .filter((row) => next.includes(row.id))
+            .filter((row) => selected.has(row.id))
             .map((row) => row.displayName)
             .join(", ")}.`
         : text.selectionCleared,
@@ -537,17 +552,17 @@ export function WorkspaceSidebar({
       setMenu(null);
     };
     if (kind === "create") {
+      const targets = new Set(targetIds);
       categories.open({
         kind,
         rooms:
           menu.kind === "move"
             ? rows
-                .filter((room) => targetIds.includes(room.id))
+                .filter((room) => targets.has(room.id))
                 .map((room) => ({ id: room.id, name: room.displayName }))
             : [],
         finish,
-        moved: (ids) =>
-          setPicked((before) => before.filter((id) => !ids.includes(id))),
+        moved: unpick,
       });
     } else if (section?.kind === "custom") {
       const index = shown.indexOf(section);
@@ -696,11 +711,11 @@ export function WorkspaceSidebar({
             <ul>
               {section.rows.map((item) => {
                 const hasRowMenu = !compact || lastRowMenu.current === item.id;
-                const action =
+                const canFavorite =
                   hasRowMenu &&
-                  favorite.action(item.id, item.kind, item.archived);
+                  supportsChannelFavorite(item.kind, item.archived);
                 const hasActions =
-                  action ||
+                  canFavorite ||
                   (hasRowMenu &&
                     closeConversation?.(item.id, item.kind, item.archived));
                 const expanded =
@@ -714,14 +729,12 @@ export function WorkspaceSidebar({
                     section={section.id}
                     nativeFocus={nativeFocus}
                     hasActions={Boolean(hasActions)}
-                    favorite={Boolean(action)}
+                    favorite={canFavorite}
                     expanded={expanded}
                     menuId={`${prefix}-menu`}
-                    picked={!compact && picked.includes(item.id)}
+                    picked={!compact && pickedIds.has(item.id)}
                     drag={
-                      drag?.source.rooms.includes(item.id)
-                        ? drag.kind
-                        : undefined
+                      drag && draggedIds?.has(item.id) ? drag.kind : undefined
                     }
                     events={roomEvents}
                   />
@@ -779,7 +792,7 @@ export function WorkspaceSidebar({
           submit={categories.submit}
           dismiss={categories.dismiss}
         />
-      ) : menu && (menu.kind === "category" ? section : row && rowAction) ? (
+      ) : menu && showMenu ? (
         <SidebarCommands
           key={menu.kind + menu.id}
           context={context}
@@ -925,9 +938,7 @@ export function WorkspaceSidebar({
                             destination.id,
                             targetIds,
                             (ids) => {
-                              setPicked((before) =>
-                                before.filter((id) => !ids.includes(id)),
-                              );
+                              unpick(ids);
                               announce("");
                             },
                           )

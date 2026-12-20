@@ -52,6 +52,10 @@ function observedFavorite(channel: string, snapshot: TeamSidebar | null) {
   return category ? category.kind === "favorites" : undefined;
 }
 
+export function supportsChannelFavorite(kind: string, archived: boolean) {
+  return !archived && ["O", "P", "D", "G"].includes(kind);
+}
+
 export function useChannelFavorites({
   connection,
   teamId,
@@ -210,7 +214,7 @@ export function useChannelFavorites({
     kind: string,
     archived: boolean,
   ): FavoriteControl | undefined {
-    if (archived || !["O", "P", "D", "G"].includes(kind)) return;
+    if (!supportsChannelFavorite(kind, archived)) return;
     const category = memberships.get(channel);
     const favorite = category === "favorites";
     const op = owner.operations.get(channel);

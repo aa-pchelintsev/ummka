@@ -360,6 +360,45 @@ test("switching channels keeps unrelated sidebar rows mounted without rendering 
   expect(rendered).not.toContain("Third channel");
 });
 
+test("only the open sidebar menu prepares its favorite command", async () => {
+  const Sidebar = sidebar.WorkspaceSidebar;
+  const prepared = new Set<string>();
+  const render = vi
+    .spyOn(sidebar, "WorkspaceSidebar")
+    .mockImplementation((props) => (
+      <Sidebar
+        {...props}
+        favorite={{
+          ...props.favorite,
+          action(id, kind, archived) {
+            prepared.add(id);
+            return props.favorite.action(id, kind, archived);
+          },
+        }}
+      />
+    ));
+  onTestFinished(() => render.mockRestore());
+  start();
+  await draft();
+  expect(
+    screen.getByRole("button", { name: "Actions for Design" }),
+  ).toBeTruthy();
+  expect(prepared.size).toBe(0);
+  const actions = await menu("Design");
+  expect([...prepared]).toEqual([design]);
+  prepared.clear();
+  fireEvent.click(actions.getByRole("button", { name: "Move to…" }));
+  const move = () => within(screen.getByRole("dialog", { name: "Move to…" }));
+  fireEvent.click(move().getByRole("button", { name: "New category" }));
+  expect(input()).toBe(document.activeElement);
+  expect(prepared.size).toBe(0);
+  fireEvent.click(editor().getByRole("button", { name: "Cancel" }));
+  expect(move().getByRole("button", { name: "New category" })).toBe(
+    document.activeElement,
+  );
+  expect(prepared.size).toBe(0);
+});
+
 test("unchanged sidebar rows skip selection renders and still use the latest selection", async () => {
   const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
   onTestFinished(() => renderRow.mockRestore());
@@ -384,6 +423,12 @@ test("unchanged sidebar rows skip selection renders and still use the latest sel
   expect(third.getAttribute("aria-pressed")).toBe("true");
   expect(designRow.getAttribute("aria-pressed")).toBe("true");
   expect(homeRow.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    screen.getByText("Selected: 3 — Third channel, Home, Design."),
+  ).toBeTruthy();
+  fireEvent.keyDown(designRow, toggle);
+  expect(screen.getByText("Selected: 2 — Third channel, Home.")).toBeTruthy();
+  expect(designRow.hasAttribute("aria-pressed")).toBe(false);
 });
 
 test("selected channels are sent in panel order, and only the accepted selection leaves its section", async () => {
