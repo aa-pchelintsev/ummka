@@ -14,7 +14,8 @@ use rusqlite::{
     types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Mutex;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -984,20 +985,48 @@ pub(super) fn reserve_observation(tx: &Transaction<'_>) -> rusqlite::Result<i64>
         .query_row([], |row| row.get(0))
 }
 
+// The same login can have several history connections. Register tickets while
+// reserving their observation under the SQLite writer lock. A ticket outlives
+// its commit and is also dropped on cancellation or session teardown.
+type LoadKey = ([u8; 16], i64);
+static ACTIVE_LOADS: Mutex<BTreeMap<LoadKey, String>> = Mutex::new(BTreeMap::new());
+
+impl Drop for ChannelPostLoad {
+    fn drop(&mut self) {
+        ACTIVE_LOADS
+            .lock()
+            .unwrap()
+            .remove(&(self.owner.generation, self.observation_order));
+    }
+}
+
 impl ChannelPostLoad {
+    pub(super) fn pending_before(generation: [u8; 16], channel: &str, revision: i64) -> bool {
+        ACTIVE_LOADS
+            .lock()
+            .unwrap()
+            .range((generation, 0)..(generation, revision))
+            .any(|(_, id)| id == channel)
+    }
+
     pub(super) fn begin(
         tx: &Transaction<'_>,
         owner: HistoryOwner,
         channel_id: String,
     ) -> rusqlite::Result<Self> {
-        Ok(Self {
+        let load = Self {
             owner,
             revision: deletion_revision(tx, &channel_id)?,
             channel_id,
             observed_attachments: tx
                 .query_row(attachments::LAST_OBSERVATION, [], |row| row.get(0))?,
             observation_order: reserve_observation(tx)?,
-        })
+        };
+        ACTIVE_LOADS.lock().unwrap().insert(
+            (load.owner.generation, load.observation_order),
+            load.channel_id.clone(),
+        );
+        Ok(load)
     }
 
     pub(super) fn commit_events(

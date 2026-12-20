@@ -45,7 +45,9 @@ function fixture(initial: number | null = null) {
         _exceptPosts: string[],
       ): Promise<ReactionWork[]> => [],
     ),
-    finishReaction: vi.fn(async (_work: ReactionWork) => {}),
+    finishReaction: vi.fn(
+      async (_work: ReactionWork, _ownershipOnly?: boolean) => true,
+    ),
     queue: vi.fn(
       async (changes: HistoryPostAddress[]): Promise<QueuedHistory> => {
         version++;
@@ -2551,6 +2553,7 @@ test.each([true, false])(
       );
       store.finishReaction.mockImplementation(async () => {
         queued = false;
+        return true;
       });
       await sync.notice({
         kind: "reactions",
@@ -2762,6 +2765,7 @@ test("failed reaction work skips only that post across multiple batches", async 
   );
   store.finishReaction.mockImplementation(async (row: ReactionWork) => {
     pending.delete(row);
+    return true;
   });
   owner.reaction.mockRejectedValueOnce(
     new ResponseError(new Response(null, { status: 502 })),
@@ -2801,6 +2805,7 @@ test.each([true, false])(
     );
     store.finishReaction.mockImplementation(async (row: ReactionWork) => {
       pending.delete(row);
+      return true;
     });
     owner.reaction.mockRejectedValueOnce(
       new ResponseError(new Response(null, { status: 502 })),
@@ -2853,6 +2858,7 @@ test.each([true, false])(
     });
     store.finishReaction.mockImplementation(async () => {
       finished = true;
+      return true;
     });
     sync.online(true);
     if (!racing) {
@@ -2872,6 +2878,76 @@ test.each([true, false])(
     });
     expect(owner.reaction).toHaveBeenCalledOnce();
     lifetime.abort();
+  },
+);
+
+test.each(["exact", "done", "cancel", "repeat"] as const)(
+  "a page still in flight after a peer probe is rechecked without blocking other reactions (%s)",
+  async (outcome) => {
+    vi.useFakeTimers();
+    const { sync, owner, store, channelId, rootId, lifetime } = fixture(100);
+    const missing: ReactionWork = {
+      channelId,
+      postId: rootId,
+      action: "body",
+      peer: false,
+      revision: "2",
+    };
+    const other: ReactionWork = {
+      ...missing,
+      postId: "o".repeat(26),
+      action: "exact",
+    };
+    const rows = new Map([
+      [rootId, missing],
+      [other.postId, other],
+    ]);
+    let held = true;
+    store.pendingReactions.mockImplementation(async (_, excluded) =>
+      [...rows.values()].filter((row) => !excluded.includes(row.postId)),
+    );
+    owner.probeReaction.mockResolvedValue("ownershipOnly");
+    store.finishReaction.mockImplementation(async (row, ownershipOnly) => {
+      if (ownershipOnly && held) {
+        if (store.finishReaction.mock.calls.length > 4)
+          throw Error("busy loop");
+        return false;
+      }
+      return rows.delete(row.postId);
+    });
+    try {
+      sync.online(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.finishReaction.mock.calls).toEqual([
+        [missing, true],
+        [other],
+      ]);
+      expect(owner.initializeActivity).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(owner.probeReaction).toHaveBeenCalledOnce();
+      expect(store.finishReaction).toHaveBeenCalledTimes(3);
+      held = false;
+      if (outcome === "repeat") {
+        rows.set(rootId, { ...missing, revision: "3" });
+        await sync.notice({
+          kind: "reactions",
+          addresses: [{ channelId, postId: rootId }],
+        });
+      } else if (outcome !== "cancel") {
+        rows.set(rootId, { ...missing, action: outcome, peer: true });
+        sync.historyChanged(channelId);
+      }
+      await vi.advanceTimersByTimeAsync(outcome === "cancel" ? 1000 : 0);
+      expect(rows.size).toBe(0);
+      expect(owner.probeReaction).toHaveBeenCalledTimes(
+        outcome === "repeat" ? 2 : 1,
+      );
+      expect(owner.reaction).toHaveBeenCalledTimes(outcome === "exact" ? 2 : 1);
+      expect(store.finishReaction).toHaveBeenCalledTimes(4);
+    } finally {
+      lifetime.abort();
+      vi.useRealTimers();
+    }
   },
 );
 

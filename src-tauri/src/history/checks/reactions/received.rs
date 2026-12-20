@@ -1363,27 +1363,62 @@ fn offscreen_peer_reactions_update_history_without_entering_received_reactions()
 
 #[test]
 fn an_event_before_the_first_peer_page_requires_exact_confirmation() -> Result<(), HistoryError> {
+    for id in [ROOT, REPLY] {
+        for finish_first in [false, true] {
+            check_first_peer_page(id, finish_first)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_first_peer_page(id: &str, finish_first: bool) -> Result<(), HistoryError> {
     let dir = tempfile::tempdir().unwrap();
-    let mut view = AccountHistory::open(dir.path(), &account(BASE, ALICE))?;
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
     catalog(&mut view)?;
     let address = crate::realtime::PostReactionAddress {
         channel_id: CHANNEL.into(),
-        post_id: OTHER.into(),
+        post_id: id.into(),
     };
-    let load = view.begin_channel_load(CHANNEL)?;
+    let mut reader = AccountHistory::open(dir.path(), &identity)?;
+    let load = reader.begin_channel_load(CHANNEL)?;
     view.invalidate_post_reactions(vec![address.clone()])?;
     let selected = pending_reactions(&mut view)?;
     assert_eq!(selected[0]["action"], "body");
-    let mut peer = post(OTHER, 10, Some(json!([])));
+    // Add the first reaction in a channel, remove the last one in a thread.
+    let heart = reaction(id, ALICE, "heart", CHANNEL);
+    let mut peer = post(
+        id,
+        10,
+        Some(if id == ROOT {
+            json!([])
+        } else {
+            json!([heart])
+        }),
+    );
     peer["userId"] = json!(BOB);
-    view.apply_channel_page(load, &[serde_json::from_value(peer).unwrap()])?;
-    crate::history::sync::Operation::Finish {
+    let page = if id == ROOT {
+        super::window(json!({"kind":"latest"}), &[ROOT], &[peer])
+    } else {
+        super::window(
+            json!({"kind":"thread","rootId":ROOT}),
+            &[],
+            &[post(ROOT, 10, Some(json!([]))), peer],
+        )
+    };
+    let finish = crate::history::sync::Operation::Finish {
         channel_id: CHANNEL.into(),
-        post_id: OTHER.into(),
+        post_id: id.into(),
         revision: selected[0]["revision"].as_str().unwrap().into(),
         ownership_only: true,
+    };
+    if finish_first {
+        finish.apply(&mut view)?;
+        reader.apply_channel_window(load, &page)?;
+    } else {
+        reader.apply_channel_window(load, &page)?;
+        finish.apply(&mut view)?;
     }
-    .apply(&mut view)?;
     let work = pending_reactions(&mut view)?;
     assert_eq!(work[0]["revision"], selected[0]["revision"]);
     assert_eq!(work[0]["peer"], true);
@@ -1391,8 +1426,56 @@ fn an_event_before_the_first_peer_page_requires_exact_confirmation() -> Result<(
     let ReactionRead::Needed { load } = view.begin_live_reaction_load(address, true)? else {
         panic!("missing exact read")
     };
-    view.store_live_reactions(load, vec![])?.unwrap();
+    let exact = if id == ROOT {
+        vec![serde_json::from_value(heart).unwrap()]
+    } else {
+        vec![]
+    };
+    view.store_live_reactions(load, exact)?.unwrap();
     assert_eq!(pending_reactions(&mut view)?[0]["action"], "done");
+    drop(reader);
+    drop(view);
+    let mut offline = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(
+        offline.read_post(id)?.unwrap().reactions.unwrap().len(),
+        usize::from(id == ROOT)
+    );
+    Ok(())
+}
+
+#[test]
+fn only_earlier_reads_of_the_same_channel_and_login_delay_retirement() -> Result<(), HistoryError> {
+    use crate::history::sync::{Operation, State};
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut other = AccountHistory::open(dir.path(), &account("https://other.example.test", BOB))?;
+    let _other_account = other.begin_channel_load(CHANNEL)?;
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    catalog(&mut view)?;
+    let _other_channel = view.begin_channel_load(super::OTHER_CHANNEL)?;
+    let first = view.begin_channel_load(CHANNEL)?;
+    let second = view.begin_channel_load(CHANNEL)?;
+    view.invalidate_post_reactions(vec![crate::realtime::PostReactionAddress {
+        channel_id: CHANNEL.into(),
+        post_id: ROOT.into(),
+    }])?;
+    let selected = pending_reactions(&mut view)?;
+    let finish = || Operation::Finish {
+        channel_id: CHANNEL.into(),
+        post_id: ROOT.into(),
+        revision: selected[0]["revision"].as_str().unwrap().into(),
+        ownership_only: true,
+    };
+    drop(first);
+    assert!(matches!(finish().apply(&mut view)?, State::Changed(false)));
+    drop(second);
+    drop(view);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    assert_eq!(pending_reactions(&mut view)?, selected);
+    let _later = view.begin_channel_load(CHANNEL)?;
+    assert!(matches!(finish().apply(&mut view)?, State::Changed(true)));
+    assert_eq!(pending_reactions(&mut view)?, json!([]));
+    assert!(view.read_post(ROOT)?.is_none());
     Ok(())
 }
 

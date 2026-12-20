@@ -70,7 +70,7 @@ type Store = {
     except: string[],
     exceptPosts: string[],
   ): Promise<ReactionWork[]>;
-  finishReaction(row: ReactionWork, ownershipOnly?: boolean): Promise<unknown>;
+  finishReaction(row: ReactionWork, ownershipOnly?: boolean): Promise<boolean>;
   queue(changes: HistoryPostAddress[]): Promise<QueuedHistory>;
   pending(except: string[]): Promise<Work[]>;
   finish(row: Work): Promise<unknown>;
@@ -164,7 +164,7 @@ export function accountHistorySync(
   let viewsDuringCatalog: Map<string, number> | undefined;
   let journalQueued = false;
   let reactionsPending = false;
-  const hiddenReactions = new Set<string>();
+  const waitingForHistory = new Set<string>();
   let historyRevision = 0;
   // Only a signed catalog requested after the event can confirm exclusion.
   let unknownThrough = 0n;
@@ -177,8 +177,9 @@ export function accountHistorySync(
     {
       channelId: string;
       at: number;
-      delay: number;
+      delay?: number;
       peer: boolean;
+      ownershipRevision?: string;
     }
   >();
   let notifyCatalogWait: (() => void) | undefined;
@@ -992,7 +993,7 @@ export function accountHistorySync(
         const checked = new Set<string>();
         const now = Date.now();
         for (const [postId, failed] of deferredReactions) {
-          if (failed.at <= now) continue;
+          if (failed.at <= now || failed.ownershipRevision) continue;
           defer(postId, failed);
         }
         for (;;) {
@@ -1027,17 +1028,27 @@ export function accountHistorySync(
             try {
               let ownershipOnly = false;
               if (state.channels.has(channelId) && action !== "done") {
-                if (action === "hidden") {
-                  // A cutoff can be lifted by an edit with partial coverage.
-                  // Leave the revision on disk and wait for a channel commit.
+                const waiting = deferredReactions.get(row.postId);
+                ownershipOnly =
+                  action === "body" &&
+                  waiting?.ownershipRevision === row.revision;
+                if (
+                  action === "hidden" ||
+                  (ownershipOnly && waiting && waiting.at > now)
+                ) {
+                  // A channel commit can restore access or supply a missing body.
+                  if (action === "hidden") deferredReactions.delete(row.postId);
                   failedPosts.add(row.postId);
-                  deferredReactions.delete(row.postId);
-                  hiddenReactions.add(channelId);
+                  waitingForHistory.add(channelId);
                   if (revision !== historyRevision)
                     reactionsPending = requested = true;
                   continue;
                 }
-                if (action === "body" && !checked.has(channelId)) {
+                if (
+                  !ownershipOnly &&
+                  action === "body" &&
+                  !checked.has(channelId)
+                ) {
                   checked.add(channelId);
                   const last = await store.checkpoint(
                     channelId,
@@ -1068,12 +1079,24 @@ export function accountHistorySync(
                     }
                   }
                 }
-                ownershipOnly =
-                  (await recoverReaction(row, active)) === "ownershipOnly";
+                if (!ownershipOnly)
+                  ownershipOnly =
+                    (await recoverReaction(row, active)) === "ownershipOnly";
               }
               active.throwIfAborted();
-              if (ownershipOnly) await store.finishReaction(row, true);
-              else await store.finishReaction(row);
+              if (ownershipOnly) {
+                if ((await store.finishReaction(row, true)) === false) {
+                  // Reclassify immediately. If the body is still missing, retry
+                  // only the local finish after a commit or a cancelled page.
+                  deferredReactions.set(row.postId, {
+                    channelId,
+                    peer: true,
+                    ownershipRevision: row.revision,
+                    at: Date.now() + 1000,
+                  });
+                  continue;
+                }
+              } else await store.finishReaction(row);
               deferredReactions.delete(row.postId);
             } catch (error) {
               if (rateLimitedResponse(error)) throw error;
@@ -1432,7 +1455,7 @@ export function accountHistorySync(
     sharedReaction = undefined;
     clearTimeout(reactionRetry);
     deferredReactions.clear();
-    hiddenReactions.clear();
+    waitingForHistory.clear();
     reactionRetry = undefined;
     if (!rateLimited || lifetime.aborted) {
       clearTimeout(retry);
@@ -1461,7 +1484,7 @@ export function accountHistorySync(
     historyChanged(channelId?: string) {
       if (!channelId || !connection) return;
       historyRevision++;
-      if (hiddenReactions.delete(channelId)) {
+      if (waitingForHistory.delete(channelId)) {
         reactionsPending = true;
         wake();
       }
