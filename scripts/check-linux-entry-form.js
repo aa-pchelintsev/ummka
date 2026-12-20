@@ -530,6 +530,11 @@ switch (ARGV[1]) {
       Gdk.DragAction.COPY,
     );
     const [mode, marker, ...paths] = ARGV.slice(2);
+    // The target reads URIs during hover. Keep the source alive until GTK
+    // completes the drop or cancels the rejected web link.
+    button.connect("drag-end", () => {
+      GLib.file_set_contents(marker + ".ended", "done");
+    });
     button.connect("drag-data-get", (_widget, _context, selection) => {
       if (mode === "web") {
         GLib.file_set_contents(marker + ".requested", "waiting");
@@ -623,9 +628,14 @@ switch (ARGV[1]) {
           1,
         ).get_pixels(),
       ).join();
+    const receipts = [
+      marker,
+      marker + ".requested",
+      marker + ".reply",
+      marker + ".ended",
+    ];
     const drag = (mode, files) => {
-      for (const suffix of ["", ".requested", ".reply"])
-        GLib.unlink(marker + suffix);
+      for (const receipt of receipts) GLib.unlink(receipt);
       const source = Gio.Subprocess.new(
         [
           "gjs",
@@ -706,6 +716,10 @@ switch (ARGV[1]) {
           () => GLib.file_test(marker, GLib.FileTest.EXISTS),
           "the drag source selection",
         );
+        waitFor(
+          () => GLib.file_test(marker + ".ended", GLib.FileTest.EXISTS),
+          "the end of the GTK drag",
+        );
       } finally {
         source.force_exit();
         source.wait(null);
@@ -749,9 +763,7 @@ switch (ARGV[1]) {
       )
         throw new Error("Dropping files replaced the draft");
     } finally {
-      GLib.unlink(marker);
-      for (const path of [...paths, marker + ".requested", marker + ".reply"])
-        GLib.unlink(path);
+      for (const path of [...paths, ...receipts]) GLib.unlink(path);
       GLib.rmdir(directory);
     }
     break;
