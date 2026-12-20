@@ -3,6 +3,7 @@ import {
   type PointerEvent,
   type ReactNode,
   type Ref,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -33,7 +34,7 @@ import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
-import type { PostActionScope, QuoteDraft } from "./post-action-scope.ts";
+import { PostActionScope, type QuoteDraft } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
@@ -61,6 +62,23 @@ type PublishedActions = {
 };
 
 export function PublishedPostActions({
+  canQuote,
+  ...props
+}: Omit<PublishedActions, "quoteDraft"> & { canQuote: boolean }) {
+  const scope = useContext(PostActionScope);
+  if (!scope) return null;
+  const { post, surface = "channel" } = props;
+  const target = scope.quoteDrafts?.[surface];
+  const quoteDraft =
+    canQuote &&
+    target?.channelId === post.channelId &&
+    (surface !== "thread" || target.rootId === (post.rootId || post.id))
+      ? target
+      : undefined;
+  return <PostActions {...props} scope={scope} quoteDraft={quoteDraft} />;
+}
+
+function PostActions({
   post,
   reactionPost = post,
   author,
@@ -350,6 +368,10 @@ function ActionDialog({
       ? attachmentExcerpt(attachments, language)
       : preview?.text;
   const { close, deleteScrollTop, ownsRoute, text } = scope;
+  const dismiss = useCallback(() => {
+    dismissed.current = true;
+    close(anchor);
+  }, [anchor, close]);
   const stamp = postTime ? `${postTime.dayLabel}, ${postTime.label}` : "";
   useLayoutEffect(() => {
     const modal = dialog.current;
@@ -458,10 +480,6 @@ function ActionDialog({
       event.pointerType === "mouse"
         ? { x: event.clientX, y: event.clientY }
         : undefined;
-  }
-  function dismiss() {
-    dismissed.current = true;
-    close(anchor);
   }
   async function copy() {
     if (copying.current) return;

@@ -9,7 +9,10 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { TimelinePost } from "./TimelinePost.tsx";
-import { timelinePostPresentation } from "./use-own-published-post.ts";
+import {
+  timelinePostPresentation,
+  timelinePostRevision,
+} from "./use-own-published-post.ts";
 
 const reply: LocalPost = {
   id: "r".repeat(26),
@@ -360,7 +363,12 @@ test("an own edit keeps its presented body and uses the newer confirmed channel 
     form: null,
     readings: new Map([[post.id, { kind: "post" as const, post: edit }]]),
   };
-  const presented = timelinePostPresentation(stored, own, "thread").post;
+  const revision = timelinePostRevision(stored, own, "thread");
+  const presented = timelinePostPresentation(
+    stored,
+    revision.body,
+    Boolean(revision.edit),
+  );
   expect(presented.editAt).toBe(edit.editAt);
   expect(presented).toHaveProperty("channelMentions", {});
   expect(presented).toHaveProperty("channelMentionsObservation", "21");

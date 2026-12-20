@@ -43,6 +43,7 @@ import {
   useLiveUnread,
 } from "./LiveUnread.tsx";
 import { type LiveUnread, unreadViewportPosition } from "./live-unread.ts";
+import { OutgoingRecoveryActions } from "./OutgoingRowActions.tsx";
 import { OwnPostDeleteUpdates } from "./OwnPublishedPost.tsx";
 import { PanelRetry, PanelState, ReadingPaneLoading } from "./PanelState.tsx";
 import {
@@ -1420,17 +1421,20 @@ function ThreadContent({
     sessionIssue,
     state.savedAuthorsPrepared,
   );
-  function resolve(id: string) {
-    const person = profiles.profiles[id];
-    return (
-      author(id) ??
-      (person && {
-        name: teammateName(person, nameFormat),
-        profile: person,
-        isBot: person.isBot,
-      })
-    );
-  }
+  const resolve = useCallback(
+    (id: string) => {
+      const person = profiles.profiles[id];
+      return (
+        author(id) ??
+        (person && {
+          name: teammateName(person, nameFormat),
+          profile: person,
+          isBot: person.isBot,
+        })
+      );
+    },
+    [profiles.profiles, author, nameFormat],
+  );
   const time = useTimelinePostFormat(locale);
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;
@@ -1542,9 +1546,7 @@ function ThreadContent({
           titleDate={titleDate}
           author={resolve}
           ownName={outgoing.ownName}
-        >
-          {row.outgoing && outgoing.renderOutgoing(row.outgoing)}
-        </TimelinePost>
+        />
       </div>
     );
   }
@@ -1698,35 +1700,37 @@ function ThreadContent({
             />
           )}
           {outgoing.localNotice}
-          <TimelineDays
-            notices={personal.feed}
-            surface="thread"
-            messages={messages}
-            locale={locale}
-            author={resolve}
-            groupStarts={new Set([divider])}
-            unknownDate={text.unknownDate}
-            boundary={
-              !waitingForReplies && !deletedRoot
-                ? {
-                    index: liveRows.length,
-                    node: (
-                      <ThreadEdge
-                        key="reply-window-boundary"
-                        reader={reader}
-                        direction="down"
-                        edge={state.down}
-                        online={online && !waitingForMark}
-                        locale={locale}
-                        gap={outgoing.afterGap.length > 0}
-                      />
-                    ),
-                  }
-                : undefined
-            }
-          >
-            {renderReply}
-          </TimelineDays>
+          <OutgoingRecoveryActions value={outgoing.recoveryActions}>
+            <TimelineDays
+              notices={personal.feed}
+              surface="thread"
+              messages={messages}
+              locale={locale}
+              author={resolve}
+              groupStarts={new Set([divider])}
+              unknownDate={text.unknownDate}
+              boundary={
+                !waitingForReplies && !deletedRoot
+                  ? {
+                      index: liveRows.length,
+                      node: (
+                        <ThreadEdge
+                          key="reply-window-boundary"
+                          reader={reader}
+                          direction="down"
+                          edge={state.down}
+                          online={online && !waitingForMark}
+                          locale={locale}
+                          gap={outgoing.afterGap.length > 0}
+                        />
+                      ),
+                    }
+                  : undefined
+              }
+            >
+              {renderReply}
+            </TimelineDays>
+          </OutgoingRecoveryActions>
           {!deletedRoot &&
             state.root &&
             state.up.status === "end" &&

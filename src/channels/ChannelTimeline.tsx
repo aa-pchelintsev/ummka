@@ -14,7 +14,7 @@ import type {
   LocalChannelWindow,
   LocalPost,
 } from "../mattermost/local-history.ts";
-import type { OutgoingRow, TimelineMessage } from "./conversation-rows.ts";
+import type { TimelineMessage } from "./conversation-rows.ts";
 import { articleKey } from "./conversation-rows.ts";
 import {
   HistoryPageAction,
@@ -161,7 +161,6 @@ export type TimelineProps = {
     intent?: "scroll",
   ) => void;
   messages?: readonly TimelineMessage[];
-  renderOutgoing?: (post: OutgoingRow) => ReactNode;
   ownName?: string;
   localNotice?: ReactNode;
   waitingMessage?: string;
@@ -912,7 +911,6 @@ export function ChannelTimeline({
   onPrepareEdge,
   onReadEdge,
   messages,
-  renderOutgoing,
   ownName,
   localNotice,
   waitingMessage,
@@ -1238,9 +1236,7 @@ export function ChannelTimeline({
                 onOpenThread={onOpenThread}
                 expanded={openThreadPostId === post.id}
                 collapsedThreads={collapsedThreads}
-              >
-                {post.outgoing && renderOutgoing?.(post.outgoing)}
-              </TimelinePost>
+              />
             </Fragment>
           )}
         </TimelineDays>

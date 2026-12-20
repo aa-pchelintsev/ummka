@@ -1,10 +1,14 @@
 import {
+  createContext,
+  memo,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import { isMobile } from "../build-platform.ts";
@@ -20,6 +24,7 @@ import {
   useAccountTimeZone,
 } from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
+import { OutgoingRecovery } from "./OutgoingRowActions.tsx";
 import {
   OwnPostInlineEditor,
   PostVerificationLine,
@@ -60,6 +65,7 @@ import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import {
   OwnPublishedPost,
   timelinePostPresentation,
+  timelinePostRevision,
 } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
 import "./grouped-posts.css";
@@ -120,11 +126,11 @@ export function useTimelinePostFormat(locale: EntryLanguage, zone?: string) {
     }),
     [hourCycle, locale, timeZone],
   );
-  return {
-    ...format,
-    timeZone,
-    today: touch ? format.dayKey.format(Date.now()) : null,
-  };
+  const today = touch ? format.dayKey.format(Date.now()) : null;
+  return useMemo(
+    () => ({ ...format, timeZone, today }),
+    [format, timeZone, today],
+  );
 }
 
 export type TimelineAuthor = (id: string) =>
@@ -136,6 +142,10 @@ export type TimelineAuthor = (id: string) =>
     }
   | undefined;
 
+// Only event text and reply avatars need to look up other people.
+// A profile refresh should not invalidate every message in the list.
+const TimelineAuthors = createContext<TimelineAuthor>(() => undefined);
+
 type ThreadSummary = NonNullable<LocalPost["threadSummary"]>;
 
 export { formatReplyCount } from "./reply-count.ts";
@@ -144,18 +154,17 @@ function ReplyCount({
   summary,
   locale,
   time,
-  author,
   open,
   expanded,
 }: {
   summary: ThreadSummary;
   locale: EntryLanguage;
   time: Intl.DateTimeFormat;
-  author: TimelineAuthor;
   open: () => void;
   expanded: boolean;
 }) {
   const text = copy[locale];
+  const author = useContext(TimelineAuthors);
   const count = formatReplyCount(summary.replyCount, locale);
   const when = new Date(summary.lastReplyAt);
   const last =
@@ -266,27 +275,7 @@ function SendingClock({
   );
 }
 
-export function TimelinePost({
-  post: stored,
-  locale,
-  time,
-  menuDate,
-  titleDate,
-  author,
-  ownName,
-  focusable,
-  addressed,
-  continuation = false,
-  hasContinuation = false,
-  eventGroup,
-  inThread,
-  mentionProfiles,
-  threadInbox,
-  collapsedThreads,
-  onOpenThread,
-  expanded = false,
-  children,
-}: {
+type TimelinePostProps = {
   post: TimelineMessage;
   locale: EntryLanguage;
   time: Intl.DateTimeFormat;
@@ -308,42 +297,74 @@ export function TimelinePost({
   collapsedThreads?: boolean;
   onOpenThread?: (post: LocalPost) => void;
   expanded?: boolean;
-  children?: ReactNode;
-}) {
+};
+
+type RowProps = Omit<TimelinePostProps, "author"> & {
+  stored: TimelineMessage;
+  editing: boolean;
+  hasVerification: boolean;
+  placeholder?: "removed" | "deleted" | "unavailable";
+  hasCards: boolean;
+  hasMenu: boolean;
+  quotable: boolean;
+  bodyOpensThread: boolean;
+  system: boolean;
+  bot?: boolean;
+  name: string;
+  authorName?: string;
+  profile?: ProfileAvatarIdentity;
+  avatar: ReactNode;
+  customStatus: ReturnType<typeof useCustomUserStatus>;
+};
+
+// TimelineDays rebuilds groups while checking for new boundaries. Only keep
+// the previous group when both its visible names and reveal targets match.
+function useEventGroup(next?: MemberEventGroup) {
+  const [previous, setPrevious] = useState(next);
+  if (previous === next) return previous;
+  if (
+    previous &&
+    next &&
+    previous.expanded === next.expanded &&
+    previous.reveal === next.reveal &&
+    previous.members.length === next.members.length &&
+    previous.members.every((member, index) => {
+      const current = next.members[index];
+      return (
+        member.postId === current.postId &&
+        member.memberId === current.memberId &&
+        member.memberName === current.memberName &&
+        member.actorName === current.actorName
+      );
+    })
+  )
+    return previous;
+  setPrevious(next);
+  return next;
+}
+
+export function TimelinePost({ author, ...props }: TimelinePostProps) {
+  const { post: stored, locale, inThread, continuation, ownName } = props;
+
   const text = copy[locale];
-  const search = useContext(SearchPostHighlight);
   const clickToReply = useContext(DisplayPreferences)?.clickToReply;
+  const eventGroup = useEventGroup(props.eventGroup);
   const actionScope = useContext(PostActionScope);
   const own = useContext(OwnPublishedPost);
   const reactionScope = useContext(PublishedReactions);
-  const ownText = ownPublishedPostCopy[locale];
   const surface = inThread ? "thread" : "channel";
-  const { post, reading, edit } = timelinePostPresentation(
-    stored,
-    own,
-    surface,
+  const { body, reading, edit } = timelinePostRevision(stored, own, surface);
+  const editing = Boolean(edit);
+  const post = useMemo(
+    () => timelinePostPresentation(stored, body, editing),
+    [stored, body, editing],
   );
   const commands = actionScope?.cardCommands;
   useLayoutEffect(() => {
     if (!post.outgoing) commands?.observe(post);
   }, [commands, post]);
-  const editor = own && edit && (
-    <OwnPostInlineEditor
-      key={edit.key}
-      form={edit}
-      language={locale}
-      actions={own}
-      formattingKey={inThread && !threadInbox ? "edit" : "post"}
-      files={own.editFiles}
-      upload={own.upload(edit.post.channelId)}
-      readFiles={own.readFiles}
-    />
-  );
-  const verification =
-    !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
   const system = !post.outgoing && isChannelSystemEvent(post.type);
-  const eventMembers = eventGroup?.members;
-  const profileFocus = useEventProfileFocus(post.id, eventMembers);
+  const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
   const person = author(post.userId);
   const { workspace } = useContext(ProfileCardSettings);
   const {
@@ -360,8 +381,176 @@ export function TimelinePost({
     !system && !continuation ? statusProfile : undefined,
     locale,
   );
+  const hasMenu = Boolean(
+    actionScope &&
+      (post.outgoing || canUsePublishedPostActions(post, actionScope.userId)),
+  );
+  const placeholder = reading?.kind === "post" ? undefined : reading?.kind;
+  const accountName = person?.name || (post.outgoing && ownName);
+  const profile = person?.profile;
+  const customAvatar = person?.avatar;
+  const avatar = useMemo(() => {
+    if (placeholder) return null;
+    return showWebhookIcon ? (
+      <WebhookIcon size={22} />
+    ) : (
+      (customAvatar ?? (
+        <ProfileAvatar profile={profile}>
+          {accountName ? initials(accountName) : "•"}
+        </ProfileAvatar>
+      ))
+    );
+  }, [placeholder, showWebhookIcon, customAvatar, profile, accountName]);
+  return (
+    <TimelineAuthors value={author}>
+      <TimelinePostRow
+        {...props}
+        eventGroup={eventGroup}
+        post={post}
+        stored={stored}
+        editing={editing}
+        hasVerification={
+          !stored.outgoing && !!own?.verifications.has(stored.id)
+        }
+        placeholder={placeholder}
+        hasCards={
+          !placeholder &&
+          !edit &&
+          !post.outgoing &&
+          (Boolean(post.cards?.length) || Boolean(commands?.state(post.id)))
+        }
+        hasMenu={hasMenu}
+        quotable={quotable}
+        bodyOpensThread={Boolean(
+          props.onOpenThread &&
+            quotable &&
+            (isMobile || clickToReply !== false),
+        )}
+        focusable={Boolean(props.focusable || reactionScope)}
+        system={system}
+        bot={bot}
+        name={authorName || accountName || text.unknown}
+        authorName={authorName}
+        profile={profile}
+        avatar={avatar}
+        customStatus={customStatus}
+      />
+    </TimelineAuthors>
+  );
+}
+
+function TimelineEditor({
+  locale,
+  inThread,
+  threadInbox,
+}: Pick<TimelinePostProps, "locale" | "inThread" | "threadInbox">) {
+  const own = useContext(OwnPublishedPost);
+  const edit = own?.form;
+  if (!own || !edit) return null;
+  return (
+    <OwnPostInlineEditor
+      key={edit.key}
+      form={edit}
+      language={locale}
+      actions={own}
+      formattingKey={inThread && !threadInbox ? "edit" : "post"}
+      files={own.editFiles}
+      upload={own.upload(edit.post.channelId)}
+      readFiles={own.readFiles}
+    />
+  );
+}
+
+function TimelineVerification({
+  postId,
+  locale,
+  surface,
+}: {
+  postId: string;
+  locale: EntryLanguage;
+  surface: "channel" | "thread";
+}) {
+  const own = useContext(OwnPublishedPost);
+  const entry = own?.verifications.get(postId);
+  if (
+    !own ||
+    !entry ||
+    own.verificationSurface(entry.opening.post) !== surface ||
+    own.form?.post.id === postId
+  )
+    return null;
+  return (
+    <PostVerificationLine
+      entry={entry}
+      language={locale}
+      check={() => void own.check(postId)}
+    />
+  );
+}
+
+function PostEditLabel({
+  post,
+  locale,
+  surface,
+}: {
+  post: TimelineMessage;
+  locale: EntryLanguage;
+  surface: "channel" | "thread";
+}) {
+  const text = copy[locale];
+  const ownText = ownPublishedPostCopy[locale];
+  const own = useContext(OwnPublishedPost);
+  return (
+    <small className="timeline-edited">
+      {!post.outgoing && own?.controls(post).history ? (
+        <button
+          type="button"
+          className="own-post-history-link"
+          aria-description={ownText.history}
+          data-tooltip={ownText.history}
+          onClick={(event) =>
+            own.start("history", {
+              post,
+              surface,
+              origin: event.currentTarget,
+            })
+          }
+        >
+          {text.edited}
+        </button>
+      ) : (
+        text.edited
+      )}
+    </small>
+  );
+}
+
+function TimelineAuthorLine({
+  post,
+  postElement,
+  system,
+  continuation,
+  profile,
+  mentionProfiles,
+  name,
+  locale,
+  customStatus,
+  children,
+}: Pick<
+  RowProps,
+  | "system"
+  | "continuation"
+  | "profile"
+  | "mentionProfiles"
+  | "name"
+  | "locale"
+  | "customStatus"
+> & {
+  post: TimelineMessage;
+  postElement: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
   const workspaceProfiles = useContext(PublishedMentionProfiles);
-  const postElement = useRef<HTMLElement>(null);
   const authorElement = useRef<HTMLElement>(null);
   const rememberAuthor = useCallback((element: HTMLElement | null) => {
     authorElement.current = element;
@@ -371,18 +560,98 @@ export function TimelinePost({
     card: authorCard,
     retainSource,
   } = useProfileTrigger(
-    !system && !continuation && !post.outgoing
-      ? person?.profile?.id
-      : undefined,
+    !system && !continuation && !post.outgoing ? profile?.id : undefined,
     mentionProfiles === undefined ? workspaceProfiles : mentionProfiles,
     locale,
     { key: post.userId, element: authorElement, fallback: postElement },
   );
-  const hasMenu = Boolean(
-    actionScope &&
-      (post.outgoing || canUsePublishedPostActions(post, actionScope.userId)),
+  const identity = (
+    <>
+      {!system && (
+        <strong
+          ref={retainSource && !continuation ? rememberAuthor : undefined}
+          tabIndex={retainSource && !continuation ? -1 : undefined}
+          className={continuation ? "timeline-continuation-author" : undefined}
+          data-custom-status={customStatus ? "" : undefined}
+          aria-description={
+            !openProfile ? customStatus?.description : undefined
+          }
+        >
+          {openProfile ? (
+            <button
+              type="button"
+              className="timeline-author-profile"
+              aria-haspopup="dialog"
+              aria-description={customStatus?.description}
+              ref={rememberAuthor}
+              onClick={(event) => openProfile(event.currentTarget)}
+            >
+              {customStatus ? <bdi>{name}</bdi> : name}
+            </button>
+          ) : customStatus ? (
+            <bdi>{name}</bdi>
+          ) : (
+            name
+          )}
+          <CustomStatusMark status={customStatus} />
+        </strong>
+      )}
+      {children}
+    </>
   );
-  const placeholder = reading?.kind === "post" ? undefined : reading?.kind;
+  // Regrouping can replace the author line while its profile is open.
+  return (
+    <>
+      {!system && !continuation ? (
+        <span className="timeline-author-line">{identity}</span>
+      ) : (
+        identity
+      )}
+      {authorCard}
+    </>
+  );
+}
+
+const TimelinePostRow = memo(function TimelinePostRow({
+  stored,
+  post,
+  locale,
+  time,
+  menuDate,
+  titleDate,
+  focusable,
+  addressed,
+  continuation = false,
+  hasContinuation = false,
+  eventGroup,
+  inThread,
+  mentionProfiles,
+  collapsedThreads,
+  onOpenThread,
+  expanded = false,
+  editing,
+  threadInbox,
+  hasVerification,
+  placeholder,
+  hasCards,
+  hasMenu,
+  quotable,
+  bodyOpensThread,
+  system,
+  bot,
+  name,
+  authorName,
+  profile,
+  avatar,
+  customStatus,
+}: RowProps) {
+  const text = copy[locale];
+  const ownText = ownPublishedPostCopy[locale];
+  const search = useContext(SearchPostHighlight);
+  const surface = inThread ? "thread" : "channel";
+  const eventMembers = eventGroup?.members;
+  const profileFocus = useEventProfileFocus(post.id, eventMembers);
+  const postElement = useRef<HTMLElement>(null);
   const createdAt = placeholder ? undefined : post.createAt;
   const { today, dayKey, date } = (hasMenu && !post.outgoing && menuDate) || {};
   const stamp = useMemo(() => {
@@ -405,22 +674,14 @@ export function TimelinePost({
           : undefined,
     };
   }, [createdAt, time, titleDate, today, dayKey, date, text.today]);
-  const accountName = person?.name || (post.outgoing && ownName);
-  const profile = person?.profile;
-  const customAvatar = person?.avatar;
-  const avatar = useMemo(() => {
-    if (placeholder) return null;
-    return showWebhookIcon ? (
-      <WebhookIcon size={22} />
-    ) : (
-      (customAvatar ?? (
-        <ProfileAvatar profile={profile}>
-          {accountName ? initials(accountName) : "•"}
-        </ProfileAvatar>
-      ))
-    );
-  }, [placeholder, showWebhookIcon, customAvatar, profile, accountName]);
   if (placeholder === "removed") return null;
+  const editor = editing && (
+    <TimelineEditor
+      locale={locale}
+      inThread={inThread}
+      threadInbox={threadInbox}
+    />
+  );
   if (placeholder) {
     return (
       <article
@@ -437,8 +698,6 @@ export function TimelinePost({
       </article>
     );
   }
-  const showHistory = !post.outgoing && own?.controls(post).history;
-  const name = authorName || accountName || text.unknown;
   const sending = post.outgoing?.state.kind === "sending" && (
     <SendingClock
       key={post.outgoing.attempt}
@@ -483,19 +742,6 @@ export function TimelinePost({
     onOpenThread
       ? () => onOpenThread(post)
       : undefined;
-  const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
-  const bodyOpensThread = Boolean(
-    onOpenThread && quotable && (isMobile || clickToReply !== false),
-  );
-  const target = actionScope?.quoteDrafts?.[surface];
-  const quoteDraft =
-    quotable &&
-    !edit &&
-    post.message.trim() &&
-    target?.channelId === post.channelId &&
-    (!inThread || target.rootId === (post.rootId || post.id))
-      ? target
-      : undefined;
   // Reserve the same width before and after the canonical post gains its buttons.
   const toolbarButtons =
     Number(Boolean((post.outgoing ? onOpenThread : open) && !showDiscussion)) +
@@ -525,48 +771,11 @@ export function TimelinePost({
           summary={summary}
           locale={locale}
           time={time}
-          author={author}
           open={open}
           expanded={expanded}
         />
       )
     );
-  const headerIdentity = (
-    <>
-      {!system && (
-        <strong
-          ref={retainSource && !continuation ? rememberAuthor : undefined}
-          tabIndex={retainSource && !continuation ? -1 : undefined}
-          className={continuation ? "timeline-continuation-author" : undefined}
-          data-custom-status={customStatus ? "" : undefined}
-          aria-description={
-            !openProfile ? customStatus?.description : undefined
-          }
-        >
-          {openProfile ? (
-            <button
-              type="button"
-              className="timeline-author-profile"
-              aria-haspopup="dialog"
-              aria-description={customStatus?.description}
-              ref={rememberAuthor}
-              onClick={(event) => openProfile(event.currentTarget)}
-            >
-              {customStatus ? <bdi>{name}</bdi> : name}
-            </button>
-          ) : customStatus ? (
-            <bdi>{name}</bdi>
-          ) : (
-            name
-          )}
-          <CustomStatusMark status={customStatus} />
-        </strong>
-      )}
-      {authorCard}
-      {!system && bot && !continuation && <BotBadge language={locale} />}
-      {!continuation && !eventPost && timestamp}
-    </>
-  );
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users open the thread with the row’s thread button.
     <article
@@ -593,7 +802,7 @@ export function TimelinePost({
       data-post-version={
         !post.outgoing && post.cards?.length ? post.updateAt : undefined
       }
-      data-editing={Boolean(edit) || undefined}
+      data-editing={editing || undefined}
       data-navigation-target={addressed || undefined}
       data-continuation={continuation || undefined}
       data-has-continuation={hasContinuation || undefined}
@@ -602,9 +811,7 @@ export function TimelinePost({
       data-toolbar-buttons={toolbarButtons || undefined}
       data-has-post-menu={hasMenu || undefined}
       tabIndex={
-        focusable || post.outgoing || hasAttachments || edit || reactionScope
-          ? -1
-          : undefined
+        focusable || post.outgoing || hasAttachments || editing ? -1 : undefined
       }
     >
       {eventMembers?.slice(1).map((member) => (
@@ -627,7 +834,7 @@ export function TimelinePost({
           as="div"
           className="timeline-avatar"
           post={!post.outgoing && post.fromWebhook === false ? post : undefined}
-          profile={person?.profile}
+          profile={profile}
           language={locale}
         >
           {avatar}
@@ -635,33 +842,22 @@ export function TimelinePost({
       )}
       <div className="timeline-post-body">
         <header data-custom-status={customStatus ? "" : undefined}>
-          {!system && !continuation ? (
-            <span className="timeline-author-line">{headerIdentity}</span>
-          ) : (
-            headerIdentity
-          )}
+          <TimelineAuthorLine
+            post={post}
+            postElement={postElement}
+            system={system}
+            continuation={continuation}
+            profile={profile}
+            mentionProfiles={mentionProfiles}
+            name={name}
+            locale={locale}
+            customStatus={customStatus}
+          >
+            {!system && bot && !continuation && <BotBadge language={locale} />}
+            {!continuation && !eventPost && timestamp}
+          </TimelineAuthorLine>
           {post.editAt > 0 && (
-            <small className="timeline-edited">
-              {showHistory && own && !post.outgoing ? (
-                <button
-                  type="button"
-                  className="own-post-history-link"
-                  aria-description={ownText.history}
-                  data-tooltip={ownText.history}
-                  onClick={(event) =>
-                    own.start("history", {
-                      post,
-                      surface,
-                      origin: event.currentTarget,
-                    })
-                  }
-                >
-                  {text.edited}
-                </button>
-              ) : (
-                text.edited
-              )}
-            </small>
+            <PostEditLabel post={post} locale={locale} surface={surface} />
           )}
           {!continuation && post.isPinned && (
             <span className="timeline-pin">{text.pinned}</span>
@@ -702,10 +898,11 @@ export function TimelinePost({
                   </svg>
                 </button>
               )}
-              {hasMenu && actionScope && (
+              {hasMenu && (
                 <PublishedPostActions
-                  scope={actionScope}
-                  quoteDraft={quoteDraft}
+                  canQuote={
+                    quotable && !editing && Boolean(post.message.trim())
+                  }
                   post={post}
                   reactionPost={stored.outgoing ? undefined : stored}
                   author={name}
@@ -749,14 +946,18 @@ export function TimelinePost({
         )}
         {eventPost ? (
           <div className="system-event__text" {...profileFocus}>
-            <SystemEventText
-              post={eventPost}
-              author={author}
-              locale={locale}
-              eventGroup={eventGroup}
-              timestamp={timestamp}
-              inThread={inThread}
-            />
+            <TimelineAuthors.Consumer>
+              {(author) => (
+                <SystemEventText
+                  post={eventPost}
+                  author={author}
+                  locale={locale}
+                  eventGroup={eventGroup}
+                  timestamp={timestamp}
+                  inThread={inThread}
+                />
+              )}
+            </TimelineAuthors.Consumer>
           </div>
         ) : (
           editor ||
@@ -770,7 +971,9 @@ export function TimelinePost({
             >
               <PublishedPostBody
                 imagePost={post.outgoing ? undefined : post}
-                quoteVersion={quotable ? post.updateAt : undefined}
+                quoteVersion={
+                  quotable && !post.outgoing ? post.updateAt : undefined
+                }
                 message={post.message}
                 source={post}
                 mentionProfiles={mentionProfiles}
@@ -786,20 +989,17 @@ export function TimelinePost({
             </PostBodyDisclosure>
           ))
         )}
-        {!edit &&
-          !post.outgoing &&
-          (Boolean(post.cards?.length) ||
-            Boolean(actionScope?.cardCommands?.state(post.id))) && (
-            <PublishedPostCards
-              cards={post.cards ?? []}
-              mentionProfiles={mentionProfiles}
-              post={post}
-              locale={locale}
-              authorName={name}
-              inThread={inThread}
-            />
-          )}
-        {!edit && Boolean(hasAttachments) && !post.outgoing && (
+        {!post.outgoing && hasCards && (
+          <PublishedPostCards
+            cards={post.cards ?? []}
+            mentionProfiles={mentionProfiles}
+            post={post}
+            locale={locale}
+            authorName={name}
+            inThread={inThread}
+          />
+        )}
+        {!editing && Boolean(hasAttachments) && !post.outgoing && (
           <MessageFilesDisclosure post={post} language={locale}>
             <PublishedAttachments
               post={post}
@@ -816,18 +1016,17 @@ export function TimelinePost({
         ) : (
           replyCount
         )}
-        {verification &&
-          own &&
-          own.verificationSurface(verification.opening.post) === surface &&
-          own.form?.post.id !== post.id && (
-            <PostVerificationLine
-              entry={verification}
-              language={locale}
-              check={() => void own.check(post.id)}
-            />
-          )}
-        {children}
+        {hasVerification && (
+          <TimelineVerification
+            postId={stored.id}
+            locale={locale}
+            surface={surface}
+          />
+        )}
+        {recovery && post.outgoing && (
+          <OutgoingRecovery post={post.outgoing} locale={locale} />
+        )}
       </div>
     </article>
   );
-}
+});

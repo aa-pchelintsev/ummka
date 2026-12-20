@@ -1,4 +1,5 @@
 import {
+  createContext,
   type KeyboardEvent,
   useContext,
   useId,
@@ -9,7 +10,8 @@ import {
 import "../controls/text-action.css";
 import { isAndroid } from "../build-platform.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
-import { outgoingCopy } from "./outgoing-copy.ts";
+import type { OutgoingRow } from "./conversation-rows.ts";
+import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
 import { copyToClipboard, PostActionScope } from "./post-action-scope.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
@@ -27,7 +29,42 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 
-export function OutgoingRowActions({
+export const OutgoingRecoveryActions = createContext<Omit<
+  Props,
+  "post" | "state" | "locale"
+> | null>(null);
+
+export function OutgoingRecovery({
+  post,
+  locale,
+}: {
+  post: OutgoingRow;
+  locale: Props["locale"];
+}) {
+  const actions = useContext(OutgoingRecoveryActions);
+  if (!actions) return null;
+  const { state } = post;
+  const description = outgoingDescription(state, locale);
+  return (
+    <>
+      {description && (
+        <p className="timeline-delivery">
+          <strong>{description.title}</strong>
+          {description.detail && <> {description.detail}</>}
+        </p>
+      )}
+      <OutgoingRowActions
+        key={JSON.stringify([post.attempt, state.actions.retry !== undefined])}
+        post={post}
+        state={state}
+        locale={locale}
+        {...actions}
+      />
+    </>
+  );
+}
+
+function OutgoingRowActions({
   post,
   state,
   locale,

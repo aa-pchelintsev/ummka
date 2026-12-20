@@ -1153,7 +1153,7 @@ export function useOwnPublishedPost(settings: Settings) {
 
 // The heading and the body must use the same revision. Keep the editor at its
 // opening geometry while a receipt or another window updates the saved post.
-export function timelinePostPresentation(
+export function timelinePostRevision(
   stored: TimelineMessage,
   own: Pick<ReturnType<typeof useOwnPublishedPost>, "form" | "readings"> | null,
   surface: PostSurface,
@@ -1171,13 +1171,23 @@ export function timelinePostPresentation(
     (!stored.outgoing &&
     reading?.kind === "post" &&
     reading.post.updateAt >= stored.updateAt
-      ? mergePostChannelMentions(reading.post, reading.post, stored, false)
+      ? reading.post
       : stored);
-  const post: TimelineMessage =
-    !stored.outgoing && !body.outgoing
-      ? withStoredDiscussion(body, stored)
-      : body;
-  return { post, reading, edit };
+  return { body, reading, edit };
+}
+
+// Grouping needs only the revision. Merge independently observed metadata
+// once per displayed revision, keeping mentions frozen during inline editing.
+export function timelinePostPresentation(
+  stored: TimelineMessage,
+  body: TimelineMessage,
+  editing: boolean,
+): TimelineMessage {
+  if (body === stored || stored.outgoing || body.outgoing) return body;
+  return withStoredDiscussion(
+    editing ? body : mergePostChannelMentions(body, body, stored, false),
+    stored,
+  );
 }
 
 export function retainPostRows(

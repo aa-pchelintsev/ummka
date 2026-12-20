@@ -4,12 +4,13 @@ import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   conversationRows,
+  type OutgoingMessage,
   type OutgoingPlacement,
-  type OutgoingRow,
+  outgoingMessage,
   type TimelineMessage,
+  withArticleIdentity,
 } from "./conversation-rows.ts";
-import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
-import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
+import { outgoingCopy } from "./outgoing-copy.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { channelPageSize, workspaceFailure } from "./workspace-data.ts";
@@ -37,7 +38,7 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {
-  records: OutgoingRow[];
+  records: OutgoingMessage[];
   more: boolean;
   pages: number;
   failed: boolean;
@@ -48,6 +49,37 @@ const emptySlice: Slice = {
   pages: 0,
   failed: false,
 };
+
+// Compare only on an outbox read. Native records are plain data, but
+// the active attempt also owns an AbortSignal used by the sending clock.
+function sameAttempt(previous: OutgoingMessage, next: OutgoingMessage) {
+  if (previous.userId !== next.userId || previous.message !== next.message)
+    return false;
+  const { state: before, message: _before, ...oldRecord } = previous.outgoing;
+  const { state: after, message: _after, ...newRecord } = next.outgoing;
+  if (before.kind !== after.kind) return false;
+  if (
+    before.kind === "sending" &&
+    after.kind === "sending" &&
+    (before.attempt.finished !== after.attempt.finished ||
+      before.attempt.startedAt !== after.attempt.startedAt ||
+      before.attempt.postId !== after.attempt.postId)
+  )
+    return false;
+  return (
+    JSON.stringify(before.actions) === JSON.stringify(after.actions) &&
+    JSON.stringify(oldRecord) === JSON.stringify(newRecord)
+  );
+}
+
+function retainAttempts(previous: OutgoingMessage[], next: OutgoingMessage[]) {
+  if (!previous.length || !next.length) return next;
+  const byId = new Map(previous.map((row) => [row.id, row]));
+  return next.map((row) => {
+    const prior = byId.get(row.id);
+    return prior && sameAttempt(prior, row) ? prior : row;
+  });
+}
 
 async function readOutgoingPages(
   connection: OutgoingAccount,
@@ -82,13 +114,13 @@ function useArticleKeys(
   rows: TimelineMessage[],
   afterGap: TimelineMessage[],
   userId: string,
-  records: OutgoingRow[],
+  records: OutgoingMessage[],
 ) {
   type Article = { key: string; localId?: string };
   const [previous, remember] = useState(() => new Map<string, Article>());
   const { keys, result } = useMemo(() => {
     const keys = new Map<string, Article>();
-    const pending = new Set(records.map((post) => post.pendingId));
+    const pending = new Set(records.map((post) => post.id));
     // A replacement in the same commit must not reuse a departing
     // article: React can still have focus on one of its links.
     const reserved = new Set(
@@ -102,7 +134,7 @@ function useArticleKeys(
         // Keep the alternate for the lifetime of this outgoing article,
         // including the render that removes a published retry.
         keys.set(alternate, { key: alternate });
-        return { ...row, articleKey: alternate };
+        return withArticleIdentity(row, alternate);
       }
       const inherited =
         row.localId && !reserved.has(row.localId) ? row.localId : row.id;
@@ -116,9 +148,7 @@ function useArticleKeys(
           ? prior.localId
           : undefined);
       keys.set(row.id, { key, localId });
-      if (key === (row.localId ?? row.id) && localId === row.localId)
-        return row;
-      return { ...row, localId, articleKey: key };
+      return withArticleIdentity(row, key, localId);
     };
     return {
       keys,
@@ -167,7 +197,7 @@ export function useConversationOutgoing({
         userId,
         placement,
       ),
-    [history, visible, channelId, rootId, userId, placement],
+    [history, visible.records, channelId, rootId, userId, placement],
   );
   const currentHistory = useEffectEvent(() => history);
   useEffect(() => {
@@ -196,12 +226,20 @@ export function useConversationOutgoing({
           if (requested) continue;
           // A receipt and its in-flight flag must describe the same read. A
           // render during the next SQLite read still owns this whole snapshot.
-          const records = result.records.map((post) => ({
-            ...post,
-            state: connection.getOutgoingPostState(post),
-          }));
+          const records = result.records.map((post) =>
+            outgoingMessage(
+              {
+                ...post,
+                state: connection.getOutgoingPostState(post),
+              },
+              userId,
+            ),
+          );
           const published = currentHistory();
-          setSlice({ ...result, records });
+          setSlice((previous) => ({
+            ...result,
+            records: retainAttempts(previous.records, records),
+          }));
           if (published.length && records.length) {
             const { matched } = conversationRows(
               published,
@@ -251,18 +289,21 @@ export function useConversationOutgoing({
         setSlice((previous) => ({
           ...previous,
           records: previous.records.map((row) =>
-            row.pendingId === accepted.pendingId &&
-            row.attempt <= accepted.attempt &&
-            !row.confirmedPostId
-              ? {
-                  ...row,
-                  attempt: accepted.attempt,
-                  state: {
-                    kind: "sending",
-                    actions: {},
-                    attempt: accepted.active,
+            row.id === accepted.pendingId &&
+            row.outgoing.attempt <= accepted.attempt &&
+            !row.outgoing.confirmedPostId
+              ? outgoingMessage(
+                  {
+                    ...row.outgoing,
+                    attempt: accepted.attempt,
+                    state: {
+                      kind: "sending",
+                      actions: {},
+                      attempt: accepted.active,
+                    },
                   },
-                }
+                  userId,
+                )
               : row,
           ),
         }));
@@ -292,34 +333,12 @@ export function useConversationOutgoing({
   return {
     ...useArticleKeys(messages, afterGap, userId, visible.records),
     ownName: copy.you,
-    renderOutgoing(post: OutgoingRow) {
-      const { state } = post;
-      if (state.kind === "sending" || state.kind === "delivered") return null;
-      const description = outgoingDescription(state, locale);
-      return (
-        <>
-          {description && (
-            <p className="timeline-delivery">
-              <strong>{description.title}</strong>
-              {description.detail && <> {description.detail}</>}
-            </p>
-          )}
-          <OutgoingRowActions
-            key={JSON.stringify([
-              post.attempt,
-              state.actions.retry !== undefined,
-            ])}
-            post={post}
-            state={state}
-            locale={locale}
-            dismiss={connection.dismissPendingPost}
-            resend={connection.resendPost}
-            refresh={() => retry.current?.()}
-            accepted={accepted}
-            sessionIssue={sessionIssue}
-          />
-        </>
-      );
+    recoveryActions: {
+      dismiss: connection.dismissPendingPost,
+      resend: connection.resendPost,
+      refresh: () => retry.current?.(),
+      accepted,
+      sessionIssue,
     },
     localNotice: enabled && (
       <>

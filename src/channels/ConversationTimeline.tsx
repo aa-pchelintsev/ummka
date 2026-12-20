@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { isMobile } from "../build-platform.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import { ChannelTimeline, type TimelineProps } from "./ChannelTimeline.tsx";
+import { OutgoingRecoveryActions } from "./OutgoingRowActions.tsx";
 import type { TimelineViewport } from "./timeline-viewport.ts";
 import {
   type OutgoingAccount,
@@ -77,12 +78,13 @@ function Conversation({
     placement: latest ? "timeline" : "hidden",
   });
   return (
-    <ChannelTimeline
-      {...timeline}
-      messages={outgoing.messages}
-      ownName={outgoing.ownName}
-      localNotice={outgoing.localNotice}
-      renderOutgoing={outgoing.renderOutgoing}
-    />
+    <OutgoingRecoveryActions value={outgoing.recoveryActions}>
+      <ChannelTimeline
+        {...timeline}
+        messages={outgoing.messages}
+        ownName={outgoing.ownName}
+        localNotice={outgoing.localNotice}
+      />
+    </OutgoingRecoveryActions>
   );
 }

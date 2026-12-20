@@ -26,6 +26,7 @@ import {
   articleKey,
   conversationRows,
   type OutgoingPlacement,
+  outgoingMessage,
 } from "./conversation-rows.ts";
 import { outgoingDescription } from "./outgoing-copy.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
@@ -257,6 +258,61 @@ test("shows one panel loading status until the first page arrives", async () => 
   await act(async () => {});
 });
 
+test("removing another attempt preserves a refused row until its available actions change", async () => {
+  const refusal = { status: 403, code: "denied", message: "Read only" };
+  const local = pending(1, { refusal });
+  const store = account([pending(2), local]);
+  const props = {
+    ...view,
+    connection: store.connection,
+    history: [],
+    placement: "timeline" as const,
+  };
+  const hook = renderHook(useConversationOutgoing, { initialProps: props });
+  await waitFor(() => expect(hook.result.current.messages).toHaveLength(2));
+  const attempt = hook.result.current.messages[0];
+  expect(attempt.outgoing?.state.actions.sendEdited).toBe(false);
+  store.saved.splice(0, 2, { ...local, files: [], refusal: { ...refusal } });
+  act(() => store.changed());
+  await waitFor(() => expect(hook.result.current.messages).toHaveLength(1));
+  expect(hook.result.current.messages[0]).toBe(attempt);
+  store.connection.getOutgoingPostState = (post) =>
+    outgoingRowState(post, undefined, true);
+  act(() => store.changed());
+  await waitFor(() =>
+    expect(
+      hook.result.current.messages[0].outgoing?.state.actions.sendEdited,
+    ).toBe(true),
+  );
+  expect(hook.result.current.messages[0]).not.toBe(attempt);
+});
+
+test("history changes reuse the outgoing row until the delivery attempt changes", async () => {
+  const local = pending(1);
+  const store = account([local]);
+  const props = {
+    ...view,
+    connection: store.connection,
+    history: [server("prior", 0)],
+    placement: "timeline" as const,
+  };
+  const hook = renderHook(useConversationOutgoing, { initialProps: props });
+  await waitFor(() => expect(hook.result.current.messages).toHaveLength(2));
+  const attempt = hook.result.current.messages[1];
+  expect(attempt.outgoing?.pendingId).toBe(local.pendingId);
+  hook.rerender({
+    ...props,
+    history: [server("later", 3), server("prior", 2)],
+  });
+  expect(hook.result.current.messages[0]).toBe(attempt);
+  store.saved[0] = { ...local, attempt: 2 };
+  act(() => store.changed());
+  await waitFor(() =>
+    expect(hook.result.current.messages[0].outgoing?.attempt).toBe(2),
+  );
+  expect(hook.result.current.messages[0]).not.toBe(attempt);
+});
+
 test("preserves both tie orders and matches only a confirmed post of the same author, room and root", () => {
   const records = [
     pending(5, { confirmedPostId: "reply" }),
@@ -273,10 +329,15 @@ test("preserves both tie orders and matches only a confirmed post of the same au
     server("tie-first", 1),
     server("tie-second", 1),
   ];
-  const localRows = records.map((post) => ({
-    ...post,
-    state: outgoingRowState(post, undefined, true),
-  }));
+  const localRow = (post: PendingPost) =>
+    outgoingMessage(
+      {
+        ...post,
+        state: outgoingRowState(post, undefined, true),
+      },
+      "me",
+    );
+  const localRows = records.map(localRow);
   const shown = conversationRows(
     history,
     localRows,
@@ -312,7 +373,7 @@ test("preserves both tie orders and matches only a confirmed post of the same au
   ).toEqual(history.map((p) => p.id).reverse());
   const sameText = conversationRows(
     [server("different", 1)],
-    [{ ...pending(1), state: outgoingRowState(pending(1), undefined, true) }],
+    [localRow(pending(1))],
     "general",
     null,
     "me",
@@ -815,6 +876,13 @@ test("a retry above the gap and the original outgoing reply never share an artic
     store.changed();
   });
   expect(rows().map((post) => post.id)).toEqual([retry.id, local.pendingId]);
+  const attempt = hook.result.current.afterGap[0];
+  hook.rerender({
+    ...props,
+    history: [{ ...retry, message: "Updated retry" }],
+  });
+  expect(hook.result.current.messages[0].message).toBe("Updated retry");
+  expect(hook.result.current.afterGap[0]).toBe(attempt);
   rendered.rerender(timeline());
   expect(new Set(rows().map(articleKey)).size).toBe(2);
   expect(screen.getAllByRole("article").map((row) => row.textContent)).toEqual(
@@ -837,6 +905,33 @@ test("a retry above the gap and the original outgoing reply never share an artic
     local.pendingId,
     undefined,
   ]);
+});
+
+test("a confirmed send keeps its reading anchor and row across unrelated history changes", async () => {
+  const local = pending(1, { confirmedPostId: "accepted" });
+  const store = account([local]);
+  const sent = server("accepted", 1);
+  const props = {
+    ...view,
+    connection: store.connection,
+    history: [] as LocalChannelWindow["posts"],
+    placement: "timeline" as const,
+  };
+  const hook = renderHook(useConversationOutgoing, { initialProps: props });
+  await waitFor(() =>
+    expect(hook.result.current.messages[0]?.outgoing).toBeTruthy(),
+  );
+  hook.rerender({ ...props, history: [sent] });
+  await waitFor(() => expect(store.saved).toHaveLength(0));
+  const confirmed = hook.result.current.messages[0];
+  expect(confirmed.localId).toBe(local.pendingId);
+  expect(articleKey(confirmed)).toBe(local.pendingId);
+  hook.rerender({ ...props, history: [server("other", 2), sent] });
+  expect(hook.result.current.messages[0]).toBe(confirmed);
+  const edited = { ...sent, message: "Updated" };
+  hook.rerender({ ...props, history: [edited] });
+  expect(hook.result.current.messages[0].message).toBe("Updated");
+  expect(articleKey(hook.result.current.messages[0])).toBe(local.pendingId);
 });
 
 test("a retry joins the older snapshot before the new attempt and receipt are read", async () => {
