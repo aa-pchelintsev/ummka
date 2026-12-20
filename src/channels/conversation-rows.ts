@@ -22,6 +22,24 @@ export function articleKey(post: TimelineMessage) {
   return post.articleKey ?? post.localId ?? post.id;
 }
 
+// A receipt can move the reading anchor independently of the React key.
+// Keep only the last projection of each immutable source message.
+const projectedRows = new WeakMap<TimelineMessage, TimelineMessage>();
+
+export function withArticleIdentity(
+  row: TimelineMessage,
+  key: string,
+  localId?: string,
+): TimelineMessage {
+  if (articleKey(row) === key && row.localId === localId) return row;
+  const previous = projectedRows.get(row);
+  if (previous?.articleKey === key && previous.localId === localId)
+    return previous;
+  const result = { ...row, articleKey: key, localId };
+  projectedRows.set(row, result);
+  return result;
+}
+
 export type OutgoingPlacement = "timeline" | "afterGap" | "hidden";
 
 export type OutgoingMessage = Extract<
@@ -94,7 +112,7 @@ export function conversationRows(
       if (local.confirmedPostId || post.pendingPostId === local.pendingId)
         matched.add(post.id);
       matchedAttempts.add(local.pendingId);
-      saved.push({ ...post, localId: local.pendingId });
+      saved.push(withArticleIdentity(post, local.pendingId, local.pendingId));
     } else saved.push(post);
   }
   const messages: TimelineMessage[] = [];

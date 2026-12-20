@@ -878,6 +878,33 @@ test("a retry above the gap and the original outgoing reply never share an artic
   ]);
 });
 
+test("a confirmed send keeps its reading anchor and row across unrelated history changes", async () => {
+  const local = pending(1, { confirmedPostId: "accepted" });
+  const store = account([local]);
+  const sent = server("accepted", 1);
+  const props = {
+    ...view,
+    connection: store.connection,
+    history: [] as LocalChannelWindow["posts"],
+    placement: "timeline" as const,
+  };
+  const hook = renderHook(useConversationOutgoing, { initialProps: props });
+  await waitFor(() =>
+    expect(hook.result.current.messages[0]?.outgoing).toBeTruthy(),
+  );
+  hook.rerender({ ...props, history: [sent] });
+  await waitFor(() => expect(store.saved).toHaveLength(0));
+  const confirmed = hook.result.current.messages[0];
+  expect(confirmed.localId).toBe(local.pendingId);
+  expect(articleKey(confirmed)).toBe(local.pendingId);
+  hook.rerender({ ...props, history: [server("other", 2), sent] });
+  expect(hook.result.current.messages[0]).toBe(confirmed);
+  const edited = { ...sent, message: "Updated" };
+  hook.rerender({ ...props, history: [edited] });
+  expect(hook.result.current.messages[0].message).toBe("Updated");
+  expect(articleKey(hook.result.current.messages[0])).toBe(local.pendingId);
+});
+
 test("a retry joins the older snapshot before the new attempt and receipt are read", async () => {
   const local = pending(1, { message: "Same text" });
   const retry = { ...local, attempt: 2 };

@@ -8,6 +8,7 @@ import {
   type OutgoingPlacement,
   outgoingMessage,
   type TimelineMessage,
+  withArticleIdentity,
 } from "./conversation-rows.ts";
 import { outgoingCopy } from "./outgoing-copy.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
@@ -84,7 +85,7 @@ function useArticleKeys(
   userId: string,
   records: OutgoingMessage[],
 ) {
-  type Article = { key: string; localId?: string; attempt?: OutgoingMessage };
+  type Article = { key: string; localId?: string };
   const [previous, remember] = useState(() => new Map<string, Article>());
   const { keys, result } = useMemo(() => {
     const keys = new Map<string, Article>();
@@ -101,13 +102,8 @@ function useArticleKeys(
         if (!reserved.has(row.id) && !reserved.has(alternate)) return row;
         // Keep the alternate for the lifetime of this outgoing article,
         // including the render that removes a published retry.
-        const prior = previous.get(alternate)?.attempt;
-        const attempt =
-          prior?.outgoing === row.outgoing
-            ? prior
-            : { ...row, articleKey: alternate };
-        keys.set(alternate, { key: alternate, attempt });
-        return attempt;
+        keys.set(alternate, { key: alternate });
+        return withArticleIdentity(row, alternate);
       }
       const inherited =
         row.localId && !reserved.has(row.localId) ? row.localId : row.id;
@@ -121,9 +117,7 @@ function useArticleKeys(
           ? prior.localId
           : undefined);
       keys.set(row.id, { key, localId });
-      if (key === (row.localId ?? row.id) && localId === row.localId)
-        return row;
-      return { ...row, localId, articleKey: key };
+      return withArticleIdentity(row, key, localId);
     };
     return {
       keys,
@@ -137,11 +131,7 @@ function useArticleKeys(
     keys.size !== previous.size ||
     [...keys].some(([id, article]) => {
       const prior = previous.get(id);
-      return (
-        prior?.key !== article.key ||
-        prior.localId !== article.localId ||
-        prior.attempt !== article.attempt
-      );
+      return prior?.key !== article.key || prior.localId !== article.localId;
     })
   )
     remember(keys);
