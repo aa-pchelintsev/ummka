@@ -528,9 +528,16 @@ function Permalink({
             )}
           </span>
           <span className="quote-byline">
-            <CustomStatusName person={author.statusProfile} language={language}>
-              {author.name}
-            </CustomStatusName>{" "}
+            {author.name && (
+              <span>
+                <CustomStatusName
+                  person={author.statusProfile}
+                  language={language}
+                >
+                  {author.name}
+                </CustomStatusName>
+              </span>
+            )}{" "}
             {author.bot && <BotBadge language={language} />}{" "}
             <time dateTime={new Date(quoted.post.createAt).toISOString()}>
               {new Date(quoted.post.createAt).toLocaleString(language, {
