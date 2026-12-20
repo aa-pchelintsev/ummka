@@ -60,7 +60,10 @@ import {
   readWorkingDraft,
   readWorkingDrafts,
 } from "./account-draft-files.ts";
-import { accountFollowedThreads } from "./account-followed-threads.ts";
+import {
+  accountFollowedThreads,
+  type ThreadReadReceipt,
+} from "./account-followed-threads.ts";
 import { accountHistorySync } from "./account-history-sync.ts";
 import {
   accountImageSources,
@@ -98,6 +101,7 @@ import { accountSyncedDrafts } from "./account-synced-drafts.ts";
 import { accountTeamChannelChanges } from "./account-team-channel-changes.ts";
 import { readTeamImage, type TeamImageIdentity } from "./account-team-image.ts";
 import { openAndroidOriginal } from "./android-original-viewer.ts";
+import { clearAndroidReads, clearRemoteAndroidReads } from "./android-push.ts";
 import {
   type AttachmentImageRequest,
   readAttachmentImage,
@@ -959,13 +963,69 @@ export async function openAccountRestConnection(
     channels: readonly string[],
     threads: boolean,
     viewed?: Record<string, number>,
+    receipt?: ThreadReadReceipt,
   ) => void;
   const readListeners = new Set<LocalReadChanged>();
-  const notifyDesktopReads: LocalReadChanged = (channels, threads, viewed) => {
-    for (const listener of readListeners) listener(channels, threads, viewed);
+  const androidReads: Parameters<typeof clearAndroidReads>[4] = {
+    async channel(channelId) {
+      const row = await channels.getChannelMember(
+        { userId, channelId },
+        { signal: accountLifetime.signal },
+      );
+      return row.userId === userId && row.channelId === channelId
+        ? row.lastViewedAt
+        : undefined;
+    },
+    post: (postId) =>
+      posts.getPost({ postId }, { signal: accountLifetime.signal }),
+    async threadMode() {
+      const { preferences, server } = await readWorkspaceSettings();
+      if (preferences && server)
+        return effectiveWorkspacePreferences(preferences, server)
+          .collapsedThreads;
+      return desktopUnread.threadMode(accountLifetime.signal);
+    },
+    context: (id) => desktopUnread.context(id, accountLifetime.signal),
+    thread: (target) =>
+      followedThreads.readFollowedThreadState(target, accountLifetime.signal),
   };
-  const followedThreads = accountFollowedThreads(config, readWhileOpen, () =>
-    notifyDesktopReads([], true),
+  function reconcileAndroidCards() {
+    // While the observer was detached the plugin could post a card and another
+    // client could read it. Inspect only conversations with outstanding cards.
+    void clearAndroidReads(
+      rid,
+      "latest",
+      true,
+      accountLifetime.signal,
+      androidReads,
+    ).catch(() => {
+      // A missed observation can be retried on the next connection.
+    });
+  }
+  const notifyLocalReads: LocalReadChanged = (
+    channels,
+    threads,
+    viewed,
+    receipt,
+  ) => {
+    for (const listener of readListeners) listener(channels, threads, viewed);
+    if (isAndroid && (threads || viewed)) {
+      void clearAndroidReads(
+        rid,
+        viewed,
+        threads,
+        accountLifetime.signal,
+        androidReads,
+        receipt,
+      ).catch(() => {
+        // Notification cleanup must not fail the confirmed read.
+      });
+    }
+  };
+  const followedThreads = accountFollowedThreads(
+    config,
+    readWhileOpen,
+    (receipt) => notifyLocalReads([], true, undefined, receipt),
   );
   const desktopUnread = accountDesktopUnread(config, userId, followedThreads);
   async function readCheckedThreadPage(
@@ -2430,6 +2490,7 @@ export async function openAccountRestConnection(
       owner?: "desktop" | "workspace",
     ) {
       const observesHistory = owner !== undefined;
+      if (isAndroid && !signal.aborted) reconcileAndroidCards();
       let readerActive = false;
       let foregroundSince = -Infinity;
       const visibilityChanged = () => {
@@ -2441,6 +2502,16 @@ export async function openAccountRestConnection(
         withAbortSignals([signal, accountLifetime.signal], (active) =>
           channelEvents.observeChannelEvents(
             async (notice, delivery) => {
+              if (isAndroid && notice.kind === "ownReadChange") {
+                void clearRemoteAndroidReads(
+                  rid,
+                  notice,
+                  accountLifetime.signal,
+                  androidReads,
+                )?.catch(() => {
+                  // Keep the account event stream independent of the system tray.
+                });
+              }
               if (
                 notice.kind === "personalPost" &&
                 notice.change !== "deleted" &&
@@ -2461,6 +2532,7 @@ export async function openAccountRestConnection(
                   notice.collapsed,
                 );
               } else if (notice.kind === "reconcile") {
+                if (isAndroid) reconcileAndroidCards();
                 // The ordered departure follows the early audience change. A
                 // buffered reply may have reached the account in between.
                 if (notice.joinedTeams && !notice.replayedMembership)
@@ -3265,7 +3337,7 @@ export async function openAccountRestConnection(
           onNativeSend,
         );
         active.throwIfAborted();
-        notifyDesktopReads(channelIds, false, times);
+        notifyLocalReads(channelIds, false, times);
         return { order, times };
       }, signal);
     },
@@ -3285,7 +3357,7 @@ export async function openAccountRestConnection(
               collapsedThreads,
             ),
         });
-        notifyDesktopReads([channelId], true);
+        notifyLocalReads([channelId], true);
         return result;
       });
     },
@@ -3306,7 +3378,7 @@ export async function openAccountRestConnection(
         if (!isMattermostId(teamId))
           throw new TypeError("Invalid channel visit team.");
         const times = await channelReads.viewChannel(channelId, signal);
-        if (channelId) notifyDesktopReads([channelId], false, times);
+        if (channelId) notifyLocalReads([channelId], false, times);
         return channelId ? loadChannelMember(teamId, channelId, signal) : null;
       });
     },
@@ -3345,7 +3417,7 @@ export async function openAccountRestConnection(
           changes,
           signal,
         );
-        notifyDesktopReads([channelId], false);
+        notifyLocalReads([channelId], false);
         return updated;
       }, signal);
     },

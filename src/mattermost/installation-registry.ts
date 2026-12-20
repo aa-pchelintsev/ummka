@@ -17,8 +17,12 @@ export async function connectInstallation(serverUrl: string): Promise<void> {
   });
 }
 
-export async function selectInstallation(serverUrl: string): Promise<void> {
+export async function selectInstallation(
+  serverUrl: string,
+  push?: readonly [string, string],
+): Promise<void> {
   return invoke<void>("select_installation", {
+    ...(push && { push }),
     serverUrl: canonicalServerUrl(serverUrl),
   });
 }

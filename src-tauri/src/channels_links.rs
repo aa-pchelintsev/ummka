@@ -16,6 +16,8 @@ pub(crate) struct Delivery {
 struct Recipient {
     server_url: String,
     user_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    push_snapshot: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -68,7 +70,7 @@ fn canonical_link(url: &tauri::Url) -> Option<String> {
 
 impl ChannelsLinks {
     /// Accept only the address itself. Authentication callbacks with parameters never reach the view.
-    fn offer(&self, url: &Url, account: Option<&Account>) -> Result<bool, ()> {
+    fn offer(&self, url: &Url, account: Option<(&Account, Option<&str>)>) -> Result<bool, ()> {
         let Some(href) = canonical_link(url) else {
             return Ok(false);
         };
@@ -81,7 +83,8 @@ impl ChannelsLinks {
         state.links.push_back(Delivery {
             id,
             href,
-            recipient: account.map(|owner| Recipient {
+            recipient: account.map(|(owner, snapshot)| Recipient {
+                push_snapshot: snapshot.map(str::to_owned),
                 server_url: owner.installation().to_owned(),
                 user_id: owner.user_id().to_owned(),
             }),
@@ -107,7 +110,7 @@ impl ChannelsLinks {
 pub(crate) fn deliver<R: Runtime>(
     app: &AppHandle<R>,
     urls: impl IntoIterator<Item = Url>,
-    account: Option<&Account>,
+    account: Option<(&Account, Option<&str>)>,
     activate: impl FnOnce(),
 ) {
     let inbox = app.state::<ChannelsLinks>();
@@ -139,7 +142,7 @@ pub(crate) fn open_notification<R: Runtime>(
     let Ok(url) = Url::parse(href) else {
         return;
     };
-    deliver(app, [url], Some(&owner), activate);
+    deliver(app, [url], Some((&owner, None)), activate);
 }
 
 pub(crate) fn receive<R: Runtime>(_app: &AppHandle<R>, _event: RunEvent) {

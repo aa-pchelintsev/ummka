@@ -1,11 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  ChannelsApi,
   Configuration,
   FetchError,
+  PostsApi,
   ResponseError,
   ThreadsApi,
 } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
 import { accountFollowedThreads } from "./account-followed-threads.ts";
 import { openAccountRestConnection } from "./native-rest.ts";
 
@@ -376,6 +379,118 @@ test.each(["single", "all", "unread"] as const)(
       one.mockRestore();
       all.mockRestore();
       if (!closed) await account.close();
+    }
+  },
+);
+
+test.runIf(isAndroid)(
+  "a signed local thread receipt clears only covered replies without a socket or membership GET",
+  async () => {
+    const channelId = "c".repeat(26);
+    const newer = "n".repeat(26);
+    const other = "q".repeat(26);
+    const ipc = vi.mocked(invoke);
+    ipc.mockResolvedValueOnce(41);
+    const account = await openAccountRestConnection(
+      "https://example.test",
+      user,
+    );
+    ipc.mockResolvedValue(["generation", [reply, newer, other]]);
+    vi.spyOn(
+      ThreadsApi.prototype,
+      "updateThreadReadForUserRaw",
+    ).mockResolvedValue({
+      raw: new Response(),
+      value: async () => ({
+        id: thread,
+        lastViewedAt: timestamp,
+        unreadMentions: 0,
+        unreadReplies: 0,
+        post: { id: thread, channelId },
+      }),
+    });
+    const membership = vi
+      .spyOn(ThreadsApi.prototype, "getUserThreadRaw")
+      .mockRejectedValue(new Error("offline"));
+    vi.spyOn(PostsApi.prototype, "getPost").mockImplementation(
+      async ({ postId }) => ({
+        id: postId,
+        channelId: postId === other ? team : channelId,
+        rootId: thread,
+        createAt: timestamp + Number(postId === newer),
+        deleteAt: 0,
+      }),
+    );
+    try {
+      await account.markFollowedThreadRead(team, thread, timestamp);
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("android_push_cards", {
+          rid: 41,
+          snapshot: "generation",
+          remove: [reply],
+        }),
+      );
+      expect(membership).not.toHaveBeenCalled();
+    } finally {
+      await account.close();
+    }
+  },
+);
+
+test.runIf(isAndroid)(
+  "a signed channel view uses the saved flat mode with a cold policy and no extra REST requests",
+  async () => {
+    const channelId = "c".repeat(26);
+    const newer = "n".repeat(26);
+    const ipc = vi.mocked(invoke);
+    ipc.mockResolvedValueOnce(41);
+    const account = await openAccountRestConnection(
+      "https://example.test",
+      user,
+    );
+    ipc.mockImplementation(async (command) => {
+      if (command === "read_workspace_settings")
+        return {
+          preferences: { collapsedThreads: false },
+          server: { collapsedThreads: "default_on" },
+        };
+      if (command === "android_push_cards")
+        return ["generation", [reply, newer]];
+      if (command === "reserve_channel_read_order") return "1";
+      if (command === "close_rest_connection") return;
+      throw Error("offline");
+    });
+    vi.spyOn(
+      ChannelsApi.prototype,
+      "markChannelsReadForUserRaw",
+    ).mockResolvedValue({
+      raw: new Response(),
+      value: async () => ({
+        status: "OK",
+        lastViewedAtTimes: { [channelId]: timestamp },
+      }),
+    });
+    vi.spyOn(PostsApi.prototype, "getPost").mockImplementation(
+      async ({ postId }) => ({
+        id: postId,
+        channelId,
+        rootId: thread,
+        createAt: timestamp + Number(postId === newer),
+        deleteAt: 0,
+      }),
+    );
+    try {
+      await account.recordChannelsRead([channelId]);
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("android_push_cards", {
+          rid: 41,
+          snapshot: "generation",
+          remove: [reply],
+        }),
+      );
+      expect(ipc).toHaveBeenCalledWith("read_workspace_settings", { rid: 41 });
+    } finally {
+      await account.close();
     }
   },
 );

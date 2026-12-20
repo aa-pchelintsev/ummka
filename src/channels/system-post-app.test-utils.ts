@@ -94,7 +94,7 @@ export const namedHref = (id: string, team: string, channel = "design") =>
 type QueueItem = {
   id: string;
   href: string;
-  recipient?: { serverUrl: string; userId: string };
+  recipient?: { serverUrl: string; userId: string; pushSnapshot?: string };
 };
 export let queue: QueueItem[],
   acks: { id: string; row: string | undefined; thread: boolean }[],

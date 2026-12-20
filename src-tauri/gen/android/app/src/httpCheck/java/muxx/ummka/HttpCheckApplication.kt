@@ -9,6 +9,12 @@ import java.io.File
 import java.net.InetAddress
 
 class HttpCheckApplication : UmmkaApplication() {
+    // No Firebase in this APK. The fixture drives sync explicitly and can
+    // refuse the scheduling request through the same JNI boundary.
+    @Volatile
+    internal var acceptPushSync = true
+    internal override fun schedulePushSync() = acceptPushSync
+
     override fun onCreate() {
         super.onCreate()
         val canary = File(applicationInfo.dataDir, "pdf-isolation-canary")

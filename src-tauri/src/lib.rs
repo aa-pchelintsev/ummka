@@ -19,6 +19,8 @@ pub mod history;
 mod installation_url;
 #[cfg(all(test, desktop))]
 mod ipc_test;
+#[cfg(any(target_os = "android", test))]
+mod mobile_push;
 pub mod models;
 mod native_http;
 #[cfg(target_os = "linux")]
@@ -218,6 +220,8 @@ fn build<R: Runtime>(builder: Builder<R>, context: Context<R>) -> tauri::Result<
             rest_ipc::get_current_account_id,
             rest_ipc::list_account_ids,
             rest_ipc::forget_local_account,
+            #[cfg(target_os = "android")]
+            rest_ipc::android_push_cards,
             rest_ipc::sign_out_account,
             rest_ipc::sign_out_on_device,
             rest_ipc::close_rest_connection,
@@ -621,6 +625,8 @@ pub fn run() {
         )
     };
     let app = build(builder, config).expect("could not start ummka");
+    #[cfg(target_os = "android")]
+    credentials::android::push::install(app.handle());
     #[cfg(target_os = "macos")]
     if std::env::current_exe().ok().is_some_and(|path| {
         path.ancestors()

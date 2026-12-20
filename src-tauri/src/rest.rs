@@ -542,6 +542,11 @@ impl RestConnection {
         )
     }
 
+    #[cfg(target_os = "android")]
+    pub(crate) fn push_session(&self) -> Option<&AccountSession> {
+        self.account.as_deref()
+    }
+
     pub(crate) fn account(&self) -> Option<&Account> {
         self.account.as_deref().map(AccountSession::account)
     }

@@ -185,6 +185,10 @@ pub(super) async fn check(
         async move { old.sign_out(&second).await }
     });
     sign_out::control(client, base, "history-old-out", "received").await?;
+    // The real scheduler is disabled in this APK. Run its admission check
+    // while logout is held and require replacement to finish before release.
+    #[cfg(target_os = "android")]
+    assert!(crate::credentials::android::push::try_sync(&client.base).is_none());
     client.sign_in(&first, input("history-unconfirmed")).await?;
     let current = open(client, &first, USER).await?;
     let mut current_page = current.open_history(&first).await?;

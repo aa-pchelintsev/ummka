@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
@@ -37,6 +38,13 @@
         <!-- An update can retain the previous installation's FCM registration. -->
         <receiver android:name="com.google.firebase.iid.FirebaseInstanceIdReceiver"
             android:enabled="${pushEnabled}" />
+        <receiver android:name=".PushBlockReceiver" android:enabled="${pushEnabled}" android:exported="false">
+            <intent-filter>
+                <action android:name="android.app.action.APP_BLOCK_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <service android:name=".PushSyncJob" android:permission="android.permission.BIND_JOB_SERVICE"
+            android:enabled="${pushEnabled}" android:exported="true" />
         <service android:name=".PushService" android:enabled="${pushEnabled}" android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />

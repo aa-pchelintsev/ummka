@@ -114,9 +114,38 @@ Gradle downloads the pinned GitHub CLI verifier and the selected PDFium archives
 
 The APK uses Gradle's local debug signing key. Open **Ummka** from the launcher on an ARM64 device or emulator.
 
-**Optional Android push.** Before building, put the Firebase Android configuration for `muxx.ummka` in `src-tauri/gen/android/app/google-services.json`. This file is ignored. Never place service account credentials in the client. A normal source build without the file skips registration and the permission prompt. The native HTTP fixture always skips Firebase configuration.
+### Optional Android push
 
-On a device with Google Play services, open a configured build from the launcher and allow notifications. Test with a data message from [Ummka Push](https://github.com/muxx/ummka-push) while the app is in the background. A tap opens the app. Registration with individual Mattermost servers and routing to a conversation are separate steps.
+Before building, put the Firebase Android configuration for `muxx.ummka` in `src-tauri/gen/android/app/google-services.json`. This file is ignored. Never place service account credentials in the client. A normal source build without the file skips registration and the permission prompt. The native HTTP fixture always skips Firebase configuration.
+
+Run [Ummka Push 0.1.0](https://github.com/muxx/ummka-push/tree/v0.1.0/service) behind HTTPS with credentials for the same Firebase project. Install [Mattermost plugin 0.2.0](https://github.com/muxx/ummka-push/tree/829ad08674c9e031b26fd4dae8b110d396583668/plugin), set the gateway URL and matching delivery secret, then enable it. Keep mobile push enabled and leave the official Mattermost push server URL unchanged.
+
+On a device with Google Play services, open Ummka from the launcher, allow notifications and sign in to each server. Ummka registers the installation with each plugin using the current login. It retries temporary failures. The plugin and service use FCM registration tokens. The token stays out of the WebView.
+
+Each change reads the registry ETag and sends it back in If-Match. A confirmed DELETE prevents older requests from restoring a binding. A timeout alone leaves the result unknown. The client keeps a pending flag until it reconciles the registration or removes the local login. It never keeps old credentials on disk for cleanup after sign-out. Local removal without connectivity can leave a remote registration active.
+
+Before removing a binding for a login still on disk, Ummka requires confirmation that Android has scheduled recovery. If scheduling fails, a replacement must commit before removal. A stopped worker checks cancellation after blocking preparation and before sending a write. Sign-out interrupts an active refresh on that server. A local cleanup that outlives the three-second deadline keeps sync from replacing the registration until the write finishes.
+
+Before a release, check the following on a test server.
+
+1. With Ummka in the background, send a mention from another account. Check both Ummka and the official app. Tap the Ummka notification and verify the signed conversation and message. Repeat with a thread reply after the app process has stopped.
+2. With the UI closed on Android 9 or later, block and unblock notifications in system settings. Check the registration is removed and restored without rotating the token. On older Android versions, resume the app after changing settings.
+3. Sign out online. Verify the plugin receives an authenticated DELETE before Mattermost revokes the session. If logout is unconfirmed and you stay signed in, verify delivery resumes. Local-only sign-out drops the local binding even when the plugin is offline.
+4. Interrupt local sign-out just after the credential transaction commits. Restart Ummka and verify that the signed-out login’s previews disappear while another login’s cards remain.
+5. Keep the app closed and change notification permission while offline. Reboot and reconnect. Verify the registration matches the new permission without launching the UI. The network job uses Android’s boot permission to survive the reboot.
+6. With two saved servers, hold the first registration request and disable notifications in Settings. Release the request. Verify the stopped job never registers on the second server and the next job reconciles both logins using the current permission.
+7. Replace a saved login while sync is visiting another server. Check that the bounded attempt to remove the previous registration finishes before the replacement can register with a different token.
+8. Hold a PUT beyond the client timeout. Confirm DELETE and let the delayed PUT finish. Check that the plugin refuses the stale revision and the device stays unregistered.
+9. Hold an old logout response, start sync on that server and replace the saved login. Verify that sign-in completes before releasing the old response and sync retries with the new login.
+10. Reject GET or DELETE with 405 after a successful registration or a lost PUT response. Restore access and verify that disabling notifications removes the binding.
+11. Stop the worker while it saves the first pending marker. Verify that no PUT leaves the device.
+12. Hold a refresh PUT on the server being signed out. Verify that DELETE reaches the plugin before logout and the delayed PUT fails its version check.
+13. Confirm DELETE, delay the SQLite write past the deadline and refuse logout. Verify that sync waits for cleanup and then restores the surviving login. Repeat with a failed replacement sign-in.
+14. On a clean install, decline notifications, sign in and close the activity. Grant notifications in Android Settings. Verify that Firebase automatic token refresh starts and a later token change updates the registration without opening Ummka.
+15. In flat history, read a channel locally and on another device while the membership endpoint is unavailable. Check that the signed receipt clears covered replies and leaves newer ones. In collapsed mode, check that an unread thread stays visible.
+16. With no pending sync, replace a login and stop the process after the plugin confirms DELETE but before SQLite commits. Keep the activity closed. Check that the persisted job registers the original login again. Repeat with an empty queue, scheduler refusal and a failed replacement commit. Verify the original binding never leaves the server.
+
+### Android checks
 
 `make check-android` builds the APK and verifies the native HTTP client on a disposable Android API 36 emulator. The network tests use the system OpenSSL CLI to generate temporary certificates. Install the emulator and its system image, replacing `arm64-v8a` with `x86_64` on an x86_64 host. The check packages all four Android ABIs in one release APK and verifies its PDFium libraries and licenses before installing it on the selected emulator.
 
