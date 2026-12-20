@@ -1461,8 +1461,17 @@ test("warns before resending an unconfirmed email and clears it on a fresh openi
 test("typing a guest address leaves the channel list alone until the picker opens", async () => {
   const { open } = show();
   const channel = "p".repeat(26);
-  const other = { id: "q".repeat(26), name: "support", displayName: "Support" };
-  const id = vi.spyOn(other, "id", "get");
+  const id = vi.fn(() => "q".repeat(26));
+  const name = vi.fn(() => "support-team");
+  const other = {
+    get id() {
+      return id();
+    },
+    get name() {
+      return name();
+    },
+    displayName: "Support",
+  };
   const dialog = open(teamId, false, false, {
     only: true,
     channels: [
@@ -1476,13 +1485,17 @@ test("typing a guest address leaves the channel list alone until the picker open
   const change = await dialog.findByRole("button", { name: "Change" });
   const input = dialog.getByRole("searchbox", { name: "Guest email address" });
   id.mockClear();
+  name.mockClear();
   fireEvent.change(input, { target: { value: "guest@example.test" } });
   expect(id).not.toHaveBeenCalled();
+  expect(name).not.toHaveBeenCalled();
   fireEvent.click(change);
   expect(dialog.getByRole("checkbox", { name: "Support" })).toBeTruthy();
+  expect(name).not.toHaveBeenCalled();
   fireEvent.change(dialog.getByRole("searchbox"), {
-    target: { value: "SuPP" },
+    target: { value: "SuPPoRt-" },
   });
+  expect(name).toHaveBeenCalled();
   expect(dialog.queryByRole("checkbox", { name: "Town Square" })).toBeNull();
   expect(dialog.getByRole("checkbox", { name: "Support" })).toBeTruthy();
 });
