@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { observeTextTooltips } from "../controls/text-tooltip.ts";
@@ -22,6 +23,7 @@ import {
   PublishedMentionProfiles,
 } from "./PublishedMention.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
+import { PublishedReaderWindow } from "./PublishedReaderWindow.tsx";
 import * as markdownDocument from "./published-post-document.ts";
 
 import * as scrollRange from "./timeline-scroll-range.ts";
@@ -794,6 +796,9 @@ test("the first fresh ordinary message continues its author below an existing un
   const timeline = (...posts: LocalChannelWindow["posts"]) => (
     <ChannelTimeline
       {...base}
+      author={(id) =>
+        id === "ada" ? { name: "Ada Lovelace", isBot: false } : undefined
+      }
       unread={unread}
       initialUnreadId={first.id}
       page={page(...posts)}
@@ -1695,6 +1700,14 @@ test("tight Markdown list items keep inline text beside their nested list; loose
   ).toEqual(["First paragraph", "Second paragraph"]);
 });
 
+function Reader({ children }: { children: ReactNode }) {
+  return (
+    <PublishedReaderWindow value={{ limit: 3, open: vi.fn() }}>
+      {children}
+    </PublishedReaderWindow>
+  );
+}
+
 test("reads the published body with native headings, labeled tasks, lists and code; raw text stays inert", () => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -1744,6 +1757,7 @@ test("reads the published body with native headings, labeled tasks, lists and co
   const data = page(saved);
   const { container, rerender } = render(
     <ChannelTimeline {...base} page={data} />,
+    { wrapper: Reader },
   );
   const row = screen.getByRole("article");
   for (let level = 1; level <= 6; level++)
@@ -1801,6 +1815,7 @@ test("parses 60 mounted canonical bodies once and only reparses the changed mess
   }));
   const { rerender } = render(
     <ChannelTimeline {...base} page={page(...history)} />,
+    { wrapper: Reader },
   );
   expect(parse).toHaveBeenCalledTimes(60);
   parse.mockClear();
@@ -2023,7 +2038,10 @@ test.each(["viewport only", "card reflow at the same scroll offset"] as const)(
   },
 );
 
+// At 1100px Android folds cards above 396px and post bodies above 604px.
+// Keep the 360px title fixture open and only fold the 340px card at 410px.
 test("keeps the title of the second card in place while the first card reflows", () => {
+  vi.stubGlobal("innerHeight", 1100);
   vi.stubGlobal("innerWidth", 680);
   vi.stubGlobal("CSS", { escape: (id: string) => id });
   let resize!: ResizeObserverCallback;
@@ -2110,6 +2128,7 @@ test.each([
 ] as const)(
   "late row layout preserves the reader's position when %s",
   (reader) => {
+    vi.stubGlobal("innerHeight", 1100);
     vi.stubGlobal("innerWidth", 680);
     const observers = new Map<Element, ResizeObserverCallback>();
     vi.stubGlobal(
@@ -2217,7 +2236,10 @@ test.each([
     // The resize has already fitted the pane. A body can change its folded state
     // in the following commit, before the row ResizeObserver notification.
     if (reader === "scrolled away" || readingCard) scroll = 700;
-    if (readingCard) fireEvent.scroll(pane);
+    if (readingCard) {
+      expect(earlier.querySelector("[data-folded]")).toBeNull();
+      fireEvent.scroll(pane);
+    }
     contentHeight = 1000;
     if (reader === "expanded the last post") {
       const action = within(last).getByRole("button", {
