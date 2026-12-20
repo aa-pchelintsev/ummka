@@ -26,7 +26,10 @@ import { SidebarConversationRow } from "./SidebarConversationRow.tsx";
 import { type RoomEvents, SidebarRoomItem } from "./SidebarRoomItem.tsx";
 import { sidebarCategoryCopy } from "./sidebar-category-copy.ts";
 import { startConversationCopy } from "./start-conversation-copy.ts";
-import type { useChannelFavorites } from "./use-channel-favorites.ts";
+import {
+  supportsChannelFavorite,
+  type useChannelFavorites,
+} from "./use-channel-favorites.ts";
 import type { CloseConversationControl } from "./use-close-conversations.ts";
 import type { CustomSidebarCategories } from "./use-custom-sidebar-categories.ts";
 import { previewCategory } from "./use-sidebar-actions.ts";
@@ -696,11 +699,11 @@ export function WorkspaceSidebar({
             <ul>
               {section.rows.map((item) => {
                 const hasRowMenu = !compact || lastRowMenu.current === item.id;
-                const action =
+                const canFavorite =
                   hasRowMenu &&
-                  favorite.action(item.id, item.kind, item.archived);
+                  supportsChannelFavorite(item.kind, item.archived);
                 const hasActions =
-                  action ||
+                  canFavorite ||
                   (hasRowMenu &&
                     closeConversation?.(item.id, item.kind, item.archived));
                 const expanded =
@@ -714,7 +717,7 @@ export function WorkspaceSidebar({
                     section={section.id}
                     nativeFocus={nativeFocus}
                     hasActions={Boolean(hasActions)}
-                    favorite={Boolean(action)}
+                    favorite={canFavorite}
                     expanded={expanded}
                     menuId={`${prefix}-menu`}
                     picked={!compact && picked.includes(item.id)}

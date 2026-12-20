@@ -360,6 +360,34 @@ test("switching channels keeps unrelated sidebar rows mounted without rendering 
   expect(rendered).not.toContain("Third channel");
 });
 
+test("only the open sidebar menu prepares its favorite command", async () => {
+  const Sidebar = sidebar.WorkspaceSidebar;
+  const prepared = new Set<string>();
+  const render = vi
+    .spyOn(sidebar, "WorkspaceSidebar")
+    .mockImplementation((props) => (
+      <Sidebar
+        {...props}
+        favorite={{
+          ...props.favorite,
+          action(id, kind, archived) {
+            prepared.add(id);
+            return props.favorite.action(id, kind, archived);
+          },
+        }}
+      />
+    ));
+  onTestFinished(() => render.mockRestore());
+  start();
+  await draft();
+  expect(
+    screen.getByRole("button", { name: "Actions for Design" }),
+  ).toBeTruthy();
+  expect(prepared.size).toBe(0);
+  await menu("Design");
+  expect([...prepared]).toEqual([design]);
+});
+
 test("unchanged sidebar rows skip selection renders and still use the latest selection", async () => {
   const renderRow = vi.spyOn(conversationRows, "SidebarConversationRow");
   onTestFinished(() => renderRow.mockRestore());
