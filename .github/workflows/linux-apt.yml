@@ -1,0 +1,101 @@
+name: Linux APT
+on:
+  workflow_call:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
+
+permissions: {}
+
+# Keep release publication and signing refreshes in the same queue.
+concurrency:
+  group: linux-apt-pages
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: >-
+      github.repository == 'muxx/ummka' && vars.UMMKA_APT_ENABLED == 'true' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.ref == 'refs/heads/master' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: apt-signing
+    outputs:
+      packages: ${{ steps.tests.outputs.packages }}
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils gnupg
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: ummka-linux-candidate-amd64
+          path: linux
+      - name: Verify published releases and compare the tagged candidate
+        id: tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          FIRST_VERSION: ${{ vars.UMMKA_APT_FIRST_VERSION }}
+        run: |
+          bash scripts/collect-linux-apt.sh verified "$FIRST_VERSION"
+          bash scripts/verify-linux-apt-tests.sh verified
+          {
+            echo 'packages<<END'
+            cat verified/checks
+            echo END
+          } >> "$GITHUB_OUTPUT"
+      - name: Sign the complete repository in an isolated keyring
+        env:
+          UMMKA_APT_URL: ${{ vars.UMMKA_APT_URL }}
+          UMMKA_APT_SIGNER: ${{ vars.UMMKA_APT_SIGNER }}
+          SIGNING_SUBKEY: ${{ secrets.UMMKA_APT_SIGNING_SUBKEY }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
+          subkey=$SIGNING_SUBKEY
+          unset SIGNING_SUBKEY
+          printf '%s' "$subkey" | gpg --batch --import
+          unset subkey
+          bash scripts/build-linux-apt.sh site "$UMMKA_APT_URL" verified/*.deb
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          # A deploy-only retry must not reuse a previous attempt's signed index.
+          name: github-pages-${{ github.run_attempt }}
+          path: site
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: github-pages
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The environment may have waited for approval while a tag was retested.
+      - name: Recheck the latest APT test for each prepared DEB
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          PACKAGES: ${{ needs.prepare.outputs.packages }}
+        run: |
+          printf '%s\n' "$PACKAGES" > "$RUNNER_TEMP/apt-checks"
+          bash scripts/verify-linux-apt-tests.sh --recheck "$RUNNER_TEMP/apt-checks"
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

@@ -29,6 +29,8 @@
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
 
+The APT index is published separately from the GitHub release. When APT publication is enabled, both the tag and daily workflows require a passing APT test for each DEB, matched by version and SHA-256.
+
 ## Frontend notices
 
 When a release adds or updates third-party frontend code or data, check its source notice against the pinned version. Include required notices in `public/licenses/` and verify the production build copies them to `dist/licenses/` for the Tauri bundle. Check the packaged app or its distributed documentation for the notice. For the Russian time zone labels, compare `vendor/timezones/LICENSE` with `dist/licenses/unicode-cldr.txt`.

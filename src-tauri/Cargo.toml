@@ -6,6 +6,9 @@ rust-version = "1.95"
 license = "MIT"
 publish = false
 
+[workspace]
+members = ["linux/install-deb"]
+
 [lib]
 name = "ummka_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]

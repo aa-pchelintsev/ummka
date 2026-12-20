@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.check-tools:$(PATH)
 
-.PHONY: check check-scripts check-js build-linux check-linux package-linux-preview package-linux-preview-with-links package-linux-candidate linux-web-assets check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
+.PHONY: check check-scripts check-linux-apt check-js build-linux check-linux package-linux-preview package-linux-preview-with-links package-linux-candidate linux-web-assets check-macos check-macos-fullscreen-pointer package-macos check-android check-android-package check-android-http check-android-unit check-contract generate-bindings check-mattermost check-mattermost-10.10.1 check-mattermost-12.1.0
 check: check-js check-macos check-android check-contract check-mattermost
 
 check-js:
@@ -24,6 +24,7 @@ check-linux: check-scripts build-linux
 	sh scripts/check-linux-pdf-source.sh
 	TAURI_ENV_PLATFORM=linux npm exec -- vite build scripts/webview-check/linux-brand --config vite.config.ts --base ./ --outDir "$(CURDIR)/.check-tools/linux-brand"
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 45 gjs scripts/webview-check/linux-brand/check.js .check-tools/linux-brand/index.html
+	cargo test --manifest-path src-tauri/linux/install-deb/Cargo.toml --locked
 	xvfb-run -a cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 	GDK_BACKEND=x11 GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x1200x24" dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib linux_wheel::desktop_check::fractional_mouse_steps -- --exact --ignored
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- cargo test --manifest-path src-tauri/Cargo.toml --locked --lib password_page::view::tests::maps_password_and_code_at_full_width_without_resizing -- --exact --ignored
@@ -33,7 +34,7 @@ check-linux: check-scripts build-linux
 	sh scripts/check-linux-keyring.sh
 	cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --features tauri/custom-protocol --no-run
 	GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- timeout 60 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib --features tauri/custom-protocol registry_ipc::tests::parallel_installation_reads_in_wry -- --exact --ignored
-	cd src-tauri && cargo clippy --all-targets --all-features --locked -- -D clippy::all
+	cd src-tauri && cargo clippy --workspace --all-targets --all-features --locked -- -D clippy::all
 
 package-linux-preview: build-linux
 	sh scripts/package-linux-preview.sh
@@ -71,6 +72,10 @@ check-macos-fullscreen-pointer:
 .check-tools/macos-notification-presentation: scripts/webview-check/macos-notification-presentation.m src-tauri/native/notifications/MacNotifications.m src-tauri/native/notifications/NotificationFilter.h
 	@mkdir -p .check-tools
 	xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework UserNotifications -framework Intents -framework Security $(filter %.m,$^) -o $@
+
+check-linux-apt:
+	bash scripts/check-linux-apt-publication.sh
+	bash scripts/check-linux-apt.sh --debian
 
 check-scripts: .check-tools/installed
 	.check-tools/actionlint -shellcheck .check-tools/shellcheck .github/workflows/*.yml
