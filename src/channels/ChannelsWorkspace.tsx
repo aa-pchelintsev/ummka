@@ -246,6 +246,7 @@ import { useChannelSelection } from "./use-channel-selection.ts";
 import { useChannelTimeline } from "./use-channel-timeline.ts";
 import { useCloseConversations } from "./use-close-conversations.ts";
 import { useCollectionNavigation } from "./use-collection-navigation.ts";
+import { useCommittedCallback } from "./use-committed-callback.ts";
 import { useComposerFileWorkspace } from "./use-composer-file-workspace.ts";
 import { useComposerLeave } from "./use-composer-leave.tsx";
 import {
@@ -1903,16 +1904,19 @@ export function ChannelsWorkspace({
   const serverAddress = workspace.serverUrl.slice(
     workspace.serverUrl.indexOf("://") + 3,
   );
-  function author(id: string) {
-    const profile = profiles.byId.get(id);
-    return profile && settings
-      ? {
-          name: teammateName(profile, settings.nameFormat),
-          profile,
-          isBot: profile.isBot,
-        }
-      : undefined;
-  }
+  const author = useCallback(
+    (id: string) => {
+      const profile = profiles.byId.get(id);
+      return profile && settings
+        ? {
+            name: teammateName(profile, settings.nameFormat),
+            profile,
+            isBot: profile.isBot,
+          }
+        : undefined;
+    },
+    [profiles.byId, settings],
+  );
   function showCollection(
     source: Parameters<typeof collections.open>[0],
     opener: HTMLButtonElement,
@@ -3897,6 +3901,25 @@ export function ChannelsWorkspace({
     await flushVisibleDrafts(connection);
     return composerFiles?.hasUnsentAttachments() ? "files" : "ready";
   }
+  const openChannelThread = useCommittedCallback((post: LocalPost) => {
+    inbox.cancelPreparation();
+    if (activeThread?.id === post.id) return;
+    const show = (opening?: ThreadOpeningResult) => {
+      channelLink?.stop("paused");
+      position?.system?.showPendingActions();
+      publishedReading?.interrupt();
+      setClosedRequest(position?.request.requestId ?? null);
+      collections.close(false);
+      info.discard();
+      setThread({ post, opening });
+    };
+    if (
+      !post.rootId &&
+      (activeThread || inbox.model?.currentMembership(post.id)?.unreadReplies)
+    ) {
+      void inbox.prepareChannelThread(post, show);
+    } else show();
+  });
   const resultStepBlocked =
     !online ||
     workspace.messages.dialogOpen ||
@@ -5243,26 +5266,7 @@ export function ChannelsWorkspace({
                     }
                   : undefined
               }
-              onOpenThread={(post) => {
-                inbox.cancelPreparation();
-                if (activeThread?.id === post.id) return;
-                const show = (opening?: ThreadOpeningResult) => {
-                  channelLink?.stop("paused");
-                  position?.system?.showPendingActions();
-                  publishedReading?.interrupt();
-                  setClosedRequest(position?.request.requestId ?? null);
-                  collections.close(false);
-                  info.discard();
-                  setThread({ post, opening });
-                };
-                if (
-                  !post.rootId &&
-                  (activeThread ||
-                    inbox.model?.currentMembership(post.id)?.unreadReplies)
-                ) {
-                  void inbox.prepareChannelThread(post, show);
-                } else show();
-              }}
+              onOpenThread={openChannelThread}
               openThreadPostId={activeThread?.id}
               collapsedThreads={settings.collapsedThreads}
             />

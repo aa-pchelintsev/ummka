@@ -57,6 +57,10 @@ test.each([true, false])(
     }
     const first = await openPost(root.message);
     await first.findByText(reply.message);
+    const reads = account.readThreadPage.mock.calls.length;
+    await openPost(root.message);
+    expect(account.readThreadPage).toHaveBeenCalledTimes(reads);
+    expect(first.getByText(reply.message)).toBeTruthy();
     const second = await openPost(secondRoot.message);
     await second.findByText(secondRoot.message);
     const refresh = deferred<typeof page>();

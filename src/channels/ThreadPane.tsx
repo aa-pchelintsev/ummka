@@ -1416,17 +1416,20 @@ function ThreadContent({
     sessionIssue,
     state.savedAuthorsPrepared,
   );
-  function resolve(id: string) {
-    const person = profiles.profiles[id];
-    return (
-      author(id) ??
-      (person && {
-        name: teammateName(person, nameFormat),
-        profile: person,
-        isBot: person.isBot,
-      })
-    );
-  }
+  const resolve = useCallback(
+    (id: string) => {
+      const person = profiles.profiles[id];
+      return (
+        author(id) ??
+        (person && {
+          name: teammateName(person, nameFormat),
+          profile: person,
+          isBot: person.isBot,
+        })
+      );
+    },
+    [profiles.profiles, author, nameFormat],
+  );
   const time = useTimelinePostFormat(locale);
   const { titleDate } = time;
   const hour12 = time.clock.resolvedOptions().hour12 === true;

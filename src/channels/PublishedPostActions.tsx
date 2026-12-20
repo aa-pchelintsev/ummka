@@ -33,7 +33,7 @@ import {
   PostReactionPeopleAction,
   PostReactionToolbar,
 } from "./PublishedPostReactions.tsx";
-import type { PostActionScope, QuoteDraft } from "./post-action-scope.ts";
+import { PostActionScope, type QuoteDraft } from "./post-action-scope.ts";
 import { attachmentExcerpt } from "./post-attachment-cards.ts";
 import { publishedPostPreview } from "./published-post-summary.ts";
 import { quoteMarkdown } from "./quote-selection.ts";
@@ -61,6 +61,23 @@ type PublishedActions = {
 };
 
 export function PublishedPostActions({
+  canQuote,
+  ...props
+}: Omit<PublishedActions, "quoteDraft"> & { canQuote: boolean }) {
+  const scope = useContext(PostActionScope);
+  if (!scope) return null;
+  const { post, surface = "channel" } = props;
+  const target = scope.quoteDrafts?.[surface];
+  const quoteDraft =
+    canQuote &&
+    target?.channelId === post.channelId &&
+    (surface !== "thread" || target.rootId === (post.rootId || post.id))
+      ? target
+      : undefined;
+  return <PostActions {...props} scope={scope} quoteDraft={quoteDraft} />;
+}
+
+function PostActions({
   post,
   reactionPost = post,
   author,
