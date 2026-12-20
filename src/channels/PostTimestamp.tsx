@@ -1,4 +1,4 @@
-import { type ReactNode, useContext } from "react";
+import { memo, type ReactNode, useContext } from "react";
 import { isMattermostId } from "../mattermost/model-fields.ts";
 import { canonicalServerUrl } from "../mattermost/server-url.ts";
 import {
@@ -7,7 +7,7 @@ import {
 } from "./PublishedPostLink.tsx";
 import "./message-metadata-link.css";
 
-export function PostTimestamp({
+export const PostTimestamp = memo(function PostTimestamp({
   dateTime,
   label,
   description,
@@ -63,4 +63,4 @@ export function PostTimestamp({
       {children}
     </time>
   );
-}
+});
