@@ -376,14 +376,18 @@ test("focus moves to Dismiss when a manual retry removes its action", async () =
   await act(async () => mount());
   click("Проверить сейчас");
   const retry = await screen.findByRole("button", { name: "Повторить" });
+  const card = retry.closest(".update-card-body");
+  expect(card?.hasAttribute("data-action")).toBe(true);
   retry.focus();
   fireEvent.click(retry);
+  expect(card?.hasAttribute("data-action")).toBe(false);
   const close = screen.getByRole("button", {
     name: "Скрыть до следующей проверки",
   });
   expect(document.activeElement).toBe(close);
   await act(async () => finish());
   await screen.findByText(/Установлена Ummka/);
+  expect(card?.hasAttribute("data-action")).toBe(false);
   expect(document.activeElement).toBe(close);
 });
 

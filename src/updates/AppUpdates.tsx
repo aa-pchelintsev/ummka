@@ -471,7 +471,10 @@ export function UpdateNotice({
       }
       aria-label={notice ? w.area : undefined}
     >
-      <div className="update-card-body">
+      <div
+        className="update-card-body"
+        data-action={Boolean(notice?.action) || undefined}
+      >
         {measuring && <p aria-hidden="true">{notice?.text}</p>}
         <p role="status" hidden={measuring}>
           {notice && update.offeredVersion ? (
