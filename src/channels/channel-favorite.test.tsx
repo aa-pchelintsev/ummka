@@ -1,3 +1,7 @@
+import { pendingResult, resizeWorkspace } from "./navigation.test-utils.ts";
+
+// Install the native mocks before importing the application.
+
 import {
   act,
   fireEvent,
@@ -6,9 +10,9 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
-import "../empty-link-inbox.test-utils.ts";
+import { isAndroid } from "../build-platform.ts";
 import {
   fixture,
   home,
@@ -16,13 +20,10 @@ import {
   summer,
   winter,
 } from "./navigation-app.test-utils.tsx";
-
-vi.mock("../mattermost/device-launch.ts", () => ({
-  getDeviceLaunchContext: vi.fn(),
-}));
-vi.mock("../mattermost/native-rest.ts", () => ({
-  openAccountRestConnection: vi.fn(),
-}));
+import {
+  allowClipboard,
+  fixtureClipboard,
+} from "./workspace-dom.test-utils.ts";
 
 const add = "Add to favorites";
 const remove = "Remove from favorites";
@@ -30,22 +31,7 @@ const managed = "Channels in managed categories cannot be added to favorites";
 const updated = "Channel added to favorites";
 
 function start(width = 1180, archivedHome = false) {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private readonly callback: () => void) {}
-      observe(node: HTMLElement) {
-        if (!node.classList.contains("workspace-window")) return;
-        Object.defineProperty(node, "clientWidth", {
-          configurable: true,
-          get: () => width,
-        });
-        this.callback();
-      }
-      unobserve() {}
-      disconnect() {}
-    },
-  );
+  resizeWorkspace(width);
   const { account } = fixture({ archivedHome });
   let remote = false;
   let saved = false;
@@ -93,14 +79,6 @@ function start(width = 1180, archivedHome = false) {
   };
 }
 
-function deferred() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { release, promise };
-}
-
 const star = () =>
   document.querySelector<HTMLButtonElement>(".channel-favorite-star");
 const inFavorites = () =>
@@ -120,7 +98,7 @@ test("the header and sidebar wait for the catalog, preserve the editor and keep 
   fireEvent.change(field, { target: { value: "Unsent text" } });
   feed.scrollTop = 137;
   account.refreshTeamSidebar.mockClear();
-  const write = deferred();
+  const write = pendingResult<void>();
   const submit = account.moveSidebarChannels.getMockImplementation();
   account.moveSidebarChannels.mockImplementationOnce(async (...args) => {
     await write.promise;
@@ -150,7 +128,7 @@ test("the header and sidebar wait for the catalog, preserve the editor and keep 
   expect(pending.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(pending);
   expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
-  await act(async () => write.release());
+  await act(async () => write.resolve());
   await screen.findByText(updated);
   expect(inFavorites()).toBeTruthy();
   expect(star()?.getAttribute("aria-pressed")).toBe("true");
@@ -187,6 +165,11 @@ test("the header and sidebar wait for the catalog, preserve the editor and keep 
 });
 
 test("a confirmed sidebar action replaces the message confirmation on its own deadline", async () => {
+  const readAllowed = allowClipboard();
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const writeText = fixtureClipboard();
   const { account } = start();
   const lifetime = new AbortController();
   account.lifetime = lifetime.signal;
@@ -198,17 +181,6 @@ test("a confirmed sidebar action replaces the message confirmation on its own de
     newer: { kind: "end" },
     older: { kind: "end" },
   }));
-  const writeText = vi
-    .fn<(text: string) => Promise<void>>()
-    .mockResolvedValue();
-  const previousClipboard = Object.getOwnPropertyDescriptor(
-    navigator,
-    "clipboard",
-  );
-  Object.defineProperty(navigator, "clipboard", {
-    configurable: true,
-    value: { writeText },
-  });
   await waitFor(() => expect(star()?.dataset.tooltip).toBe(add));
   const opener = await screen.findByRole("button", {
     name: /^Message actions/,
@@ -220,6 +192,7 @@ test("a confirmed sidebar action replaces the message confirmation on its own de
     await act(async () => {});
     expect(screen.getByText("Message link copied.")).toBeTruthy();
     expect(writeText).toHaveBeenCalledOnce();
+    if (isAndroid) expect(readAllowed).toHaveBeenCalledOnce();
     expect(document.activeElement).toBe(opener);
 
     await act(() => vi.advanceTimersByTimeAsync(2200));
@@ -246,20 +219,21 @@ test("a confirmed sidebar action replaces the message confirmation on its own de
     expect(feedback?.getAttribute("aria-hidden")).toBe("true");
     expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
 
-    const lateClipboard = deferred();
+    const lateClipboard = pendingResult<void>();
     writeText.mockReturnValueOnce(lateClipboard.promise);
     fireEvent.click(opener);
     fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    if (isAndroid) {
+      await act(async () => {});
+      expect(readAllowed).toHaveBeenCalledTimes(2);
+    }
     expect(writeText).toHaveBeenCalledTimes(2);
     await act(async () => lifetime.abort());
-    await act(async () => lateClipboard.release());
+    await act(async () => lateClipboard.resolve());
     expect(opener.isConnected).toBe(true);
     expect(screen.queryByText("Message link copied.")).toBeNull();
   } finally {
     vi.useRealTimers();
-    if (previousClipboard)
-      Object.defineProperty(navigator, "clipboard", previousClipboard);
-    else Reflect.deleteProperty(navigator, "clipboard");
   }
 });
 
@@ -299,7 +273,7 @@ test("mobile verification after a lost response reads only, waits for confirmati
 
 test("opening the same menu retries failed assignments and keeps its focus; 403 confirms an assignment only by reading it", async () => {
   const { account } = start();
-  const ready = deferred();
+  const ready = pendingResult<void>();
   account.readManagedChannelCategories.mockRejectedValueOnce(
     new TypeError("Network", { cause: "network" }),
   );
@@ -322,7 +296,7 @@ test("opening the same menu retries failed assignments and keeps its focus; 403 
   });
   expect(document.activeElement).toBe(item);
   expect(item.getAttribute("aria-disabled")).toBe("true");
-  await act(async () => ready.release());
+  await act(async () => ready.resolve());
   expect(dialog.getByRole("button", { name: add })).toBe(item);
   expect(document.activeElement).toBe(item);
   expect(dialog.getByRole("status").textContent).toBe(add);
@@ -359,7 +333,7 @@ test("the archive omits the favorite action on the header, row and phone", async
 test("a successful late response from a previous team cannot publish a catalog or toast", async () => {
   const { account } = start();
   await waitFor(() => expect(star()?.dataset.tooltip).toBe(add));
-  const write = deferred();
+  const write = pendingResult<void>();
   account.moveSidebarChannels.mockReturnValueOnce(write.promise);
   fireEvent.click(screen.getByRole("button", { name: add }));
   const signal = account.moveSidebarChannels.mock.calls[0]?.at(-1);
@@ -378,7 +352,7 @@ test("a successful late response from a previous team cannot publish a catalog o
   expect(signal).toBeInstanceOf(AbortSignal);
   expect((signal as AbortSignal).aborted).toBe(true);
   const readCount = account.refreshTeamSidebar.mock.calls.length;
-  await act(async () => write.release());
+  await act(async () => write.resolve());
   expect(account.refreshTeamSidebar).toHaveBeenCalledTimes(readCount);
   expect(screen.queryByText(updated)).toBeNull();
 });
@@ -409,6 +383,7 @@ test("the normal catalog read on reconnection resolves a changed favorite withou
     await waitFor(() =>
       expect(star()?.getAttribute("aria-pressed")).toBe("true"),
     );
+    expect(screen.getByText(updated)).toBeTruthy();
     expect(inFavorites()).toBeTruthy();
     expect(account.moveSidebarChannels).toHaveBeenCalledOnce();
     expect(account.readManagedChannelCategories).toHaveBeenCalledOnce();
