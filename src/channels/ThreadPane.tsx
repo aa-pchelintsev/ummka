@@ -903,7 +903,7 @@ function ThreadContent({
       liveUnread?.retireCovered(readVisit.coversReply);
     return confirmed;
   });
-  const [opened, setOpened] = useState<Reader>();
+  const [refreshed, setRefreshed] = useState<Reader>();
   const missingMembership = manual?.status === "checked" && !manual.mark;
   const observed = review?.mark;
   const boundary = observed?.lastViewedAt ?? lastViewedAt;
@@ -918,7 +918,7 @@ function ThreadContent({
     if (
       !online ||
       !confirmView ||
-      opened !== reader ||
+      refreshed !== reader ||
       !reachedEnd ||
       verifiedEnd ||
       lastViewedAt === undefined ||
@@ -932,7 +932,7 @@ function ThreadContent({
   }, [
     online,
     confirmView,
-    opened,
+    refreshed,
     reader,
     reachedEnd,
     verifiedEnd,
@@ -945,7 +945,7 @@ function ThreadContent({
     confirmView &&
       (lastViewedAt !== undefined || replyToRead) &&
       !review &&
-      opened === reader &&
+      refreshed === reader &&
       reader.hasReadPage() &&
       (!linkedEnd || !reachedEnd || verifiedEnd) &&
       reader.pendingTailCursor() === undefined &&
@@ -995,7 +995,7 @@ function ThreadContent({
         window.atEnd &&
           online &&
           reading?.visible &&
-          opened === reader &&
+          refreshed === reader &&
           !state.unavailable &&
           state.isFollowing !== false &&
           !reader.pendingTailCursor() &&
@@ -1046,7 +1046,8 @@ function ThreadContent({
   const recover = useEffectEvent(verifyView);
   const uncertainty = review && readVisit?.getUncertainty();
   const wasOffline = useRef(!online);
-  const visible = reading?.visible && opened === reader && !state.unavailable;
+  const visible =
+    reading?.visible && refreshed === reader && !state.unavailable;
   const endId = reachedEnd?.id;
   useEffect(() => {
     const reconnect = wasOffline.current;
@@ -1147,21 +1148,24 @@ function ThreadContent({
   > | null>(null);
   const text = copy[locale];
   const workspace = workspaceCopy[locale];
+  // Navigation needs the target in context. Receipts and unread placement
+  // still wait for reader.open() to finish refreshing the window.
+  const confirmedArrival =
+    arrivalRequest !== undefined && reader.hasTargetContext();
+  const readyReader = confirmedArrival || refreshed === reader ? reader : null;
   const reportOpen = useEffectEvent(() => {
-    const opened = reader.getSnapshot();
-    if (opened.unavailable) return;
-    setOpened(reader);
-    // A linked reply already has a signed body. One signed page confirms its
-    // thread, and the other edge can still be retried from the open thread.
-    const confirmedArrival =
-      arrivalRequest !== undefined && reader.hasReadPage();
+    const current = reader.getSnapshot();
+    if (current.unavailable) return;
     if (
       !confirmedArrival &&
-      (opened.up.status === "error" || opened.down.status === "error")
+      (current.up.status === "error" || current.down.status === "error")
     )
       onUnavailable?.("failed");
     else onOpened?.();
   });
+  useEffect(() => {
+    if (readyReader) reportOpen();
+  }, [readyReader]);
   const observeReplyPage = useCallback<ReplyPageObserver>(
     (before, received, latest) =>
       liveUnread?.record(
@@ -1203,7 +1207,7 @@ function ThreadContent({
           },
         )
         .then(() => {
-          if (active) reportOpen();
+          if (active && !reader.getSnapshot().unavailable) setRefreshed(reader);
         });
     }
     return () => {
