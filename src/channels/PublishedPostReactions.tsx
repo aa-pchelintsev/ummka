@@ -331,6 +331,8 @@ export function PostReactionToolbar({
   menuAnchor?: HTMLButtonElement;
   dismiss?: () => void;
 }) {
+  const showQuick =
+    useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const scope = useReactionScope(post);
   const access = scope?.getAccess(post.channelId);
   if (
@@ -343,6 +345,7 @@ export function PostReactionToolbar({
   return (
     <ReactionToolbar
       scope={scope.toolbar}
+      showQuick={showQuick}
       add={access.add}
       remove={access.remove}
       activities={scope.badges(post.id)}
@@ -363,6 +366,7 @@ export function PostReactionToolbar({
 }
 const ReactionToolbar = memo(function ReactionToolbar({
   scope,
+  showQuick,
   add,
   remove,
   activities,
@@ -374,6 +378,7 @@ const ReactionToolbar = memo(function ReactionToolbar({
   dismiss,
 }: Source & {
   scope: Reactions["toolbar"];
+  showQuick: boolean;
   add: PostReactionAccess["add"];
   remove: PostReactionAccess["remove"];
   activities: ReturnType<Reactions["badges"]>;
@@ -387,8 +392,6 @@ const ReactionToolbar = memo(function ReactionToolbar({
   const history = composerEmojiHistory(scope.account);
   const recent = useSyncExternalStore(history.subscribe, history.getSnapshot);
   const standard = useStandardEmojiLookup();
-  const showQuick =
-    useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
   const access = { archived: false, add, remove };
   const { badges } = useAcknowledgedReactions(
     scope.userId,

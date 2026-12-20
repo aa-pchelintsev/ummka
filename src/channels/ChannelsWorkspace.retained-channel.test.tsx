@@ -14,6 +14,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { expect, test, vi } from "vitest";
 import { FetchError, type Reaction } from "../../vendor/mattermost/index.js";
 import { isAndroid } from "../build-platform.ts";
@@ -401,9 +402,16 @@ test("a signed reaction list replaces the old reply reactions in a parked Thread
 });
 
 test("a cold standard catalog cannot offer an Add shortcut for an owned alias", async () => {
-  const lookup = vi
-    .spyOn(standardEmojiLookup, "useStandardEmojiLookup")
-    .mockReturnValue(undefined);
+  let lookup: typeof findStandardEmoji | undefined;
+  const catalog = new EventTarget();
+  function subscribe(notify: () => void) {
+    catalog.addEventListener("ready", notify);
+    return () => catalog.removeEventListener("ready", notify);
+  }
+  const useCatalog = useSyncExternalStore<typeof findStandardEmoji | undefined>;
+  vi.spyOn(standardEmojiLookup, "useStandardEmojiLookup").mockImplementation(
+    useCatalog.bind(null, subscribe, () => lookup),
+  );
   const recorded = fixtureReaction(root.id, "thumbsup");
   const account = mount(true, true, {
     directoryPermissions: ["add_reaction", "remove_reaction"],
@@ -426,8 +434,10 @@ test("a cold standard catalog cannot offer an Add shortcut for an owned alias", 
   expect(account.readPostReactions).not.toHaveBeenCalled();
   expect(account.addOwnReaction).not.toHaveBeenCalled();
 
-  lookup.mockReturnValue(findStandardEmoji);
-  account.confirmQuickReactions();
+  act(() => {
+    lookup = findStandardEmoji;
+    catalog.dispatchEvent(new Event("ready"));
+  });
   const ready = await shown.findByRole("button", {
     name: "Remove reaction :+1:",
   });

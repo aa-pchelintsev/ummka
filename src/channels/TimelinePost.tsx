@@ -306,6 +306,7 @@ type RowProps = Omit<TimelinePostProps, "author"> & {
   placeholder?: "removed" | "deleted" | "unavailable";
   hasCards: boolean;
   hasMenu: boolean;
+  clickToReply: boolean;
   system: boolean;
   bot?: boolean;
   name: string;
@@ -345,6 +346,7 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
   const { post: stored, locale, inThread, continuation, ownName } = props;
 
   const text = copy[locale];
+  const clickToReply = useContext(DisplayPreferences)?.clickToReply;
   const eventGroup = useEventGroup(props.eventGroup);
   const actionScope = useContext(PostActionScope);
   const own = useContext(OwnPublishedPost);
@@ -416,6 +418,7 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
           (Boolean(post.cards?.length) || Boolean(commands?.state(post.id)))
         }
         hasMenu={hasMenu}
+        clickToReply={isMobile || clickToReply !== false}
         focusable={Boolean(props.focusable || reactionScope)}
         system={system}
         bot={bot}
@@ -625,6 +628,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
   placeholder,
   hasCards,
   hasMenu,
+  clickToReply,
   system,
   bot,
   name,
@@ -636,7 +640,6 @@ const TimelinePostRow = memo(function TimelinePostRow({
   const text = copy[locale];
   const ownText = ownPublishedPostCopy[locale];
   const search = useContext(SearchPostHighlight);
-  const clickToReply = useContext(DisplayPreferences)?.clickToReply;
   const surface = inThread ? "thread" : "channel";
   const eventMembers = eventGroup?.members;
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
@@ -732,9 +735,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
       ? () => onOpenThread(post)
       : undefined;
   const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
-  const bodyOpensThread = Boolean(
-    onOpenThread && quotable && (isMobile || clickToReply !== false),
-  );
+  const bodyOpensThread = Boolean(onOpenThread && quotable && clickToReply);
   // Reserve the same width before and after the canonical post gains its buttons.
   const toolbarButtons =
     Number(Boolean((post.outgoing ? onOpenThread : open) && !showDiscussion)) +
