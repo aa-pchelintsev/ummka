@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { createOriginalObservations } from "../mattermost/observed-original.ts";
 import type { watchSystemChannelsLinks } from "../mattermost/system-channels-links.ts";
@@ -82,38 +82,7 @@ export function pendingResult<T>() {
   return { promise, resolve, reject };
 }
 
-export function resizeWorkspace(
-  initialWidth: number,
-  target = ".workspace-window",
-) {
-  let width = initialWidth;
-  const observers = new Set<() => void>();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private readonly callback: () => void) {}
-      observe(node: HTMLElement) {
-        if (!node.matches(target)) return;
-        Object.defineProperty(node, "clientWidth", {
-          configurable: true,
-          get: () => width,
-        });
-        observers.add(this.callback);
-        this.callback();
-      }
-      unobserve() {}
-      disconnect() {
-        observers.delete(this.callback);
-      }
-    },
-  );
-  return (nextWidth: number) => {
-    width = nextWidth;
-    act(() => {
-      for (const resize of [...observers]) resize();
-    });
-  };
-}
+export { resizeWorkspace } from "./workspace-dom.test-utils.ts";
 
 export const findChannelShortcut = {
   code: "KeyK",

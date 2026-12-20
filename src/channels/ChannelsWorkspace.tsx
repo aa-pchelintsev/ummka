@@ -864,6 +864,28 @@ export function ChannelsWorkspace({
   const canInviteGuests =
     hasGuestInvitePermission &&
     policy.server.value?.guestInvitationsEnabled === true;
+  const guestDirectory =
+    canInviteGuests && accountOverlay?.kind === "team-invite-people"
+      ? stored?.data.channels
+      : undefined;
+  const guestChannels = useMemo(
+    () =>
+      guestDirectory
+        ?.filter(
+          (room) =>
+            room.deleteAt === 0 &&
+            (room.kind === "O" || room.kind === "P") &&
+            permission(
+              room,
+              room.kind === "P"
+                ? "manage_private_channel_members"
+                : "manage_public_channel_members",
+            ) === "allowed",
+        )
+        .sort((a, b) => a.displayName.localeCompare(b.displayName, language)) ??
+      [],
+    [guestDirectory, permission, language],
+  );
   const guestInvitePolicyUnconfirmed =
     hasGuestInvitePermission && policy.server.status !== "ready";
   const positionRequest = position?.request;
@@ -5632,23 +5654,7 @@ export function ChannelsWorkspace({
           showMembers={accountOverlay.showMembers}
           guest={{
             allowed: canInviteGuests,
-            channels: canInviteGuests
-              ? (stored?.data.channels
-                  .filter(
-                    (room) =>
-                      room.deleteAt === 0 &&
-                      (room.kind === "O" || room.kind === "P") &&
-                      permission(
-                        room,
-                        room.kind === "P"
-                          ? "manage_private_channel_members"
-                          : "manage_public_channel_members",
-                      ) === "allowed",
-                  )
-                  .sort((a, b) =>
-                    a.displayName.localeCompare(b.displayName, language),
-                  ) ?? [])
-              : [],
+            channels: guestChannels,
             currentChannel: chosen,
             publicSearchAllowed:
               permission("team", "manage_public_channel_members") === "allowed",
