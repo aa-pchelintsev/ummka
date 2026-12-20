@@ -8,7 +8,7 @@ import {
 type Delivery = {
   id: string;
   href: string;
-  recipient?: { serverUrl: string; userId: string };
+  recipient?: { serverUrl: string; userId: string; pushSnapshot?: string };
 };
 type QueueHead = Delivery & { waiting: number };
 type Observers = {

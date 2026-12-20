@@ -112,10 +112,17 @@ export async function publishFollowedThreads(
 
 export const threadBulkWaitMs = 30_000;
 
+export type ThreadReadReceipt = {
+  scope: "thread";
+  threadId: string;
+  timestamp: number;
+  channelId?: string;
+};
+
 export function accountFollowedThreads(
   config: Configuration,
   whileOpen: <T>(read: () => Promise<T>, signal?: AbortSignal) => Promise<T>,
-  onChanged?: () => void,
+  onChanged?: (receipt?: ThreadReadReceipt) => void,
 ) {
   const api = new ThreadsApi(config);
   const writes = new Map<Promise<void>, string | null>();
@@ -125,6 +132,7 @@ export function accountFollowedThreads(
     send: (options: NativeRequestInit, queued: boolean) => Promise<T>,
     caller?: AbortSignal,
     onNativeSend?: () => void,
+    receipt?: () => ThreadReadReceipt | undefined,
   ) {
     // A team operation (null) includes personal threads from every team.
     const waiting = [...writes]
@@ -187,7 +195,7 @@ export function accountFollowedThreads(
     const request = waiting.length ? Promise.all(waiting).then(start) : start();
     void request.then(() => {
       release();
-      onChanged?.();
+      onChanged?.(receipt?.());
     }, release);
     return Promise.race([request, interrupted]).finally(() => {
       signal.removeEventListener("abort", abort);
@@ -255,6 +263,7 @@ export function accountFollowedThreads(
         queued: boolean,
       ) => Promise<ReturnType<typeof threadReadState> | undefined>,
     ) {
+      let receipt: ThreadReadReceipt | undefined;
       return write(
         threadId,
         async (options, queued) => {
@@ -271,7 +280,8 @@ export function accountFollowedThreads(
             { ...scope(teamId), threadId, timestamp },
             options,
           );
-          const result = threadReadState(await response.value());
+          const row = await response.value();
+          const result = threadReadState(row);
           signal?.throwIfAborted();
           if (
             response.raw.status !== 200 ||
@@ -281,10 +291,17 @@ export function accountFollowedThreads(
             throw new TypeError(
               "Mattermost did not confirm the requested thread read state.",
             );
+          receipt = {
+            scope: "thread",
+            threadId,
+            timestamp,
+            channelId: row.post?.channelId,
+          };
           return result;
         },
         signal,
         onNativeSend,
+        () => receipt,
       );
     },
     markThreadUnreadFromPost(

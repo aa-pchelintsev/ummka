@@ -24,4 +24,19 @@ class PushEventTest {
         assertEquals(generic, pushEvent(titled + ("preview_body" to " ")))
         assertEquals(PushEvent(id, "Team", "Hello"), pushEvent(titled + ("preview_body" to "Hello")))
     }
+
+    @Test fun targetsRequireAnExactPairAndSeparateAccountsWithTheSameEvent() {
+        val registration = "a".repeat(64)
+        val post = "p".repeat(26)
+        val addressed = data + mapOf("registration_id" to registration, "post_id" to post)
+        assertNull(pushEvent(addressed - "registration_id"))
+        assertNull(pushEvent(addressed - "post_id"))
+        assertNull(pushEvent(addressed + ("registration_id" to registration.uppercase())))
+        assertNull(pushEvent(addressed + ("post_id" to "../$post")))
+        val target = requireNotNull(pushEvent(addressed))
+        assertEquals(Destination(registration, post), target.destination)
+        check(!target.tag.contains(registration) && !target.tag.contains(post))
+        assertEquals(target.tag, pushEvent(addressed)?.tag)
+        check(target.tag != pushEvent(addressed + ("registration_id" to "b".repeat(64)))?.tag)
+    }
 }

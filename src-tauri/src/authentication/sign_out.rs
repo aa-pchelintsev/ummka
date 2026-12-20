@@ -25,9 +25,19 @@ impl NativeAuthentication {
             let auth = &self;
             let account = session.account();
             let confirmation = session
-                .dispatch(
-                    |token| async move { Ok(auth.logout_session(account, &token).await.is_ok()) },
-                )
+                .dispatch(|token| async move {
+                    #[cfg(target_os = "android")]
+                    let _registration = crate::credentials::android::push::before_logout(
+                        &auth.http, account, &token,
+                    )
+                    .await;
+                    let confirmed = auth.logout_session(account, &token).await.is_ok();
+                    #[cfg(target_os = "android")]
+                    if !confirmed {
+                        crate::credentials::android::push::retry();
+                    }
+                    Ok(confirmed)
+                })
                 .await;
             match confirmation {
                 Err(TransportError::SessionUnavailable) => {

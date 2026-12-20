@@ -2,6 +2,8 @@
 
 For standard HTTPS links that open Ummka directly, see [App Links](app-links.md).
 
+For notifications alongside the official mobile apps, see [Optional Android push](build-from-source.md#optional-android-push).
+
 ## Sign in with GitLab
 
 First, open your Mattermost server in a browser and try the **GitLab** button. Your administrator may have given it a different label. If it works, your server already trusts GitLab. Ask your Mattermost administrator to allow the return to Ummka as described below. One setting covers macOS, Android and Linux.

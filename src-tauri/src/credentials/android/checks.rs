@@ -45,6 +45,179 @@ pub(crate) fn reject_webview_account_removal(port: u16) -> Result<(), Credential
 
 fn run(phase: &str) -> Result<(), Box<dyn Error>> {
     let store = AndroidCredentialStore::for_app()?;
+    if let Some((step, port)) = phase.split_once(':') {
+        let base = format!("https://127.0.0.1:{}", port.parse::<u16>()?);
+        let control = |action: &str| -> Result<(), Box<dyn Error>> {
+            let client = crate::native_http::NativeHttp::new()?;
+            let mut request = reqwest::Request::new(
+                reqwest::Method::GET,
+                format!("{base}/push-check/{action}").parse()?,
+            );
+            *request.timeout_mut() = Some(std::time::Duration::from_secs(5));
+            let response = tauri::async_runtime::block_on(client.send(request))?;
+            assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+            Ok(())
+        };
+        if matches!(step, "rollback" | "refusal") {
+            let login = Account::new(&format!("{base}/north"), FIRST)?;
+            let db = store.connect()?;
+            reject_commits(&db)?;
+            let result = store.save(&login, &SessionToken::new("next-login")?);
+            allow_commits(&db)?;
+            assert!(result.is_err());
+            control(if step == "refusal" {
+                "bound"
+            } else {
+                "deleted"
+            })?;
+            assert!(
+                store
+                    .read(&login)?
+                    .is_some_and(|token| token.secret() == b"north")
+            );
+            return Ok(());
+        }
+        if matches!(
+            step,
+            "held" | "release" | "deleted" | "reject-probe" | "allow-probe" | "bound" | "enable"
+        ) {
+            return control(step);
+        }
+        if matches!(step, "replace" | "original") {
+            let login = Account::new(&format!("{base}/south"), FIRST)?;
+            let session = if step == "replace" {
+                "replacement"
+            } else {
+                "south"
+            };
+            store.save(&login, &SessionToken::new(session)?)?;
+            return Ok(());
+        }
+        if step == "interrupted" {
+            // Simulate process death at the commit boundary, before retire().
+            assert_eq!(
+                store.connect()?.execute(
+                    "DELETE FROM sessions WHERE installation=?1",
+                    [format!("{base}/north")]
+                )?,
+                1
+            );
+            return Ok(());
+        }
+        if step == "marker" {
+            let stopped = std::cell::Cell::new(false);
+            let http = crate::native_http::NativeHttp::new()?;
+            let login = Account::new(&format!("{base}/north"), FIRST)?;
+            let session = SessionToken::new("north")?;
+            let result = tauri::async_runtime::block_on(crate::mobile_push::update_if(
+                &http,
+                &login,
+                &session,
+                Some("cancelled"),
+                Some(|| {
+                    stopped.set(true);
+                    true
+                }),
+                || stopped.get(),
+            ));
+            assert!(stopped.get() && result.is_err());
+            return Ok(());
+        }
+        if matches!(step, "logout" | "cleanup") {
+            let sessions = AccountSessions::for_application(String::new());
+            tauri::async_runtime::block_on(async {
+                // Simulate a stalled sync while logging out on a different installation.
+                let _south = super::push::sync_lock(&format!("{base}/south"))
+                    .write_owned()
+                    .await;
+                let connection = crate::rest::RestConnection::new(&format!("{base}/north"))?
+                    .for_account(&sessions, FIRST)
+                    .await?;
+                if step == "cleanup" {
+                    // Hold the local write past the logout deadline. The server
+                    // accepts DELETE but refuses logout, so the login survives.
+                    let db = store.connect().unwrap();
+                    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+                    assert_eq!(
+                        connection.sign_out(&sessions).await?,
+                        crate::authentication::SignOut::Unconfirmed
+                    );
+                    let north = format!("{base}/north");
+                    assert!(super::push::try_sync(&north).is_none());
+                    db.execute_batch("ROLLBACK").unwrap();
+                    let _ready = tokio::time::timeout(
+                        std::time::Duration::from_secs(5),
+                        super::push::sync_lock(&north).write_owned(),
+                    )
+                    .await
+                    .unwrap();
+                } else {
+                    assert_eq!(
+                        connection.sign_out(&sessions).await?,
+                        crate::authentication::SignOut::SignedOut
+                    );
+                }
+                Ok::<(), TransportError>(())
+            })?;
+            return Ok(());
+        }
+        if step == "stale" {
+            let login = Account::new(&format!("{base}/north"), FIRST)?;
+            let previous = SessionToken::new("north")?;
+            let (snapshot, _) = super::push::cards(&login, &previous, None, &[])?;
+            use crate::registry::{InstallationRegistry, RegistryError};
+            let path = store.path.with_extension("push-selection");
+            let registry = InstallationRegistry::open(&path)?;
+            let south = format!("{base}/south");
+            registry.connect(&south)?;
+            registry.remember(login.installation())?;
+            let select = || super::push::select(&registry, login.installation(), FIRST, &snapshot);
+            select()?;
+            assert_eq!(
+                InstallationRegistry::read_selection(&path)?
+                    .selected
+                    .as_deref(),
+                Some(login.installation())
+            );
+            registry.select(&south)?;
+            let replacement = SessionToken::new("next-login")?;
+            store.save(&login, &replacement)?;
+            // The new login has not registered. Only the first session can retire its row.
+            control("deleted")?;
+            store.connect()?.execute(
+                "UPDATE sessions SET push_id=?1 WHERE installation=?2",
+                [&"f".repeat(64), login.installation()],
+            )?;
+            assert_eq!(select(), Err(RegistryError::UnknownInstallation));
+            assert_eq!(
+                InstallationRegistry::read_selection(&path)?.selected,
+                Some(south)
+            );
+            drop(registry);
+            std::fs::remove_file(path)?;
+            let remove = ["p".repeat(26)];
+            assert!(super::push::cards(&login, &previous, Some(&snapshot), &remove).is_err());
+            assert!(super::push::cards(&login, &replacement, Some(&snapshot), &remove).is_err());
+            store.save(&login, &previous)?;
+            return Ok(());
+        }
+        for name in ["north", "south"] {
+            let login = Account::new(&format!("{base}/{name}"), FIRST)?;
+            match step {
+                "push" => {
+                    store.save(&login, &SessionToken::new(name)?)?;
+                }
+                "restore" => {
+                    if name == "north" {
+                        store.save(&login, &SessionToken::new(name)?)?;
+                    }
+                }
+                "unpush" => store.remove(&login)?,
+                _ => return Err("unknown push fixture phase".into()),
+            }
+        }
+        return Ok(());
+    }
     let first = Account::new(BASE, FIRST)?;
     let second = Account::new(PEER, SECOND)?;
     let neighbor = Account::new(NEIGHBOR, FIRST)?;

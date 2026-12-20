@@ -190,9 +190,210 @@ export async function startFixture(
   const originals = originalCacheFixture();
   const uploads = fileUploadFixture();
   const draftUploads = draftFileUploadFixture();
+  let held: (() => void) | undefined;
+  let timedOut = false;
+  let conflict = true;
+  let refuseRemoval = true;
+  let rejectProbe = false;
+  let missingPlugin = true;
+  let refuseLogout = true;
+  const versions = new Map<string, number>();
+  const lostReplies = new Set<string>();
+  const boundDevices = new Set<string>();
+  const revokedDevices = new Set<string>();
   const tls = https.createServer(certs.trusted, (request, response) => {
     const path = request.url;
     observe("https", path);
+    if (path === "/push-check/held" || path === "/push-check/deleted") {
+      const ready = path.endsWith("held")
+        ? held
+        : !boundDevices.has("north") && !held;
+      const done = () => response.writeHead(204).end();
+      if (ready) done();
+      else events.once(path, done);
+      return;
+    }
+    if (
+      path === "/push-check/reject-probe" ||
+      path === "/push-check/allow-probe"
+    ) {
+      rejectProbe = path.endsWith("reject-probe");
+      response.writeHead(204).end();
+      return;
+    }
+    if (path === "/push-check/enable") {
+      missingPlugin = false;
+      response.writeHead(204).end();
+      return;
+    }
+    if (path === "/push-check/bound") {
+      response.writeHead(boundDevices.has("north") ? 204 : 409).end();
+      return;
+    }
+    if (path === "/push-check/release") {
+      assert(held);
+      held();
+      held = undefined;
+      response.writeHead(204).end();
+      return;
+    }
+    if (path === "/north/api/v4/users/logout") {
+      assert.equal(request.method, "POST");
+      assert.equal(request.headers.authorization, "Bearer north");
+      assert(
+        !boundDevices.has("north"),
+        "Push must be unregistered before logout",
+      );
+      if (refuseLogout) {
+        refuseLogout = false;
+        response.writeHead(403).end();
+        return;
+      }
+      revokedDevices.add("north");
+      response
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ status: "OK" }));
+      return;
+    }
+    const device = path?.match(
+      /^\/(north|south)\/plugins\/app\.ummka\.push\/v1\/device$/u,
+    );
+    if (device) {
+      const account = device[1];
+      const nextLogin =
+        account === "north" &&
+        request.headers.authorization === "Bearer next-login";
+      const replacement =
+        account === "south" &&
+        request.headers.authorization === "Bearer replacement";
+      if (!replacement && !nextLogin)
+        assert.equal(request.headers.authorization, `Bearer ${account}`);
+      if (revokedDevices.has(account)) {
+        response.writeHead(401).end();
+        return;
+      }
+      const version = versions.get(account) ?? 0;
+      const tag = (v: number) => `"${v.toString(16).padStart(64, "0")}"`;
+      if (request.method === "GET") {
+        if (missingPlugin) response.writeHead(404).end();
+        else if (rejectProbe) response.writeHead(405).end();
+        else response.writeHead(204, { ETag: tag(version) }).end();
+        return;
+      }
+      assert.equal(request.headers["if-match"], tag(version));
+      if (request.method === "DELETE" && conflict) {
+        conflict = false;
+        versions.set(account, version + 1);
+        response.writeHead(412).end();
+        return;
+      }
+      if (request.method === "DELETE" && refuseRemoval) {
+        refuseRemoval = false;
+        response.writeHead(405).end();
+        return;
+      }
+      if (nextLogin) {
+        assert.equal(request.method, "DELETE");
+        versions.set(account, version + 1);
+        response.writeHead(204).end();
+        return;
+      }
+      if (request.method === "DELETE") {
+        versions.set(account, version + 1);
+        if (account === "north" && timedOut) {
+          assert(held);
+          held();
+          held = undefined;
+          timedOut = false;
+        }
+        lostReplies.delete(account);
+        if (account === "north")
+          assert(!held, "A session DELETE must follow the in-flight PUT");
+        boundDevices.delete(account);
+        if (account === "north") events.emit("/push-check/deleted");
+        response.writeHead(204).end();
+        return;
+      }
+      assert.equal(request.method, "PUT");
+      let body = "";
+      request.setEncoding("utf8");
+      request.on("data", (chunk) => {
+        body += chunk;
+      });
+      request.on("end", () => {
+        const { platform, token } = JSON.parse(body);
+        assert.equal(platform, "android");
+        assert(
+          !lostReplies.has(account),
+          "Expected DELETE after losing the registration response",
+        );
+        if (token === "timeout") {
+          assert.equal(account, "north");
+          timedOut = true;
+          held = () => {
+            assert.notEqual(
+              request.headers["if-match"],
+              tag(versions.get(account) ?? 0),
+            );
+            response.writeHead(412).end();
+          };
+          events.emit("/push-check/held");
+          return;
+        }
+        versions.set(account, version + 1);
+        if (token === "handoff" && account === "south") {
+          assert(replacement);
+          assert(
+            !boundDevices.has(account),
+            "previous DELETE must precede replacement PUT",
+          );
+          boundDevices.add(account);
+          response
+            .writeHead(204, { "Ummka-Push-Registration": "e".repeat(64) })
+            .end();
+          return;
+        }
+        if (token === "stop" || token === "late" || token === "handoff") {
+          assert.equal(
+            account,
+            "north",
+            "Stopped job continued to a second installation",
+          );
+          held = () => {
+            boundDevices.add(account);
+            if (token === "late") {
+              lostReplies.add(account);
+              response.destroy();
+            } else {
+              response
+                .writeHead(204, { "Ummka-Push-Registration": "a".repeat(64) })
+                .end();
+            }
+          };
+          events.emit("/push-check/held");
+          return;
+        }
+        boundDevices.add(account);
+        if (token === "lost") {
+          lostReplies.add(account);
+          response.destroy();
+          return;
+        }
+        assert(token === "initial" || token === "renewed");
+        const id = account === "north" ? "a" : "b";
+        response
+          .writeHead(204, {
+            "Ummka-Push-Registration": (token === "initial"
+              ? id
+              : account === "north"
+                ? "c"
+                : "d"
+            ).repeat(64),
+          })
+          .end();
+      });
+      return;
+    }
     if (eventStream.control(request, response)) return;
     if (uploads.handle(request, response)) return;
     if (draftUploads.handle(request, response)) return;

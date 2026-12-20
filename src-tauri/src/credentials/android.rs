@@ -1,5 +1,6 @@
 //! Android Keystore protects the key. SQLite commits the encrypted value and its account together.
 mod keystore;
+pub(crate) mod push;
 pub(super) use keystore::revoke_viewers;
 
 use super::{CredentialError, CredentialStore, Removal};
@@ -102,13 +103,55 @@ impl AndroidCredentialStore {
         {
             return Ok(Removal::Superseded);
         }
+        let state = push::registration(&tx, account)?;
+        let login = if state.needs_delete() {
+            Self::read_token(&tx, account).ok().flatten()
+        } else {
+            None
+        };
         super::files::remove(self.private_root()?, &self.cache, account)?;
         tx.execute(
             "DELETE FROM sessions WHERE installation=?1 AND user_id=?2",
             [account.installation(), account.user_id()],
         )?;
         tx.commit()?;
+        push::retire(state.id, login.map(|token| (account.clone(), token)));
         Ok(Removal::Removed)
+    }
+
+    fn save_login(
+        &self,
+        db: &mut Connection,
+        account: &Account,
+        token: &SessionToken,
+        same_session: bool,
+    ) -> Result<(), CredentialError> {
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let ids = Self::stored_ids(&tx, account.installation())?;
+        super::allow_account(account, &ids)?;
+        super::files::prepare_login(self.private_root()?, &self.cache, account, !ids.is_empty())?;
+        let empty = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sessions)", [], |r| {
+            r.get(0)
+        })?;
+        let previous = push::registration(&tx, account)?;
+        let sealed = keystore::seal(&associated_data(account), token.secret(), empty)?;
+        tx.execute(
+            "INSERT INTO sessions (installation, user_id, sealed) VALUES (?1, ?2, ?3)
+                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed,
+                    push_id=CASE WHEN ?4 THEN sessions.push_id END,
+                    push_pending=CASE WHEN ?4 THEN sessions.push_pending ELSE 0 END",
+            params![
+                account.installation(),
+                account.user_id(),
+                sealed,
+                same_session
+            ],
+        )?;
+        tx.commit()?;
+        if !same_session {
+            push::retire(previous.id, None);
+        }
+        Ok(())
     }
 
     fn connect(&self) -> Result<Connection, CredentialError> {
@@ -138,7 +181,10 @@ impl AndroidCredentialStore {
             }
             tx.commit()?;
         }
-        if version(&db)? != 1 {
+        if version(&db)? == 1 {
+            crate::mobile_push::migrate(&mut db)?;
+        }
+        if version(&db)? != 2 {
             return Err(CredentialError::InvalidEntry);
         }
         Ok(db)
@@ -161,22 +207,38 @@ impl CredentialStore for AndroidCredentialStore {
         token: &SessionToken,
         _history: super::LoginHistory,
     ) -> Result<Option<[u8; 16]>, CredentialError> {
+        // A worker already visiting another installation must never see the
+        // new credential until the old session's bounded DELETE has finished.
+        let lock = push::sync_lock(account.installation());
+        let guard = lock.blocking_read();
         let mut db = self.connect()?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let ids = Self::stored_ids(&tx, account.installation())?;
-        super::allow_account(account, &ids)?;
-        super::files::prepare_login(self.private_root()?, &self.cache, account, !ids.is_empty())?;
-        let empty = tx.query_row("SELECT NOT EXISTS(SELECT 1 FROM sessions)", [], |r| {
-            r.get(0)
-        })?;
-        let sealed = keystore::seal(&associated_data(account), token.secret(), empty)?;
-        tx.execute(
-            "INSERT INTO sessions (installation, user_id, sealed) VALUES (?1, ?2, ?3)
-                    ON CONFLICT(installation, user_id) DO UPDATE SET sealed=excluded.sealed",
-            params![account.installation(), account.user_id(), sealed],
-        )?;
-        tx.commit()?;
-        Ok(None)
+        let mut same_session = false;
+        let mut deferred = None;
+        if push::registration(&db, account)?.needs_delete()
+            && let Ok(Some(old)) = Self::read_token(&db, account)
+        {
+            same_session = old.secret() == token.secret();
+            if !same_session {
+                // Only remove a still-saved login if Android accepted durable
+                // recovery. On refusal, wait until the replacement commits.
+                if push::retry() {
+                    push::remove_previous(account, &old);
+                } else {
+                    deferred = Some(old);
+                }
+            }
+        }
+        let saved = self.save_login(&mut db, account, token, same_session);
+        if saved.is_ok()
+            && let Some(old) = deferred
+        {
+            push::remove_previous(account, &old);
+        }
+        drop(guard);
+        // A failed transaction can leave the original login signed in after
+        // its remote registration was removed. Reconcile whichever row won.
+        push::retry();
+        saved.map(|()| None)
     }
 
     fn open_history(

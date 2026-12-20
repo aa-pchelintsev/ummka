@@ -46,6 +46,7 @@ import {
   atDirectoryStep,
   directoryProblem,
 } from "../mattermost/account-directory-error";
+import { matchesAndroidPush } from "../mattermost/android-push.ts";
 import type { KnownChannelName } from "../mattermost/conversation-link-identifier.ts";
 import type { RegisterNotificationReading } from "../mattermost/desktop-notifications.ts";
 import {
@@ -814,6 +815,21 @@ function AccountWindow({
         const target = request.target;
         const owner = connection.current;
         if (!owner) return;
+        if (request.pushSnapshot !== undefined) {
+          const valid = await matchesAndroidPush(
+            owner.rid,
+            request.pushSnapshot,
+          );
+          signal.throwIfAborted();
+          if (
+            !valid ||
+            owner !== connection.current ||
+            owner.lifetime.aborted
+          ) {
+            request.stop("unavailable");
+            return;
+          }
+        }
         const inspect = async (
           target: Extract<
             SystemPostRequest["target"],
