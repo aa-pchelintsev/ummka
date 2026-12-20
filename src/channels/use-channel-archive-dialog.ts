@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from "react";
 import type { TeamSidebar } from "../mattermost/team-sidebar.ts";
 import type { ArchiveAction } from "./channel-archive-write.ts";
 import { channelManagementAccess } from "./channel-management-access.ts";
+import { useSidebarChannel } from "./use-sidebar-channel.ts";
 
 type Channel = TeamSidebar["data"]["channels"][number];
 type Owner = {
@@ -44,11 +45,16 @@ export function useChannelArchiveDialog({
   }, [pending, dialog]);
 
   // A handoff can show a channel before the team publishes its membership.
-  function member(room: Channel) {
-    return members?.find(
-      ({ id, kind }) => id === room.id && kind === room.kind,
-    );
-  }
+  const current = useSidebarChannel(
+    members,
+    visible ? channel?.id : undefined,
+    channel?.kind,
+  );
+  const confirmed = useSidebarChannel(
+    members,
+    dialog?.channel.id,
+    dialog?.channel.kind,
+  );
   function actionFor(
     row: Channel | undefined,
     deleteAt?: number,
@@ -63,13 +69,11 @@ export function useChannelArchiveDialog({
       return "restore";
     return null;
   }
-  const current = visible && channel ? member(channel) : undefined;
   const action = actionFor(current);
   // A fresh membership can already reflect the write being confirmed.
   const allowed =
     dialog !== null &&
-    actionFor(member(dialog.channel), dialog.channel.deleteAt) ===
-      dialog.action;
+    actionFor(confirmed, dialog.channel.deleteAt) === dialog.action;
 
   function open(opener: HTMLButtonElement) {
     if (!action || !current) return;
