@@ -35,8 +35,9 @@
   width: min(100%, 700px);
 }
 .quote-avatar {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   width: 24px;
   height: 24px;
@@ -46,10 +47,28 @@
   color: var(--text);
   font-size: 11px;
 }
+.quote-avatar[data-webhook] {
+  border-radius: 7px;
+  background: var(--row-selected);
+}
+.quote-byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+/* Android 7 WebView lacks flex gap. Each line starts next to the avatar. */
+.quote-byline > * {
+  min-width: 0;
+  margin-left: 7px;
+  word-wrap: break-word;
+}
+.quote-byline .timeline-bot {
+  white-space: nowrap;
+}
 .quote-author {
   display: flex;
   align-items: center;
-  gap: 7px;
   font-weight: 650;
 }
 .quote-author time {

@@ -22,6 +22,7 @@ import type { LocalPost } from "../mattermost/local-history.ts";
 import { quoteForOpening } from "../mattermost/saved-permalink-quotes.ts";
 import { CustomStatusName } from "./CustomUserStatus.tsx";
 import { useAccountHourCycle } from "./display-preferences.ts";
+import { BotBadge, postAuthor, WebhookIcon } from "./PostAuthor.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import {
   MediaPreferences,
@@ -68,7 +69,7 @@ function openingQuote(reference: Reference, format: NameFormat | undefined) {
   if (!saved) return undefined;
   return {
     ...saved,
-    author: saved.profile ? teammateName(saved.profile, format) : "",
+    name: saved.profile ? teammateName(saved.profile, format) : "",
   };
 }
 // Wait for the deadline first. Only failed quotes need an observer, and
@@ -123,7 +124,7 @@ function Permalink({
   language: EntryLanguage;
 }) {
   const hourCycle = useAccountHourCycle();
-  const { statusProfiles } = useContext(ProfileCardSettings);
+  const { statusProfiles, workspace } = useContext(ProfileCardSettings);
   const account = useContext(PermalinkAccount),
     navigation = useContext(PublishedLinkNavigation);
   const initialReference = useRef(reference);
@@ -135,7 +136,7 @@ function Permalink({
   const [quoted, setQuoted] = useState<
     | {
         post: LocalPost;
-        author: string;
+        name: string;
         profile?: ProfileAvatarIdentity;
       }
     | undefined
@@ -218,7 +219,7 @@ function Permalink({
       setQuoted({
         post,
         profile: author,
-        author: author ? teammateName(author, format) : "",
+        name: author ? teammateName(author, format) : "",
       });
       if (!signal || signal.aborted || (author && !statusProfiles)) return;
       try {
@@ -227,12 +228,12 @@ function Permalink({
           signal,
         );
         if (!current() || signal.aborted) return;
-        if (!found) setQuoted({ post, author: "" });
+        if (!found) setQuoted({ post, name: "" });
         else if (!author)
           setQuoted({
             post,
             profile: found,
-            author: teammateName(found, format),
+            name: teammateName(found, format),
           });
       } catch (error) {
         if (error instanceof ResponseError) await releaseErrorBody(error);
@@ -483,6 +484,11 @@ function Permalink({
         aria-hidden="true"
       />
     );
+  const author = postAuthor(
+    quoted.post,
+    quoted,
+    workspace?.policy?.server.value,
+  );
   const excerpt =
     quoted.post.cards?.length && !publishedPostDocument(quoted.post).length
       ? publishedPostPreview(quoted.post)
@@ -505,27 +511,45 @@ function Permalink({
     >
       <PublishedPostLink
         target={publishedLinkTarget(href)}
-        label={quoted.author || href}
+        label={author.name || href}
       >
         <span className="quote-author">
-          <span className="quote-avatar" aria-hidden="true">
-            <ProfileAvatar profile={quoted.profile}>
-              {initials(quoted.author)}
-            </ProfileAvatar>
+          <span
+            className="quote-avatar"
+            data-webhook={author.showWebhookIcon || undefined}
+            aria-hidden="true"
+          >
+            {author.showWebhookIcon ? (
+              <WebhookIcon size={18} />
+            ) : (
+              <ProfileAvatar profile={quoted.profile}>
+                {initials(quoted.name)}
+              </ProfileAvatar>
+            )}
           </span>
-          <CustomStatusName person={quoted.profile} language={language}>
-            {quoted.author}
-          </CustomStatusName>{" "}
-          <time dateTime={new Date(quoted.post.createAt).toISOString()}>
-            {new Date(quoted.post.createAt).toLocaleString(language, {
-              day: "numeric",
-              month: "short",
-              hour: "numeric",
-              hourCycle,
-              timeZone: account?.timeZone,
-              minute: "2-digit",
-            })}
-          </time>
+          <span className="quote-byline">
+            {author.name && (
+              <span>
+                <CustomStatusName
+                  person={author.statusProfile}
+                  language={language}
+                >
+                  {author.name}
+                </CustomStatusName>
+              </span>
+            )}{" "}
+            {author.bot && <BotBadge language={language} />}{" "}
+            <time dateTime={new Date(quoted.post.createAt).toISOString()}>
+              {new Date(quoted.post.createAt).toLocaleString(language, {
+                day: "numeric",
+                month: "short",
+                hour: "numeric",
+                hourCycle,
+                timeZone: account?.timeZone,
+                minute: "2-digit",
+              })}
+            </time>
+          </span>
         </span>
       </PublishedPostLink>
       <PublishedMentionChannel channelId={reference.channelId}>
@@ -539,7 +563,7 @@ function Permalink({
               source={quoted.post}
               message={quoted.post.message}
               locale={language}
-              authorName={quoted.author}
+              authorName={author.name ?? ""}
             />
           )}
         </PostBodyDisclosure>
