@@ -2881,7 +2881,14 @@ test.each([true, false])(
   },
 );
 
-test.each(["exact", "done", "cancel", "repeat"] as const)(
+test.each([
+  "exact",
+  "done",
+  "cancel",
+  "repeat",
+  "initial failure",
+  "retry failure",
+] as const)(
   "a page still in flight after a peer probe is rechecked without blocking other reactions (%s)",
   async (outcome) => {
     vi.useFakeTimers();
@@ -2909,8 +2916,13 @@ test.each(["exact", "done", "cancel", "repeat"] as const)(
     owner.probeReaction.mockResolvedValue("ownershipOnly");
     store.finishReaction.mockImplementation(async (row, ownershipOnly) => {
       if (ownershipOnly && held) {
-        if (store.finishReaction.mock.calls.length > 4)
-          throw Error("busy loop");
+        const attempt = store.finishReaction.mock.calls.length;
+        if (attempt > 4) throw Error("busy loop");
+        if (
+          (outcome === "initial failure" && attempt === 1) ||
+          (outcome === "retry failure" && attempt === 3)
+        )
+          throw "history_storage_unavailable";
         return false;
       }
       return rows.delete(row.postId);
@@ -2933,11 +2945,13 @@ test.each(["exact", "done", "cancel", "repeat"] as const)(
           kind: "reactions",
           addresses: [{ channelId, postId: rootId }],
         });
-      } else if (outcome !== "cancel") {
+      } else if (outcome === "done" || outcome === "exact") {
         rows.set(rootId, { ...missing, action: outcome, peer: true });
         sync.historyChanged(channelId);
       }
-      await vi.advanceTimersByTimeAsync(outcome === "cancel" ? 1000 : 0);
+      await vi.advanceTimersByTimeAsync(
+        outcome === "cancel" || outcome.endsWith("failure") ? 1000 : 0,
+      );
       expect(rows.size).toBe(0);
       expect(owner.probeReaction).toHaveBeenCalledTimes(
         outcome === "repeat" ? 2 : 1,

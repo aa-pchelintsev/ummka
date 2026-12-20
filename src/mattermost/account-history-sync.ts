@@ -1025,8 +1025,8 @@ export function accountHistorySync(
               skipped.add(channelId);
               continue;
             }
+            let ownershipOnly = false;
             try {
-              let ownershipOnly = false;
               if (state.channels.has(channelId) && action !== "done") {
                 const waiting = deferredReactions.get(row.postId);
                 ownershipOnly =
@@ -1101,17 +1101,20 @@ export function accountHistorySync(
             } catch (error) {
               if (rateLimitedResponse(error)) throw error;
               active.throwIfAborted();
-              defer(row.postId, row);
               const delay = Math.min(
                 60000,
                 (deferredReactions.get(row.postId)?.delay ?? 500) * 2,
               );
-              deferredReactions.set(row.postId, {
+              // A local write failure does not invalidate the signed ownership proof.
+              const failed = {
                 channelId,
-                peer: row.peer,
+                peer: ownershipOnly || row.peer,
+                ownershipRevision: ownershipOnly ? row.revision : undefined,
                 delay,
                 at: Date.now() + delay,
-              });
+              };
+              defer(row.postId, failed);
+              deferredReactions.set(row.postId, failed);
               if (error instanceof ResponseError) void releaseErrorBody(error);
             }
           }
