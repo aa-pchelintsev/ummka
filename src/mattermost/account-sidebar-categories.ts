@@ -3,15 +3,13 @@ import {
   type Configuration,
 } from "../../vendor/mattermost/index.js";
 import { accountCategoryEdits } from "./account-category-edits.ts";
+import type { AccountRequest } from "./account-request.ts";
 import { isMattermostId } from "./model-fields.ts";
 
 export function accountSidebarCategories(
   config: Configuration,
   userId: string,
-  whileOpen: <T>(
-    operation: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
 ) {
   const channels = new ChannelsApi(config);
   const teams = new Map<string, Promise<void>>();

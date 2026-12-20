@@ -4,6 +4,7 @@ import type {
   AutocompleteSuggestion,
   CommandsApi,
 } from "../../vendor/mattermost/index.js";
+import type { AccountRequest } from "./account-request.ts";
 import { isMattermostId } from "./model-fields.ts";
 
 type CommandSuggestionQuery = {
@@ -62,10 +63,7 @@ async function readRows<T>(
 
 export function accountCommandSuggestions(
   commands: CommandsApi,
-  whileOpen: <T>(
-    operation: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
 ) {
   return {
     readCommandCatalog(teamId: string, signal?: AbortSignal) {

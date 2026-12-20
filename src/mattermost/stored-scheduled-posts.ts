@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ScheduledPost } from "../../vendor/mattermost/index.js";
+import type { AccountRequest } from "./account-request.ts";
 import type { accountScheduledPosts } from "./account-scheduled-posts.ts";
 import { withSnapshotLoad } from "./snapshot-load.ts";
 
@@ -11,10 +12,7 @@ type StoredSchedule = {
 export function storedScheduledPosts(
   rid: number,
   readList: ReturnType<typeof accountScheduledPosts>["readScheduledPosts"],
-  whileOpen: <T>(
-    operation: (signal: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
 ) {
   return {
     readStoredScheduledPosts(teamId: string) {

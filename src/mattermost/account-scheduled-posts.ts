@@ -6,6 +6,7 @@ import {
   ScheduledPostApi,
   type UpdateScheduledPostRequest,
 } from "../../vendor/mattermost/index.js";
+import type { AccountRequest } from "./account-request.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 import type { ServerPolicy } from "./workspace-preferences.ts";
@@ -53,10 +54,7 @@ async function expectStatus<T>(response: ApiResponse<T>, status: number) {
 export function accountScheduledPosts(
   config: Configuration,
   userId: string,
-  whileOpen: <T>(
-    read: (signal: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
   socketId: () => Promise<string | null>,
   readPolicy: (signal: AbortSignal) => Promise<ServerPolicy | null>,
 ) {

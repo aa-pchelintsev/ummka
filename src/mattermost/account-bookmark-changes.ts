@@ -5,6 +5,7 @@ import {
   type Configuration,
   type UpdateChannelBookmarkRequest,
 } from "../../vendor/mattermost/index.js";
+import type { AccountRequest } from "./account-request.ts";
 import {
   activeChannelBookmark,
   activeChannelBookmarks,
@@ -118,10 +119,7 @@ async function confirmed<T>(
 export function accountBookmarkChanges(
   config: Configuration,
   userId: string,
-  whileOpen: <T>(
-    operation: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
 ) {
   const api = new BookmarksApi(config);
   return {
