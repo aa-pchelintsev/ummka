@@ -15,7 +15,10 @@ case "$*" in
     *commits/v1.2.3*) cat "$fixtures/commit" ;;
     *releases/tags/v1.2.3) test -f "$fixtures/release" && cat "$fixtures/release" ;;
     *actions/workflows/ci.yml/runs*) cat "$fixtures/runs" ;;
-    *actions/runs/42/attempts/2/jobs*) cat "$fixtures/jobs" ;;
+    *actions/runs/42/attempts/2/jobs*)
+        # A retry can start while GitHub is still serving the old attempt's jobs.
+        if [[ -f $fixtures/next-runs ]]; then mv "$fixtures/next-runs" "$fixtures/runs"; fi
+        cat "$fixtures/jobs" ;;
     *actions/runs/42/attempts/3/jobs*) cat "$fixtures/retried" ;;
     *'/releases?per_page='*) cat "$fixtures/releases" ;;
     *) exit 2 ;;
@@ -53,6 +56,17 @@ for RELEASE_TAG in '' v1.2.3; do
     cp "$work/1.2.3.commit" "$work/commit"
     cp "$work/checks" "$work/prepared"
     cp "$work/stable" "$work/release"
+    deploy
+    for change in '.[1].workflow_runs[0].run_attempt = 3' '.[1].workflow_runs[0].id = 44'; do
+        jq "$change" "$work/good" > "$work/next-runs"
+        reject "run changed while checking the jobs: $change" 2>"$work/error"
+        grep -qx 'CI run or attempt changed while checking v1.2.3' "$work/error"
+        cp "$work/good" "$work/runs"
+        jq "$change" "$work/good" > "$work/next-runs"
+        block_deploy "run changed while checking the jobs: $change" 2>"$work/error"
+        grep -qx 'CI run or attempt changed while checking v1.2.3' "$work/error"
+        cp "$work/good" "$work/runs"
+    done
     deploy
     rm "$work/release"
     block_deploy "withdrawn release"

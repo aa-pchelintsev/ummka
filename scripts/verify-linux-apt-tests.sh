@@ -3,6 +3,16 @@
 # Neither a successful master run nor a previous attempt is sufficient.
 set -euo pipefail
 repo=muxx/ummka
+
+latest_run() {
+    local tag=$1 commit=$2
+    gh api --paginate --slurp "repos/$repo/actions/workflows/ci.yml/runs?event=push&head_sha=$commit&per_page=100" |
+        jq -er --arg repo "$repo" --arg tag "$tag" --arg sha "$commit" '
+            [.[].workflow_runs[] | select(.event == "push" and .path == ".github/workflows/ci.yml" and
+                .head_repository.full_name == $repo and .head_branch == $tag and .head_sha == $sha)] |
+            max_by(.id) | select(.id > 0 and .run_attempt > 0) | [.id, .run_attempt] | @tsv'
+}
+
 if [[ ${1:-} == --recheck ]]; then
     checks=${2:?prepared package list}
 else
@@ -18,6 +28,7 @@ else
     done < "$dest/versions" > "$checks"
 fi
 test -s "$checks"
+declare -A verified
 while read -r version commit digest extra || [[ -n $version ]]; do
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $commit =~ ^[0-9a-f]{40}$ ]]
     [[ $digest =~ ^[0-9a-f]{64}$ && -z $extra ]]
@@ -36,11 +47,7 @@ while read -r version commit digest extra || [[ -n $version ]]; do
                         .browser_download_url == $url and .digest == $digest))' >/dev/null
     fi
     echo "Checking APT test results for $tag at $commit ($digest)"
-    run=$(gh api --paginate --slurp "repos/$repo/actions/workflows/ci.yml/runs?event=push&head_sha=$commit&per_page=100" |
-        jq -er --arg repo "$repo" --arg tag "$tag" --arg sha "$commit" '
-            [.[].workflow_runs[] | select(.event == "push" and .path == ".github/workflows/ci.yml" and
-                .head_repository.full_name == $repo and .head_branch == $tag and .head_sha == $sha)] |
-            max_by(.id) | select(.id > 0 and .run_attempt > 0) | [.id, .run_attempt] | @tsv')
+    run=$(latest_run "$tag" "$commit")
     read -r id attempt <<< "$run"
     [[ $id =~ ^[0-9]+$ && $attempt =~ ^[0-9]+$ ]]
     if [[ ${RELEASE_TAG:-} == "$tag" ]]; then
@@ -56,4 +63,16 @@ while read -r version commit digest extra || [[ -n $version ]]; do
             length == 1 and (.[0] | .run_id == $id and .run_attempt == $attempt and
                 .head_sha == $sha and .head_branch == $tag and passed and
                 any(.steps[]; .name == $marker and passed))' >/dev/null
+    verified["$tag $commit"]=$run
 done < "$checks"
+
+# Jobs from a superseded attempt remain available. Recheck the whole set
+# after fetching the job results, including the first package in a batch.
+for release in "${!verified[@]}"; do
+    read -r tag commit <<< "$release"
+    current=$(latest_run "$tag" "$commit")
+    if [[ $current != "${verified[$release]}" ]]; then
+        echo "CI run or attempt changed while checking $tag" >&2
+        exit 1
+    fi
+done

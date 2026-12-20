@@ -29,7 +29,7 @@
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
 
-The APT index is published separately from the GitHub release. When APT publication is enabled, both the tag and daily workflows require a passing APT test for each DEB, matched by version and SHA-256.
+When APT publication is enabled, a failed `linux-apt` check on a new tag blocks the GitHub release for all platforms. After the release, Pages publishes the APT index separately. Both the tag and daily workflows require a passing test for each DEB, matched by version, SHA-256 and the latest CI attempt. If publication stops, follow [RFC 1168](https://github.com/muxx/ummka-docs/blob/4ca0c13708d63974a8f9fdf6ef20f9188a755a49/rfc/1168-p1-linux-apt-repository.md#как-восстановить-публикацию) to retest the published DEB, refresh the index from protected `master` and check the live `Valid-Until`.
 
 ## Frontend notices
 
