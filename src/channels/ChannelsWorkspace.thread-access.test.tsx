@@ -325,14 +325,13 @@ test("an additional reply stays eligible across two signed reconciliations with 
   await thread.findByText(replies[59].message);
   expect(pane.querySelector('[data-thread-edge="down"]')).toBeTruthy();
   pane.scrollTop = 42;
-  for (const row of pane.querySelectorAll("article"))
+  // Keep the third reply alone in view, with later replies below the fold.
+  const rows = [...pane.querySelectorAll("article")];
+  const anchor = rows.findIndex((row) => row.dataset.postId === replies[2].id);
+  expect(anchor).toBeGreaterThan(0);
+  for (const [index, row] of rows.entries())
     vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(
-        0,
-        row.dataset.postId === replies[2].id ? 100 : -100,
-        390,
-        40,
-      ),
+      new DOMRect(0, 100 + (index - anchor) * 200, 390, 40),
     );
   fireEvent.scroll(pane);
   account.readThreadPage.mockResolvedValueOnce({

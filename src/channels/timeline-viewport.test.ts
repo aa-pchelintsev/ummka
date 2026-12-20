@@ -132,3 +132,73 @@ test("desktop includes exactly fifteen physical pixels at 150% display scale", (
   pane.scrollTop = 502;
   expect(isWithinFollowDistance(pane)).toBe(false);
 });
+
+test("deep channel scrolls measure the visible range without reading every earlier post", () => {
+  const pane = document.createElement("section");
+  pane.getBoundingClientRect = () => new DOMRect(0, 10, 400, 60);
+  let reads = 0;
+  const posts = Array.from({ length: 240 }, (_, index) => {
+    const row = document.createElement("article");
+    row.dataset.postId = String(index);
+    row.getBoundingClientRect = () => {
+      reads++;
+      return new DOMRect(0, index * 20 - pane.scrollTop + 10, 400, 20);
+    };
+    pane.append(row);
+    return row;
+  });
+  posts[224].dataset.outgoing = "sending";
+  pane.scrollTop = 4460.5;
+  expect(measureTimeline(pane).anchors).toEqual([
+    { id: "223", offset: -0.5, published: true },
+    { id: "224", offset: 19.5, published: false },
+    { id: "225", offset: 39.5, published: true },
+    { id: "226", offset: 59.5, published: true },
+  ]);
+  expect(reads).toBeLessThanOrEqual(1 + Math.ceil(Math.log2(posts.length)) + 4);
+  reads = 0;
+  expect(measureTimeline(pane, false, posts[224]).anchors).toEqual([
+    { id: "224", offset: 19.5, published: false },
+  ]);
+  expect(reads).toBe(1);
+});
+
+test("a grouped system event retains every visible ID at the top edge", () => {
+  const pane = document.createElement("section");
+  pane.getBoundingClientRect = () => new DOMRect(0, 20, 400, 50);
+  pane.innerHTML =
+    '<article data-post-id="before"></article><article data-post-id="event"><span data-post-id="member"></span></article><article data-post-id="next"></article>';
+  const rows = pane.querySelectorAll<HTMLElement>("[data-post-id]");
+  rows[0].getBoundingClientRect = () => new DOMRect(0, -20, 400, 20);
+  rows[1].getBoundingClientRect = () => new DOMRect(0, 0, 400, 21);
+  rows[2].getBoundingClientRect = () => new DOMRect(0, 0, 400, 20);
+  rows[3].getBoundingClientRect = () => new DOMRect(0, 21, 400, 20);
+  const ids = () => measureTimeline(pane).anchors.map(({ id }) => id);
+  expect(ids()).toEqual(["event", "next"]);
+  rows[2].getBoundingClientRect = rows[1].getBoundingClientRect;
+  expect(ids()).toEqual(["event", "member", "next"]);
+});
+
+test("during thread entrance motion the painted replies can overlap out of order", () => {
+  const pane = document.createElement("section");
+  pane.dataset.selectionMotion = "up";
+  pane.getBoundingClientRect = () => new DOMRect(0, 20, 400, 60);
+  for (const [index, top] of [-14, 3, -2, 40].entries()) {
+    const row = document.createElement("article");
+    row.dataset.postId = String(index);
+    row.getBoundingClientRect = () => new DOMRect(0, top, 400, 20);
+    pane.append(row);
+  }
+  expect(measureTimeline(pane).anchors.map(({ id }) => id)).toEqual(["1", "3"]);
+});
+
+test("a hidden timeline does not read rows, even during a selection animation", () => {
+  const pane = document.createElement("section");
+  pane.dataset.selectionMotion = "down";
+  const row = document.createElement("article");
+  row.dataset.postId = "hidden";
+  pane.append(row);
+  const measure = vi.spyOn(row, "getBoundingClientRect");
+  expect(measureTimeline(pane).anchors).toEqual([]);
+  expect(measure).not.toHaveBeenCalled();
+});
