@@ -20,6 +20,7 @@ import {
   type User,
   UsersApi,
 } from "../../vendor/mattermost/index.js";
+import { isAndroid } from "../build-platform.ts";
 import { channelUploadCapability } from "../channels/channel-upload-policy.ts";
 import {
   readSavedThread,
@@ -5439,9 +5440,14 @@ test("a visit stores only its signed membership while departure and an absent ca
     .spyOn(ChannelsApi.prototype, "getChannelMember")
     .mockResolvedValue({ channelId, userId: "u".repeat(26), ...counts });
   try {
-    ipc.mockResolvedValueOnce(23).mockResolvedValueOnce({
-      memberOrder: "13",
-      channel: { id: channelId, ...counts },
+    let reservation: number | null = 23;
+    ipc.mockImplementation(async (command) => {
+      if (command === "begin_channel_member_load") return reservation;
+      if (command === "store_channel_member_counts")
+        return { memberOrder: "13", channel: { id: channelId, ...counts } };
+      if (command === "android_push_cards") return ["generation", []];
+      if (command === "close_rest_connection") return;
+      throw new Error(command);
     });
     expect(await account.recordChannelVisit(teamId, channelId)).toEqual({
       channelId,
@@ -5453,9 +5459,14 @@ test("a visit stores only its signed membership while departure and an absent ca
       rid: 7,
       data: { channelId, userId: "u".repeat(26), ...counts },
     });
-    ipc.mockResolvedValueOnce(null);
-    await account.recordChannelVisit(teamId, channelId);
-    await account.recordChannelVisit(teamId, null);
+    const cardChecks = () =>
+      ipc.mock.calls.filter(([command]) => command === "android_push_cards");
+    expect(cardChecks()).toHaveLength(isAndroid ? 1 : 0);
+    reservation = null;
+    expect(await account.recordChannelVisit(teamId, channelId)).toBeNull();
+    expect(cardChecks()).toHaveLength(isAndroid ? 2 : 0);
+    expect(await account.recordChannelVisit(teamId, null)).toBeNull();
+    expect(cardChecks()).toHaveLength(isAndroid ? 2 : 0);
     expect(membership).toHaveBeenCalledExactlyOnceWith(
       { userId: "u".repeat(26), channelId },
       { signal: expect.any(AbortSignal) },

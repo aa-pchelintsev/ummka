@@ -113,7 +113,7 @@ check-android-package:
 	sh scripts/check-pdfium-apk.sh artifacts/ummka-android-arm64-debug.apk arm64-v8a
 
 check-android-unit:
-	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/App.routing.test.tsx src/channels/system-post-app.test.tsx src/channels/settings-app.test.tsx -t "cancels a slow saved server|an Android saved server resumes language confirmation|keeps the team icon check|a system reply still needs a signed thread page|an Android push opens|a queued Android tap|a system banner received|a system banner for a former login"
+	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/mattermost/native-rest.test.ts src/App.routing.test.tsx src/channels/system-post-app.test.tsx src/channels/settings-app.test.tsx -t "a visit stores only its signed membership|cancels a slow saved server|an Android saved server resumes language confirmation|keeps the team icon check|a system reply still needs a signed thread page|an Android push opens|a queued Android tap|a system banner received|a system banner for a former login"
 	TAURI_ENV_PLATFORM=android npm exec -- vitest run --environment jsdom src/mattermost/account-thread-read-state.test.ts src/entry/EntryWindow.test.tsx src/channels/ChannelsFrame.test.tsx src/channels/close-conversation.test.tsx src/channels/ChannelsWorkspace.*.test.tsx src/channels/navigation.*.test.tsx src/channels/sidebar-custom-categories.test.tsx
 	node --test scripts/native-http/*.test.ts
 	cd src-tauri/gen/android && ./gradlew -PummkaCompanionOnly=true :viewer-check:testDebugUnitTest --max-workers=2
