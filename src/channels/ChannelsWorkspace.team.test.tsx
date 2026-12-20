@@ -19,6 +19,7 @@ import { isMobile } from "../build-platform.ts";
 import { accountProfilesFor } from "../mattermost/account-profile-observations.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
 import { workspaceServerPolicy } from "../mattermost/workspace-preferences.ts";
+import { resizeWorkspace } from "./workspace-dom.test-utils.ts";
 import {
   design,
   foreign,
@@ -29,24 +30,7 @@ import {
 test.each(["channel", "inbox"])(
   "narrowing an open team invite over a %s thread keeps the menu reachable",
   async (source) => {
-    let width = 1180;
-    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
-      () => width,
-    );
-    const observers = new Map<Element, () => void>();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private callback: () => void) {}
-        observe(element: Element) {
-          observers.set(element, this.callback);
-        }
-        unobserve(element: Element) {
-          observers.delete(element);
-        }
-        disconnect() {}
-      },
-    );
+    const resize = resizeWorkspace(1180);
     const account = mount(true, true, {
       directoryPermissions: ["invite_user"],
     });
@@ -68,17 +52,13 @@ test.each(["channel", "inbox"])(
     const menu = screen.getByRole("button", { name: /^Team menu,/ });
     const workspace = menu.closest(".workspace-window");
     if (!workspace) throw Error("Missing measured workspace");
-    const resize = observers.get(workspace);
-    if (!resize) throw Error("Missing workspace resize observer");
-
     fireEvent.click(menu);
     fireEvent.click(
       await screen.findByRole("button", { name: "Invite people" }),
     );
     const invite = await screen.findByRole("dialog", { name: "Invite people" });
     await within(invite).findByText(inviteUrl);
-    width = 700;
-    act(resize);
+    resize(700);
     const navigation = workspace.querySelector("[data-drawer-open]");
     expect(navigation?.getAttribute("data-drawer-open")).toBe("true");
     expect(thread.isConnected).toBe(true);
@@ -549,16 +529,16 @@ test("the guest chooser blocks held Enter between Back and Change", async () => 
 });
 
 test("the guest chooser finds joined channels by their Mattermost names", async () => {
+  const resize = resizeWorkspace(1180);
   const account = mount(true, true, {
     leaveRule: "town-square",
     directoryPermissions: ["invite_guest", "manage_public_channel_members"],
   });
-  account.readGuestInviteChannelPolicies.mockResolvedValue(
-    new Map([
-      [general, false],
-      [design, false],
-    ]),
-  );
+  const policies = new Map([
+    [general, false],
+    [design, false],
+  ]);
+  account.readGuestInviteChannelPolicies.mockResolvedValue(policies);
   account.setServerPolicy({
     status: "ready",
     value: workspaceServerPolicy(
@@ -571,7 +551,11 @@ test("the guest chooser finds joined channels by their Mattermost names", async 
   const picker = within(
     await screen.findByRole("dialog", { name: "Invite people" }),
   );
-  fireEvent.click(await picker.findByRole("button", { name: "Change" }));
+  const change = await picker.findByRole("button", { name: "Change" });
+  const checked = vi.spyOn(policies, "has");
+  resize(700);
+  expect(checked).not.toHaveBeenCalled();
+  fireEvent.click(change);
   await picker.findByRole("checkbox", { name: "Design" });
   fireEvent.change(picker.getByRole("searchbox", { name: "Find a channel" }), {
     target: { value: "TOWN-SQUARE" },
