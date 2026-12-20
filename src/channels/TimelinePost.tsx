@@ -23,6 +23,7 @@ import {
   useAccountTimeZone,
 } from "./display-preferences.ts";
 import { MessageAuthorAvatar } from "./MessageAuthorAvatar.tsx";
+import { OutgoingRecovery } from "./OutgoingRowActions.tsx";
 import {
   OwnPostInlineEditor,
   PostVerificationLine,
@@ -293,7 +294,6 @@ type TimelinePostProps = {
   collapsedThreads?: boolean;
   onOpenThread?: (post: LocalPost) => void;
   expanded?: boolean;
-  children?: ReactNode;
 };
 
 type RowProps = TimelinePostProps & {
@@ -549,7 +549,6 @@ function PostAuthor({
   children,
 }: Pick<
   RowProps,
-  | "children"
   | "system"
   | "continuation"
   | "profile"
@@ -560,6 +559,7 @@ function PostAuthor({
 > & {
   post: TimelineMessage;
   postElement: RefObject<HTMLElement | null>;
+  children: ReactNode;
 }) {
   const workspaceProfiles = useContext(PublishedMentionProfiles);
   const authorElement = useRef<HTMLElement>(null);
@@ -641,7 +641,6 @@ const TimelinePostRow = memo(function TimelinePostRow({
   collapsedThreads,
   onOpenThread,
   expanded = false,
-  children,
   editing,
   threadInbox,
   hasVerification,
@@ -1036,7 +1035,9 @@ const TimelinePostRow = memo(function TimelinePostRow({
             surface={surface}
           />
         )}
-        {children}
+        {recovery && post.outgoing && (
+          <OutgoingRecovery post={post.outgoing} locale={locale} />
+        )}
       </div>
     </article>
   );

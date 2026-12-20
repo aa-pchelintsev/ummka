@@ -8,8 +8,7 @@ import {
   type OutgoingRow,
   type TimelineMessage,
 } from "./conversation-rows.ts";
-import { OutgoingRowActions } from "./OutgoingRowActions.tsx";
-import { outgoingCopy, outgoingDescription } from "./outgoing-copy.ts";
+import { outgoingCopy } from "./outgoing-copy.ts";
 import type { DraftSendContext } from "./use-draft-send.ts";
 import type { WorkspaceConnection } from "./use-workspace-read.ts";
 import { channelPageSize, workspaceFailure } from "./workspace-data.ts";
@@ -292,34 +291,12 @@ export function useConversationOutgoing({
   return {
     ...useArticleKeys(messages, afterGap, userId, visible.records),
     ownName: copy.you,
-    renderOutgoing(post: OutgoingRow) {
-      const { state } = post;
-      if (state.kind === "sending" || state.kind === "delivered") return null;
-      const description = outgoingDescription(state, locale);
-      return (
-        <>
-          {description && (
-            <p className="timeline-delivery">
-              <strong>{description.title}</strong>
-              {description.detail && <> {description.detail}</>}
-            </p>
-          )}
-          <OutgoingRowActions
-            key={JSON.stringify([
-              post.attempt,
-              state.actions.retry !== undefined,
-            ])}
-            post={post}
-            state={state}
-            locale={locale}
-            dismiss={connection.dismissPendingPost}
-            resend={connection.resendPost}
-            refresh={() => retry.current?.()}
-            accepted={accepted}
-            sessionIssue={sessionIssue}
-          />
-        </>
-      );
+    recoveryActions: {
+      dismiss: connection.dismissPendingPost,
+      resend: connection.resendPost,
+      refresh: () => retry.current?.(),
+      accepted,
+      sessionIssue,
     },
     localNotice: enabled && (
       <>
