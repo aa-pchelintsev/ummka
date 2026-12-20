@@ -81,3 +81,45 @@ test("offline selection defers reads, a revoked account reports once and a new s
   await waitFor(() => expect(view.result.current.get(id)).toEqual(room(id)));
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+test("filling free slots traverses an unchanged result set once", async () => {
+  const ids = Array.from({ length: 100 }, (_, i) =>
+    String(i).padStart(26, "x"),
+  );
+  const missing = new Set(ids);
+  const iterations = vi.spyOn(missing, Symbol.iterator);
+  const account = { readChannelIdentity: vi.fn<Read>(async (id) => room(id)) };
+  const owner = {};
+  const view = renderHook(() =>
+    useResultChannelIdentities(account, owner, missing, true, vi.fn()),
+  );
+  await waitFor(() => expect(view.result.current.size).toBe(ids.length));
+  expect(account.readChannelIdentity.mock.calls.map(([id]) => id)).toEqual(ids);
+  expect(iterations).toHaveBeenCalledTimes(1);
+});
+
+test("reconnecting resumes cancelled and queued lookups without retrying a settled failure", async () => {
+  const ids = Array.from({ length: 6 }, (_, index) => String(index).repeat(26));
+  const owner = {};
+  const missing = new Set(ids);
+  const issue = vi.fn();
+  const read = vi
+    .fn<Read>(() => new Promise(() => {}))
+    .mockRejectedValueOnce(new Error("network"));
+  const account = { readChannelIdentity: read };
+  const view = renderHook(
+    (online) =>
+      useResultChannelIdentities(account, owner, missing, online, issue),
+    { initialProps: true },
+  );
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(5));
+  view.rerender(false);
+  expect(read.mock.calls.slice(1).every(([, signal]) => signal?.aborted)).toBe(
+    true,
+  );
+  read.mockImplementation(async (id) => room(id));
+  view.rerender(true);
+  await waitFor(() => expect(view.result.current.size).toBe(5));
+  expect(read.mock.calls.slice(5).map(([id]) => id)).toEqual(ids.slice(1));
+  expect(issue).not.toHaveBeenCalled();
+});

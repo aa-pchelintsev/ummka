@@ -191,6 +191,7 @@ import {
 } from "./ResultTraversalBar.tsx";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
 import { restoreReadingLink } from "./restore-reading-link.ts";
+import { resultChannelLabels } from "./result-channel-labels.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
 import { SidebarCommands } from "./SidebarCommands.tsx";
@@ -1446,11 +1447,20 @@ export function ChannelsWorkspace({
     [resultItems],
   );
   const channels = snapshot?.data.channels;
+  const needsRoomIndex = inbox.visible || resultChannelIds.size > 0;
+  const roomsById = useMemo(
+    () =>
+      needsRoomIndex && channels
+        ? new Map(channels.map((room) => [room.id, room]))
+        : null,
+    [needsRoomIndex, channels],
+  );
+  const inboxRooms = inbox.visible ? roomsById : null;
   const missingRooms = useMemo(() => {
-    const ids = new Set(resultChannelIds);
-    for (const room of channels ?? []) ids.delete(room.id);
+    const ids = new Set<string>();
+    for (const id of resultChannelIds) if (!roomsById?.has(id)) ids.add(id);
     return ids;
-  }, [resultChannelIds, channels]);
+  }, [resultChannelIds, roomsById]);
   const extraRooms = useResultChannelIdentities(
     connection,
     resultOwner,
@@ -1563,13 +1573,6 @@ export function ChannelsWorkspace({
     () => indexChannelProfiles(Object.values(saved.profiles), saved.usernames),
     [saved],
   );
-  const inboxRooms = useMemo(
-    () =>
-      inbox.visible && snapshot
-        ? new Map(snapshot.data.channels.map((room) => [room.id, room]))
-        : null,
-    [inbox.visible, snapshot],
-  );
   const sections = useMemo(
     () =>
       current && settings && displaySidebar
@@ -1643,35 +1646,25 @@ export function ChannelsWorkspace({
       ),
     [userId, profiles, settings?.nameFormat, language],
   );
-  const resultRooms = useMemo(() => {
-    const result = new Map<
-      string,
-      { title: string; kind: string; team?: string; current: boolean }
-    >();
-    if (!resultChannelIds.size) return result;
-    for (const room of [...extraRooms.values(), ...(channels ?? [])]) {
-      if (!resultChannelIds.has(room.id)) continue;
-      const title = knownRoomName(room);
-      const other =
-        "teamId" in room && room.teamId && room.teamId !== team.id
-          ? workspace.teamChoice.teams.find(({ id }) => id === room.teamId)
-          : undefined;
-      result.set(room.id, {
-        title,
-        kind: room.kind,
-        current: !("teamId" in room) || room.teamId === team.id,
-        ...(other && { team: other.displayName || other.name }),
-      });
-    }
-    return result;
-  }, [
-    channels,
-    extraRooms,
-    resultChannelIds,
-    knownRoomName,
-    team.id,
-    workspace.teamChoice.teams,
-  ]);
+  const resultRooms = useMemo(
+    () =>
+      resultChannelLabels(
+        resultChannelIds,
+        roomsById,
+        extraRooms,
+        knownRoomName,
+        team.id,
+        workspace.teamChoice.teams,
+      ),
+    [
+      resultChannelIds,
+      roomsById,
+      extraRooms,
+      knownRoomName,
+      team.id,
+      workspace.teamChoice.teams,
+    ],
+  );
   const selectedRow =
     sections
       .flatMap((section) => section.rows)
