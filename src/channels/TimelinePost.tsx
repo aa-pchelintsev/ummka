@@ -306,7 +306,8 @@ type RowProps = Omit<TimelinePostProps, "author"> & {
   placeholder?: "removed" | "deleted" | "unavailable";
   hasCards: boolean;
   hasMenu: boolean;
-  clickToReply: boolean;
+  quotable: boolean;
+  bodyOpensThread: boolean;
   system: boolean;
   bot?: boolean;
   name: string;
@@ -363,6 +364,7 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
     if (!post.outgoing) commands?.observe(post);
   }, [commands, post]);
   const system = !post.outgoing && isChannelSystemEvent(post.type);
+  const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
   const person = author(post.userId);
   const { workspace } = useContext(ProfileCardSettings);
   const {
@@ -418,7 +420,12 @@ export function TimelinePost({ author, ...props }: TimelinePostProps) {
           (Boolean(post.cards?.length) || Boolean(commands?.state(post.id)))
         }
         hasMenu={hasMenu}
-        clickToReply={isMobile || clickToReply !== false}
+        quotable={quotable}
+        bodyOpensThread={Boolean(
+          props.onOpenThread &&
+            quotable &&
+            (isMobile || clickToReply !== false),
+        )}
         focusable={Boolean(props.focusable || reactionScope)}
         system={system}
         bot={bot}
@@ -628,7 +635,8 @@ const TimelinePostRow = memo(function TimelinePostRow({
   placeholder,
   hasCards,
   hasMenu,
-  clickToReply,
+  quotable,
+  bodyOpensThread,
   system,
   bot,
   name,
@@ -734,8 +742,6 @@ const TimelinePostRow = memo(function TimelinePostRow({
     onOpenThread
       ? () => onOpenThread(post)
       : undefined;
-  const quotable = !post.outgoing && !system && post.type !== "burn_on_read";
-  const bodyOpensThread = Boolean(onOpenThread && quotable && clickToReply);
   // Reserve the same width before and after the canonical post gains its buttons.
   const toolbarButtons =
     Number(Boolean((post.outgoing ? onOpenThread : open) && !showDiscussion)) +
@@ -965,7 +971,9 @@ const TimelinePostRow = memo(function TimelinePostRow({
             >
               <PublishedPostBody
                 imagePost={post.outgoing ? undefined : post}
-                quoteVersion={quotable ? post.updateAt : undefined}
+                quoteVersion={
+                  quotable && !post.outgoing ? post.updateAt : undefined
+                }
                 message={post.message}
                 source={post}
                 mentionProfiles={mentionProfiles}

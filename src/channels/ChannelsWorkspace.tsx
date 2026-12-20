@@ -1904,18 +1904,19 @@ export function ChannelsWorkspace({
   const serverAddress = workspace.serverUrl.slice(
     workspace.serverUrl.indexOf("://") + 3,
   );
+  const authorNameFormat = settings?.nameFormat;
   const author = useCallback(
     (id: string) => {
       const profile = profiles.byId.get(id);
-      return profile && settings
+      return profile && authorNameFormat
         ? {
-            name: teammateName(profile, settings.nameFormat),
+            name: teammateName(profile, authorNameFormat),
             profile,
             isBot: profile.isBot,
           }
         : undefined;
     },
-    [profiles.byId, settings],
+    [profiles.byId, authorNameFormat],
   );
   function showCollection(
     source: Parameters<typeof collections.open>[0],
