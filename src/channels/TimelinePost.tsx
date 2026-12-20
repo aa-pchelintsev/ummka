@@ -492,8 +492,10 @@ function PostAuthor({
   name,
   locale,
   customStatus,
+  children,
 }: Pick<
   RowProps,
+  | "children"
   | "system"
   | "continuation"
   | "profile"
@@ -520,7 +522,7 @@ function PostAuthor({
     locale,
     { key: post.userId, element: authorElement, fallback: postElement },
   );
-  return (
+  const identity = (
     <>
       {!system && (
         <strong
@@ -550,6 +552,17 @@ function PostAuthor({
           )}
           <CustomStatusMark status={customStatus} />
         </strong>
+      )}
+      {children}
+    </>
+  );
+  // Regrouping can replace the author line while its profile is open.
+  return (
+    <>
+      {!system && !continuation ? (
+        <span className="timeline-author-line">{identity}</span>
+      ) : (
+        identity
       )}
       {authorCard}
     </>
@@ -718,25 +731,6 @@ const TimelinePostRow = memo(function TimelinePostRow({
         />
       )
     );
-  const headerIdentity = (
-    <>
-      <PostAuthor
-        post={post}
-        postElement={postElement}
-        system={system}
-        continuation={continuation}
-        profile={profile}
-        mentionProfiles={mentionProfiles}
-        name={name}
-        locale={locale}
-        customStatus={customStatus}
-      />
-      {!system && bot && !continuation && (
-        <span className="timeline-bot">{text.bot}</span>
-      )}
-      {!continuation && !eventPost && timestamp}
-    </>
-  );
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Keyboard users open the thread with the row’s thread button.
     <article
@@ -803,11 +797,22 @@ const TimelinePostRow = memo(function TimelinePostRow({
       )}
       <div className="timeline-post-body">
         <header data-custom-status={customStatus ? "" : undefined}>
-          {!system && !continuation ? (
-            <span className="timeline-author-line">{headerIdentity}</span>
-          ) : (
-            headerIdentity
-          )}
+          <PostAuthor
+            post={post}
+            postElement={postElement}
+            system={system}
+            continuation={continuation}
+            profile={profile}
+            mentionProfiles={mentionProfiles}
+            name={name}
+            locale={locale}
+            customStatus={customStatus}
+          >
+            {!system && bot && !continuation && (
+              <span className="timeline-bot">{text.bot}</span>
+            )}
+            {!continuation && !eventPost && timestamp}
+          </PostAuthor>
           {post.editAt > 0 && (
             <PostEditLabel post={post} locale={locale} surface={surface} />
           )}

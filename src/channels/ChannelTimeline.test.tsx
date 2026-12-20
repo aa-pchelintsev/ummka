@@ -245,43 +245,77 @@ test.each([
   },
 );
 
+function authorProfile() {
+  const profile = channelProfile({ id: "v".repeat(26), username: "vera" });
+  const account: Pick<
+    MentionProfiles["account"],
+    "lifetime" | "readSavedProfiles" | "refreshVisiblePerson"
+  > = {
+    lifetime: new AbortController().signal,
+    readSavedProfiles: async () => ({
+      profiles: { [profile.id]: profile },
+      usernames: {},
+    }),
+    refreshVisiblePerson: async () => profile,
+  };
+  const scope: MentionProfiles = {
+    account: account as MentionProfiles["account"],
+    route: "channel",
+    userId: "a".repeat(26),
+    online: true,
+    register: vi.fn(),
+    unmatched: () => false,
+    groupChannel: undefined,
+    person: () => undefined,
+    group: () => undefined,
+    destination: {
+      format: "username",
+      directory: { value: null, status: "loading" },
+      refresh: vi.fn(),
+      choose: vi.fn(),
+      sessionIssue: vi.fn(),
+    },
+    dialog: vi.fn(),
+  };
+  return { profile, scope };
+}
+
+test("an open author profile survives grouping after older posts load", async () => {
+  const { profile, scope } = authorProfile();
+  const author = () => ({ name: profile.username, profile, isBot: false });
+  const known = {
+    fromWebhook: false,
+    displayPriority: "standard",
+    aiAttribution: { kind: "none" },
+  } as const;
+  const first = { ...post("first", 1, profile.id), ...known };
+  const second = { ...post("second", 2, profile.id), ...known };
+  const timeline = (...posts: LocalChannelWindow["posts"]) => (
+    <PublishedMentionProfiles value={scope}>
+      <ChannelTimeline {...base} author={author} page={page(...posts)} />
+    </PublishedMentionProfiles>
+  );
+  const view = render(timeline(second));
+  const row = screen.getByText("second").closest("article");
+  if (!row) throw Error("Missing post");
+  fireEvent.click(within(row).getByRole("button", { name: "vera" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText("@vera");
+  view.rerender(timeline(second, first));
+  expect(screen.getByText("second").closest("article")).toBe(row);
+  expect(row.hasAttribute("data-continuation")).toBe(true);
+  expect(screen.getByRole("dialog")).toBe(dialog);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(document.activeElement).toBe(row);
+});
+
 test.each([
   ["header", "Header"],
   ["purpose", "Description"],
 ])(
   "a channel %s edit opens the author's profile without changing the edited text",
   async (field, label) => {
-    const profile = channelProfile({ id: "v".repeat(26), username: "vera" });
-    const account: Pick<
-      MentionProfiles["account"],
-      "lifetime" | "readSavedProfiles" | "refreshVisiblePerson"
-    > = {
-      lifetime: new AbortController().signal,
-      readSavedProfiles: async () => ({
-        profiles: { [profile.id]: profile },
-        usernames: {},
-      }),
-      refreshVisiblePerson: async () => profile,
-    };
-    const scope: MentionProfiles = {
-      account: account as MentionProfiles["account"],
-      route: "channel",
-      userId: "a".repeat(26),
-      online: true,
-      register: vi.fn(),
-      unmatched: () => false,
-      groupChannel: undefined,
-      person: () => undefined,
-      group: () => undefined,
-      destination: {
-        format: "username",
-        directory: { value: null, status: "loading" },
-        refresh: vi.fn(),
-        choose: vi.fn(),
-        sessionIssue: vi.fn(),
-      },
-      dialog: vi.fn(),
-    };
+    const { profile, scope } = authorProfile();
     const event = {
       ...post("edit", 1, profile.id),
       type: `system_${field}_change`,
