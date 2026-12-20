@@ -847,6 +847,13 @@ test("a retry above the gap and the original outgoing reply never share an artic
     store.changed();
   });
   expect(rows().map((post) => post.id)).toEqual([retry.id, local.pendingId]);
+  const attempt = hook.result.current.afterGap[0];
+  hook.rerender({
+    ...props,
+    history: [{ ...retry, message: "Updated retry" }],
+  });
+  expect(hook.result.current.messages[0].message).toBe("Updated retry");
+  expect(hook.result.current.afterGap[0]).toBe(attempt);
   rendered.rerender(timeline());
   expect(new Set(rows().map(articleKey)).size).toBe(2);
   expect(screen.getAllByRole("article").map((row) => row.textContent)).toEqual(

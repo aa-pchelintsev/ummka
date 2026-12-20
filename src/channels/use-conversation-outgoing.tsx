@@ -84,7 +84,7 @@ function useArticleKeys(
   userId: string,
   records: OutgoingMessage[],
 ) {
-  type Article = { key: string; localId?: string };
+  type Article = { key: string; localId?: string; attempt?: OutgoingMessage };
   const [previous, remember] = useState(() => new Map<string, Article>());
   const { keys, result } = useMemo(() => {
     const keys = new Map<string, Article>();
@@ -101,8 +101,13 @@ function useArticleKeys(
         if (!reserved.has(row.id) && !reserved.has(alternate)) return row;
         // Keep the alternate for the lifetime of this outgoing article,
         // including the render that removes a published retry.
-        keys.set(alternate, { key: alternate });
-        return { ...row, articleKey: alternate };
+        const prior = previous.get(alternate)?.attempt;
+        const attempt =
+          prior?.outgoing === row.outgoing
+            ? prior
+            : { ...row, articleKey: alternate };
+        keys.set(alternate, { key: alternate, attempt });
+        return attempt;
       }
       const inherited =
         row.localId && !reserved.has(row.localId) ? row.localId : row.id;
@@ -132,7 +137,11 @@ function useArticleKeys(
     keys.size !== previous.size ||
     [...keys].some(([id, article]) => {
       const prior = previous.get(id);
-      return prior?.key !== article.key || prior.localId !== article.localId;
+      return (
+        prior?.key !== article.key ||
+        prior.localId !== article.localId ||
+        prior.attempt !== article.attempt
+      );
     })
   )
     remember(keys);
