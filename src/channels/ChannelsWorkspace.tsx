@@ -289,6 +289,7 @@ import {
   useWorkspaceEventTarget,
   useWorkspaceEventVisit,
 } from "./use-workspace-event-target.ts";
+import { useWorkspaceProfileQuery } from "./use-workspace-profile-query.ts";
 import { useWorkspaceProfiles } from "./use-workspace-profiles.ts";
 import { useTeamRoles, useWorkspaceRead } from "./use-workspace-read.ts";
 import {
@@ -312,7 +313,7 @@ import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
 import { authorsFor } from "./warm-author-profiles.ts";
 import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
-import { workspaceFailure, workspaceProfileQuery } from "./workspace-data.ts";
+import { workspaceFailure } from "./workspace-data.ts";
 import { workspaceResultOpening } from "./workspace-result-opening.ts";
 import "./workspace.css";
 
@@ -1447,13 +1448,6 @@ export function ChannelsWorkspace({
   );
   const mentionItems = collections.mentionState?.items;
   const collectionItems = savedItems ?? mentionItems ?? reactionItems;
-  const resultItems = useMemo(
-    () =>
-      collectionItems && search.rows
-        ? [...collectionItems, ...search.rows]
-        : (collectionItems ?? search.rows),
-    [collectionItems, search.rows],
-  );
   const collectionModel = collections.view?.model;
   const resultOwner = useMemo(
     () =>
@@ -1462,11 +1456,13 @@ export function ChannelsWorkspace({
         : null,
     [collectionModel, search.session],
   );
-  const resultChannelIds = useMemo(
-    () =>
-      new Set(resultItems?.map((row) => row.channelId).filter(isMattermostId)),
-    [resultItems],
-  );
+  const resultChannelIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const rows of [collectionItems, search.rows])
+      for (const { channelId } of rows ?? [])
+        if (isMattermostId(channelId)) ids.add(channelId);
+    return ids;
+  }, [collectionItems, search.rows]);
   const channels = snapshot?.data.channels;
   const visibleDraftRows = draftVisible
     ? workingDraftsView.state.value?.drafts
@@ -1494,79 +1490,22 @@ export function ChannelsWorkspace({
     sessionIssue,
   );
   const mentions = useRenderedMentions(connection.lifetime);
-  const profileQuery = useMemo(() => {
-    const visibleRooms = new Set(resultChannelIds);
-    for (const row of visibleDraftRows ?? []) visibleRooms.add(row.channelId);
-    if (draftAddress) visibleRooms.add(draftAddress.channelId);
-    const personal = openedDraft?.personalChannel;
-    const profileSidebar =
-      personal &&
-      current &&
-      !current.data.channels.some(({ id }) => id === personal.id)
-        ? {
-            ...current,
-            data: {
-              ...current.data,
-              channels: [...current.data.channels, personal],
-            },
-          }
-        : current;
-    const query = workspaceProfileQuery(
-      userId,
-      profileSidebar,
-      settings,
-      timeline.page,
-      visibleRooms,
-    );
-    const ids = new Set(query.ids);
-    if (inbox.visible) {
-      for (const row of inbox.state?.page.rows ?? []) {
-        if (!row.post) continue;
-        ids.add(row.post.userId);
-        for (const person of row.participantIds.slice(0, 3)) ids.add(person);
-      }
-    }
-    for (const post of collections.state?.value?.items ?? [])
-      if (isMattermostId(post.userId)) ids.add(post.userId);
-    for (const post of collections.mentionState?.items ?? [])
-      if (isMattermostId(post.userId)) ids.add(post.userId);
-    for (const post of reactionItems ?? [])
-      for (const reaction of post.reactions ?? []) ids.add(reaction.userId);
-    const usernames = new Set(query.usernames);
-    for (const id of missingRooms) {
-      const room = extraRooms.get(id);
-      if (room?.kind === "D") {
-        const peer = directPartnerId(room.name, userId);
-        if (peer) ids.add(peer);
-      }
-      if (room?.kind === "G")
-        for (const name of room.displayName.split(", "))
-          if (name.trim()) usernames.add(name);
-    }
-    for (const post of resultItems ?? [])
-      if (isMattermostId(post.userId)) ids.add(post.userId);
-    return {
-      ids: [...ids],
-      usernames: [...usernames],
-    };
-  }, [
+  const profileQuery = useWorkspaceProfileQuery({
     userId,
-    current,
-    settings,
-    timeline.page,
-    inbox.visible,
-    inbox.state?.page.rows,
-    collections.state?.value,
-    collections.mentionState?.items,
+    sidebar: current,
+    policy: settings,
+    page: timeline.page,
+    resultChannels: resultChannelIds,
+    drafts: visibleDraftRows,
+    draftChannelId: draftAddress?.channelId,
+    personalChannel: openedDraft?.personalChannel,
+    inboxRows: inbox.visible ? inbox.state?.page.rows : undefined,
+    collectionItems: collections.state?.value?.items ?? mentionItems,
     reactionItems,
-    resultChannelIds,
-    resultItems,
+    searchItems: search.rows,
     missingRooms,
     extraRooms,
-    visibleDraftRows,
-    draftAddress,
-    openedDraft,
-  ]);
+  });
   const authorsById = useWorkspaceProfiles(
     connection,
     { ids: profileQuery.ids, usernames: [] },

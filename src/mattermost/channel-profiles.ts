@@ -135,6 +135,11 @@ export function teammateName(profile: ProfileNames, format: NameFormat) {
   return name.trim() ? name : profile.username;
 }
 
+export function addGroupUsernames(usernames: Set<string>, displayName: string) {
+  for (const name of displayName.split(", "))
+    if (name.trim()) usernames.add(name);
+}
+
 export function directPartnerId(name: string, currentUserId: string) {
   const ids = name.split("__");
   if (ids.length !== 2 || !ids.every(isMattermostId)) return null;

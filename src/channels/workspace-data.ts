@@ -18,7 +18,10 @@ import {
 } from "../mattermost/channel-event-details.ts";
 import { historyPageSize as channelPageSize } from "../mattermost/channel-history-page.ts";
 import { isArchivedPostResponse } from "../mattermost/channel-post-event-history.ts";
-import { directPartnerId } from "../mattermost/channel-profiles.ts";
+import {
+  addGroupUsernames,
+  directPartnerId,
+} from "../mattermost/channel-profiles.ts";
 import {
   type LiveHistoryAccess,
   type LocalChannelWindow,
@@ -111,6 +114,7 @@ export function workspaceProfileQuery(
   policy: WorkspacePreferences | null,
   page: LocalChannelWindow | null,
   resultChannels?: ReadonlySet<string>,
+  personalChannel?: TeamSidebar["data"]["channels"][number] | null,
 ): VisibleProfileQuery {
   const ids = new Set<string>([userId]),
     usernames = new Set<string>();
@@ -120,8 +124,13 @@ export function workspaceProfileQuery(
       for (const id of post.threadSummary.participantIds?.slice(0, 3) ?? [])
         ids.add(id);
   }
-  if (sidebar && policy)
-    for (const channel of sidebar.data.channels) {
+  if (sidebar && policy) {
+    const channels = sidebar.data.channels;
+    const rooms =
+      personalChannel && !channels.some(({ id }) => id === personalChannel.id)
+        ? [...channels, personalChannel]
+        : channels;
+    for (const channel of rooms) {
       if (channel.kind !== "D" && channel.kind !== "G") continue;
       const current = sidebar.selectedChannel === channel.id;
       const inView = current || resultChannels?.has(channel.id);
@@ -137,9 +146,9 @@ export function workspaceProfileQuery(
         continue;
       if (peer) ids.add(peer);
       if (channel.kind === "G")
-        for (const name of channel.displayName.split(", "))
-          if (name.trim()) usernames.add(name);
+        addGroupUsernames(usernames, channel.displayName);
     }
+  }
   return { ids: [...ids], usernames: [...usernames] };
 }
 
