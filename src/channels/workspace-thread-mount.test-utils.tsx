@@ -8,7 +8,6 @@ import {
 import { afterEach, beforeEach, vi } from "vitest";
 import { type Reaction, ResponseError } from "../../vendor/mattermost/index.js";
 import * as buildPlatform from "../build-platform";
-import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { emptyTeamSettingsVerifications } from "../entry/team-settings-verifications.ts";
 import type { PendingPost } from "../mattermost/account-delivery.ts";
@@ -50,7 +49,10 @@ import {
   useAccountPostObserver,
 } from "./use-account-post-observer.ts";
 import { createWorkingDraftList } from "./working-draft-list.ts";
-import { mockedProfileRefresh } from "./workspace-dom.test-utils.ts";
+import {
+  allowClipboard,
+  mockedProfileRefresh,
+} from "./workspace-dom.test-utils.ts";
 import {
   design,
   foreign,
@@ -86,13 +88,7 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  vi.spyOn(clipboardPolicy, "observeClipboardAllowed").mockImplementation(
-    (report) => {
-      report(true);
-      return () => {};
-    },
-  );
-  vi.spyOn(clipboardPolicy, "readClipboardAllowed").mockResolvedValue(true);
+  allowClipboard();
 });
 afterEach(() => {
   cleanup();

@@ -1,6 +1,7 @@
 import { act } from "@testing-library/react";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { usesCommandKey } from "../build-platform.ts";
+import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import type { ChannelProfile } from "../mattermost/channel-profiles.ts";
 import {
   ForbiddenProfileBatch,
@@ -173,13 +174,31 @@ export function watchEditSizes() {
   return fits;
 }
 
+export function allowClipboard() {
+  vi.spyOn(clipboardPolicy, "observeClipboardAllowed").mockImplementation(
+    (report) => {
+      report(true);
+      return () => {};
+    },
+  );
+  return vi
+    .spyOn(clipboardPolicy, "readClipboardAllowed")
+    .mockResolvedValue(true);
+}
+
 export function fixtureClipboard() {
   const writeText = vi
     .fn<(text: string) => Promise<void>>()
     .mockResolvedValue(undefined);
-  vi.stubGlobal(
-    "navigator",
-    Object.create(navigator, { clipboard: { value: { writeText } } }),
-  );
+  const target = navigator;
+  const previous = Object.getOwnPropertyDescriptor(target, "clipboard");
+  Object.defineProperty(target, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  onTestFinished(() => {
+    if (previous) Object.defineProperty(target, "clipboard", previous);
+    else Reflect.deleteProperty(target, "clipboard");
+  });
   return writeText;
 }
