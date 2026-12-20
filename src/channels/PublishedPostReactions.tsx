@@ -695,6 +695,14 @@ export function PublishedPostReactions({
       </span>
     );
   }
+  // The toolbar can open a palette before the post has its first reaction.
+  if (
+    !post.reactions?.length &&
+    !scope.badges(post.id)?.size &&
+    !scope.operation(post.id) &&
+    scope.overlay?.post.id !== post.id
+  )
+    return null;
   return <ReactionDetails scope={scope} post={post} surface={surface} />;
 }
 

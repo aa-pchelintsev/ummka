@@ -311,6 +311,23 @@ test.each([true, false])(
   },
 );
 
+test("the first reaction can be picked before any badges exist", async () => {
+  mount(true, true, {
+    directoryPermissions: ["add_reaction"],
+    reactions: [],
+  });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  expect(row.querySelector(".post-reactions")).toBeNull();
+  const opener = within(row).getByRole("button", { name: "Add reaction" });
+  fireEvent.click(opener);
+  const palette = await screen.findByRole("dialog", { name: "Add reaction" });
+  expect(opener.getAttribute("aria-expanded")).toBe("true");
+  fireEvent(palette, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(palette.isConnected).toBe(false));
+  expect(opener.getAttribute("aria-expanded")).toBe("false");
+});
+
 test("the reaction palette marks only its actual source when both panes show the same post", async ({
   onTestFinished,
 }) => {
