@@ -102,7 +102,8 @@ type Owner = {
   probeReaction(
     row: ReactionWork,
     signal: AbortSignal,
-  ): Promise<boolean | "ownershipOnly">;
+    onPeer: () => void,
+  ): Promise<boolean>;
   reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
   captureActivity(teamId: string): Promise<ReactionBaseline | undefined>;
   initializeActivity(
@@ -937,10 +938,14 @@ export function accountHistorySync(
         if (address) prepare(address, true, verify);
         else summary(state, channelId, id);
       }
-      async function recoverReaction(row: ReactionWork, active: AbortSignal) {
+      async function recoverReaction(
+        row: ReactionWork,
+        active: AbortSignal,
+        onPeer: () => void,
+      ) {
         if (row.action === "body") {
-          const result = await owner.probeReaction(row, active);
-          if (result) return result;
+          const result = await owner.probeReaction(row, active, onPeer);
+          if (result) return;
         }
         active.throwIfAborted();
         try {
@@ -971,9 +976,8 @@ export function accountHistorySync(
           await releaseErrorBody(error);
           // Access could have changed again between the two reads. A visible
           // post without a complete snapshot still needs its journal entry.
-          const result = await owner.probeReaction(row, active);
+          const result = await owner.probeReaction(row, active, onPeer);
           if (!result) throw new PostObservationSuperseded();
-          return result;
         }
       }
       async function drainReactions(active: AbortSignal) {
@@ -1075,20 +1079,19 @@ export function accountHistorySync(
                     }
                   }
                 }
-                if (
-                  !proof &&
-                  (await recoverReaction(row, active)) === "ownershipOnly"
-                ) {
-                  // A higher-priority post may interrupt this turn while SQLite
-                  // is writing. Keep the signed result within this connection.
-                  signal.throwIfAborted();
-                  proof = {
-                    channelId,
-                    peer: true,
-                    ownershipRevision: row.revision,
-                    at: 0,
-                  };
-                  deferredReactions.set(row.postId, proof);
+                if (!proof) {
+                  await recoverReaction(row, active, () => {
+                    // Ignore a late response from an abandoned turn. A result
+                    // already observed survives preemption until disconnect.
+                    if (active.aborted) return;
+                    proof = {
+                      channelId,
+                      peer: true,
+                      ownershipRevision: row.revision,
+                      at: 0,
+                    };
+                    deferredReactions.set(row.postId, proof);
+                  });
                 }
               }
               active.throwIfAborted();

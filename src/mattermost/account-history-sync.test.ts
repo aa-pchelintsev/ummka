@@ -112,7 +112,10 @@ function fixture(initial: number | null = null) {
   };
   const owner = {
     quote: vi.fn<QuoteLoad>().mockResolvedValue("requested"),
-    probeReaction: vi.fn(async (): Promise<boolean | "ownershipOnly"> => false),
+    probeReaction: vi.fn(
+      async (_row: ReactionWork, _signal: AbortSignal, _onPeer: () => void) =>
+        false,
+    ),
     reaction: vi.fn(async () => {}),
     captureActivity: vi.fn(async () => ({
       captured: 10,
@@ -2648,45 +2651,58 @@ test("one shared conversation initializes both teams from one recovery sweep and
   }
 });
 
-test("a post interrupting a failed local finish keeps the signed peer result", async () => {
-  const { sync, owner, store, channelId, rootId, created, lifetime } =
-    fixture(200);
-  const row: ReactionWork = {
-    channelId,
-    postId: rootId,
-    peer: false,
-    action: "body",
-    revision: "9",
-  };
-  const held = pending<void>();
-  let queued = true;
-  store.pendingReactions.mockImplementation(async (_, excluded) =>
-    queued && !excluded.includes(rootId) ? [row] : [],
-  );
-  owner.probeReaction.mockResolvedValue("ownershipOnly");
-  store.finishReaction
-    .mockImplementationOnce(async () => {
-      await held.promise;
-      throw "history_storage_unavailable";
-    })
-    .mockImplementation(async () => {
+test.each(["cleanup", "finish"])(
+  "a post interrupting %s keeps the signed peer result",
+  async (step) => {
+    const { sync, owner, store, channelId, rootId, created, lifetime } =
+      fixture(200);
+    const row: ReactionWork = {
+      channelId,
+      postId: rootId,
+      peer: false,
+      action: "body",
+      revision: "9",
+    };
+    const held = pending<void>();
+    let queued = true;
+    store.pendingReactions.mockImplementation(async (_, excluded) =>
+      queued && !excluded.includes(rootId) ? [row] : [],
+    );
+    owner.probeReaction.mockImplementation(async (_, signal, onPeer) => {
+      onPeer();
+      if (step === "cleanup") await waitForActiveRead(signal, held.promise);
+      return true;
+    });
+    if (step === "finish")
+      store.finishReaction.mockImplementationOnce(async () => {
+        await held.promise;
+        throw "history_storage_unavailable";
+      });
+    store.finishReaction.mockImplementation(async () => {
       queued = false;
       return true;
     });
-  try {
-    sync.online(true);
-    await vi.waitFor(() => expect(store.finishReaction).toHaveBeenCalledOnce());
-    await sync.notice({ kind: "posts", changes: [created("2")] });
-    held.resolve();
-    await vi.waitFor(() => expect(queued).toBe(false));
-    expect(store.finish).toHaveBeenCalledOnce();
-    expect(store.finishReaction).toHaveBeenLastCalledWith(row, true);
-    expect(owner.probeReaction).toHaveBeenCalledOnce();
-  } finally {
-    lifetime.abort();
-    held.resolve();
-  }
-});
+    try {
+      sync.online(true);
+      await vi.waitFor(() =>
+        expect(
+          step === "cleanup" ? owner.probeReaction : store.finishReaction,
+        ).toHaveBeenCalledOnce(),
+      );
+      await sync.notice({ kind: "posts", changes: [created("2")] });
+      if (step === "cleanup")
+        await vi.waitFor(() => expect(store.finish).toHaveBeenCalledOnce());
+      held.resolve();
+      await vi.waitFor(() => expect(queued).toBe(false));
+      expect(store.finish).toHaveBeenCalledOnce();
+      expect(store.finishReaction).toHaveBeenLastCalledWith(row, true);
+      expect(owner.probeReaction).toHaveBeenCalledOnce();
+    } finally {
+      lifetime.abort();
+      held.resolve();
+    }
+  },
+);
 
 test("a late shared reaction rate limit still gates recovery after live preemption", async () => {
   const { sync, owner, store, channelId, rootId, created, lifetime } =
@@ -2953,7 +2969,10 @@ test.each([
     store.pendingReactions.mockImplementation(async (_, excluded) =>
       [...rows.values()].filter((row) => !excluded.includes(row.postId)),
     );
-    owner.probeReaction.mockResolvedValue("ownershipOnly");
+    owner.probeReaction.mockImplementation(async (_, _signal, onPeer) => {
+      onPeer();
+      return true;
+    });
     store.finishReaction.mockImplementation(async (row, ownershipOnly) => {
       if (ownershipOnly && held) {
         const attempt = store.finishReaction.mock.calls.length;
@@ -3015,8 +3034,12 @@ test("a peer first cached during the ownership probe gets an exact confirmation"
     revision: "2",
   };
   const cached: ReactionWork = { ...missing, action: "exact", peer: true };
-  const probe = pending<"ownershipOnly">();
-  owner.probeReaction.mockReturnValueOnce(probe.promise);
+  const probe = pending<void>();
+  owner.probeReaction.mockImplementationOnce(async (_, _signal, onPeer) => {
+    await probe.promise;
+    onPeer();
+    return true;
+  });
   // The initial recovery delta is followed by the missing-body probe delta.
   store.pendingReactions
     .mockResolvedValueOnce([missing])
@@ -3024,7 +3047,7 @@ test("a peer first cached during the ownership probe gets an exact confirmation"
     .mockResolvedValueOnce([cached]);
   sync.online(true);
   await vi.waitFor(() => expect(owner.probeReaction).toHaveBeenCalledOnce());
-  probe.resolve("ownershipOnly");
+  probe.resolve();
   await vi.waitFor(() =>
     expect(owner.reaction).toHaveBeenCalledWith(
       cached,

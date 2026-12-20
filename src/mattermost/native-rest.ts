@@ -1458,7 +1458,7 @@ export async function openAccountRestConnection(
       validateBeforeSend,
     }: {
       requestedFile?: string;
-      reactionProbe?: "ownership" | "snapshot";
+      reactionProbe?: { onPeer: () => void } | "snapshot";
       beforeDispatch?: () => void;
       validateBeforeSend?: NativeRequestInit["validateBeforeSend"];
     } = {},
@@ -1474,13 +1474,15 @@ export async function openAccountRestConnection(
       if (beforeDispatch) options.onNativeSend = beforeDispatch;
       const post = await posts.getPost({ postId }, options);
       if (
-        reactionProbe === "ownership" &&
+        typeof reactionProbe === "object" &&
         post.userId !== userId &&
         post.id === postId &&
         post.channelId === channelId
       ) {
+        // The background turn can yield while native cleanup is pending.
+        reactionProbe.onPeer();
         await historyWriter.cancel(load);
-        return "ownershipOnly" as const;
+        return true;
       }
       changes.push(
         channelPostChange(channelId, postId, post, {
@@ -4864,10 +4866,10 @@ export async function openAccountRestConnection(
         historyChanges.activityChanged();
         return saved.membership === snapshot.membership;
       },
-      probeReaction({ channelId, postId, action }, signal) {
+      probeReaction({ channelId, postId, action }, signal, onPeer) {
         return backgroundPage(signal, () =>
           refreshStoredPost(channelId, postId, signal, {
-            reactionProbe: action === "body" ? "ownership" : "snapshot",
+            reactionProbe: action === "body" ? { onPeer } : "snapshot",
           }),
         );
       },
