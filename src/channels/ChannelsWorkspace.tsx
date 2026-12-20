@@ -689,11 +689,6 @@ export function ChannelsWorkspace({
     editKey: ownPublished.form?.key,
     retry: directory.retry,
   }));
-  function claimVisibleSource() {
-    collections.cancelPreparation();
-    inbox.cancelPreparation();
-    claimPage();
-  }
   const returnOpener =
     recipientDialog?.opener ??
     (accountOverlay && "opener" in accountOverlay
@@ -1209,6 +1204,12 @@ export function ChannelsWorkspace({
     sessionIssue,
   );
   const { cancelPreparation } = inbox;
+  const cancelCollectionOpen = collections.cancelPreparation;
+  const claimVisibleSource = useCallback(() => {
+    cancelCollectionOpen();
+    cancelPreparation();
+    claimPage();
+  }, [cancelCollectionOpen, cancelPreparation, claimPage]);
   const closeThread = useCallback(() => {
     cancelPreparation();
     publishedReading?.interrupt();
@@ -3541,7 +3542,6 @@ export function ChannelsWorkspace({
     Boolean(ownPublished.form && ownPublished.form.kind !== "edit");
   const dialogOpen =
     overlayOpen || Boolean(search.dialog || settingsOpen || channelMenuOpen);
-  const cancelCollectionOpen = collections.cancelPreparation;
   useLayoutEffect(() => {
     if (workspace.systemPost || dialogOpen) cancelCollectionOpen();
   }, [workspace.systemPost, dialogOpen, cancelCollectionOpen]);

@@ -108,11 +108,11 @@ export function useChannelSelection(
     if (fromDrafts || !target) setExplicitList(target ? null : directoryScope);
   }
 
-  function claimPage() {
+  const claimPage = useCallback(() => {
     const current = latestPage.current;
     if (typeof current !== "string" && "from" in current && current.choice)
       setPage(current.from);
-  }
+  }, [setPage]);
 
   function keepSourceForDialog(
     dialogOpen: boolean,

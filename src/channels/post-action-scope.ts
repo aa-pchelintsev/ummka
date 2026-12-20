@@ -184,35 +184,68 @@ export function usePostActionScope(
   const close = useCallback((origin: HTMLButtonElement) => {
     setMenu((current) => (current?.anchor === origin ? null : current));
   }, []);
-  async function changeSaved(postId: string, desired: boolean) {
-    if (!online) {
-      reportFeedback(text.saveFailed(desired, "offline"), { tone: "error" });
-      return;
-    }
-    let message: string;
-    let tone: "success" | "error";
-    try {
-      await account.setPostSaved(postId, desired);
-      tone = "success";
-      message = desired ? text.savedConfirmed : text.unsavedConfirmed;
-    } catch (error) {
-      if (savingOwner.current !== account) return;
-      const failure = workspaceFailure(error, "network");
-      if (failure === "session" || failure === "unauthorized") {
-        sessionIssue(failure);
+  const open = useCallback(
+    (
+      anchor: HTMLButtonElement,
+      pointer?: PostMenuPointer,
+      deleteScrollTop?: number,
+    ) => {
+      claimSource?.();
+      setMenu({ anchor, pointer, deleteScrollTop, presentation });
+    },
+    [claimSource, presentation],
+  );
+  const changeSaved = useCallback(
+    async (postId: string, desired: boolean) => {
+      if (!online) {
+        reportFeedback(text.saveFailed(desired, "offline"), { tone: "error" });
         return;
       }
-      tone = "error";
-      message =
-        account.getSavedPostPresentation(postId) === "unconfirmed"
-          ? text.savedUnconfirmed
-          : text.saveFailed(
-              desired,
-              isSavedPostWriteRefused(error) ? "refused" : "network",
-            );
-    }
-    if (savingOwner.current === account) reportFeedback(message, { tone });
-  }
+      let message: string;
+      let tone: "success" | "error";
+      try {
+        await account.setPostSaved(postId, desired);
+        tone = "success";
+        message = desired ? text.savedConfirmed : text.unsavedConfirmed;
+      } catch (error) {
+        if (savingOwner.current !== account) return;
+        const failure = workspaceFailure(error, "network");
+        if (failure === "session" || failure === "unauthorized") {
+          sessionIssue(failure);
+          return;
+        }
+        tone = "error";
+        message =
+          account.getSavedPostPresentation(postId) === "unconfirmed"
+            ? text.savedUnconfirmed
+            : text.saveFailed(
+                desired,
+                isSavedPostWriteRefused(error) ? "refused" : "network",
+              );
+      }
+      if (savingOwner.current === account) reportFeedback(message, { tone });
+    },
+    [online, account, sessionIssue, reportFeedback, text],
+  );
+  const save = useCallback(
+    (
+      postId: string,
+      desired: boolean,
+      origin: HTMLElement,
+      beforeSend?: () => void,
+    ) => {
+      if (
+        !isCurrent(origin) ||
+        savingOwner.current !== account ||
+        account.isSavedPostPending(postId) ||
+        account.getSavedPostState(postId) !== !desired
+      )
+        return;
+      beforeSend?.();
+      void changeSaved(postId, desired);
+    },
+    [account, isCurrent, changeSaved],
+  );
   return {
     allowed,
     personalUnread,
@@ -222,14 +255,7 @@ export function usePostActionScope(
     anchor: menu?.anchor,
     pointer: menu?.pointer,
     deleteScrollTop: menu?.deleteScrollTop,
-    open: (
-      anchor: HTMLButtonElement,
-      pointer?: PostMenuPointer,
-      deleteScrollTop?: number,
-    ) => {
-      claimSource?.();
-      setMenu({ anchor, pointer, deleteScrollTop, presentation });
-    },
+    open,
     close,
     ownsRoute,
     isCurrent,
@@ -249,22 +275,7 @@ export function usePostActionScope(
     notify(origin: HTMLElement, message: string, tone: "success" | "error") {
       if (isCurrent(origin)) reportFeedback(message, { route, tone });
     },
-    save(
-      postId: string,
-      desired: boolean,
-      origin: HTMLElement,
-      beforeSend?: () => void,
-    ) {
-      if (
-        !isCurrent(origin) ||
-        savingOwner.current !== account ||
-        account.isSavedPostPending(postId) ||
-        account.getSavedPostState(postId) !== !desired
-      )
-        return;
-      beforeSend?.();
-      void changeSaved(postId, desired);
-    },
+    save,
     userId,
     text,
   };

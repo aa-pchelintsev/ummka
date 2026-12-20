@@ -1158,6 +1158,8 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing message");
   const shown = within(row);
+  const palette = () => row.querySelector(".post-reaction-palette");
+  expect(palette()).toBeTruthy();
   fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 2\b/ }));
   fireEvent.click(shown.getByRole("button", { name: /^Reaction \+1, 1\b/ }));
   await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
@@ -1173,6 +1175,7 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
   expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
   expect(shown.getByRole("img", { name: /^Reaction \+1, 1\b/ })).toBeTruthy();
 
+  expect(palette()).toBeNull();
   account.readSavedTeamRoles.mockResolvedValue({
     systemRoles: "writer",
     definitions: [
@@ -1185,6 +1188,7 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
   account.setOnline(true);
   await shown.findByRole("button", { name: /^Reaction eyes, 2\b/ });
   expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(palette()).toBeTruthy();
   expect(account.readPostReactions).toHaveBeenCalledOnce();
   expect(account.addOwnReaction).not.toHaveBeenCalled();
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();
