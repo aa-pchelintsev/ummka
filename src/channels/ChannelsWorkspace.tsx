@@ -179,7 +179,6 @@ import { ProfileCardSettings } from "./profile-card-settings.ts";
 import { unclaimedGroupMentions } from "./published-mentions.ts";
 import {
   capturePublishedReadingOrigin,
-  type PublishedLinkLanding,
   type PublishedReadingOrigin,
   readingCollection,
 } from "./published-reading-history.ts";
@@ -190,7 +189,6 @@ import {
   resultBackLabel,
 } from "./ResultTraversalBar.tsx";
 import type { ThreadOpeningResult } from "./read-saved-thread.ts";
-import { restoreReadingLink } from "./restore-reading-link.ts";
 import { resultChannelLabels } from "./result-channel-labels.ts";
 import { SearchMark } from "./SearchMark.tsx";
 import { SidebarActionMenu, SidebarMenuItem } from "./SidebarActionMenu.tsx";
@@ -269,6 +267,7 @@ import {
   PublishedReactions,
   usePublishedReactions,
 } from "./use-published-reactions.ts";
+import { usePublishedReadingReturn } from "./use-published-reading-return.ts";
 import {
   type ActivityTab,
   useReactionActivity,
@@ -3710,7 +3709,6 @@ export function ChannelsWorkspace({
     serverUrl,
     userId,
   ]);
-  const landedReading = useRef<number | undefined>(undefined);
   const linkPlacement = position?.readingReturn;
   const visibleLinkPlacement =
     focusRequest?.requestId !== closedRequest &&
@@ -3720,55 +3718,22 @@ export function ChannelsWorkspace({
   const readingReady = readingInbox
     ? inbox.visible && selection?.post?.id === linkPlacement?.origin.rootId
     : timeline.focus?.requestId === focusRequest?.requestId;
-  const reportReadingLanding = useEffectEvent(
-    (id: number, notice?: PublishedLinkLanding) =>
-      readingReturn?.landed(id, notice),
-  );
-  useLayoutEffect(() => {
-    if (
-      !linkPlacement ||
-      !focusRequest ||
-      !readingReady ||
-      landedReading.current === focusRequest.requestId
-    )
-      return;
-    const id = focusRequest.requestId;
-    return restoreReadingLink(host, linkPlacement.origin, (notice) => {
-      landedReading.current = id;
-      reportReadingLanding(id, notice);
-    });
-  }, [focusRequest, linkPlacement, readingReady]);
-  const restoredReadingCollection = useRef<number | undefined>(undefined);
-  useLayoutEffect(() => {
-    if (
-      !linkPlacement ||
-      !focusRequest ||
-      restoredReadingCollection.current === focusRequest.requestId
-    )
-      return;
-    restoredReadingCollection.current = focusRequest.requestId;
-    setPage("conversation");
-    const collection = linkPlacement.origin.collection;
-    if (collection?.kind !== "workspace" || !savedButton.current) return;
-    collections.resumeRow(
-      collection.source,
-      collection.row,
-      savedButton.current,
-    );
+  usePublishedReadingReturn({
+    host,
+    focusRequest,
+    linkPlacement,
+    readingReady,
+    readingReturn,
+    onRestore(collection) {
+      setPage("conversation");
+      if (collection?.kind !== "workspace" || !savedButton.current) return;
+      collections.resumeRow(
+        collection.source,
+        collection.row,
+        savedButton.current,
+      );
+    },
   });
-  const lastReadingNotice = useRef(readingReturn?.notice);
-  useLayoutEffect(() => {
-    const notice = readingReturn?.notice;
-    if (lastReadingNotice.current === notice) return;
-    lastReadingNotice.current = notice;
-    if (notice !== "offline" && notice !== "failed" && notice !== "unavailable")
-      return;
-    const root = host.current;
-    (
-      root?.querySelector<HTMLElement>(".published-reading-back") ??
-      root?.querySelector<HTMLElement>(".published-reading-status")
-    )?.focus({ preventScroll: true });
-  }, [readingReturn?.notice]);
   function composer(
     rootId?: string,
     reader?: ReturnType<typeof openThreadReplyWindow>,
