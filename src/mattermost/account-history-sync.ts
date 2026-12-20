@@ -1458,11 +1458,21 @@ export function accountHistorySync(
         else if (connection && !rateLimited) quotes.resume();
       });
   }
-  function stopDrain() {
+  function stopDrain(departedChannel?: string) {
     quotes.invalidateCatalog();
     sharedReaction = undefined;
     clearTimeout(reactionRetry);
-    deferredReactions.clear();
+    // Rebuilding the catalog can restart the worker on the same connection.
+    // Keep signed ownership for surviving channels, but reset retry deadlines.
+    for (const [id, entry] of deferredReactions) {
+      if (
+        !connected ||
+        !entry.ownershipRevision ||
+        entry.channelId === departedChannel
+      )
+        deferredReactions.delete(id);
+      else entry.at = 0;
+    }
     waitingForHistory.clear();
     reactionRetry = undefined;
     if (!rateLimited || lifetime.aborted) {
@@ -1620,7 +1630,7 @@ export function accountHistorySync(
         notice.kind === "reconcile"
       ) {
         if (notice.kind === "ownChannelMembership") {
-          stopDrain();
+          stopDrain(notice.change === "left" ? notice.channelId : undefined);
           if (notice.change === "left") {
             catalog?.channels.delete(notice.channelId);
             for (const [id, address] of interruptedVisits)

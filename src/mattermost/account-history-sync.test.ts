@@ -2944,6 +2944,10 @@ test.each([
   "repeat",
   "initial failure",
   "retry failure",
+  "unrelated departure",
+  "reconcile",
+  "threadModeChanged",
+  "disconnect",
 ] as const)(
   "a page still in flight after a peer probe is rechecked without blocking other reactions (%s)",
   async (outcome) => {
@@ -3004,6 +3008,17 @@ test.each([
           kind: "reactions",
           addresses: [{ channelId, postId: rootId }],
         });
+      } else if (outcome === "unrelated departure") {
+        await sync.notice({
+          kind: "ownChannelMembership",
+          channelId: "z".repeat(26),
+          change: "left",
+        });
+      } else if (outcome === "reconcile" || outcome === "threadModeChanged") {
+        await sync.notice({ kind: outcome });
+      } else if (outcome === "disconnect") {
+        sync.online(false);
+        sync.online(true);
       } else if (outcome === "done" || outcome === "exact") {
         rows.set(rootId, { ...missing, action: outcome, peer: true });
         sync.historyChanged(channelId);
@@ -3013,7 +3028,7 @@ test.each([
       );
       expect(rows.size).toBe(0);
       expect(owner.probeReaction).toHaveBeenCalledTimes(
-        outcome === "repeat" ? 2 : 1,
+        outcome === "repeat" || outcome === "disconnect" ? 2 : 1,
       );
       expect(owner.reaction).toHaveBeenCalledTimes(outcome === "exact" ? 2 : 1);
       expect(store.finishReaction).toHaveBeenCalledTimes(4);
