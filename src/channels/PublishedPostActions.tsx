@@ -93,67 +93,60 @@ export function PublishedPostActions({
   const label = postTime
     ? `${text.actions} · ${author}, ${postTime.label}`
     : text.actions;
-  const buttons = useMemo(
-    () => (
-      <>
-        {!isMobile && (
-          <SaveButton
-            bookmark={bookmark}
-            onChange={(origin) => {
-              origin.focus({ preventScroll: true });
-              save(postId, !bookmark.filled, origin);
-            }}
-          />
-        )}
-        <button
-          type="button"
-          id={id}
-          className="timeline-post-actions"
-          aria-haspopup="dialog"
-          aria-controls={expanded ? `${id}-menu` : undefined}
-          aria-expanded={expanded}
-          data-post-tools-open={expanded || ownsPalette || undefined}
-          aria-label={label}
-          data-tooltip={text.actions}
-          onKeyDown={guardButtonActivation}
-          onClick={(e) => {
-            e.currentTarget.focus({ preventScroll: true });
-            open(
-              e.currentTarget,
-              e.detail > 0 ? { x: e.clientX, y: e.clientY } : undefined,
-            );
+  const saveButton = useMemo(
+    () =>
+      !isMobile && (
+        <SaveButton
+          bookmark={bookmark}
+          onChange={(origin) => {
+            origin.focus({ preventScroll: true });
+            save(postId, !bookmark.filled, origin);
           }}
+        />
+      ),
+    [bookmark, save, postId],
+  );
+  const menuButton = useMemo(
+    () => (
+      <button
+        type="button"
+        id={id}
+        className="timeline-post-actions"
+        aria-haspopup="dialog"
+        aria-controls={expanded ? `${id}-menu` : undefined}
+        aria-expanded={expanded}
+        data-post-tools-open={expanded || ownsPalette || undefined}
+        aria-label={label}
+        data-tooltip={text.actions}
+        onKeyDown={guardButtonActivation}
+        onClick={(e) => {
+          e.currentTarget.focus({ preventScroll: true });
+          open(
+            e.currentTarget,
+            e.detail > 0 ? { x: e.clientX, y: e.clientY } : undefined,
+          );
+        }}
+      >
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="currentColor"
         >
-          <svg
-            aria-hidden="true"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-          >
-            <circle cx="5" cy="12" r="1.8" />
-            <circle cx="12" cy="12" r="1.8" />
-            <circle cx="19" cy="12" r="1.8" />
-          </svg>
-        </button>
-      </>
+          <circle cx="5" cy="12" r="1.8" />
+          <circle cx="12" cy="12" r="1.8" />
+          <circle cx="19" cy="12" r="1.8" />
+        </svg>
+      </button>
     ),
-    [
-      bookmark,
-      save,
-      postId,
-      id,
-      expanded,
-      ownsPalette,
-      label,
-      text.actions,
-      open,
-    ],
+    [id, expanded, ownsPalette, label, text.actions, open],
   );
   return (
     <>
       <PostReactionToolbar post={reactionPost} surface={surface} />
-      {buttons}
+      {saveButton}
+      {menuButton}
       {anchor &&
         createPortal(
           <ActionDialog
