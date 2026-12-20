@@ -50,6 +50,37 @@ const emptySlice: Slice = {
   failed: false,
 };
 
+// Compare only on an outbox read. Native records are plain data, but
+// the active attempt also owns an AbortSignal used by the sending clock.
+function sameAttempt(previous: OutgoingMessage, next: OutgoingMessage) {
+  if (previous.userId !== next.userId || previous.message !== next.message)
+    return false;
+  const { state: before, message: _before, ...oldRecord } = previous.outgoing;
+  const { state: after, message: _after, ...newRecord } = next.outgoing;
+  if (before.kind !== after.kind) return false;
+  if (
+    before.kind === "sending" &&
+    after.kind === "sending" &&
+    (before.attempt.finished !== after.attempt.finished ||
+      before.attempt.startedAt !== after.attempt.startedAt ||
+      before.attempt.postId !== after.attempt.postId)
+  )
+    return false;
+  return (
+    JSON.stringify(before.actions) === JSON.stringify(after.actions) &&
+    JSON.stringify(oldRecord) === JSON.stringify(newRecord)
+  );
+}
+
+function retainAttempts(previous: OutgoingMessage[], next: OutgoingMessage[]) {
+  if (!previous.length || !next.length) return next;
+  const byId = new Map(previous.map((row) => [row.id, row]));
+  return next.map((row) => {
+    const prior = byId.get(row.id);
+    return prior && sameAttempt(prior, row) ? prior : row;
+  });
+}
+
 async function readOutgoingPages(
   connection: OutgoingAccount,
   channelId: string,
@@ -205,7 +236,10 @@ export function useConversationOutgoing({
             ),
           );
           const published = currentHistory();
-          setSlice({ ...result, records });
+          setSlice((previous) => ({
+            ...result,
+            records: retainAttempts(previous.records, records),
+          }));
           if (published.length && records.length) {
             const { matched } = conversationRows(
               published,

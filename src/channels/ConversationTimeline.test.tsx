@@ -258,6 +258,35 @@ test("shows one panel loading status until the first page arrives", async () => 
   await act(async () => {});
 });
 
+test("removing another attempt preserves a refused row until its available actions change", async () => {
+  const refusal = { status: 403, code: "denied", message: "Read only" };
+  const local = pending(1, { refusal });
+  const store = account([pending(2), local]);
+  const props = {
+    ...view,
+    connection: store.connection,
+    history: [],
+    placement: "timeline" as const,
+  };
+  const hook = renderHook(useConversationOutgoing, { initialProps: props });
+  await waitFor(() => expect(hook.result.current.messages).toHaveLength(2));
+  const attempt = hook.result.current.messages[0];
+  expect(attempt.outgoing?.state.actions.sendEdited).toBe(false);
+  store.saved.splice(0, 2, { ...local, files: [], refusal: { ...refusal } });
+  act(() => store.changed());
+  await waitFor(() => expect(hook.result.current.messages).toHaveLength(1));
+  expect(hook.result.current.messages[0]).toBe(attempt);
+  store.connection.getOutgoingPostState = (post) =>
+    outgoingRowState(post, undefined, true);
+  act(() => store.changed());
+  await waitFor(() =>
+    expect(
+      hook.result.current.messages[0].outgoing?.state.actions.sendEdited,
+    ).toBe(true),
+  );
+  expect(hook.result.current.messages[0]).not.toBe(attempt);
+});
+
 test("history changes reuse the outgoing row until the delivery attempt changes", async () => {
   const local = pending(1);
   const store = account([local]);
