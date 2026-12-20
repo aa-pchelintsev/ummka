@@ -35,8 +35,9 @@
   width: min(100%, 700px);
 }
 .quote-avatar {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   width: 24px;
   height: 24px;
@@ -58,7 +59,9 @@
 }
 /* Android 7 WebView lacks flex gap. Each line starts next to the avatar. */
 .quote-byline > * {
+  min-width: 0;
   margin-left: 7px;
+  word-wrap: break-word;
 }
 .quote-byline .timeline-bot {
   white-space: nowrap;
