@@ -95,3 +95,170 @@ fn open_test_deb() {
     }
     assert_eq!(default_handler(), "org.kde.ark.desktop");
 }
+
+#[test]
+fn retry_checks_the_lock_and_not_the_presence_of_the_file() {
+    let lock = tempfile::NamedTempFile::new().unwrap();
+    let other = tempfile::NamedTempFile::new().unwrap();
+    let files = [lock.path().to_str().unwrap()];
+    assert_eq!(locks_busy(&files), Some(false));
+    lock.as_file().lock().unwrap();
+    assert_eq!(locks_busy(&files), Some(true));
+    assert_eq!(locks_busy(&[other.path().to_str().unwrap()]), Some(false));
+    lock.as_file().unlock().unwrap();
+    assert_eq!(locks_busy(&files), Some(false));
+    assert_eq!(locks_busy(&["/missing/apt-lock"]), None);
+}
+
+fn offer() -> AptOffer {
+    AptOffer {
+        package: apt::Offer::parse(&format!("1.0.10 {}", "a".repeat(64))).unwrap(),
+        setup: "test".into(),
+    }
+}
+
+#[test]
+fn the_same_version_cannot_silently_change_bytes_between_checks() {
+    let mut slot = Some(offer());
+    let mut changed = offer();
+    changed.package.sha256 = "b".repeat(64);
+    assert_eq!(
+        remember_offer(&mut slot, Ok(Some(changed))),
+        Err(INVALID_PACKAGE.into())
+    );
+    assert!(slot.is_none());
+}
+
+#[test]
+fn an_automatic_check_preserves_recovery_but_invalid_metadata_stops_it() {
+    let mut slot = Some(offer());
+    for code in [
+        "deb-cancelled",
+        "deb-authorization",
+        "deb-busy",
+        "deb-space",
+    ] {
+        assert_eq!(
+            finish_apt_install(&mut slot, Err(code), Ok(None)),
+            Err(code.into())
+        );
+        assert!(remember_offer(&mut slot, Err("deb-network")).is_err());
+        assert_eq!(slot, Some(offer()));
+    }
+    assert!(remember_offer(&mut slot, Err(INVALID_SIGNATURE)).is_err());
+    assert!(slot.is_none());
+}
+
+#[test]
+fn unsafe_source_permissions_invalidate_an_earlier_offer() {
+    let mut slot = Some(offer());
+    assert!(remember_offer(&mut slot, Err("deb-permissions")).is_err());
+    assert!(slot.is_none());
+    slot = Some(offer());
+    assert_eq!(
+        finish_apt_install(&mut slot, Err("deb-permissions"), Ok(None)),
+        Err("deb-permissions".into())
+    );
+    assert!(slot.is_none());
+}
+
+#[test]
+fn only_the_installed_version_can_turn_an_operation_into_a_restart() {
+    let mut slot = Some(offer());
+    assert_eq!(
+        finish_apt_install(&mut slot, Ok(()), Ok(None)),
+        Err("deb-unknown".into())
+    );
+    assert!(slot.is_none());
+    slot = Some(offer());
+    assert_eq!(
+        finish_apt_install(&mut slot, Err("deb-busy"), Ok(Some("1.0.11".into()))),
+        Ok("1.0.11".into())
+    );
+    assert!(slot.is_none());
+}
+
+#[test]
+fn reserve_transport_needs_the_same_configuration_and_a_failed_request() {
+    let mut state = AptState::default();
+    let setup = Some("original".into());
+    assert_eq!(state.authorize(true, &None), Err("deb-changed"));
+    assert_eq!(state.authorize(true, &setup), Err("deb-changed"));
+    state.alternate = setup.clone();
+    assert_eq!(state.authorize(true, &setup), Ok(()));
+    assert_eq!(
+        state.authorize(true, &Some("changed".into())),
+        Err("deb-changed")
+    );
+    assert_eq!(state.authorize(true, &None), Err("deb-changed"));
+    assert_eq!(state.authorize(false, &setup), Ok(()));
+    let mut slot = Some(offer());
+    assert!(remember_offer(&mut slot, Err("deb-index-offline")).is_err());
+    assert_eq!(slot, Some(offer()));
+}
+
+#[test]
+fn conflicting_github_digest_blocks_retries_until_apt_confirms_the_original() {
+    let mut state = AptState::default();
+    let setup = Some(offer().setup);
+    let primary = |state: &mut AptState, result| state.checked(false, setup.clone(), result);
+    primary(&mut state, Ok(Some(offer()))).unwrap();
+    assert!(primary(&mut state, Err("deb-index-offline")).is_err());
+    state.authorize(true, &setup).unwrap();
+    let mut other = offer();
+    other.package.sha256 = "b".repeat(64);
+    assert_eq!(
+        state.checked(true, setup.clone(), Ok(Some(other.clone()))),
+        Err(INVALID_PACKAGE.into())
+    );
+    for check in [
+        Err("deb-index-offline"),
+        Ok(Some(other)),
+        Err("deb-index-offline"),
+    ] {
+        assert_eq!(state.authorize(true, &setup), Err("deb-changed"));
+        assert_eq!(primary(&mut state, check), Err(INVALID_PACKAGE.into()));
+        assert!(state.offer.is_none());
+        assert_eq!(state.pinned, Some(offer()));
+    }
+    primary(&mut state, Ok(Some(offer()))).unwrap();
+    assert_eq!(state.authorize(true, &setup), Err("deb-changed"));
+    assert!(primary(&mut state, Err("deb-index-offline")).is_err());
+    state.authorize(true, &setup).unwrap();
+    state.checked(true, setup, Ok(Some(offer()))).unwrap();
+}
+
+#[test]
+fn report_new_apt_errors_without_rearming_github_after_a_trust_failure() {
+    for reason in [INVALID_SIGNATURE, INVALID_PACKAGE] {
+        let setup = Some(offer().setup);
+        let mut state = AptState::default();
+        state.reject_untrusted(reason);
+        for fresh in [
+            "deb-permissions",
+            "deb-unconfigured",
+            "deb-held",
+            "deb-busy",
+        ] {
+            assert_eq!(
+                state.checked(false, setup.clone(), Err(fresh)),
+                Err(fresh.into())
+            );
+            assert_eq!(state.authorize(true, &setup), Err("deb-changed"));
+        }
+        assert_eq!(
+            state.checked(false, setup.clone(), Err("deb-index-offline")),
+            Err(reason.into())
+        );
+        assert_eq!(state.authorize(true, &setup), Err("deb-changed"));
+        state
+            .checked(false, setup.clone(), Ok(Some(offer())))
+            .unwrap();
+        assert!(
+            state
+                .checked(false, setup.clone(), Err("deb-index-offline"))
+                .is_err()
+        );
+        assert_eq!(state.authorize(true, &setup), Ok(()));
+    }
+}

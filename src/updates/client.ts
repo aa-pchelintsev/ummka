@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { isAndroid, targetPlatform } from "../build-platform";
 
@@ -6,15 +6,19 @@ import { captureUpdateCheck, type UpdateCheckMode } from "./telemetry";
 
 export type Offer = {
   appImage?: boolean;
+  apt?: boolean;
   version: string;
   downloaded: boolean;
   readOnlyVolume?: boolean;
 };
 export async function checkUpdate(
   mode: UpdateCheckMode,
+  github = false,
 ): Promise<Offer | null> {
   // Statistics must never delay the updater, including when storage is unavailable.
   void captureUpdateCheck(mode).catch(() => {});
+  if (github && targetPlatform === "linux")
+    return invoke("check_app_update", { github });
   if (!isAndroid) return invoke("check_app_update");
   const result = await invoke<Offer | Record<string, never>>(
     "plugin:app-updates|check",
@@ -28,6 +32,28 @@ export function downloadUpdate(version: string) {
     isAndroid ? "plugin:app-updates|download" : "download_app_update",
     { version },
   );
+}
+export type AptStage = "checking" | "downloading" | "installing" | "verifying";
+export async function installAptUpdate(
+  version: string,
+  report: (stage: AptStage) => void,
+  github = false,
+) {
+  const progress = new Channel<AptStage>();
+  progress.onmessage = report;
+  try {
+    return await invoke<string>("install_apt_update", {
+      version,
+      progress,
+      ...(github ? { github } : {}),
+    });
+  } finally {
+    // A queued progress event must never replace a confirmed result.
+    progress.onmessage = () => {};
+  }
+}
+export function debInstallerBusy() {
+  return invoke<boolean | null>("deb_installer_busy");
 }
 export function installedUpdate() {
   return invoke<string | null>("installed_app_update");

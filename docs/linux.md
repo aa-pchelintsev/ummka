@@ -35,13 +35,51 @@ Open **Ummka** from the applications menu as your normal user. Keep your desktop
 
 If you use 0.1.42 or earlier, quit Ummka and install the new deb once using the command above. This does not add an APT repository.
 
-Ummka checks GitHub at startup and once a day while visible. You can also choose **Settings → Application → Check now**. Select **Download** to fetch the deb and verify its signature and version. Select **Install** and confirm in your desktop’s deb installer. Keep Ummka open until installation finishes. If you cancel, you can select **Install** again without downloading the package again.
+By default, Ummka checks GitHub at startup and once a day while visible. You can also choose **Settings → Application → Check now**. Select **Download** to fetch the deb and verify its signature and version. Select **Install** and confirm in your desktop’s deb installer. Keep Ummka open until installation finishes. If you cancel, you can select **Install** again without downloading the package again.
 
 On KDE Plasma, **Install** opens KDE Discover even if Ark normally opens deb files. If Discover is unavailable, you can install the package manually with the command above.
 
-Once Linux confirms the new version, select **Restart**. Finish editing any message and send or remove draft attachments if prompted.
+If an archive manager opens, use the [terminal instructions](#install-or-update).
 
-You can turn off update statistics in the same settings. This does not affect update checks.
+The Ummka APT repository is in testing. The official address and signing key are pending. Installing the DEB does not add a package source. You can keep using GitHub without connecting APT. Releases through 0.1.55 always check GitHub in the app, even after you connect the source.
+
+In a release with in-app APT support, connecting the repository switches the next check to APT. If setup is incomplete, Ummka shows the problem and keeps the GitHub installer disabled. If you connect or disconnect the source with a card open, check again and confirm the new offer.
+
+When setup is available, follow the instructions in the official release and verify the signing key fingerprint. Keep your existing installation. APT can upgrade an older `ummka:amd64` package to the next higher version. On MX Linux 25.3 Xfce, use only the system update and restart. In-app APT updates are outside the scope of support on MX.
+
+- **System update.** Run `sudo apt update && sudo apt upgrade`. This upgrades all eligible packages. Leave Ummka running. It checks for a replacement when you return to its window and periodically while visible.
+- **Ummka only, in releases with in-app APT enabled.** Ummka checks the repository at startup and once a day while visible. For a manual check, choose **Settings → Application → Version and updates → Check now**. Select **Update** here or in the update card. Confirm in the system dialog if prompted. APT downloads Ummka and any required dependencies. Keep Ummka open while it checks, downloads and installs the update. If the offer changes, review the new version before selecting **Update** again.
+
+If the APT server is unreachable, choose **Check GitHub** to look for a release. Review its version before choosing **Update from GitHub**. If APT already offered a version but could not download Ummka, choose **Update from GitHub** to get that exact package. The system may ask you to authorize the new attempt. APT still installs Ummka and its required dependencies. Your next regular check uses APT.
+
+A problem with a dependency, the source settings, permissions or a signature must be resolved first. Ummka never switches sources automatically.
+
+Select **Restart** when Linux confirms the new version. Finish editing any message and send or remove draft attachments if prompted.
+
+#### Troubleshoot APT
+
+Wait for other package managers to finish before retrying. If Ummka is on hold, check with the administrator who set the hold. If a key, signature, source or version fails verification, stop and check the official release instructions. Do not disable verification.
+
+To disconnect, first confirm that `/etc/apt/sources.list.d/ummka.sources`, `/etc/apt/keyrings/ummka.gpg` and `/etc/apt/preferences.d/ummka.pref` belong to the Ummka source. Remove only those files and run `sudo apt update`. Ummka stays installed and checks GitHub next time.
+
+If Ummka reports a permissions problem, ask your administrator to check the source, keyring and preferences files and their parent directories. Ummka requires root ownership and rejects group or public write access, even for the `root` group. This can prevent in-app updates on MX Linux 25.3. Ummka leaves system permissions unchanged. After the administrator verifies the source, you can still update through the system package manager.
+
+On minimal desktops, including some Hyprland sessions, the system dialog needs `pkexec` and an active polkit authentication agent. If authorization is unavailable, you can update from a terminal. After connecting the repository, refresh the indexes and check the candidate version and source.
+
+```sh
+sudo apt update
+apt-cache policy ummka:amd64
+```
+
+If the refresh succeeded and the candidate comes from the expected source, run the following command. Review the proposed changes before confirming.
+
+```sh
+sudo apt install --only-upgrade --no-remove --no-install-recommends ummka:amd64
+```
+
+If APT reports an interrupted installation, use `dpkg --audit` to identify unfinished packages. Ask your administrator to finish configuring them before retrying. If the result is unclear, check `dpkg-query -W ummka:amd64` and select **Check now** in Ummka.
+
+You can turn off update statistics under **Settings → Application**. This does not affect update checks.
 
 Updates retain your account, local history and drafts. If you used the development preview, sign in once. Your preview data remains in its separate profile.
 

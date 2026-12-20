@@ -187,3 +187,30 @@
 .app-update-card[data-reading-overlay]:not([data-positioned]) button {
   visibility: hidden;
 }
+
+.update-guide {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.settings-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Keep the first and last line equally far from the card edge, including
+   wrapped actions and messages with a guide but no action button. */
+.app-update-card[data-deb] .update-card-body {
+  padding-bottom: var(--corner);
+}
+.app-update-card[data-deb]
+  .update-card-body:not(:has(button:not(.update-dismiss, [hidden])))
+  p {
+  min-height: 0;
+  padding-bottom: calc(var(--hit) / 2 - 9px);
+}
+.app-update-card[data-deb] .update-card-body button:not(.update-dismiss) {
+  padding-block: calc(var(--hit) / 2 - 12px);
+}

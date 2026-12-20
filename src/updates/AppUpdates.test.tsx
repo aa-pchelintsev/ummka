@@ -75,6 +75,22 @@ function click(label: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
 }
 const available: Offer = { version: "0.1.8", downloaded: false };
+test("updates mount on Android WebViews without Object.hasOwn", async () => {
+  vi.mocked(checkUpdate).mockResolvedValue(available);
+  const hasOwn = Object.hasOwn;
+  try {
+    Object.hasOwn = undefined as unknown as typeof Object.hasOwn;
+    render(
+      <AppUpdates language="ru">
+        <UpdateSettings language="ru" />
+      </AppUpdates>,
+    );
+  } finally {
+    Object.hasOwn = hasOwn;
+  }
+  await screen.findByText("Скачать");
+});
+
 test("an arriving release leaves focus in the editor and stays dismissed until the next check", async () => {
   let found!: (offer: Offer) => void;
   vi.mocked(checkUpdate)

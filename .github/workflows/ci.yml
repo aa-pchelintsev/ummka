@@ -228,6 +228,8 @@ jobs:
       - run: make package-linux-candidate
         env:
           UMMKA_RELEASE_UPDATES: ${{ github.ref_type == 'tag' && '1' || '' }}
+          # Let future DEBs use APT on opted-in systems only after verifying the deployed repository.
+          UMMKA_DEB_APT_UPDATES: ${{ github.repository == 'muxx/ummka' && github.ref_type == 'tag' && vars.UMMKA_APT_ENABLED == 'true' && vars.UMMKA_DEB_APT_UPDATES == 'true' && '1' || '' }}
       - name: Check graphical installation with standard and extra codecs
         run: sh scripts/check-linux-codecs.sh "artifacts/ummka-linux-candidate-$(dpkg --print-architecture).deb"
       - name: Install and open the Debian package

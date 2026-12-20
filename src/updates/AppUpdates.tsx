@@ -17,6 +17,7 @@ import {
   updatesFromGitHub,
   usesMacOSOverlay,
 } from "../build-platform";
+import { guardButtonActivation } from "../controls/button-activation";
 import { openDialog, watchDialogs } from "../controls/open-dialog";
 import {
   returnWindowFocus,
@@ -26,12 +27,21 @@ import type { EntryLanguage } from "../entry/language";
 import {
   checkUpdate,
   downloadUpdate,
+  installAptUpdate,
   installedUpdate,
   installUpdate,
   nativeUpdateMenu,
   openInstallSettings,
   restartUpdate,
 } from "./client";
+import {
+  type DebGuide,
+  type DebPhase,
+  debMessages,
+  InstallationGuide,
+  isDebPhase,
+  usePackageLock,
+} from "./deb";
 import {
   setUpdateStatistics,
   sharesUpdateStatistics,
@@ -46,6 +56,7 @@ const words = {
     current: `Установлена Ummka ${version}`,
     checking: "Проверяем обновления…",
     offer: (v: string) => `Доступна Ummka ${v}`,
+    update: "Обновить",
     download: "Скачать",
     downloading: (v: string) => `Загружаем Ummka ${v}…`,
     ready: (v: string) => `Ummka ${v} загружена`,
@@ -76,6 +87,7 @@ const words = {
     current: `Ummka ${version} is up to date`,
     checking: "Checking for updates…",
     offer: (v: string) => `Ummka ${v} is available`,
+    update: "Update",
     download: "Download",
     downloading: (v: string) => `Downloading Ummka ${v}…`,
     ready: (v: string) => `Ummka ${v} downloaded`,
@@ -108,6 +120,9 @@ type Phase =
   | "downloading"
   | "ready"
   | "installed"
+  | DebPhase
+  | "deb-github"
+  | "deb-downloading"
   | "opening"
   | "applying"
   | "files"
@@ -124,6 +139,7 @@ type CheckSource = "card" | "settings" | "automatic";
 type Notice = {
   text: string;
   action?: string;
+  guide?: DebGuide;
   run?: (saveDrafts?: SaveUpdateDrafts) => void;
 };
 type StatisticsSetting = {
@@ -142,9 +158,11 @@ const Updates = createContext<{
   notice: Notice | null;
   settingsNotice: Notice | null;
   settingsRef: (section: HTMLElement | null) => void;
+  deb: boolean;
   appImageInstalled: boolean;
   refreshing: boolean;
   installing: boolean;
+  checkDisabled: boolean;
   foreground: boolean;
   offeredVersion?: string;
   language: EntryLanguage;
@@ -185,29 +203,42 @@ export function UpdateSettings({
               ? "Ummka проверяет обновления при запуске и раз в сутки."
               : "Ummka checks at startup and once a day."}
           </p>
-          <p role="status">{notice?.text}</p>
+          <p role="status">
+            {notice?.text}
+            {notice?.guide && (
+              <InstallationGuide
+                language={language}
+                state={notice.guide}
+                actionRef={actionRef}
+              />
+            )}
+          </p>
           <button
             type="button"
             className="form-action"
             ref={checkButton}
-            disabled={update.installing}
+            onKeyDown={(event) => guardButtonActivation(event)}
+            disabled={update.checkDisabled}
             onClick={() => update.check("settings")}
           >
             {words[language].menu}
           </button>
           {notice?.action && (
-            <button
-              type="button"
-              className="form-action"
-              ref={actionRef}
-              aria-disabled={update.refreshing || !notice.run || undefined}
-              onClick={() => {
-                if (!update.refreshing && notice.run)
-                  update.runInSettings(notice.run, saveDrafts);
-              }}
-            >
-              {notice.action}
-            </button>
+            <div className="settings-update-actions">
+              <button
+                type="button"
+                className="form-action"
+                ref={actionRef}
+                onKeyDown={(event) => guardButtonActivation(event, !notice.run)}
+                aria-disabled={update.refreshing || !notice.run || undefined}
+                onClick={() => {
+                  if (!update.refreshing && notice.run)
+                    update.runInSettings(notice.run, saveDrafts);
+                }}
+              >
+                {notice.action}
+              </button>
+            </div>
           )}
           {statisticsConfigured && (
             <>
@@ -464,6 +495,7 @@ export function UpdateNotice({
           previousFocus.current = from;
         }
       }}
+      data-deb={update.deb || undefined}
       className={notice ? "app-update-card" : "app-update-idle"}
       data-foreground-overlay={foregroundOverlay || undefined}
       data-reading-overlay={
@@ -490,6 +522,13 @@ export function UpdateNotice({
           ) : (
             !measuring && notice?.text
           )}
+          {!measuring && notice?.guide && (
+            <InstallationGuide
+              language={update.language}
+              state={notice.guide}
+              actionRef={actionRef}
+            />
+          )}
         </p>
         {notice && (
           <span className="update-card-actions" ref={controlsRef}>
@@ -497,6 +536,7 @@ export function UpdateNotice({
               <button
                 type="button"
                 ref={actionRef}
+                onKeyDown={(event) => guardButtonActivation(event, !notice.run)}
                 aria-disabled={!notice.run || undefined}
                 onClick={() => notice.run?.(saveDrafts)}
               >
@@ -506,6 +546,9 @@ export function UpdateNotice({
             <button
               ref={close}
               className="update-dismiss"
+              onKeyDown={(event) =>
+                guardButtonActivation(event, update.installing)
+              }
               aria-disabled={update.installing || undefined}
               type="button"
               aria-label={w.hide}
@@ -567,10 +610,26 @@ function UpdateProvider({
   const busy = useRef(false);
   const downloaded = useRef(false);
   const appImage = useRef(false);
+  const apt = useRef(false);
   const pendingCheck = useRef<CheckSource | null>(null);
   const dismissed = useRef(false);
   const last = useRef(0);
   const installing = phase === "applying";
+  const deb = linux && apt.current;
+  const debPending =
+    phase === "deb-authorizing" ||
+    phase === "deb-checking" ||
+    phase === "deb-downloading" ||
+    phase === "deb-installing" ||
+    phase === "deb-verifying" ||
+    phase === "deb-busy";
+  const debRecoveryVersion =
+    deb &&
+    phase !== "deb-archive-offline" &&
+    (isDebPhase(phase) || phase === "failedInstall")
+      ? versionOffered
+      : null;
+  usePackageLock(phase === "deb-busy", setPhase);
   useLayoutEffect(() => {
     if (!installing) return;
     // The update card sits outside the inert workspace. Its keys must not navigate underneath it.
@@ -603,6 +662,9 @@ function UpdateProvider({
     setPhase("installed");
     if (!dismissed.current) setCardSource("automatic");
   }, [linux, restartVersion]);
+  useEffect(() => {
+    if (phase === "deb-free") void refreshInstalled();
+  }, [phase, refreshInstalled]);
   const installLinux = useCallback(async (version: string) => {
     await installUpdate(version);
     if (appImage.current) {
@@ -620,14 +682,18 @@ function UpdateProvider({
         downloaded.current = true;
         if (appImage.current) await installLinux(version);
         else setPhase("ready");
-      } catch {
-        setPhase(downloaded.current ? "failedInstall" : "failedDownload");
+      } catch (error) {
+        if (linux && !appImage.current && error === "deb-changed") return true;
+        if (linux && isDebPhase(error)) setPhase(error);
+        else setPhase(downloaded.current ? "failedInstall" : "failedDownload");
       }
+      return false;
     },
-    [installLinux],
+    [installLinux, linux],
   );
   const check = useCallback(
-    async (source: CheckSource) => {
+    async (source: CheckSource, github = false) => {
+      if (debPending) return;
       const manual = source !== "automatic";
       function showResult(origin: CheckSource | null) {
         setCardSource(dismissed.current ? null : origin);
@@ -668,16 +734,30 @@ function UpdateProvider({
             return;
           }
         }
-        const result = await checkUpdate(manual ? "manual" : "automatic");
+        const result = github
+          ? await checkUpdate("manual", true)
+          : await checkUpdate(manual ? "manual" : "automatic");
+        // Preserve recovery for the same version. The host rejects a changed digest.
+        if (
+          pendingCheck.current === "automatic" &&
+          result &&
+          result.apt &&
+          result.version === debRecoveryVersion
+        ) {
+          showResult("automatic");
+          return;
+        }
         downloaded.current = result?.downloaded ?? false;
         setVersionOffered(result?.version ?? "");
+        apt.current = linux && result?.apt === true && !result.appImage;
         appImage.current = linux && !!result?.appImage;
         if (appImage.current && result) {
           await downloadOffer(result.version);
           showResult(pendingCheck.current);
           return;
         }
-        if (result?.readOnlyVolume) setPhase("moveApp");
+        if (github && result?.apt) setPhase("deb-github");
+        else if (result?.readOnlyVolume) setPhase("moveApp");
         else
           setPhase(
             result ? (result.downloaded ? "ready" : "offer") : "current",
@@ -687,8 +767,17 @@ function UpdateProvider({
             ? pendingCheck.current
             : null,
         );
-      } catch {
-        if (pendingCheck.current !== "automatic") {
+      } catch (error) {
+        if (linux && typeof error === "string" && error.startsWith("deb-")) {
+          // A check can switch away from GitHub while a verified DEB is
+          // still in memory. An APT failure must not offer that installer.
+          downloaded.current = false;
+          apt.current = true;
+          setVersionOffered("");
+          const fallback = error === "deb-changed" ? "failedCheck" : "deb-apt";
+          setPhase(isDebPhase(error) ? error : fallback);
+          showResult(pendingCheck.current);
+        } else if (pendingCheck.current !== "automatic") {
           setPhase("failedCheck");
           showResult(pendingCheck.current);
         } else {
@@ -702,7 +791,7 @@ function UpdateProvider({
         setRefreshing(false);
       }
     },
-    [downloadOffer, linux, restartVersion],
+    [debPending, debRecoveryVersion, downloadOffer, linux, restartVersion],
   );
   useEffect(() => {
     if (!linux) return;
@@ -734,28 +823,53 @@ function UpdateProvider({
     dismissed.current = true;
     setCardSource(null);
   };
+  const recheckOffer = () => {
+    downloaded.current = false;
+    setVersionOffered("");
+    void check(dismissed.current ? "settings" : "card");
+  };
   const download = async () => {
     if (!versionOffered || busy.current) return;
     busy.current = true;
+    let changed = false;
     try {
-      await downloadOffer(versionOffered);
+      changed = await downloadOffer(versionOffered);
     } finally {
       busy.current = false;
     }
+    if (changed) recheckOffer();
   };
   const install = async (saveDrafts?: SaveUpdateDrafts) => {
     if ((!versionOffered && !restartVersion) || busy.current) return;
     busy.current = true;
     if (linux && !restartVersion) {
-      setPhase("opening");
+      const github = phase === "deb-github" || phase === "deb-archive-offline";
+      setPhase(deb ? "deb-authorizing" : "opening");
+      let changed = false;
       try {
-        await installLinux(versionOffered);
-      } catch {
-        setPhase("failedInstall");
+        if (deb) {
+          const installed = await installAptUpdate(
+            versionOffered,
+            (stage) => setPhase(`deb-${stage}` as const),
+            github,
+          );
+          setRestartVersion(installed);
+          setPhase("installed");
+        } else {
+          await installLinux(versionOffered);
+        }
+      } catch (error) {
+        // A reserve attempt is a one-off. Retry starts with APT again.
+        if (github) setVersionOffered("");
+        if (error === "deb-changed") changed = true;
+        else if (isDebPhase(error)) setPhase(error);
+        else setPhase(deb ? "deb-unknown" : "failedInstall");
       } finally {
         busy.current = false;
-        if (!appImage.current) void refreshInstalled();
+        if (!changed && !deb && !appImage.current) void refreshInstalled();
       }
+      // Never install a replacement version without a fresh user decision.
+      if (changed) recheckOffer();
       return;
     }
     setPhase("applying");
@@ -791,10 +905,78 @@ function UpdateProvider({
   };
   const w = words[language];
   function notice(surface: "card" | "settings"): Notice | null {
+    const fromGitHub =
+      language === "ru" ? "Обновить с GitHub" : "Update from GitHub";
+    if (phase === "deb-github") {
+      const text =
+        language === "ru"
+          ? `На GitHub доступна Ummka ${versionOffered}`
+          : `Ummka ${versionOffered} is available on GitHub`;
+      return { text, action: fromGitHub, run: install };
+    }
+    if (isDebPhase(phase)) {
+      const text = debMessages[phase][language].replace(
+        "{version}",
+        versionOffered,
+      );
+      const retry = deb && versionOffered ? install : () => void check(surface);
+      switch (phase) {
+        case "deb-index-offline":
+          return {
+            text,
+            action: language === "ru" ? "Проверить на GitHub" : "Check GitHub",
+            run: () => void check(surface, true),
+          };
+        case "deb-archive-offline":
+          return { text, action: fromGitHub, run: install };
+        case "deb-authorizing":
+        case "deb-checking":
+        case "deb-installing":
+        case "deb-verifying":
+          return { text, action: w.update };
+        case "deb-cancelled":
+          if (!versionOffered && surface === "settings") return { text };
+          return {
+            text,
+            action: versionOffered ? w.update : w.menu,
+            run: retry,
+          };
+        case "deb-unconfigured":
+          return { text, guide: "connect" };
+        case "deb-held":
+          return { text, guide: "recover" };
+        case "deb-invalid":
+        case "deb-identity":
+        case "deb-permissions":
+        case "deb-unknown":
+          return surface === "card"
+            ? {
+                text,
+                action: w.menu,
+                run: () => void check(surface),
+                guide: "recover",
+              }
+            : { text, guide: "recover" };
+        case "deb-busy":
+          return { text, action: w.retry };
+        case "deb-free":
+          return { text, action: w.retry, run: retry };
+        default:
+          return { text, action: w.retry, run: retry, guide: "recover" };
+      }
+    }
     switch (phase) {
       case null:
         return null;
+      case "deb-downloading":
+        return { text: w.downloading(versionOffered), action: w.update };
       case "offer":
+        if (deb)
+          return {
+            text: w.offer(versionOffered),
+            action: w.update,
+            run: install,
+          };
         return {
           text: w.offer(versionOffered),
           action: w.download,
@@ -819,11 +1001,15 @@ function UpdateProvider({
           run: install,
         };
       case "opening":
+        return {
+          text: w.ready(versionOffered),
+          action: w.install,
+        };
       case "ready":
         return {
           text: w.ready(versionOffered),
           action: isAndroid || linux ? w.install : w.restart,
-          run: phase === "opening" ? undefined : install,
+          run: install,
         };
       case "permission":
         return { text: w.permission, action: w.settings, run: install };
@@ -858,22 +1044,17 @@ function UpdateProvider({
       case "failedRestart":
         return { text: w.failedRestart, action: w.retryRestart, run: install };
       case "failedInstall":
-        return {
-          text: w.failedInstall,
-          action: w.retry,
-          run: install,
-        };
+        return { text: w.failedInstall, action: w.retry, run: install };
       default:
         return { text: w[phase] };
     }
   }
   const settingsNotice = notice("settings");
   const appImageInstalled = appImage.current && Boolean(restartVersion);
-  // An installed AppImage needs a Restart action even if Application closed
-  // while the download or replacement was in progress.
+  // Keep one visible status when switching between Settings and the workspace.
   const showCard = appImageInstalled
     ? !settingsSection
-    : cardSource !== "settings";
+    : cardSource !== "settings" && !(deb && settingsSection);
   const currentNotice = cardSource && showCard ? notice("card") : null;
   if (currentNotice && refreshing) currentNotice.run = undefined;
   return (
@@ -883,16 +1064,22 @@ function UpdateProvider({
         saveStatistics,
         check,
         runInSettings(action, saveDrafts) {
-          dismissed.current = true;
-          setCardSource("settings");
+          const announce = deb && !restartVersion;
+          dismissed.current = !announce;
+          setCardSource(announce ? "automatic" : "settings");
           action(saveDrafts);
         },
         dismiss,
         installing,
+        checkDisabled:
+          installing ||
+          debPending ||
+          (deb && phase === "checking" && refreshing),
         notice: currentNotice,
         settingsNotice,
         settingsRef: setSettingsSection,
         appImageInstalled,
+        deb,
         refreshing,
         foreground: cardSource === "card",
         offeredVersion:

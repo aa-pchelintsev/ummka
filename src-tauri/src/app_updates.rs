@@ -25,6 +25,8 @@ pub mod linux;
 pub struct PendingUpdate {
     candidate: Mutex<Option<Candidate>>,
     #[cfg(target_os = "linux")]
+    apt: Mutex<linux::AptState>,
+    #[cfg(target_os = "linux")]
     installers: std::sync::Mutex<linux::Installers>,
 }
 
@@ -41,6 +43,8 @@ pub struct Offer {
     read_only_volume: bool,
     #[cfg(target_os = "linux")]
     app_image: bool,
+    #[cfg(target_os = "linux")]
+    apt: bool,
 }
 
 #[cfg(target_os = "macos")]
@@ -88,8 +92,33 @@ pub fn set_update_menu<R: Runtime>(
 pub async fn check_app_update<R: Runtime>(
     app: AppHandle<R>,
     pending: State<'_, PendingUpdate>,
+    github: Option<bool>,
 ) -> Result<Option<Offer>, String> {
+    // Both installers take this lock. Do not retain an actionable offer
+    // from the previous source, even if checking the new one fails.
     let mut slot = pending.candidate.lock().await;
+    #[cfg(target_os = "linux")]
+    if linux::uses_apt() {
+        *slot = None;
+        return linux::check_apt_update(&pending, github == Some(true))
+            .await
+            .map(|offer| {
+                offer.map(|version| Offer {
+                    version,
+                    downloaded: false,
+                    read_only_volume: false,
+                    app_image: false,
+                    apt: true,
+                })
+            });
+    }
+    #[cfg(target_os = "linux")]
+    {
+        *pending.apt.lock().await = Default::default();
+    }
+    if github == Some(true) {
+        return Err("deb-changed".into());
+    }
     let builder = app.updater_builder();
     #[cfg(target_os = "linux")]
     let builder = builder.target(if linux::appimage::active() {
@@ -108,6 +137,11 @@ pub async fn check_app_update<R: Runtime>(
         .check()
         .await
         .map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    if linux::uses_apt() {
+        *slot = None;
+        return Err("deb-changed".into());
+    }
     *slot = update.map(|update| {
         let archive = slot
             .take()
@@ -129,6 +163,8 @@ pub async fn check_app_update<R: Runtime>(
         read_only_volume: false,
         #[cfg(target_os = "linux")]
         app_image: linux::appimage::active(),
+        #[cfg(target_os = "linux")]
+        apt: false,
         #[cfg(target_os = "macos")]
         read_only_volume: read_only_volume(&executable).map_err(|e| e.to_string())?,
     }))
@@ -153,6 +189,8 @@ pub async fn download_app_update(
         .filter(|c| c.update.version == version)
         .ok_or("update changed")?;
     #[cfg(target_os = "linux")]
+    linux::guard_github_deb(&candidate.update.current_version).await?;
+    #[cfg(target_os = "linux")]
     let asset = if linux::appimage::active() {
         linux::appimage::ASSET
     } else {
@@ -164,6 +202,10 @@ pub async fn download_app_update(
     {
         return Err("unexpected Linux package URL".into());
     }
+    #[cfg(target_os = "linux")]
+    if !linux::appimage::active() && candidate.archive.is_some() {
+        return Ok(());
+    }
     candidate.archive = Some(std::sync::Arc::new(
         candidate
             .update
@@ -171,6 +213,13 @@ pub async fn download_app_update(
             .await
             .map_err(|e| e.to_string())?,
     ));
+    #[cfg(target_os = "linux")]
+    if let Err(reason) = linux::guard_github_deb(&candidate.update.current_version).await {
+        if reason == "deb-changed" {
+            *slot = None;
+        }
+        return Err(reason);
+    }
     Ok(())
 }
 
