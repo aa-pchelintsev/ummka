@@ -26,6 +26,7 @@ import {
   articleKey,
   conversationRows,
   type OutgoingPlacement,
+  outgoingMessage,
 } from "./conversation-rows.ts";
 import { outgoingDescription } from "./outgoing-copy.ts";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
@@ -257,6 +258,32 @@ test("shows one panel loading status until the first page arrives", async () => 
   await act(async () => {});
 });
 
+test("history changes reuse the outgoing row until the delivery attempt changes", async () => {
+  const local = pending(1);
+  const store = account([local]);
+  const props = {
+    ...view,
+    connection: store.connection,
+    history: [server("prior", 0)],
+    placement: "timeline" as const,
+  };
+  const hook = renderHook(useConversationOutgoing, { initialProps: props });
+  await waitFor(() => expect(hook.result.current.messages).toHaveLength(2));
+  const attempt = hook.result.current.messages[1];
+  expect(attempt.outgoing?.pendingId).toBe(local.pendingId);
+  hook.rerender({
+    ...props,
+    history: [server("later", 3), server("prior", 2)],
+  });
+  expect(hook.result.current.messages[0]).toBe(attempt);
+  store.saved[0] = { ...local, attempt: 2 };
+  act(() => store.changed());
+  await waitFor(() =>
+    expect(hook.result.current.messages[0].outgoing?.attempt).toBe(2),
+  );
+  expect(hook.result.current.messages[0]).not.toBe(attempt);
+});
+
 test("preserves both tie orders and matches only a confirmed post of the same author, room and root", () => {
   const records = [
     pending(5, { confirmedPostId: "reply" }),
@@ -273,10 +300,15 @@ test("preserves both tie orders and matches only a confirmed post of the same au
     server("tie-first", 1),
     server("tie-second", 1),
   ];
-  const localRows = records.map((post) => ({
-    ...post,
-    state: outgoingRowState(post, undefined, true),
-  }));
+  const localRow = (post: PendingPost) =>
+    outgoingMessage(
+      {
+        ...post,
+        state: outgoingRowState(post, undefined, true),
+      },
+      "me",
+    );
+  const localRows = records.map(localRow);
   const shown = conversationRows(
     history,
     localRows,
@@ -312,7 +344,7 @@ test("preserves both tie orders and matches only a confirmed post of the same au
   ).toEqual(history.map((p) => p.id).reverse());
   const sameText = conversationRows(
     [server("different", 1)],
-    [{ ...pending(1), state: outgoingRowState(pending(1), undefined, true) }],
+    [localRow(pending(1))],
     "general",
     null,
     "me",

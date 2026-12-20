@@ -4,8 +4,9 @@ import type { PendingPost } from "../mattermost/account-delivery.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
 import {
   conversationRows,
+  type OutgoingMessage,
   type OutgoingPlacement,
-  type OutgoingRow,
+  outgoingMessage,
   type TimelineMessage,
 } from "./conversation-rows.ts";
 import { outgoingCopy } from "./outgoing-copy.ts";
@@ -36,7 +37,7 @@ type Props = {
   sessionIssue: (issue: "session" | "unauthorized") => void;
 };
 type Slice = {
-  records: OutgoingRow[];
+  records: OutgoingMessage[];
   more: boolean;
   pages: number;
   failed: boolean;
@@ -81,13 +82,13 @@ function useArticleKeys(
   rows: TimelineMessage[],
   afterGap: TimelineMessage[],
   userId: string,
-  records: OutgoingRow[],
+  records: OutgoingMessage[],
 ) {
   type Article = { key: string; localId?: string };
   const [previous, remember] = useState(() => new Map<string, Article>());
   const { keys, result } = useMemo(() => {
     const keys = new Map<string, Article>();
-    const pending = new Set(records.map((post) => post.pendingId));
+    const pending = new Set(records.map((post) => post.id));
     // A replacement in the same commit must not reuse a departing
     // article: React can still have focus on one of its links.
     const reserved = new Set(
@@ -166,7 +167,7 @@ export function useConversationOutgoing({
         userId,
         placement,
       ),
-    [history, visible, channelId, rootId, userId, placement],
+    [history, visible.records, channelId, rootId, userId, placement],
   );
   const currentHistory = useEffectEvent(() => history);
   useEffect(() => {
@@ -195,10 +196,15 @@ export function useConversationOutgoing({
           if (requested) continue;
           // A receipt and its in-flight flag must describe the same read. A
           // render during the next SQLite read still owns this whole snapshot.
-          const records = result.records.map((post) => ({
-            ...post,
-            state: connection.getOutgoingPostState(post),
-          }));
+          const records = result.records.map((post) =>
+            outgoingMessage(
+              {
+                ...post,
+                state: connection.getOutgoingPostState(post),
+              },
+              userId,
+            ),
+          );
           const published = currentHistory();
           setSlice({ ...result, records });
           if (published.length && records.length) {
@@ -250,18 +256,21 @@ export function useConversationOutgoing({
         setSlice((previous) => ({
           ...previous,
           records: previous.records.map((row) =>
-            row.pendingId === accepted.pendingId &&
-            row.attempt <= accepted.attempt &&
-            !row.confirmedPostId
-              ? {
-                  ...row,
-                  attempt: accepted.attempt,
-                  state: {
-                    kind: "sending",
-                    actions: {},
-                    attempt: accepted.active,
+            row.id === accepted.pendingId &&
+            row.outgoing.attempt <= accepted.attempt &&
+            !row.outgoing.confirmedPostId
+              ? outgoingMessage(
+                  {
+                    ...row.outgoing,
+                    attempt: accepted.attempt,
+                    state: {
+                      kind: "sending",
+                      actions: {},
+                      attempt: accepted.active,
+                    },
                   },
-                }
+                  userId,
+                )
               : row,
           ),
         }));

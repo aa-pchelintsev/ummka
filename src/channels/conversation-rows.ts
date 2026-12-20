@@ -24,10 +24,30 @@ export function articleKey(post: TimelineMessage) {
 
 export type OutgoingPlacement = "timeline" | "afterGap" | "hidden";
 
+export type OutgoingMessage = Extract<
+  TimelineMessage,
+  { outgoing: OutgoingRow }
+>;
+
+export function outgoingMessage(
+  post: OutgoingRow,
+  userId: string,
+): OutgoingMessage {
+  return {
+    id: post.pendingId,
+    createAt: post.createdAt,
+    editAt: 0,
+    isPinned: false,
+    message: post.message,
+    userId,
+    outgoing: post,
+  };
+}
+
 /** Both inputs are newest first. The server owns tie order and SQLite owns the order of local attempts. */
 export function conversationRows(
   history: readonly Saved[],
-  pending: readonly OutgoingRow[],
+  pending: readonly OutgoingMessage[],
   channelId: string,
   rootId: string | null,
   userId: string,
@@ -35,7 +55,8 @@ export function conversationRows(
 ) {
   const confirmed = new Map<string, PendingPost>();
   const scoped = pending.filter(
-    (post) => post.channelId === channelId && post.rootId === rootId,
+    ({ outgoing }) =>
+      outgoing.channelId === channelId && outgoing.rootId === rootId,
   );
   // Prefer a stored pairing if a retry created another server post.
   const echoes = new Map<string, string>();
@@ -48,7 +69,7 @@ export function conversationRows(
         row.rootId === rootId
       )
         echoes.set(row.pendingPostId, row.id);
-  for (const post of scoped) {
+  for (const { outgoing: post } of scoped) {
     const id =
       post.confirmedPostId ??
       echoes.get(post.pendingId) ??
@@ -81,22 +102,14 @@ export function conversationRows(
   let index = 0;
   if (placement !== "hidden") {
     for (let i = scoped.length - 1; i >= 0; i--) {
-      const post = scoped[i];
+      const post = scoped[i].outgoing;
       if (matchedAttempts.has(post.pendingId)) continue;
       if (placement === "timeline") {
         while (index < saved.length && saved[index].createAt <= post.createdAt)
           messages.push(saved[index++]);
       }
       const target = placement === "afterGap" ? afterGap : messages;
-      target.push({
-        id: post.pendingId,
-        createAt: post.createdAt,
-        editAt: 0,
-        isPinned: false,
-        message: post.message,
-        userId,
-        outgoing: post,
-      });
+      target.push(scoped[i]);
     }
   }
   while (index < saved.length) messages.push(saved[index++]);

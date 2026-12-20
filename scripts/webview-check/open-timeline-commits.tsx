@@ -2,7 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { ChannelTimeline } from "../../src/channels/ChannelTimeline.tsx";
-import { conversationRows } from "../../src/channels/conversation-rows.ts";
+import {
+  conversationRows,
+  outgoingMessage,
+} from "../../src/channels/conversation-rows.ts";
 import { measureTimeline } from "../../src/channels/timeline-viewport.ts";
 import { useChannelTimeline } from "../../src/channels/use-channel-timeline.ts";
 import type { PendingPost } from "../../src/mattermost/account-delivery.ts";
@@ -40,6 +43,7 @@ function Screen({
   historical?: LocalPost;
   pending?: PendingPost;
 }) {
+  const userId = "a".repeat(26);
   const timeline = useChannelTimeline(
     account,
     "t".repeat(26),
@@ -72,10 +76,15 @@ function Screen({
         pending
           ? conversationRows(
               timeline.page?.posts ?? [],
-              [{ ...pending, state: account.getOutgoingPostState(pending) }],
+              [
+                outgoingMessage(
+                  { ...pending, state: account.getOutgoingPostState(pending) },
+                  userId,
+                ),
+              ],
               channelId,
               null,
-              "a".repeat(26),
+              userId,
               "timeline",
             ).messages
           : undefined
