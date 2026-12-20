@@ -49,11 +49,15 @@ export function useResultChannelIdentities(
     }
     if (!online || !scope.owner) return;
 
-    // Each result page can contain dozens of different conversations.
+    // Resume this page where the previous slot filled. A new set starts
+    // a new iterator, with retained requests already marked as tried.
+    const queue = missing[Symbol.iterator]();
     function start() {
       if (scope.ended) return;
-      for (const id of missing) {
-        if (scope.pending.size >= 4) return;
+      while (scope.pending.size < 4) {
+        const next = queue.next();
+        if (next.done) return;
+        const id = next.value;
         if (scope.tried.has(id)) continue;
         const request = new AbortController();
         scope.tried.add(id);
