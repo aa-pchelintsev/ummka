@@ -366,6 +366,55 @@ test("an own edit keeps its presented body and uses the newer confirmed channel 
   expect(presented).toHaveProperty("channelMentionsObservation", "21");
 });
 
+test("an unchanged post reuses its clock and tooltip while its permalink follows the server", () => {
+  const clock = new Intl.DateTimeFormat("en", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  });
+  const title = new Intl.DateTimeFormat("en", {
+    dateStyle: "full",
+    timeZone: "UTC",
+  });
+  const label = vi.fn(clock.format);
+  const day = vi.fn(title.format);
+  Object.defineProperty(clock, "format", { value: label });
+  Object.defineProperty(title, "format", { value: day });
+  const view = (serverUrl: string, createAt: number, time = clock) => (
+    <PublishedLinkNavigation value={{ serverUrl, open: vi.fn() }}>
+      <TimelinePost
+        post={{ ...reply, createAt }}
+        author={() => ({ name: "Vera" })}
+        locale="en"
+        time={time}
+        titleDate={title}
+      />
+    </PublishedLinkNavigation>
+  );
+  const first = "https://first.example.test";
+  const next = "https://second.example.test";
+  const ui = render(view(first, reply.createAt));
+  const link = () => ui.getByRole("link") as HTMLAnchorElement;
+  expect(link().href).toBe(first + "/_redirect/pl/" + reply.id);
+  ui.rerender(view(next, reply.createAt));
+  expect(link().href).toBe(next + "/_redirect/pl/" + reply.id);
+  expect(label).toHaveBeenCalledOnce();
+  expect(day).toHaveBeenCalledOnce();
+  const later = reply.createAt + 3600000;
+  ui.rerender(view(next, later));
+  expect(link().textContent).toBe("1:00 AM");
+  const pacific = new Intl.DateTimeFormat("en", {
+    hour: "numeric",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "America/Los_Angeles",
+  });
+  ui.rerender(view(next, later, pacific));
+  expect(link().textContent).toBe("17:00");
+  ui.rerender(view(next, Number.NaN));
+  expect(ui.container.querySelector("time")).toBeNull();
+});
+
 test.each([
   ["en", "12:00 AM"],
   ["ru", "0:00"],

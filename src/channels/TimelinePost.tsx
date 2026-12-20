@@ -377,8 +377,35 @@ export function TimelinePost({
     locale,
     { key: post.userId, element: authorElement, fallback: postElement },
   );
-  if (reading?.kind === "removed") return null;
-  if (reading?.kind === "deleted" || reading?.kind === "unavailable") {
+  const hasMenu = Boolean(
+    actionScope &&
+      (post.outgoing || canUsePublishedPostActions(post, actionScope.userId)),
+  );
+  const placeholder = reading?.kind === "post" ? undefined : reading?.kind;
+  const createdAt = placeholder ? undefined : post.createAt;
+  const { today, dayKey, date } = (hasMenu && !post.outgoing && menuDate) || {};
+  const stamp = useMemo(() => {
+    if (createdAt === undefined) return;
+    const when = new Date(createdAt);
+    if (!Number.isFinite(when.getTime())) return;
+    const clock = { dateTime: when.toISOString(), label: time.format(when) };
+    return {
+      clock,
+      description: titleDate
+        ? `${titleDate.format(when)}, ${clock.label}`
+        : undefined,
+      postTime:
+        today && dayKey && date
+          ? {
+              ...clock,
+              dayLabel:
+                dayKey.format(when) === today ? text.today : date.format(when),
+            }
+          : undefined,
+    };
+  }, [createdAt, time, titleDate, today, dayKey, date, text.today]);
+  if (placeholder === "removed") return null;
+  if (placeholder) {
     return (
       <article
         className="timeline-post own-post-unavailable"
@@ -387,7 +414,7 @@ export function TimelinePost({
       >
         <div className="timeline-post-body">
           <p className="own-post-removed" role="status">
-            {reading.kind === "deleted" ? ownText.deleted : ownText.unavailable}
+            {placeholder === "deleted" ? ownText.deleted : ownText.unavailable}
           </p>
           {editor}
         </div>
@@ -428,15 +455,6 @@ export function TimelinePost({
         </ProfileAvatar>
       ))
     );
-  const when = new Date(post.createAt);
-  const stamp = Number.isFinite(when.getTime()) && {
-    dateTime: when.toISOString(),
-    label: time.format(when),
-  };
-  const stampTitle =
-    stamp && titleDate
-      ? `${titleDate.format(when)}, ${stamp.label}`
-      : undefined;
   const sending = post.outgoing?.state.kind === "sending" && (
     <SendingClock
       key={post.outgoing.attempt}
@@ -462,9 +480,9 @@ export function TimelinePost({
       : undefined;
   const timestamp = stamp && (
     <PostTimestamp
-      {...stamp}
+      {...stamp.clock}
       postId={post.outgoing ? undefined : post.id}
-      description={stampTitle}
+      description={stamp.description}
       continuation={continuation}
     >
       {!continuation && sending}
@@ -494,10 +512,6 @@ export function TimelinePost({
     (!inThread || target.rootId === (post.rootId || post.id))
       ? target
       : undefined;
-  const hasMenu = Boolean(
-    actionScope &&
-      (post.outgoing || canUsePublishedPostActions(post, actionScope.userId)),
-  );
   // Reserve the same width before and after the canonical post gains its buttons.
   const toolbarButtons =
     Number(Boolean((post.outgoing ? onOpenThread : open) && !showDiscussion)) +
@@ -719,17 +733,7 @@ export function TimelinePost({
                   surface={surface}
                   openThread={inThread ? undefined : open}
                   editedLabel={post.editAt > 0 ? text.edited : undefined}
-                  postTime={
-                    stamp && menuDate?.today
-                      ? {
-                          ...stamp,
-                          dayLabel:
-                            menuDate.dayKey.format(when) === menuDate.today
-                              ? text.today
-                              : menuDate.date.format(when),
-                        }
-                      : undefined
-                  }
+                  postTime={stamp?.postTime}
                 />
               )}
             </div>
