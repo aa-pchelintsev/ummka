@@ -16,6 +16,7 @@ use rusqlite::{
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -397,6 +398,7 @@ pub struct ChannelPostLoad {
     channel_id: String,
     revision: i64,
     observed_attachments: i64,
+    registration: Option<u64>,
     observation_order: i64,
 }
 
@@ -988,24 +990,41 @@ pub(super) fn reserve_observation(tx: &Transaction<'_>) -> rusqlite::Result<i64>
 // The same login can have several history connections. Register tickets while
 // reserving their observation under the SQLite writer lock. A ticket outlives
 // its commit and is also dropped on cancellation or session teardown.
-type LoadKey = ([u8; 16], i64);
+// A failed commit can release the writer and let SQLite reuse its order
+// before the abandoned ticket is dropped. Keep the two lifetimes distinct.
+type LoadKey = ([u8; 16], i64, u64);
+static NEXT_LOAD: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_LOADS: Mutex<BTreeMap<LoadKey, String>> = Mutex::new(BTreeMap::new());
 
 impl Drop for ChannelPostLoad {
     fn drop(&mut self) {
-        ACTIVE_LOADS
-            .lock()
-            .unwrap()
-            .remove(&(self.owner.generation, self.observation_order));
+        self.unregister();
+    }
+}
+
+impl PublishedPostLoad {
+    pub(crate) fn confirm_removal(&mut self) {
+        // A local retry of a signed deletion can no longer introduce a body.
+        self.history.unregister();
     }
 }
 
 impl ChannelPostLoad {
+    fn unregister(&mut self) {
+        if let Some(id) = self.registration.take() {
+            ACTIVE_LOADS.lock().unwrap().remove(&(
+                self.owner.generation,
+                self.observation_order,
+                id,
+            ));
+        }
+    }
+
     pub(super) fn pending_before(generation: [u8; 16], channel: &str, revision: i64) -> bool {
         ACTIVE_LOADS
             .lock()
             .unwrap()
-            .range((generation, 0)..(generation, revision))
+            .range((generation, 0, 0)..(generation, revision, 0))
             .any(|(_, id)| id == channel)
     }
 
@@ -1014,7 +1033,9 @@ impl ChannelPostLoad {
         owner: HistoryOwner,
         channel_id: String,
     ) -> rusqlite::Result<Self> {
+        let id = NEXT_LOAD.fetch_add(1, Ordering::Relaxed);
         let load = Self {
+            registration: Some(id),
             owner,
             revision: deletion_revision(tx, &channel_id)?,
             channel_id,
@@ -1023,7 +1044,7 @@ impl ChannelPostLoad {
             observation_order: reserve_observation(tx)?,
         };
         ACTIVE_LOADS.lock().unwrap().insert(
-            (load.owner.generation, load.observation_order),
+            (load.owner.generation, load.observation_order, id),
             load.channel_id.clone(),
         );
         Ok(load)

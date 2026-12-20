@@ -1444,6 +1444,35 @@ fn check_first_peer_page(id: &str, finish_first: bool) -> Result<(), HistoryErro
 }
 
 #[test]
+fn a_rolled_back_reservation_cannot_release_its_replacement() -> Result<(), HistoryError> {
+    use crate::history::ChannelPostLoad;
+    let dir = tempfile::tempdir().unwrap();
+    let identity = account(BASE, ALICE);
+    let mut view = AccountHistory::open(dir.path(), &identity)?;
+    let mut reader = AccountHistory::open(dir.path(), &identity)?;
+    // A failed commit releases the writer before the caller drops the ticket.
+    let tx = view
+        .database
+        .transaction(rusqlite::TransactionBehavior::Immediate)?;
+    let abandoned = ChannelPostLoad::begin(&tx, view.owner.clone(), CHANNEL.into())?;
+    tx.rollback()?;
+    let replacement = reader.begin_channel_load(CHANNEL)?;
+    drop(abandoned);
+    assert!(ChannelPostLoad::pending_before(
+        view.owner.generation,
+        CHANNEL,
+        i64::MAX
+    ));
+    drop(replacement);
+    assert!(!ChannelPostLoad::pending_before(
+        view.owner.generation,
+        CHANNEL,
+        i64::MAX
+    ));
+    Ok(())
+}
+
+#[test]
 fn only_earlier_reads_of_the_same_channel_and_login_delay_retirement() -> Result<(), HistoryError> {
     use crate::history::sync::{Operation, State};
     let dir = tempfile::tempdir().unwrap();
