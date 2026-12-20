@@ -165,6 +165,37 @@ function mountSidebarDrafts(
   return { account, entry, publish };
 }
 
+test("draft titles use the first nonempty root line only in the current channel", async () => {
+  const unknown = "z".repeat(26);
+  const { publish } = mountSidebarDrafts(undefined, {
+    contents: { message: "  \n  First line  \nNext line" },
+  });
+  await generalComposer();
+  await publish([
+    channelDraft,
+    { ...channelDraft, rootId: root.id },
+    { ...channelDraft, rootId: secondRoot.id },
+    { ...channelDraft, channelId: design, rootId: root.id },
+    { ...channelDraft, channelId: unknown, rootId: root.id },
+    { ...channelDraft, channelId: unknown },
+  ]);
+  fireEvent.click(await screen.findByRole("button", { name: /^Drafts/ }));
+  const titles = () =>
+    [...document.querySelectorAll(".working-draft-row-button strong")].map(
+      (node) => node.textContent,
+    );
+  await waitFor(() =>
+    expect(titles()).toEqual([
+      "# General",
+      "First line",
+      "Thread reply · # General",
+      "Thread reply · # Design",
+      "Thread reply",
+      "Drafts",
+    ]),
+  );
+});
+
 test.runIf(isAndroid)(
   "a refused Quick Switch keeps the new draft out of the sidebar",
   async () => {
