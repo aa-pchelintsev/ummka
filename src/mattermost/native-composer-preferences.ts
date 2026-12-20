@@ -14,6 +14,7 @@ import {
   type RecentSchedulePreference,
   updateRecentSchedulePreference,
 } from "./account-recent-schedule.ts";
+import type { AccountRequest } from "./account-request.ts";
 import { readOwnPreferences } from "./navigation-data.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
 import {
@@ -23,11 +24,6 @@ import {
   type SavedComposerPreferences,
 } from "./saved-composer-preferences.ts";
 import type { StandardEmojiTone } from "./standard-emoji-picker.ts";
-
-type AccountRequest = <T>(
-  run: (active: AbortSignal) => Promise<T>,
-  signal?: AbortSignal,
-) => Promise<T>;
 
 export function nativeComposerPreferences({
   config,

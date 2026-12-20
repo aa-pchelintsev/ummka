@@ -7,6 +7,7 @@ import {
   ResponseError,
   SystemApi,
 } from "../../vendor/mattermost/index.js";
+import type { AccountRequest } from "./account-request.ts";
 import { readStringFields } from "./installation-profile.ts";
 import { isMattermostId, isMattermostTime } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
@@ -96,10 +97,7 @@ async function value<T>(response: ApiResponse<T>, status: number) {
 export function accountSyncedDrafts(
   config: Configuration,
   userId: string,
-  whileOpen: <T>(
-    read: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
   socketId: () => Promise<string | null>,
 ) {
   const api = new DraftsApi(config);

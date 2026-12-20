@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { AccountRequest } from "./account-request.ts";
 import type {
   accountSyncedDrafts,
   SyncedServerDraft,
@@ -20,10 +21,7 @@ type DraftRefresh = {
 export function storedSyncedDrafts(
   rid: number,
   readList: ReturnType<typeof accountSyncedDrafts>["readListForStorage"],
-  whileOpen: <T>(
-    read: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
 ) {
   return {
     readStoredSyncedDrafts(teamId: string, address?: DraftLocation) {

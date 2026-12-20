@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Configuration } from "../../vendor/mattermost/index.js";
+import type { AccountRequest } from "./account-request.ts";
 import type { createChannelMembershipChanges } from "./channel-membership-changes.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { readOwnChannelMembership } from "./own-channel-membership.ts";
@@ -199,10 +200,7 @@ export function accountMembership(
   config: Configuration,
   rid: number,
   userId: string,
-  whileOpen: <T>(
-    operation: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
   changes: ReturnType<typeof createChannelMembershipChanges>,
   notify?: SourceMembership,
   onDeparture?: (channelId?: string) => void,

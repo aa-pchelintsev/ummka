@@ -4,6 +4,7 @@ import {
   ResponseError,
 } from "../../vendor/mattermost/index.js";
 import type { accountCommandSuggestions } from "./account-command-suggestions.ts";
+import type { AccountRequest } from "./account-request.ts";
 import { refreshNavigation } from "./navigation-refresh.ts";
 
 export function storedCommandCatalog(
@@ -11,10 +12,7 @@ export function storedCommandCatalog(
   readCatalog: ReturnType<
     typeof accountCommandSuggestions
   >["readCommandCatalog"],
-  whileOpen: <T>(
-    read: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
 ) {
   return {
     readStoredCommandCatalog(teamId: string) {

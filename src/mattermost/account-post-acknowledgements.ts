@@ -1,4 +1,5 @@
 import type { ApiResponse, PostsApi } from "../../vendor/mattermost/index.js";
+import type { AccountRequest } from "./account-request.ts";
 import { isMattermostId } from "./model-fields.ts";
 
 async function confirmed<T>(
@@ -25,10 +26,7 @@ function validatePost(postId: string, signal: AbortSignal) {
 export function accountPostAcknowledgements(
   posts: PostsApi,
   userId: string,
-  whileOpen: <T>(
-    operation: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
 ) {
   return {
     addOwnPostAcknowledgement(

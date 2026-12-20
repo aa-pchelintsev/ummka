@@ -7,6 +7,7 @@ import {
   patchAccountDisplayLanguage,
   readAccountDisplayLanguage,
 } from "./account-display-language.ts";
+import type { AccountRequest } from "./account-request.ts";
 
 export function nativeDisplayLanguage(
   config: Configuration,
@@ -16,10 +17,7 @@ export function nativeDisplayLanguage(
     read: () => Promise<T>,
     signal?: AbortSignal,
   ) => Promise<T>,
-  runAccountRequest: <T>(
-    run: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  runAccountRequest: AccountRequest,
 ) {
   type Observation = Awaited<ReturnType<typeof readAccountDisplayLanguage>>;
   let latest: { observed: Observation; request: number } | undefined;

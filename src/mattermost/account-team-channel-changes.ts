@@ -5,6 +5,7 @@ import type {
   CreateChannelRequest,
   PatchChannelRequest,
 } from "../../vendor/mattermost/index.js";
+import type { AccountRequest } from "./account-request.ts";
 import { isMattermostId } from "./model-fields.ts";
 import { mutationFailure } from "./mutation-error.ts";
 
@@ -70,10 +71,7 @@ async function confirmChannelChange<T>(
 
 export function accountTeamChannelChanges(
   api: ChannelsApi,
-  whileOpen: <T>(
-    operation: (active: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
 ) {
   return {
     createTeamChannel(

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ScheduledPost } from "../../vendor/mattermost/index.js";
 import type { PublicationFields } from "./account-delivery.ts";
 import type { RecentSchedulePreference } from "./account-recent-schedule.ts";
+import type { AccountRequest } from "./account-request.ts";
 import type { accountScheduledPosts } from "./account-scheduled-posts.ts";
 import type { ComposerDraft, DraftLocation } from "./native-rest.ts";
 
@@ -65,10 +66,7 @@ export function accountScheduleAttempts(
   rid: number,
   userId: string,
   scheduled: RestSchedule,
-  whileOpen: <T>(
-    operation: (signal: AbortSignal) => Promise<T>,
-    signal?: AbortSignal,
-  ) => Promise<T>,
+  whileOpen: AccountRequest,
   draftChanged: () => void,
 ) {
   function readAttempt(location: AttemptLocation) {
