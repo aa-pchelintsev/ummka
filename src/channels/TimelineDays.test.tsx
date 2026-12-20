@@ -102,6 +102,19 @@ test("starts after the exact threshold, local day, and a supplied separator", ()
   expect(followed()).toEqual([false, false, false, false, true, false]);
 });
 
+test("updates day boundaries when a timestamp is corrected for the same post", () => {
+  const before = post("before", midnight - 1);
+  const rows = (at: number) => timeline([before, post("second", at)]);
+  const { rerender } = render(rows(Number.MAX_VALUE));
+  expect(screen.getByText("Unknown date")).toBeTruthy();
+  expect(continued()).toEqual([false, false]);
+  rerender(rows(midnight - 1));
+  expect(screen.queryByText("Unknown date")).toBeNull();
+  expect(continued()).toEqual([false, true]);
+  rerender(rows(midnight));
+  expect(continued()).toEqual([false, false]);
+});
+
 test.each([
   { fromWebhook: true },
   { fromWebhook: undefined },

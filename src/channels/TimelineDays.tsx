@@ -218,6 +218,11 @@ function continues(
         before.userId === current.userId;
 }
 
+function calendarDay(stamp: number, format: Intl.DateTimeFormat) {
+  const date = new Date(stamp);
+  return Number.isFinite(date.getTime()) ? format.format(date) : null;
+}
+
 export function TimelineDays({
   messages,
   notices: deliveries = [],
@@ -276,6 +281,10 @@ export function TimelineDays({
     }),
     [locale, timeZone],
   );
+  const messageDays = useMemo(
+    () => messages.map((post) => calendarDay(post.createAt, formats.key)),
+    [messages, formats.key],
+  );
   type Day = {
     key: string;
     calendar: string;
@@ -295,11 +304,11 @@ export function TimelineDays({
   const occurrences = new Map<string, number>();
   let day: Day | undefined;
   let previous: ReturnType<typeof groupMember>;
-  function dayFor(stamp: number) {
-    const date = new Date(stamp);
-    const valid = Number.isFinite(date.getTime());
-    const calendar = valid ? formats.key.format(date) : "unknown";
+  function dayFor(stamp: number, key = calendarDay(stamp, formats.key)) {
+    const calendar = key ?? "unknown";
+    const valid = key !== null;
     if (day?.calendar !== calendar) {
+      const date = new Date(stamp);
       previous = undefined;
       const full = valid ? formats.full.format(date) : unknownDate;
       const occurrence = occurrences.get(calendar) ?? 0;
@@ -345,7 +354,11 @@ export function TimelineDays({
       previous = undefined;
     }
     insertNotices(post.createAt);
-    const { day: currentDay, calendar, valid } = dayFor(post.createAt);
+    const {
+      day: currentDay,
+      calendar,
+      valid,
+    } = dayFor(post.createAt, messageDays[index]);
     const presentation = own && timelinePostPresentation(post, own, surface);
     const member = groupMember(presentation?.post ?? post);
     const reading = presentation?.reading?.kind;
@@ -376,10 +389,9 @@ export function TimelineDays({
           (nextIndex > index && next.id === profileGroup?.id) ||
           (profileGroup?.id === post.id &&
             !profileGroup.members?.has(next.id)) ||
-          !Number.isFinite(new Date(next.createAt).getTime()) ||
           next.createAt < first.createAt ||
           (notices[pending]?.at ?? Infinity) < next.createAt ||
-          formats.key.format(next.createAt) !== calendar ||
+          messageDays[nextIndex] !== calendar ||
           members.has(next.channelEvent.memberId)
         )
           break;
