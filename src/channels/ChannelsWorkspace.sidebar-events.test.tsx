@@ -38,6 +38,18 @@ import {
 } from "./workspace-thread.test-utils.ts";
 import { liveWorkspace } from "./workspace-thread-actions.test-utils.tsx";
 
+test("rerendering the same conversation does not scan its unchanged channel list", async () => {
+  const account = mount(true, true);
+  await screen.findByText(root.message);
+  const sidebar: TeamSidebar = await account.readTeamSidebar();
+  const channels = sidebar.data.channels;
+  const find = vi.spyOn(channels, "find");
+  const some = vi.spyOn(channels, "some");
+  account.setOnline(true);
+  expect(find).not.toHaveBeenCalled();
+  expect(some).not.toHaveBeenCalled();
+});
+
 test("the open event target survives connectivity changes and retires on unmount", async () => {
   const slot: { current: OpenEventTarget | null } = { current: null };
   const account = mount(true, true, { eventSlot: slot });
