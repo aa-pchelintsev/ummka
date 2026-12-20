@@ -2648,6 +2648,46 @@ test("one shared conversation initializes both teams from one recovery sweep and
   }
 });
 
+test("a post interrupting a failed local finish keeps the signed peer result", async () => {
+  const { sync, owner, store, channelId, rootId, created, lifetime } =
+    fixture(200);
+  const row: ReactionWork = {
+    channelId,
+    postId: rootId,
+    peer: false,
+    action: "body",
+    revision: "9",
+  };
+  const held = pending<void>();
+  let queued = true;
+  store.pendingReactions.mockImplementation(async (_, excluded) =>
+    queued && !excluded.includes(rootId) ? [row] : [],
+  );
+  owner.probeReaction.mockResolvedValue("ownershipOnly");
+  store.finishReaction
+    .mockImplementationOnce(async () => {
+      await held.promise;
+      throw "history_storage_unavailable";
+    })
+    .mockImplementation(async () => {
+      queued = false;
+      return true;
+    });
+  try {
+    sync.online(true);
+    await vi.waitFor(() => expect(store.finishReaction).toHaveBeenCalledOnce());
+    await sync.notice({ kind: "posts", changes: [created("2")] });
+    held.resolve();
+    await vi.waitFor(() => expect(queued).toBe(false));
+    expect(store.finish).toHaveBeenCalledOnce();
+    expect(store.finishReaction).toHaveBeenLastCalledWith(row, true);
+    expect(owner.probeReaction).toHaveBeenCalledOnce();
+  } finally {
+    lifetime.abort();
+    held.resolve();
+  }
+});
+
 test("a late shared reaction rate limit still gates recovery after live preemption", async () => {
   const { sync, owner, store, channelId, rootId, created, lifetime } =
     fixture(200);

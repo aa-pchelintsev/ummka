@@ -1025,17 +1025,17 @@ export function accountHistorySync(
               skipped.add(channelId);
               continue;
             }
-            let ownershipOnly = false;
+            const waiting = deferredReactions.get(row.postId);
+            const joined = state.channels.has(channelId);
+            let proof =
+              joined &&
+              action === "body" &&
+              waiting?.ownershipRevision === row.revision
+                ? waiting
+                : undefined;
             try {
-              if (state.channels.has(channelId) && action !== "done") {
-                const waiting = deferredReactions.get(row.postId);
-                ownershipOnly =
-                  action === "body" &&
-                  waiting?.ownershipRevision === row.revision;
-                if (
-                  action === "hidden" ||
-                  (ownershipOnly && waiting && waiting.at > now)
-                ) {
+              if (joined && action !== "done") {
+                if (action === "hidden" || (proof && proof.at > now)) {
                   // A channel commit can restore access or supply a missing body.
                   if (action === "hidden") deferredReactions.delete(row.postId);
                   failedPosts.add(row.postId);
@@ -1044,11 +1044,7 @@ export function accountHistorySync(
                     reactionsPending = requested = true;
                   continue;
                 }
-                if (
-                  !ownershipOnly &&
-                  action === "body" &&
-                  !checked.has(channelId)
-                ) {
+                if (!proof && action === "body" && !checked.has(channelId)) {
                   checked.add(channelId);
                   const last = await store.checkpoint(
                     channelId,
@@ -1079,21 +1075,27 @@ export function accountHistorySync(
                     }
                   }
                 }
-                if (!ownershipOnly)
-                  ownershipOnly =
-                    (await recoverReaction(row, active)) === "ownershipOnly";
-              }
-              active.throwIfAborted();
-              if (ownershipOnly) {
-                if ((await store.finishReaction(row, true)) === false) {
-                  // Reclassify immediately. If the body is still missing, retry
-                  // only the local finish after a commit or a cancelled page.
-                  deferredReactions.set(row.postId, {
+                if (
+                  !proof &&
+                  (await recoverReaction(row, active)) === "ownershipOnly"
+                ) {
+                  // A higher-priority post may interrupt this turn while SQLite
+                  // is writing. Keep the signed result within this connection.
+                  signal.throwIfAborted();
+                  proof = {
                     channelId,
                     peer: true,
                     ownershipRevision: row.revision,
-                    at: Date.now() + 1000,
-                  });
+                    at: 0,
+                  };
+                  deferredReactions.set(row.postId, proof);
+                }
+              }
+              active.throwIfAborted();
+              if (proof) {
+                if (!(await store.finishReaction(row, true))) {
+                  // Reclassify immediately. Retry locally if the page is still pending.
+                  proof.at = Date.now() + 1000;
                   continue;
                 }
               } else await store.finishReaction(row);
@@ -1108,8 +1110,8 @@ export function accountHistorySync(
               // A local write failure does not invalidate the signed ownership proof.
               const failed = {
                 channelId,
-                peer: ownershipOnly || row.peer,
-                ownershipRevision: ownershipOnly ? row.revision : undefined,
+                peer: proof?.peer ?? row.peer,
+                ownershipRevision: proof?.ownershipRevision,
                 delay,
                 at: Date.now() + delay,
               };
