@@ -30,7 +30,7 @@ import type { TimelineAuthor } from "./TimelinePost.tsx";
 import {
   OwnPublishedPost,
   type PostSurface,
-  timelinePostPresentation,
+  timelinePostRevision,
 } from "./use-own-published-post.ts";
 
 export function captureTimelineDayFocus(
@@ -360,9 +360,9 @@ export function TimelineDays({
       calendar,
       valid,
     } = dayFor(post.createAt, messageDays[index]);
-    const presentation = own && timelinePostPresentation(post, own, surface);
-    const member = groupMember(presentation?.post ?? post);
-    const reading = presentation?.reading?.kind;
+    const revision = own && timelinePostRevision(post, own, surface);
+    const member = groupMember(revision?.body ?? post);
+    const reading = revision?.reading?.kind;
     const first =
       separateEvents &&
       !separateEvents.has(post.id) &&

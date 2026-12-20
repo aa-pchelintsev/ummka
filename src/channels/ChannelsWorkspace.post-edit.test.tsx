@@ -104,6 +104,9 @@ test("own post mutation follows its menu, accepts a single save and opens signed
     expect(document.activeElement).toBe(origin.closest("article")),
   );
   expect((draft as HTMLTextAreaElement).value).toBe("Ordinary draft");
+  act(() => account.commitRootSummary(2, 400, [foreign]));
+  await screen.findByRole("button", { name: /Open thread, 2 replies/ });
+  expect(screen.getByText("Updated in this window")).toBeTruthy();
   const revisions =
     deferred<Awaited<ReturnType<Connection["readPostEditHistory"]>>>();
   account.readPostEditHistory.mockReturnValue(revisions.promise);

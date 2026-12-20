@@ -62,6 +62,7 @@ import { useTimelinePostTouchLayout } from "./timeline-post-touch.ts";
 import {
   OwnPublishedPost,
   timelinePostPresentation,
+  timelinePostRevision,
 } from "./use-own-published-post.ts";
 import { PublishedReactions } from "./use-published-reactions.ts";
 import "./grouped-posts.css";
@@ -354,10 +355,11 @@ export function TimelinePost(props: TimelinePostProps) {
   const own = useContext(OwnPublishedPost);
   const reactionScope = useContext(PublishedReactions);
   const surface = inThread ? "thread" : "channel";
-  const { post, reading, edit } = timelinePostPresentation(
-    stored,
-    own,
-    surface,
+  const { body, reading, edit } = timelinePostRevision(stored, own, surface);
+  const editing = Boolean(edit);
+  const post = useMemo(
+    () => timelinePostPresentation(stored, body, editing),
+    [stored, body, editing],
   );
   const commands = actionScope?.cardCommands;
   useLayoutEffect(() => {
