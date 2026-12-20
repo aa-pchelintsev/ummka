@@ -1458,6 +1458,35 @@ test("warns before resending an unconfirmed email and clears it on a fresh openi
   ).toBeNull();
 });
 
+test("typing a guest address leaves the channel list alone until the picker opens", async () => {
+  const { open } = show();
+  const channel = "p".repeat(26);
+  const other = { id: "q".repeat(26), name: "support", displayName: "Support" };
+  const id = vi.spyOn(other, "id", "get");
+  const dialog = open(teamId, false, false, {
+    only: true,
+    channels: [
+      { id: channel, name: "town-square", displayName: "Town Square" },
+      other,
+    ],
+    currentChannel: channel,
+    status: "ready",
+    retry: vi.fn(),
+  });
+  const change = await dialog.findByRole("button", { name: "Change" });
+  const input = dialog.getByRole("searchbox", { name: "Guest email address" });
+  id.mockClear();
+  fireEvent.change(input, { target: { value: "guest@example.test" } });
+  expect(id).not.toHaveBeenCalled();
+  fireEvent.click(change);
+  expect(dialog.getByRole("checkbox", { name: "Support" })).toBeTruthy();
+  fireEvent.change(dialog.getByRole("searchbox"), {
+    target: { value: "SuPP" },
+  });
+  expect(dialog.queryByRole("checkbox", { name: "Town Square" })).toBeNull();
+  expect(dialog.getByRole("checkbox", { name: "Support" })).toBeTruthy();
+});
+
 test("sends a guest invitation only to the selected channels and restores focus from the channel picker", async () => {
   const { open, account, opener, report } = show();
   const channel = "p".repeat(26);
