@@ -81,39 +81,47 @@ export function PublishedPostActions({
     scope.account.subscribeToSavedPostState,
     () => scope.account.getSavedPostPresentation(post.id),
   );
-  const bookmark = savePresentation(status, scope);
+  const { text, online, open, save } = scope;
+  const bookmark = useMemo(
+    () => savePresentation(status, { text, online }),
+    [status, text, online],
+  );
   const thread = post.type === "burn_on_read" ? undefined : openThread;
   const anchor = scope.anchor?.id === id ? scope.anchor : null;
-  return (
-    <>
-      <PostReactionToolbar post={reactionPost} surface={surface} />
-      {!isMobile && (
+  const expanded = Boolean(anchor);
+  const postId = post.id;
+  const label = postTime
+    ? `${text.actions} · ${author}, ${postTime.label}`
+    : text.actions;
+  const saveButton = useMemo(
+    () =>
+      !isMobile && (
         <SaveButton
           bookmark={bookmark}
           onChange={(origin) => {
             origin.focus({ preventScroll: true });
-            scope.save(post.id, !bookmark.filled, origin);
+            save(postId, !bookmark.filled, origin);
           }}
         />
-      )}
+      ),
+    [bookmark, save, postId],
+  );
+  const menuButton = useMemo(
+    () => (
       <button
         type="button"
         id={id}
         className="timeline-post-actions"
         aria-haspopup="dialog"
-        aria-controls={anchor ? `${id}-menu` : undefined}
-        aria-expanded={Boolean(anchor)}
-        data-post-tools-open={Boolean(anchor) || ownsPalette || undefined}
-        aria-label={
-          postTime
-            ? `${scope.text.actions} · ${author}, ${postTime.label}`
-            : scope.text.actions
-        }
-        data-tooltip={scope.text.actions}
+        aria-controls={expanded ? `${id}-menu` : undefined}
+        aria-expanded={expanded}
+        data-post-tools-open={expanded || ownsPalette || undefined}
+        aria-label={label}
+        data-tooltip={text.actions}
         onKeyDown={guardButtonActivation}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true });
-          scope.open(
+          open(
             e.currentTarget,
             e.detail > 0 ? { x: e.clientX, y: e.clientY } : undefined,
           );
@@ -131,6 +139,14 @@ export function PublishedPostActions({
           <circle cx="19" cy="12" r="1.8" />
         </svg>
       </button>
+    ),
+    [id, expanded, ownsPalette, label, text.actions, open],
+  );
+  return (
+    <>
+      <PostReactionToolbar post={reactionPost} surface={surface} />
+      {saveButton}
+      {menuButton}
       {anchor &&
         createPortal(
           <ActionDialog
@@ -157,7 +173,7 @@ export function PublishedPostActions({
 
 function savePresentation(
   status: ReturnType<Scope["account"]["getSavedPostPresentation"]>,
-  { text, online }: Scope,
+  { text, online }: Pick<Scope, "text" | "online">,
 ) {
   const filled = status === "saved" || status === "removing";
   const busy = status === "saving" || status === "removing";

@@ -20,6 +20,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import { isMobile } from "../build-platform.ts";
 import * as clipboardPolicy from "../device/clipboard-policy.ts";
 import * as historySync from "../mattermost/account-history-sync.ts";
 import type { LocalPost } from "../mattermost/local-history.ts";
@@ -198,6 +199,34 @@ function holdSave(account: ReturnType<typeof mount>) {
   );
   return finish;
 }
+
+test.skipIf(isMobile)(
+  "the same row button follows saved state and connectivity",
+  async () => {
+    const account = mount(true);
+    const row = (await screen.findByText(root.message)).closest("article");
+    if (!row) throw Error("Missing message");
+    const button = within(row).getByRole("button", { name: "Save" });
+    account.setOnline(false);
+    fireEvent.click(button);
+    await screen.findByText("Couldn’t save the message. You’re offline.");
+    expect(account.writeSavedPost).not.toHaveBeenCalled();
+
+    account.setOnline(true);
+    fireEvent.click(button);
+    expect(
+      await within(row).findByRole("button", { name: "Remove from Saved" }),
+    ).toBe(button);
+    fireEvent.click(button);
+    expect(await within(row).findByRole("button", { name: "Save" })).toBe(
+      button,
+    );
+    expect(account.writeSavedPost.mock.calls).toEqual([
+      [root.id, true],
+      [root.id, false],
+    ]);
+  },
+);
 
 test("the saved item keeps keyboard focus while the first account answer arrives", async () => {
   const measure = HTMLElement.prototype.getBoundingClientRect;

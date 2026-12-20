@@ -332,24 +332,35 @@ export function PostReactionToolbar({
   dismiss?: () => void;
 }) {
   const scope = useReactionScope(post);
-  return scope ? (
+  const access = scope?.getAccess(post.channelId);
+  if (
+    !scope ||
+    !access ||
+    access.archived ||
+    (access.add !== "allowed" && access.remove !== "allowed")
+  )
+    return null;
+  return (
     <ReactionToolbar
       scope={scope}
+      access={access}
       post={post}
       surface={surface}
       menuAnchor={menuAnchor}
       dismiss={dismiss}
     />
-  ) : null;
+  );
 }
 function ReactionToolbar({
   scope,
+  access,
   post,
   surface,
   menuAnchor,
   dismiss,
 }: Source & {
   scope: Reactions;
+  access: PostReactionAccess;
   menuAnchor?: HTMLButtonElement;
   dismiss?: () => void;
 }) {
@@ -361,14 +372,8 @@ function ReactionToolbar({
   const standard = useStandardEmojiLookup();
   const showQuick =
     useContext(DisplayPreferences)?.oneClickReactionsEnabled === true;
-  const access = scope.getAccess(post.channelId) ?? unavailableAccess;
   const blocked = scope.operation(post.id);
   const { badges } = useAcknowledgedReactions(scope, post, access);
-  if (
-    access.archived ||
-    (access.add !== "allowed" && access.remove !== "allowed")
-  )
-    return null;
   const allowPalette = access.add === "allowed";
   const activities = scope.badges(post.id);
   const quick = showQuick
@@ -695,6 +700,14 @@ export function PublishedPostReactions({
       </span>
     );
   }
+  // The toolbar can open a palette before the post has its first reaction.
+  if (
+    !post.reactions?.length &&
+    !scope.badges(post.id)?.size &&
+    !scope.operation(post.id) &&
+    scope.overlay?.post.id !== post.id
+  )
+    return null;
   return <ReactionDetails scope={scope} post={post} surface={surface} />;
 }
 

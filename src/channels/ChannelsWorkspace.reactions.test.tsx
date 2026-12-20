@@ -311,6 +311,23 @@ test.each([true, false])(
   },
 );
 
+test("the first reaction can be picked before any badges exist", async () => {
+  mount(true, true, {
+    directoryPermissions: ["add_reaction"],
+    reactions: [],
+  });
+  const row = (await screen.findByText(root.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  expect(row.querySelector(".post-reactions")).toBeNull();
+  const opener = within(row).getByRole("button", { name: "Add reaction" });
+  fireEvent.click(opener);
+  const palette = await screen.findByRole("dialog", { name: "Add reaction" });
+  expect(opener.getAttribute("aria-expanded")).toBe("true");
+  fireEvent(palette, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(palette.isConnected).toBe(false));
+  expect(opener.getAttribute("aria-expanded")).toBe("false");
+});
+
 test("the reaction palette marks only its actual source when both panes show the same post", async ({
   onTestFinished,
 }) => {
@@ -1141,6 +1158,8 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
   const row = (await screen.findByText(root.message)).closest("article");
   if (!row) throw Error("Missing message");
   const shown = within(row);
+  const palette = () => row.querySelector(".post-reaction-palette");
+  expect(palette()).toBeTruthy();
   fireEvent.click(shown.getByRole("button", { name: /^Reaction eyes, 2\b/ }));
   fireEvent.click(shown.getByRole("button", { name: /^Reaction \+1, 1\b/ }));
   await waitFor(() => expect(account.removeOwnReaction).toHaveBeenCalledOnce());
@@ -1156,6 +1175,7 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
   expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
   expect(shown.getByRole("img", { name: /^Reaction \+1, 1\b/ })).toBeTruthy();
 
+  expect(palette()).toBeNull();
   account.readSavedTeamRoles.mockResolvedValue({
     systemRoles: "writer",
     definitions: [
@@ -1168,6 +1188,7 @@ test("a lost badge receipt and its queued neighbor disappear after a signed perm
   account.setOnline(true);
   await shown.findByRole("button", { name: /^Reaction eyes, 2\b/ });
   expect(shown.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(palette()).toBeTruthy();
   expect(account.readPostReactions).toHaveBeenCalledOnce();
   expect(account.addOwnReaction).not.toHaveBeenCalled();
   expect(account.verifySelectedPostReactions).not.toHaveBeenCalled();

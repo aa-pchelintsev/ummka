@@ -462,6 +462,28 @@ test.each([
   },
 );
 
+test("the mounted author portrait follows name and custom avatar changes", () => {
+  const time = new Intl.DateTimeFormat("en");
+  const view = (name: string, avatar?: string) => (
+    <TimelinePost
+      post={reply}
+      locale="en"
+      time={time}
+      author={() => ({ name, avatar })}
+    />
+  );
+  const ui = render(view("Vera"));
+  const portrait = () =>
+    ui.container.querySelector(".timeline-avatar")?.textContent;
+  expect(portrait()).toBe("V");
+  ui.rerender(view("Ada"));
+  expect(portrait()).toBe("A");
+  ui.rerender(view("Ada", "custom"));
+  expect(portrait()).toBe("custom");
+  ui.rerender(view("Ada"));
+  expect(portrait()).toBe("A");
+});
+
 test.each([false, true])(
   "uses the webhook identity only on its post (thread %s)",
   (inThread) => {
