@@ -298,8 +298,8 @@ type TimelinePostProps = {
 
 type RowProps = TimelinePostProps & {
   stored: TimelineMessage;
-  editor: ReactNode;
-  verification: ReactNode;
+  editing: boolean;
+  hasVerification: boolean;
   placeholder?: "removed" | "deleted" | "unavailable";
   hasCards: boolean;
   hasMenu: boolean;
@@ -346,7 +346,6 @@ export function TimelinePost(props: TimelinePostProps) {
     inThread,
     continuation,
     ownName,
-    threadInbox,
   } = props;
 
   const text = copy[locale];
@@ -365,8 +364,6 @@ export function TimelinePost(props: TimelinePostProps) {
   useLayoutEffect(() => {
     if (!post.outgoing) commands?.observe(post);
   }, [commands, post]);
-  const verification =
-    !stored.outgoing && own ? own.verifications.get(stored.id) : undefined;
   const system = !post.outgoing && isChannelSystemEvent(post.type);
   const person = author(post.userId);
   const { workspace } = useContext(ProfileCardSettings);
@@ -425,37 +422,14 @@ export function TimelinePost(props: TimelinePostProps) {
       ))
     );
   }, [placeholder, showWebhookIcon, customAvatar, profile, accountName]);
-  const editor = own && edit && (
-    <OwnPostInlineEditor
-      key={edit.key}
-      form={edit}
-      language={locale}
-      actions={own}
-      formattingKey={inThread && !threadInbox ? "edit" : "post"}
-      files={own.editFiles}
-      upload={own.upload(edit.post.channelId)}
-      readFiles={own.readFiles}
-    />
-  );
-  const verificationLine = !placeholder &&
-    verification &&
-    own &&
-    own.verificationSurface(verification.opening.post) === surface &&
-    own.form?.post.id !== post.id && (
-      <PostVerificationLine
-        entry={verification}
-        language={locale}
-        check={() => void own.check(post.id)}
-      />
-    );
   return (
     <TimelinePostRow
       {...props}
       eventGroup={eventGroup}
       post={post}
       stored={stored}
-      editor={editor}
-      verification={verificationLine}
+      editing={editing}
+      hasVerification={!stored.outgoing && !!own?.verifications.has(stored.id)}
       placeholder={placeholder}
       hasCards={
         !placeholder &&
@@ -472,6 +446,55 @@ export function TimelinePost(props: TimelinePostProps) {
       profile={profile}
       avatar={avatar}
       customStatus={customStatus}
+    />
+  );
+}
+
+function TimelineEditor({
+  locale,
+  inThread,
+  threadInbox,
+}: Pick<TimelinePostProps, "locale" | "inThread" | "threadInbox">) {
+  const own = useContext(OwnPublishedPost);
+  const edit = own?.form;
+  if (!own || !edit) return null;
+  return (
+    <OwnPostInlineEditor
+      key={edit.key}
+      form={edit}
+      language={locale}
+      actions={own}
+      formattingKey={inThread && !threadInbox ? "edit" : "post"}
+      files={own.editFiles}
+      upload={own.upload(edit.post.channelId)}
+      readFiles={own.readFiles}
+    />
+  );
+}
+
+function TimelineVerification({
+  postId,
+  locale,
+  surface,
+}: {
+  postId: string;
+  locale: EntryLanguage;
+  surface: "channel" | "thread";
+}) {
+  const own = useContext(OwnPublishedPost);
+  const entry = own?.verifications.get(postId);
+  if (
+    !own ||
+    !entry ||
+    own.verificationSurface(entry.opening.post) !== surface ||
+    own.form?.post.id === postId
+  )
+    return null;
+  return (
+    <PostVerificationLine
+      entry={entry}
+      language={locale}
+      check={() => void own.check(postId)}
     />
   );
 }
@@ -619,8 +642,9 @@ const TimelinePostRow = memo(function TimelinePostRow({
   onOpenThread,
   expanded = false,
   children,
-  editor,
-  verification,
+  editing,
+  threadInbox,
+  hasVerification,
   placeholder,
   hasCards,
   hasMenu,
@@ -663,6 +687,13 @@ const TimelinePostRow = memo(function TimelinePostRow({
     };
   }, [createdAt, time, titleDate, today, dayKey, date, text.today]);
   if (placeholder === "removed") return null;
+  const editor = editing && (
+    <TimelineEditor
+      locale={locale}
+      inThread={inThread}
+      threadInbox={threadInbox}
+    />
+  );
   if (placeholder) {
     return (
       <article
@@ -788,7 +819,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
       data-post-version={
         !post.outgoing && post.cards?.length ? post.updateAt : undefined
       }
-      data-editing={Boolean(editor) || undefined}
+      data-editing={editing || undefined}
       data-navigation-target={addressed || undefined}
       data-continuation={continuation || undefined}
       data-has-continuation={hasContinuation || undefined}
@@ -797,7 +828,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
       data-toolbar-buttons={toolbarButtons || undefined}
       data-has-post-menu={hasMenu || undefined}
       tabIndex={
-        focusable || post.outgoing || hasAttachments || editor ? -1 : undefined
+        focusable || post.outgoing || hasAttachments || editing ? -1 : undefined
       }
     >
       {eventMembers?.slice(1).map((member) => (
@@ -888,7 +919,9 @@ const TimelinePostRow = memo(function TimelinePostRow({
               )}
               {hasMenu && (
                 <PublishedPostActions
-                  canQuote={quotable && !editor && Boolean(post.message.trim())}
+                  canQuote={
+                    quotable && !editing && Boolean(post.message.trim())
+                  }
                   post={post}
                   reactionPost={stored.outgoing ? undefined : stored}
                   author={name}
@@ -979,7 +1012,7 @@ const TimelinePostRow = memo(function TimelinePostRow({
             inThread={inThread}
           />
         )}
-        {!editor && Boolean(hasAttachments) && !post.outgoing && (
+        {!editing && Boolean(hasAttachments) && !post.outgoing && (
           <MessageFilesDisclosure post={post} language={locale}>
             <PublishedAttachments
               post={post}
@@ -996,7 +1029,13 @@ const TimelinePostRow = memo(function TimelinePostRow({
         ) : (
           replyCount
         )}
-        {verification}
+        {hasVerification && (
+          <TimelineVerification
+            postId={stored.id}
+            locale={locale}
+            surface={surface}
+          />
+        )}
         {children}
       </div>
     </article>

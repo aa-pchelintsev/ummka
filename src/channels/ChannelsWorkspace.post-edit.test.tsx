@@ -1280,7 +1280,10 @@ test.skipIf(isMobile)(
 );
 
 test("own post mutation announces an unknown root outcome once across both panes", async () => {
-  const account = mount(true, true, { directoryPermissions: ownPostRights });
+  const account = mount(true, true, {
+    directoryPermissions: ownPostRights,
+    second: true,
+  });
   account.editPublishedPostMessage.mockRejectedValue(
     new TypeError("response lost"),
   );
@@ -1301,12 +1304,33 @@ test("own post mutation announces an unknown root outcome once across both panes
   expect(
     screen.getAllByText("Edit unconfirmed", { selector: "[role=status]" }),
   ).toHaveLength(1);
-  expect(
-    pane.getByRole("button", {
-      name: "Check",
-      description: "Edit unconfirmed",
-    }),
-  ).toBeTruthy();
+  const check = pane.getByRole("button", {
+    name: "Check",
+    description: "Edit unconfirmed",
+  });
+  const other = screen.getByText(secondRoot.message).closest("article");
+  if (!other) throw Error("Missing second root");
+  fireEvent.click(
+    within(other).getByRole("button", { name: /^Message actions/ }),
+  );
+  const menu = await screen.findByRole("dialog", { name: "Message actions" });
+  fireEvent.click(within(menu).getByRole("button", { name: "Close" }));
+  expect(pane.getByRole("button", { name: "Check" })).toBe(check);
+  account.readPostAnchor.mockResolvedValue({
+    postId: root.id,
+    rootId: null,
+    channelId: general,
+    post: {
+      ...localRoot(),
+      updateAt: 300,
+      editAt: 300,
+      message: "Unconfirmed root edit",
+    },
+  });
+  fireEvent.click(check);
+  await pane.findByText("Unconfirmed root edit");
+  expect(pane.queryByRole("button", { name: "Check" })).toBeNull();
+  expect(account.editPublishedPostMessage).toHaveBeenCalledTimes(1);
 });
 
 test("own post mutation keeps the pending write proof when leaving after a competing edit", async () => {
