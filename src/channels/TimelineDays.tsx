@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -242,9 +243,9 @@ export function TimelineDays({
   const timeZone = zone ?? accountZone;
   const [outgoingBodies] = useState(() => new Map<string, OutgoingBody>());
   const [revealedIds, setRevealedIds] = useState(() => new Set<string>());
-  function remember(ids: readonly string[]) {
+  const remember = useCallback((ids: readonly string[]) => {
     setRevealedIds((previous) => new Set([...previous, ...ids]));
-  }
+  }, []);
   const newlyVisible: string[] = [];
 
   const [focusGroup, setProfileGroup] = useState<EventProfileGroup | null>(
@@ -413,7 +414,7 @@ export function TimelineDays({
           group: {
             members: participants,
             expanded,
-            reveal: () => remember(ids),
+            reveal: remember,
           },
         });
         index += members.size - 1;

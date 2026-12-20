@@ -600,6 +600,29 @@ test("older pages join consecutive members across hours and keep the first times
   expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
 });
 
+test("revealing regrouped joins remembers the current post IDs even if the names match", () => {
+  const joins = Array.from({ length: 4 }, (_, i) =>
+    channelJoin(`p${i}`, i + 1),
+  );
+  const timeline = (rows: typeof joins) => (
+    <ChannelTimeline {...base} page={page(...[...rows].reverse())} />
+  );
+  const view = render(timeline(joins));
+  const replacement = { ...joins[3], id: "replacement" };
+  view.rerender(timeline([...joins.slice(0, 3), replacement]));
+  fireEvent.click(screen.getByRole("button", { name: "and 3 others" }));
+  view.rerender(
+    timeline([
+      replacement,
+      channelJoin("p4", 5),
+      channelJoin("p5", 6),
+      channelJoin("p6", 7),
+    ]),
+  );
+  expect(screen.queryByRole("button", { name: /others/ })).toBeNull();
+  expect(screen.getByText("@p6")).toBeTruthy();
+});
+
 test("the focused join disclosure follows its group through pagination and a new reply", async () => {
   const user = userEvent.setup();
   const joins = Array.from({ length: 5 }, (_, i) =>

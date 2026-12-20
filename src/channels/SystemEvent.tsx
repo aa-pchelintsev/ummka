@@ -43,7 +43,7 @@ export type GroupedMember = Member & { postId: string };
 export type MemberEventGroup = {
   members: readonly GroupedMember[];
   expanded: boolean;
-  reveal: () => void;
+  reveal: (ids: readonly string[]) => void;
 };
 
 export type EventProfileGroup = { id: string; members?: ReadonlySet<string> };
@@ -516,7 +516,9 @@ function MemberEventText({
               aria-expanded={false}
               onClick={(event) => {
                 keyboardOpening.current = event.detail === 0;
-                eventGroup.reveal();
+                eventGroup.reveal(
+                  eventGroup.members.map((member) => member.postId),
+                );
               }}
             >
               {ru ? `и ещё ${others.length}` : `and ${others.length} others`}

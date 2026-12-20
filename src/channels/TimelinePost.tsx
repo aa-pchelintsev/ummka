@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
 import { isMobile } from "../build-platform.ts";
@@ -310,6 +311,32 @@ type RowProps = TimelinePostProps & {
   customStatus: ReturnType<typeof useCustomUserStatus>;
 };
 
+// TimelineDays rebuilds groups while checking for new boundaries. Only keep
+// the previous group when both its visible names and reveal targets match.
+function useEventGroup(next?: MemberEventGroup) {
+  const [previous, setPrevious] = useState(next);
+  if (previous === next) return previous;
+  if (
+    previous &&
+    next &&
+    previous.expanded === next.expanded &&
+    previous.reveal === next.reveal &&
+    previous.members.length === next.members.length &&
+    previous.members.every((member, index) => {
+      const current = next.members[index];
+      return (
+        member.postId === current.postId &&
+        member.memberId === current.memberId &&
+        member.memberName === current.memberName &&
+        member.actorName === current.actorName
+      );
+    })
+  )
+    return previous;
+  setPrevious(next);
+  return next;
+}
+
 export function TimelinePost(props: TimelinePostProps) {
   const {
     post: stored,
@@ -322,6 +349,7 @@ export function TimelinePost(props: TimelinePostProps) {
   } = props;
 
   const text = copy[locale];
+  const eventGroup = useEventGroup(props.eventGroup);
   const actionScope = useContext(PostActionScope);
   const own = useContext(OwnPublishedPost);
   const reactionScope = useContext(PublishedReactions);
@@ -421,6 +449,7 @@ export function TimelinePost(props: TimelinePostProps) {
   return (
     <TimelinePostRow
       {...props}
+      eventGroup={eventGroup}
       post={post}
       stored={stored}
       editor={editor}
