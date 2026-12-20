@@ -1,4 +1,5 @@
 import {
+  createContext,
   memo,
   type ReactNode,
   type RefObject,
@@ -141,6 +142,10 @@ export type TimelineAuthor = (id: string) =>
     }
   | undefined;
 
+// Only event text and reply avatars need to look up other people.
+// A profile refresh should not invalidate every message in the list.
+const TimelineAuthors = createContext<TimelineAuthor>(() => undefined);
+
 type ThreadSummary = NonNullable<LocalPost["threadSummary"]>;
 
 export { formatReplyCount } from "./reply-count.ts";
@@ -149,18 +154,17 @@ function ReplyCount({
   summary,
   locale,
   time,
-  author,
   open,
   expanded,
 }: {
   summary: ThreadSummary;
   locale: EntryLanguage;
   time: Intl.DateTimeFormat;
-  author: TimelineAuthor;
   open: () => void;
   expanded: boolean;
 }) {
   const text = copy[locale];
+  const author = useContext(TimelineAuthors);
   const count = formatReplyCount(summary.replyCount, locale);
   const when = new Date(summary.lastReplyAt);
   const last =
@@ -295,7 +299,7 @@ type TimelinePostProps = {
   expanded?: boolean;
 };
 
-type RowProps = TimelinePostProps & {
+type RowProps = Omit<TimelinePostProps, "author"> & {
   stored: TimelineMessage;
   editing: boolean;
   hasVerification: boolean;
@@ -337,15 +341,8 @@ function useEventGroup(next?: MemberEventGroup) {
   return next;
 }
 
-export function TimelinePost(props: TimelinePostProps) {
-  const {
-    post: stored,
-    locale,
-    author,
-    inThread,
-    continuation,
-    ownName,
-  } = props;
+export function TimelinePost({ author, ...props }: TimelinePostProps) {
+  const { post: stored, locale, inThread, continuation, ownName } = props;
 
   const text = copy[locale];
   const eventGroup = useEventGroup(props.eventGroup);
@@ -401,30 +398,34 @@ export function TimelinePost(props: TimelinePostProps) {
     );
   }, [placeholder, showWebhookIcon, customAvatar, profile, accountName]);
   return (
-    <TimelinePostRow
-      {...props}
-      eventGroup={eventGroup}
-      post={post}
-      stored={stored}
-      editing={editing}
-      hasVerification={!stored.outgoing && !!own?.verifications.has(stored.id)}
-      placeholder={placeholder}
-      hasCards={
-        !placeholder &&
-        !edit &&
-        !post.outgoing &&
-        (Boolean(post.cards?.length) || Boolean(commands?.state(post.id)))
-      }
-      hasMenu={hasMenu}
-      focusable={Boolean(props.focusable || reactionScope)}
-      system={system}
-      bot={bot}
-      name={authorName || accountName || text.unknown}
-      authorName={authorName}
-      profile={profile}
-      avatar={avatar}
-      customStatus={customStatus}
-    />
+    <TimelineAuthors value={author}>
+      <TimelinePostRow
+        {...props}
+        eventGroup={eventGroup}
+        post={post}
+        stored={stored}
+        editing={editing}
+        hasVerification={
+          !stored.outgoing && !!own?.verifications.has(stored.id)
+        }
+        placeholder={placeholder}
+        hasCards={
+          !placeholder &&
+          !edit &&
+          !post.outgoing &&
+          (Boolean(post.cards?.length) || Boolean(commands?.state(post.id)))
+        }
+        hasMenu={hasMenu}
+        focusable={Boolean(props.focusable || reactionScope)}
+        system={system}
+        bot={bot}
+        name={authorName || accountName || text.unknown}
+        authorName={authorName}
+        profile={profile}
+        avatar={avatar}
+        customStatus={customStatus}
+      />
+    </TimelineAuthors>
   );
 }
 
@@ -608,7 +609,6 @@ const TimelinePostRow = memo(function TimelinePostRow({
   time,
   menuDate,
   titleDate,
-  author,
   focusable,
   addressed,
   continuation = false,
@@ -764,7 +764,6 @@ const TimelinePostRow = memo(function TimelinePostRow({
           summary={summary}
           locale={locale}
           time={time}
-          author={author}
           open={open}
           expanded={expanded}
         />
@@ -940,14 +939,18 @@ const TimelinePostRow = memo(function TimelinePostRow({
         )}
         {eventPost ? (
           <div className="system-event__text" {...profileFocus}>
-            <SystemEventText
-              post={eventPost}
-              author={author}
-              locale={locale}
-              eventGroup={eventGroup}
-              timestamp={timestamp}
-              inThread={inThread}
-            />
+            <TimelineAuthors.Consumer>
+              {(author) => (
+                <SystemEventText
+                  post={eventPost}
+                  author={author}
+                  locale={locale}
+                  eventGroup={eventGroup}
+                  timestamp={timestamp}
+                  inThread={inThread}
+                />
+              )}
+            </TimelineAuthors.Consumer>
           </div>
         ) : (
           editor ||

@@ -1617,6 +1617,19 @@ test("opens the published source row and shows only an authoritative collapsed c
     new Date(at).toISOString(),
   );
   expect(count.querySelector(".timeline-participants")?.textContent).toBe("AL");
+  rerender(
+    <ChannelTimeline
+      {...props}
+      collapsedThreads
+      openThreadPostId={root.id}
+      author={(id) =>
+        id === "missing" ? { name: "Grace Hopper" } : base.author(id)
+      }
+    />,
+  );
+  expect(count.querySelector(".timeline-participants")?.textContent).toBe(
+    "ALGH",
+  );
   fireEvent.click(count);
   const flat = within(rows[1]).getByRole("button", { name: "Open thread" });
   flat.focus();
