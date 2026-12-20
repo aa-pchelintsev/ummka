@@ -20,7 +20,7 @@
           "/usr/lib/Ummka/pdf/": "target/linux-pdf/"
         },
         "desktopTemplate": "linux/Ummka.desktop.hbs",
-        "depends": ["ca-certificates", "desktop-file-utils", "gstreamer1.0-libav", "librsvg2-common", "libseccomp2"],
+        "depends": ["apt", "ca-certificates", "desktop-file-utils", "gstreamer1.0-libav", "librsvg2-common", "libseccomp2", "pkexec"],
         "recommends": ["gnome-keyring"]
       }
     }

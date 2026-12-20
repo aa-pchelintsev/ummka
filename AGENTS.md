@@ -34,6 +34,7 @@ Follow the [design system](docs/design.md) when designing, building, or reviewin
 
 ## Engineering principles
 
+- For privileged package updates, verify the release signature on the same protected copy the package manager installs. Document where privileges change, which process owns that copy and how it obtains the trusted public key.
 - Choose the simplest design that meets the requirements. Use maintained libraries, fix root causes, and suggest refactoring where it helps. Apply SOLID, DRY, and domain-driven design where they simplify the code.
 - When equivalent behavior diverges, trace its callers across the project, fix the shared implementation and migrate duplicate paths. This applies to design tokens, styles and components as well as domain rules, storage, transport and platform adapters. Keep intentional differences explicit at the call site and verify the shared behavior through the affected entry points.
 - Allow breaking changes to ummka's interfaces while preserving the stated Mattermost compatibility.

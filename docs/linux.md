@@ -19,11 +19,11 @@ Compatible helpers can also find updates through the embedded GitHub update info
 
 ## Debian package
 
-Use the [x86-64 Debian package](https://github.com/muxx/ummka/releases/latest/download/ummka-linux-amd64.deb) on Ubuntu 24.04 or 26.04, Linux Mint 22 Cinnamon, or Linux Mint 22.3 MATE. Apply system updates first, including WebKitGTK. The package is for Intel and AMD PCs. This release does not include an ARM build.
+The next x86-64 Debian package targets Ubuntu 24.04 and 26.04, Debian 13, Linux Mint 22.3 and 27 Cinnamon, LMDE 7 and MX Linux 25.3 Xfce. Earlier releases through 0.1.55 require libraries that can be unavailable on Debian 13 and its derivatives. Apply system updates first, including WebKitGTK. The package is for Intel and AMD PCs. This release does not include an ARM build.
 
 ### Install or update
 
-Download the latest file. Open a terminal in the folder containing it and run the following command. If the browser added a number to the filename, use the actual filename.
+Download the [latest Debian package](https://github.com/muxx/ummka/releases/latest/download/ummka-linux-amd64.deb) and [verify it](#verify-the-download). Open a terminal in the download folder and run the following command. Use the actual filename if it differs.
 
 ```sh
 sudo apt install ./ummka-linux-amd64.deb

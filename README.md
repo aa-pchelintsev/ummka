@@ -28,7 +28,7 @@ Ummka supports buttons and menus in classic Mattermost attachments. Client-side 
 
 - [Download for macOS 14 Sonoma or later (Apple Silicon, ZIP)](https://github.com/muxx/ummka/releases/latest/download/ummka-macos-arm64.zip)
 - [Download for Android (ARM64, APK)](https://github.com/muxx/ummka/releases/latest/download/ummka-android-arm64.apk)
-- [Download for Linux (x86-64, DEB)](https://github.com/muxx/ummka/releases/latest/download/ummka-linux-amd64.deb) · [Install and update on Ubuntu and Linux Mint](docs/linux.md)
+- [Download for Linux (x86-64, DEB)](https://github.com/muxx/ummka/releases/latest/download/ummka-linux-amd64.deb) · [Install and update the Debian package](docs/linux.md)
 - [Download for Linux (x86-64, AppImage)](https://github.com/muxx/ummka/releases/latest/download/ummka-linux-amd64.AppImage) · [Run and update the AppImage](docs/linux.md#appimage)
 
 [Build from source](docs/build-from-source.md)
