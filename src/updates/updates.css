@@ -38,22 +38,28 @@
 .update-card-body {
   position: relative;
   box-sizing: border-box;
-  padding-bottom: 4px;
   --hit: 32px;
   --gutter: 14px;
   --corner: 4px;
+  --inset: calc(var(--corner) + var(--hit) / 2 - 9px);
   min-height: calc(var(--hit) + 2 * var(--corner));
+}
+.update-card-body[data-action] {
+  padding-bottom: 4px;
 }
 .update-card-body p {
   box-sizing: border-box;
   margin: 0;
-  padding: calc(var(--corner) + var(--hit) / 2 - 9px)
-    calc(var(--hit) + var(--corner)) 0 var(--gutter);
+  padding: var(--inset) calc(var(--hit) + var(--corner)) var(--inset)
+    var(--gutter);
   min-height: 36px;
   line-height: 18px;
   font-weight: 500;
   overflow-wrap: break-word;
   text-wrap: balance;
+}
+.update-card-body[data-action] p {
+  padding-bottom: 0;
 }
 .update-card-actions {
   display: block;
