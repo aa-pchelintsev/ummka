@@ -1,10 +1,12 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import type { EntryLanguage } from "../entry/language.ts";
 import { webhookOrigin } from "../mattermost/channel-post-records.ts";
 import { AvatarPortrait } from "./ProfileAvatar.tsx";
 import type { ProfileAvatarIdentity } from "./profile-avatar-store.ts";
 import { useVisibleAvatarPresence } from "./use-visible-avatar-presence.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
+
+const AuthorPortrait = memo(AvatarPortrait);
 
 type MessageAuthor = {
   type?: string;
@@ -38,7 +40,7 @@ export function MessageAuthorAvatar({
       : undefined,
   );
   return (
-    <AvatarPortrait
+    <AuthorPortrait
       as={as}
       className={`${className} message-author-avatar`}
       clip
@@ -51,6 +53,6 @@ export function MessageAuthorAvatar({
       aria-hidden={badge ? undefined : true}
     >
       {children}
-    </AvatarPortrait>
+    </AuthorPortrait>
   );
 }

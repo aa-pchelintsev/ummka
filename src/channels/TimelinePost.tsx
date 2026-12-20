@@ -404,32 +404,18 @@ export function TimelinePost({
           : undefined,
     };
   }, [createdAt, time, titleDate, today, dayKey, date, text.today]);
-  if (placeholder === "removed") return null;
-  if (placeholder) {
-    return (
-      <article
-        className="timeline-post own-post-unavailable"
-        tabIndex={-1}
-        data-post-id={stored.id}
-      >
-        <div className="timeline-post-body">
-          <p className="own-post-removed" role="status">
-            {placeholder === "deleted" ? ownText.deleted : ownText.unavailable}
-          </p>
-          {editor}
-        </div>
-      </article>
-    );
-  }
-  const showHistory = !post.outgoing && own?.controls(post).history;
   const accountName = person?.name || (post.outgoing && ownName);
-  const name = authorName || accountName || text.unknown;
   const userIcon = webhook ? post.webhookAuthor?.userIcon : undefined;
-  const avatar =
+  const showWebhookIcon =
     webhook &&
     policy?.allowPostIconOverride &&
     userIcon !== "always" &&
-    (isMobile || userIcon !== "desktop") ? (
+    (isMobile || userIcon !== "desktop");
+  const profile = person?.profile;
+  const customAvatar = person?.avatar;
+  const avatar = useMemo(() => {
+    if (placeholder) return null;
+    return showWebhookIcon ? (
       <svg
         aria-hidden="true"
         width="22"
@@ -449,12 +435,32 @@ export function TimelinePost({
         </g>
       </svg>
     ) : (
-      (person?.avatar ?? (
-        <ProfileAvatar profile={person?.profile}>
+      (customAvatar ?? (
+        <ProfileAvatar profile={profile}>
           {accountName ? initials(accountName) : "•"}
         </ProfileAvatar>
       ))
     );
+  }, [placeholder, showWebhookIcon, customAvatar, profile, accountName]);
+  if (placeholder === "removed") return null;
+  if (placeholder) {
+    return (
+      <article
+        className="timeline-post own-post-unavailable"
+        tabIndex={-1}
+        data-post-id={stored.id}
+      >
+        <div className="timeline-post-body">
+          <p className="own-post-removed" role="status">
+            {placeholder === "deleted" ? ownText.deleted : ownText.unavailable}
+          </p>
+          {editor}
+        </div>
+      </article>
+    );
+  }
+  const showHistory = !post.outgoing && own?.controls(post).history;
+  const name = authorName || accountName || text.unknown;
   const sending = post.outgoing?.state.kind === "sending" && (
     <SendingClock
       key={post.outgoing.attempt}
