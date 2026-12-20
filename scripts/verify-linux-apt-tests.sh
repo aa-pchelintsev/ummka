@@ -25,6 +25,15 @@ while read -r version commit digest extra || [[ -n $version ]]; do
     if [[ $1 == --recheck ]]; then
         actual=$(gh api "repos/$repo/commits/$tag" --jq .sha)
         test "$actual" = "$commit"
+        # A release or its asset can change without moving the tag.
+        asset=ummka-linux-amd64.deb
+        gh api "repos/$repo/releases/tags/$tag" |
+            jq -e --arg tag "$tag" --arg name "$asset" --arg digest "sha256:$digest" \
+                --arg url "https://github.com/$repo/releases/download/$tag/$asset" '
+                .tag_name == $tag and .draft == false and .prerelease == false and
+                ([.assets[] | select(.name == $name)] |
+                    length == 1 and (.[0] | .state == "uploaded" and
+                        .browser_download_url == $url and .digest == $digest))' >/dev/null
     fi
     echo "Checking APT test results for $tag at $commit ($digest)"
     run=$(gh api --paginate --slurp "repos/$repo/actions/workflows/ci.yml/runs?event=push&head_sha=$commit&per_page=100" |

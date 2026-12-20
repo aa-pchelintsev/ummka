@@ -13,6 +13,7 @@ cat >"$work/gh" <<'MOCK'
 set -euo pipefail
 case "$*" in
     *commits/v1.2.3*) cat "$fixtures/commit" ;;
+    *releases/tags/v1.2.3) test -f "$fixtures/release" && cat "$fixtures/release" ;;
     *actions/workflows/ci.yml/runs*) cat "$fixtures/runs" ;;
     *actions/runs/42/attempts/2/jobs*) cat "$fixtures/jobs" ;;
     *actions/runs/42/attempts/3/jobs*) cat "$fixtures/retried" ;;
@@ -22,6 +23,10 @@ esac
 MOCK
 chmod +x "$work/gh"
 export fixtures=$work PATH="$work:$PATH"
+jq -n --arg digest "sha256:$digest" '
+    {tag_name:"v1.2.3", draft:false, prerelease:false,
+     assets:[{name:"latest.json"}, {name:"ummka-linux-amd64.deb", state:"uploaded", digest:$digest,
+        browser_download_url:"https://github.com/muxx/ummka/releases/download/v1.2.3/ummka-linux-amd64.deb"}]}' > "$work/stable"
 jq -n --arg sha "$GITHUB_SHA" '
     {event:"push", path:".github/workflows/ci.yml", head_repository:{full_name:"muxx/ummka"},
      head_branch:"v1.2.3", head_sha:$sha, id:42, run_attempt:2} as $run |
@@ -47,6 +52,18 @@ for RELEASE_TAG in '' v1.2.3; do
     # inputs and change only what GitHub reports while the job waits.
     cp "$work/1.2.3.commit" "$work/commit"
     cp "$work/checks" "$work/prepared"
+    cp "$work/stable" "$work/release"
+    deploy
+    rm "$work/release"
+    block_deploy "withdrawn release"
+    for change in '.tag_name = "v1.2.4"' '.draft = true' '.prerelease = true' \
+        'del(.assets[1])' '.assets += [.assets[1]]' '.assets[1].state = "starter"' \
+        'del(.assets[1].digest)' '.assets[1].digest = "sha256:replaced"' \
+        '.assets[1].browser_download_url += ".other"'; do
+        jq "$change" "$work/stable" > "$work/release"
+        block_deploy "$change"
+    done
+    cp "$work/stable" "$work/release"
     deploy
     echo moved > "$work/commit"
     block_deploy "moved tag"
