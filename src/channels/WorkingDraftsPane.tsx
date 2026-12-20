@@ -2,6 +2,7 @@ import {
   type RefObject,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -344,7 +345,9 @@ export function WorkingDraftsPane({
   viewport,
   cancelChoice,
   onNavigate,
-  rowTitle,
+  currentChannelId,
+  posts,
+  channelTitle,
   open,
 }: {
   source: Source;
@@ -353,7 +356,9 @@ export function WorkingDraftsPane({
   viewport: RefObject<HTMLDivElement | null>;
   cancelChoice: RefObject<((mode?: "pending") => boolean) | null>;
   onNavigate(): void;
-  rowTitle(row: WorkingDraftRow): string;
+  currentChannelId: string | null;
+  posts: readonly { id: string; message: string }[] | undefined;
+  channelTitle(id: string): string | undefined;
   open(target: Prepared, place: CollectionReadingPlace): Promise<boolean>;
 }) {
   const text = copy[language];
@@ -370,6 +375,27 @@ export function WorkingDraftsPane({
   const [choice, setChoice] = useState<Choice | null>(null);
   const [note, setNote] = useState<{ key: string; text: string } | null>(null);
   const rows = source.state.value?.drafts;
+  const roots = useMemo(() => {
+    if (
+      !posts ||
+      !rows?.some((row) => row.rootId && row.channelId === currentChannelId)
+    )
+      return;
+    return new Map(posts.map(({ id, message }) => [id, message]));
+  }, [currentChannelId, posts, rows]);
+  function rowTitle(row: WorkingDraftRow) {
+    if (row.rootId && row.channelId === currentChannelId) {
+      const heading = roots
+        ?.get(row.rootId)
+        ?.split("\n")
+        .find((line) => line.trim())
+        ?.trim();
+      if (heading) return heading;
+    }
+    const title = channelTitle(row.channelId);
+    if (title === undefined) return row.rootId ? text.thread : text.title;
+    return row.rootId ? `${text.thread} · ${title}` : title;
+  }
   useLayoutEffect(() => {
     if (!rows || !opening.current) return;
     restoreCollectionReadingPlace(viewport.current, opening.current);

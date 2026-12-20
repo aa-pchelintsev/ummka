@@ -310,7 +310,6 @@ import {
 import { useWorkspaceQuickSwitch } from "./WorkspaceQuickSwitch.tsx";
 import { WorkspaceSidebar } from "./WorkspaceSidebar.tsx";
 import { authorsFor } from "./warm-author-profiles.ts";
-import type { WorkingDraftRow } from "./working-draft-selection.ts";
 import { workspaceBack } from "./workspace-back.ts";
 import { workspaceCopy } from "./workspace-copy.ts";
 import { workspaceFailure, workspaceProfileQuery } from "./workspace-data.ts";
@@ -1447,7 +1446,11 @@ export function ChannelsWorkspace({
     [resultItems],
   );
   const channels = snapshot?.data.channels;
-  const needsRoomIndex = inbox.visible || resultChannelIds.size > 0;
+  const visibleDraftRows = draftVisible
+    ? workingDraftsView.state.value?.drafts
+    : undefined;
+  const needsRoomIndex =
+    inbox.visible || resultChannelIds.size > 0 || !!visibleDraftRows?.length;
   const roomsById = useMemo(
     () =>
       needsRoomIndex && channels
@@ -1468,9 +1471,6 @@ export function ChannelsWorkspace({
     online,
     sessionIssue,
   );
-  const visibleDraftRows = draftVisible
-    ? workingDraftsView.state.value?.drafts
-    : undefined;
   const mentions = useRenderedMentions(connection.lifetime);
   const profileQuery = useMemo(() => {
     const visibleRooms = new Set(resultChannelIds);
@@ -3076,20 +3076,6 @@ export function ChannelsWorkspace({
     restoreDirectoryFocus.current = true;
     setDirectoryOpen(false);
     if (compact || !chosen) setPage("navigation");
-  }
-  function workingDraftTitle(row: WorkingDraftRow) {
-    const room = snapshot?.data.channels.find(({ id }) => id === row.channelId);
-    if (row.rootId && row.channelId === chosen) {
-      const root = timeline.page?.posts.find(({ id }) => id === row.rootId);
-      const heading = root?.message
-        .split("\n")
-        .find((line) => line.trim())
-        ?.trim();
-      if (heading) return heading;
-    }
-    if (!room) return row.rootId ? draftsText.thread : draftsText.title;
-    const title = roomHeading(knownRoomName(room), room.kind);
-    return row.rootId ? `${draftsText.thread} · ${title}` : title;
   }
   const currentRoomName = channel
     ? (selectedRow?.displayName ?? knownRoomName(channel))
@@ -5161,7 +5147,12 @@ export function ChannelsWorkspace({
             viewport={draftViewport}
             cancelChoice={cancelDraftChoice}
             onNavigate={claimVisibleSource}
-            rowTitle={workingDraftTitle}
+            currentChannelId={chosen}
+            posts={timeline.page?.posts}
+            channelTitle={(id) => {
+              const room = roomsById?.get(id);
+              return room && roomHeading(knownRoomName(room), room.kind);
+            }}
             open={openWorkingDraft}
           />
         )}
