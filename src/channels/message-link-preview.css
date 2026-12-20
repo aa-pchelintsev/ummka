@@ -46,6 +46,20 @@
   color: var(--text);
   font-size: 11px;
 }
+.quote-avatar[data-webhook] {
+  border-radius: 7px;
+  background: var(--row-selected);
+}
+.quote-byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 7px;
+  min-width: 0;
+}
+.quote-byline .timeline-bot {
+  white-space: nowrap;
+}
 .quote-author {
   display: flex;
   align-items: center;
