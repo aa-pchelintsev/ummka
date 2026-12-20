@@ -1684,6 +1684,106 @@ test.each(["up", "down", "both"])(
   },
 );
 
+function savedReplyWindow() {
+  return {
+    kind: "ready" as const,
+    root,
+    replies: [reply],
+    up: { kind: "end" as const },
+    down: { kind: "end" as const },
+  };
+}
+
+test("a published link to a saved reply can finish while its thread refreshes", async () => {
+  const { account } = publishedConversation(`[Open reply](${href(reply.id)})`);
+  await openSyntheticDesign();
+  const held = deferred();
+  account.readThreadWindow.mockResolvedValue(savedReplyWindow());
+  const read = account.readThreadPage.getMockImplementation();
+  if (!read) throw Error("Missing thread history fixture");
+  account.readThreadPage.mockImplementation(async (query) => {
+    await held.promise;
+    return read(query);
+  });
+  try {
+    fireEvent.click(await screen.findByRole("link", { name: "Open reply" }));
+    await waitForPublishedReceipt(reply.id);
+    expect(account.readThreadPage).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => held.resolve());
+  }
+});
+
+test.each(["cached", "up", "down"] as const)(
+  "a visible notification reply clears the timer while history refreshes (%s)",
+  async (first) => {
+    const { account } = boot();
+    await screen.findByRole("textbox", { name: "Message #Home…" });
+    if (first === "cached") {
+      account.readFollowedThreadState.mockResolvedValue({
+        id: root.id,
+        lastViewedAt: reply.createAt - 1,
+        lastReplyAt: reply.createAt,
+        unreadReplies: 1,
+        unreadMentions: 1,
+        following: true,
+      });
+      account.readThreadWindow.mockResolvedValue(savedReplyWindow());
+    }
+    const read = account.readThreadPage.getMockImplementation();
+    if (!read) throw Error("Missing thread history fixture");
+    const held = deferred();
+    account.readThreadPage.mockImplementation(async (query) => {
+      if (query.direction !== first) await held.promise;
+      if (first === "cached") {
+        return {
+          kind: "inaccessible",
+          firstInaccessiblePostTime: reply.createAt + 1,
+        };
+      }
+      return read(query);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => {
+        queue.push({
+          id: "notice",
+          href: href(reply.id),
+          recipient: { serverUrl: base, userId: user },
+        });
+        wake?.();
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      await act(
+        async () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+      expect(account.readThreadPage).toHaveBeenCalledTimes(
+        first === "cached" ? 1 : 2,
+      );
+      expect(account.readPostDestination).toHaveBeenCalled();
+      expect(account.readPostAnchor).toHaveBeenCalled();
+      expect((document.activeElement as HTMLElement).dataset.postId).toBe(
+        reply.id,
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(3000));
+      expect(screen.queryByText(/The linked message is waiting/)).toBeNull();
+      expect(acks.map(({ id }) => id)).toEqual(["notice"]);
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      await act(async () => held.resolve());
+    }
+    if (first === "cached") {
+      await screen.findByText(/This thread is outside/);
+      expect(account.markFollowedThreadRead).not.toHaveBeenCalled();
+      expect(acks.map(({ id }) => id)).toEqual(["notice"]);
+    }
+  },
+);
+
 test("a desktop banner releases the queue when its visible reply loses focus during history verification", async () => {
   const { account } = publishedConversation("Source message");
   const readThreadPage = account.readThreadPage.getMockImplementation();

@@ -329,6 +329,8 @@ export function openThreadReplyWindow(
     start === undefined && (!retained || retained.opensAtEnd === true);
   const focus = focused && { ...focused };
   const anchor = focus && { id: focus.id, createAt: focus.createAt };
+  const storedTarget =
+    focus && parked?.replies.some((row) => row.id === focus.id);
   const cursors: Record<Direction, ThreadPageRequest["cursor"]> = {
     up: retained?.up.cursor ?? anchor,
     down:
@@ -1876,6 +1878,9 @@ export function openThreadReplyWindow(
         ? (localEdges.down.cursor?.id ?? "")
         : undefined,
     hasStoredWindow: Boolean(parked),
+    // A standalone post lookup provides the body but no thread interval.
+    // Either adjacent page can establish context, even with no neighbours.
+    hasTargetContext: () => Boolean(storedTarget || readReplies),
     holdSignedEdge(direction: Direction, stayedVisible: boolean) {
       if (!stayedVisible) servedEdges.delete(direction);
       return servedEdges.has(direction);
