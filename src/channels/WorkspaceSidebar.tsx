@@ -149,9 +149,20 @@ export function WorkspaceSidebar({
     menu && menu.kind !== "category"
       ? rows.find((item) => item.id === menu.id && !item.archived)
       : undefined;
-  const rowAction = row && favorite.action(row.id, row.kind, row.archived);
+  const actionRow =
+    menu?.kind === "row" && !categories.editor ? row : undefined;
+  const rowAction =
+    actionRow &&
+    favorite.action(actionRow.id, actionRow.kind, actionRow.archived);
   const closeAction =
-    row && closeConversation?.(row.id, row.kind, row.archived);
+    actionRow &&
+    closeConversation?.(actionRow.id, actionRow.kind, actionRow.archived);
+  const showMenu =
+    menu?.kind === "category"
+      ? section
+      : menu?.kind === "move"
+        ? row && supportsChannelFavorite(row.kind, row.archived)
+        : rowAction;
   function roomsFor(id: string) {
     return pickedIds.has(id)
       ? rows.filter((item) => pickedIds.has(item.id)).map((item) => item.id)
@@ -781,7 +792,7 @@ export function WorkspaceSidebar({
           submit={categories.submit}
           dismiss={categories.dismiss}
         />
-      ) : menu && (menu.kind === "category" ? section : row && rowAction) ? (
+      ) : menu && showMenu ? (
         <SidebarCommands
           key={menu.kind + menu.id}
           context={context}

@@ -384,8 +384,19 @@ test("only the open sidebar menu prepares its favorite command", async () => {
     screen.getByRole("button", { name: "Actions for Design" }),
   ).toBeTruthy();
   expect(prepared.size).toBe(0);
-  await menu("Design");
+  const actions = await menu("Design");
   expect([...prepared]).toEqual([design]);
+  prepared.clear();
+  fireEvent.click(actions.getByRole("button", { name: "Move to…" }));
+  const move = () => within(screen.getByRole("dialog", { name: "Move to…" }));
+  fireEvent.click(move().getByRole("button", { name: "New category" }));
+  expect(input()).toBe(document.activeElement);
+  expect(prepared.size).toBe(0);
+  fireEvent.click(editor().getByRole("button", { name: "Cancel" }));
+  expect(move().getByRole("button", { name: "New category" })).toBe(
+    document.activeElement,
+  );
+  expect(prepared.size).toBe(0);
 });
 
 test("unchanged sidebar rows skip selection renders and still use the latest selection", async () => {
