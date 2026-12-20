@@ -442,15 +442,17 @@ pub(crate) async fn store_published_post_history_change<R: Runtime>(
     change: serde_json::Value,
 ) -> Result<PublishedPostCommit, ExchangeError> {
     let session = super::session(&webview, rid)?;
-    let PendingLoad::PublishedPost(ticket) =
+    let PendingLoad::PublishedPost(mut ticket) =
         session.take_pending::<PendingLoad>(load, ExchangeError::UnknownHistoryLoad)?
     else {
         return Err(ExchangeError::UnknownHistoryLoad);
     };
-    let confirmed = Arc::new(ConfirmedPublishedPost {
-        ticket,
-        change: serde_json::from_value(change).map_err(|_| ExchangeError::InvalidHistoryRequest)?,
-    });
+    let change =
+        serde_json::from_value(change).map_err(|_| ExchangeError::InvalidHistoryRequest)?;
+    if matches!(change, PostChange::Remove { .. }) {
+        ticket.confirm_removal();
+    }
+    let confirmed = Arc::new(ConfirmedPublishedPost { ticket, change });
     match confirmed
         .write(&session, &webview.state::<AccountSessions>())
         .await?
@@ -1090,6 +1092,36 @@ mod tests {
         };
 
         let proof = confirmed_deletion(&root);
+        // A retained removal cannot introduce a stale body for another post.
+        {
+            use crate::history::sync::{Operation, State};
+            let mut view = observer.blocking_lock();
+            let peer = "p".repeat(26);
+            view.invalidate_post_reactions(vec![crate::realtime::PostReactionAddress {
+                channel_id: channel.clone(),
+                post_id: peer.clone(),
+            }])
+            .unwrap();
+            let revision: i64 = view
+                .write(|tx| {
+                    tx.query_row(
+                        "SELECT revision FROM history_reaction_work WHERE post_id=?1",
+                        [&peer],
+                        |row| row.get(0),
+                    )
+                })
+                .unwrap();
+            let finish = Operation::Finish {
+                channel_id: channel.clone(),
+                post_id: peer,
+                revision: revision.to_string(),
+                ownership_only: true,
+            };
+            assert!(matches!(
+                finish.apply(&mut view).unwrap(),
+                State::Changed(true)
+            ));
+        }
         let discarded = confirmed_deletion(&other);
         assert_eq!(retry(other_rid, proof), Err(json!("unknown_history_load")));
         assert_eq!(cancel(other_rid, proof), Err(json!("unknown_history_load")));

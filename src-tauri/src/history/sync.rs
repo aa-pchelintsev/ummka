@@ -457,11 +457,16 @@ impl Operation {
                     .ok()
                     .filter(|r| *r > 0)
                     .ok_or(HistoryError::InvalidPost)?;
+                let generation = history.owner.generation;
                 history.write(|tx| {
                     let args = params![channel_id, post_id, rev];
                     // A point GET that established only authorship cannot cover a
                     // body first cached while it was in flight. Reclassify it.
                     if ownership_only {
+                        // An older page can still introduce the post with a stale snapshot.
+                        if ChannelPostLoad::pending_before(generation, &channel_id, rev) {
+                            return Ok(State::Changed(false));
+                        }
                         return Ok(State::Changed(tx.execute(
                             FINISH_UNCACHED_REACTION, args,
                         )? > 0));

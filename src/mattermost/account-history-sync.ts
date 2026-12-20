@@ -70,7 +70,7 @@ type Store = {
     except: string[],
     exceptPosts: string[],
   ): Promise<ReactionWork[]>;
-  finishReaction(row: ReactionWork, ownershipOnly?: boolean): Promise<unknown>;
+  finishReaction(row: ReactionWork, ownershipOnly?: boolean): Promise<boolean>;
   queue(changes: HistoryPostAddress[]): Promise<QueuedHistory>;
   pending(except: string[]): Promise<Work[]>;
   finish(row: Work): Promise<unknown>;
@@ -102,7 +102,8 @@ type Owner = {
   probeReaction(
     row: ReactionWork,
     signal: AbortSignal,
-  ): Promise<boolean | "ownershipOnly">;
+    onPeer: () => void,
+  ): Promise<boolean>;
   reaction(row: ReactionWork, signal: AbortSignal): Promise<void>;
   captureActivity(teamId: string): Promise<ReactionBaseline | undefined>;
   initializeActivity(
@@ -164,7 +165,7 @@ export function accountHistorySync(
   let viewsDuringCatalog: Map<string, number> | undefined;
   let journalQueued = false;
   let reactionsPending = false;
-  const hiddenReactions = new Set<string>();
+  const waitingForHistory = new Set<string>();
   let historyRevision = 0;
   // Only a signed catalog requested after the event can confirm exclusion.
   let unknownThrough = 0n;
@@ -177,8 +178,9 @@ export function accountHistorySync(
     {
       channelId: string;
       at: number;
-      delay: number;
+      delay?: number;
       peer: boolean;
+      ownershipRevision?: string;
     }
   >();
   let notifyCatalogWait: (() => void) | undefined;
@@ -936,10 +938,14 @@ export function accountHistorySync(
         if (address) prepare(address, true, verify);
         else summary(state, channelId, id);
       }
-      async function recoverReaction(row: ReactionWork, active: AbortSignal) {
+      async function recoverReaction(
+        row: ReactionWork,
+        active: AbortSignal,
+        onPeer: () => void,
+      ) {
         if (row.action === "body") {
-          const result = await owner.probeReaction(row, active);
-          if (result) return result;
+          const result = await owner.probeReaction(row, active, onPeer);
+          if (result) return;
         }
         active.throwIfAborted();
         try {
@@ -970,9 +976,8 @@ export function accountHistorySync(
           await releaseErrorBody(error);
           // Access could have changed again between the two reads. A visible
           // post without a complete snapshot still needs its journal entry.
-          const result = await owner.probeReaction(row, active);
+          const result = await owner.probeReaction(row, active, onPeer);
           if (!result) throw new PostObservationSuperseded();
-          return result;
         }
       }
       async function drainReactions(active: AbortSignal) {
@@ -992,7 +997,7 @@ export function accountHistorySync(
         const checked = new Set<string>();
         const now = Date.now();
         for (const [postId, failed] of deferredReactions) {
-          if (failed.at <= now) continue;
+          if (failed.at <= now || failed.ownershipRevision) continue;
           defer(postId, failed);
         }
         for (;;) {
@@ -1024,20 +1029,26 @@ export function accountHistorySync(
               skipped.add(channelId);
               continue;
             }
+            const waiting = deferredReactions.get(row.postId);
+            const joined = state.channels.has(channelId);
+            let proof =
+              joined &&
+              action === "body" &&
+              waiting?.ownershipRevision === row.revision
+                ? waiting
+                : undefined;
             try {
-              let ownershipOnly = false;
-              if (state.channels.has(channelId) && action !== "done") {
-                if (action === "hidden") {
-                  // A cutoff can be lifted by an edit with partial coverage.
-                  // Leave the revision on disk and wait for a channel commit.
+              if (joined && action !== "done") {
+                if (action === "hidden" || (proof && proof.at > now)) {
+                  // A channel commit can restore access or supply a missing body.
+                  if (action === "hidden") deferredReactions.delete(row.postId);
                   failedPosts.add(row.postId);
-                  deferredReactions.delete(row.postId);
-                  hiddenReactions.add(channelId);
+                  waitingForHistory.add(channelId);
                   if (revision !== historyRevision)
                     reactionsPending = requested = true;
                   continue;
                 }
-                if (action === "body" && !checked.has(channelId)) {
+                if (!proof && action === "body" && !checked.has(channelId)) {
                   checked.add(channelId);
                   const last = await store.checkpoint(
                     channelId,
@@ -1068,27 +1079,47 @@ export function accountHistorySync(
                     }
                   }
                 }
-                ownershipOnly =
-                  (await recoverReaction(row, active)) === "ownershipOnly";
+                if (!proof) {
+                  await recoverReaction(row, active, () => {
+                    // Ignore a late response from an abandoned turn. A result
+                    // already observed survives preemption until disconnect.
+                    if (active.aborted) return;
+                    proof = {
+                      channelId,
+                      peer: true,
+                      ownershipRevision: row.revision,
+                      at: 0,
+                    };
+                    deferredReactions.set(row.postId, proof);
+                  });
+                }
               }
               active.throwIfAborted();
-              if (ownershipOnly) await store.finishReaction(row, true);
-              else await store.finishReaction(row);
+              if (proof) {
+                if (!(await store.finishReaction(row, true))) {
+                  // Reclassify immediately. Retry locally if the page is still pending.
+                  proof.at = Date.now() + 1000;
+                  continue;
+                }
+              } else await store.finishReaction(row);
               deferredReactions.delete(row.postId);
             } catch (error) {
               if (rateLimitedResponse(error)) throw error;
               active.throwIfAborted();
-              defer(row.postId, row);
               const delay = Math.min(
                 60000,
                 (deferredReactions.get(row.postId)?.delay ?? 500) * 2,
               );
-              deferredReactions.set(row.postId, {
+              // A local write failure does not invalidate the signed ownership proof.
+              const failed = {
                 channelId,
-                peer: row.peer,
+                peer: proof?.peer ?? row.peer,
+                ownershipRevision: proof?.ownershipRevision,
                 delay,
                 at: Date.now() + delay,
-              });
+              };
+              defer(row.postId, failed);
+              deferredReactions.set(row.postId, failed);
               if (error instanceof ResponseError) void releaseErrorBody(error);
             }
           }
@@ -1427,12 +1458,22 @@ export function accountHistorySync(
         else if (connection && !rateLimited) quotes.resume();
       });
   }
-  function stopDrain() {
+  function stopDrain(departedChannel?: string) {
     quotes.invalidateCatalog();
     sharedReaction = undefined;
     clearTimeout(reactionRetry);
-    deferredReactions.clear();
-    hiddenReactions.clear();
+    // Rebuilding the catalog can restart the worker on the same connection.
+    // Keep signed ownership for surviving channels, but reset retry deadlines.
+    for (const [id, entry] of deferredReactions) {
+      if (
+        !connected ||
+        !entry.ownershipRevision ||
+        entry.channelId === departedChannel
+      )
+        deferredReactions.delete(id);
+      else entry.at = 0;
+    }
+    waitingForHistory.clear();
     reactionRetry = undefined;
     if (!rateLimited || lifetime.aborted) {
       clearTimeout(retry);
@@ -1461,7 +1502,7 @@ export function accountHistorySync(
     historyChanged(channelId?: string) {
       if (!channelId || !connection) return;
       historyRevision++;
-      if (hiddenReactions.delete(channelId)) {
+      if (waitingForHistory.delete(channelId)) {
         reactionsPending = true;
         wake();
       }
@@ -1589,7 +1630,7 @@ export function accountHistorySync(
         notice.kind === "reconcile"
       ) {
         if (notice.kind === "ownChannelMembership") {
-          stopDrain();
+          stopDrain(notice.change === "left" ? notice.channelId : undefined);
           if (notice.change === "left") {
             catalog?.channels.delete(notice.channelId);
             for (const [id, address] of interruptedVisits)

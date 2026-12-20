@@ -9494,6 +9494,7 @@ test.each([
             revision: "10",
           },
           account.lifetime,
+          vi.fn(),
         ),
       ).toBe(true);
       expect(published).toHaveBeenCalledExactlyOnceWith({
@@ -9532,13 +9533,29 @@ test("an ownership-only get retires a peer revision conditionally without storin
     peer: false,
   };
   try {
-    ipc.mockResolvedValueOnce(7).mockResolvedValueOnce(undefined);
-    const result = await owner.probeReaction(row, account.lifetime);
-    expect(result).toBe("ownershipOnly");
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    const onPeer = vi.fn();
+    ipc.mockResolvedValueOnce(7).mockReturnValueOnce(held);
+    const result = owner.probeReaction(row, account.lifetime, onPeer);
+    try {
+      await vi.waitFor(() =>
+        expect(ipc).toHaveBeenCalledWith("cancel_channel_history_load", {
+          rid: 41,
+          load: 7,
+        }),
+      );
+      expect(onPeer).toHaveBeenCalledOnce();
+    } finally {
+      release();
+    }
+    expect(await result).toBe(true);
     expect(ipc.mock.calls.map(([cmd]) => cmd)).not.toContain(
       "store_channel_history_changes",
     );
-    await store.finishReaction(row, result === "ownershipOnly");
+    await store.finishReaction(row, true);
     expect(ipc).toHaveBeenLastCalledWith("history_sync", {
       rid: 41,
       operation: {

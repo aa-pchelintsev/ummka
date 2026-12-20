@@ -105,6 +105,8 @@ impl ReactionSearch {
                     return Ok((channel_id, PostEventWrite::Superseded));
                 };
                 let load = ChannelPostLoad {
+                    // This search commits only the account owner's posts.
+                    registration: None,
                     owner: self.owner.clone(),
                     revision,
                     channel_id: channel_id.clone(),
