@@ -31,6 +31,41 @@ import {
 } from "./workspace-thread.test-utils.ts";
 import { fixtureReaction } from "./workspace-thread-actions.test-utils.tsx";
 
+test("an open touch menu replaces today with the post date after midnight", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("pointer: coarse"),
+  }));
+  const createAt = new Date(2026, 10, 19, 12).getTime();
+  const now = vi.spyOn(Date, "now").mockReturnValue(createAt);
+  const post = {
+    ...root,
+    id: "m".repeat(26),
+    rootId: null,
+    createAt,
+    updateAt: createAt,
+    message: "Yesterday's message",
+    messageSource: null,
+  };
+  const account = mount(true, true, { additionalPosts: [post] });
+  const row = (await screen.findByText(post.message)).closest("article");
+  if (!row) throw Error("Missing message");
+  fireEvent.click(
+    within(row).getByRole("button", { name: /^Message actions/ }),
+  );
+  const menu = await screen.findByRole("dialog", { name: "Message actions" });
+  const stamp = menu.querySelector(".post-actions-byline time");
+  expect(stamp?.textContent).toMatch(/^today, /);
+  now.mockReturnValue(new Date(2026, 10, 20).getTime());
+  account.setOnline(true);
+  expect(stamp?.isConnected).toBe(true);
+  expect(stamp?.textContent).toMatch(/^November 19, /);
+});
+
 test("updates an addressed reply in place and opens a new window for a different reply", async () => {
   const account = mount(true);
   await screen.findByText(root.message);
