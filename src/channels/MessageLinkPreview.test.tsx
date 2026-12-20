@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ResponseError } from "../../vendor/mattermost/index.js";
+import type { TeamWorkspace } from "../entry/AccountTeamWindow.tsx";
 import { createWarmAuthorProfiles } from "../mattermost/account-profile-observations.ts";
 import { createChannelHistoryChanges } from "../mattermost/channel-history-changes.ts";
 import { channelProfile } from "../mattermost/channel-profiles.ts";
@@ -16,6 +17,7 @@ import {
   type Permalink,
   preparePermalinkQuotes,
 } from "../mattermost/saved-permalink-quotes.ts";
+import type { ServerPolicy } from "../mattermost/workspace-preferences.ts";
 import { MessageLinkPreview, PermalinkAccount } from "./MessageLinkPreview.tsx";
 import { PublishedLinkNavigation } from "./PublishedPostLink.tsx";
 import { ProfileCardSettings } from "./profile-card-settings.ts";
@@ -94,8 +96,12 @@ function renderQuote(
   >["connection"],
   statusProfiles?: ReturnType<typeof createWarmAuthorProfiles>,
   linkPreview: Permalink = reference,
+  policy?: Partial<ServerPolicy>,
 ) {
   const open = vi.fn();
+  const workspace = policy
+    ? ({ policy: { server: { value: policy } } } as TeamWorkspace)
+    : undefined;
   render(
     <PublishedLinkNavigation value={{ serverUrl: "https://chat.test", open }}>
       <PermalinkAccount
@@ -106,7 +112,7 @@ function renderQuote(
           team: "sever",
         }}
       >
-        <ProfileCardSettings value={{ statusProfiles }}>
+        <ProfileCardSettings value={{ statusProfiles, workspace }}>
           <MessageLinkPreview
             card={{ fields: [], linkPreview }}
             images={null}
@@ -712,6 +718,97 @@ function quoteReader() {
     change: (event: Parameters<typeof change>[0]) => change(event),
   };
 }
+
+const webhook = {
+  ...source,
+  type: "slack_attachment",
+  message: "",
+  cards: [{ title: "Queue alert", fields: [] }],
+  fromWebhook: true,
+  webhookAuthor: { username: "alertmanager" },
+};
+const overrides = {
+  allowPostUsernameOverride: true,
+  allowPostIconOverride: true,
+} as const;
+
+test("the first saved quote uses the webhook even before its owner loads, then follows the source", async () => {
+  const reader = quoteReader();
+  const response = pendingQuote();
+  reader.remote.mockReturnValue(response.promise);
+  const owner = channelProfile({ id: source.userId, username: "vera" });
+  reader.connection.readSavedProfiles.mockResolvedValue({
+    profiles: { [owner.id]: owner },
+  });
+  const open = renderQuote(
+    reader.connection,
+    undefined,
+    await preparedQuote(webhook),
+    overrides,
+  );
+  const link = screen.getByRole("link", { name: /^alertmanager Bot /u });
+  expect(screen.getByText("Queue alert")).toBeTruthy();
+  expect(link.dataset.publishedLinkLabel).toBe("alertmanager");
+  expect(link.querySelector(".quote-avatar svg")).toBeTruthy();
+  expect(screen.getByText("Bot")).toBeTruthy();
+  fireEvent.click(link);
+  expect(open.mock.calls[0][0]).toContain(reference.postId);
+
+  await act(async () => response.resolve({ ...source, fromWebhook: false }));
+  expect(screen.getByText("vera")).toBeTruthy();
+  expect(screen.queryByText("Bot")).toBeNull();
+  expect(link.querySelector(".quote-avatar")?.textContent).toBe("V");
+  expect(link.dataset.publishedLinkLabel).toBe("vera");
+});
+
+test.each([
+  [overrides, undefined, "alertmanager", true],
+  [{ allowPostIconOverride: true }, undefined, "vera", true],
+  [{ allowPostUsernameOverride: true }, undefined, "alertmanager", false],
+  [overrides, "always", "alertmanager", false],
+  [
+    overrides,
+    "desktop",
+    "alertmanager",
+    process.env.TAURI_ENV_PLATFORM === "android",
+  ],
+  [{}, undefined, "vera", false],
+] as const)(
+  "a refreshed webhook quote respects its source and server policy (%#)",
+  async (policy, userIcon, name, icon) => {
+    const reader = quoteReader();
+    const owner = {
+      ...channelProfile({ id: source.userId, username: "vera" }),
+      customStatus: {
+        updateAt: 12,
+        status: { emoji: "eye", text: "On duty", expiresAt: null },
+      },
+    };
+    reader.remote.mockResolvedValue({
+      ...webhook,
+      webhookAuthor: { ...webhook.webhookAuthor, userIcon },
+    });
+    reader.connection.readSavedProfiles.mockResolvedValue({
+      profiles: { [owner.id]: owner },
+    });
+    reader.connection.readConversationRecipient.mockResolvedValue(owner);
+    renderQuote(
+      reader.connection,
+      createWarmAuthorProfiles(),
+      reference,
+      policy,
+    );
+    const link = await screen.findByRole("link", { name: /Bot/u });
+    expect(link.dataset.publishedLinkLabel).toBe(name);
+    expect(link.querySelector(".custom-user-status-mark")).toBeNull();
+    expect(Boolean(link.querySelector(".quote-avatar svg"))).toBe(icon);
+    expect(link.querySelector(".quote-avatar")?.textContent).toBe(
+      icon ? "" : "V",
+    );
+    await act(async () => reader.change({ kind: "left" }));
+    expect(screen.queryByRole("link")).toBeNull();
+  },
+);
 
 async function tick(ms = 0) {
   await act(async () => {

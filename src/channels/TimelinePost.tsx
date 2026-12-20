@@ -27,6 +27,7 @@ import {
 import { outgoingCopy } from "./outgoing-copy.ts";
 import { ownPublishedPostCopy } from "./own-published-post-copy.ts";
 import { useProfileTrigger } from "./ParticipantProfileDialog.tsx";
+import { BotBadge, postAuthor, WebhookIcon } from "./PostAuthor.tsx";
 import { PostBodyDisclosure } from "./PostBodyDisclosure.tsx";
 import { MessageFilesDisclosure } from "./PostImageDisclosure.tsx";
 import { PostTimestamp } from "./PostTimestamp.tsx";
@@ -71,7 +72,6 @@ const copy = {
     pinned: "Pinned",
     important: "Important",
     urgent: "Urgent",
-    bot: "Bot",
     open: "Open thread",
     last: "Last reply",
   },
@@ -82,7 +82,6 @@ const copy = {
     pinned: "Закреплено",
     important: "Важно",
     urgent: "Срочно",
-    bot: "Бот",
     open: "Открыть тред",
     last: "Последний ответ",
   },
@@ -347,16 +346,18 @@ export function TimelinePost({
   const profileFocus = useEventProfileFocus(post.id, eventMembers);
   const person = author(post.userId);
   const { workspace } = useContext(ProfileCardSettings);
-  const webhook = !post.outgoing && post.fromWebhook === true;
-  const policy = webhook ? workspace?.policy.server.value : undefined;
-  const bot = webhook || person?.isBot;
-  const authorName =
-    (webhook &&
-      policy?.allowPostUsernameOverride &&
-      post.webhookAuthor?.username) ||
-    person?.name;
+  const {
+    name: authorName,
+    bot,
+    statusProfile,
+    showWebhookIcon,
+  } = postAuthor(
+    post.outgoing ? undefined : post,
+    person,
+    workspace?.policy?.server.value,
+  );
   const customStatus = useCustomUserStatus(
-    !system && !continuation && !bot ? person?.profile : undefined,
+    !system && !continuation ? statusProfile : undefined,
     locale,
   );
   const workspaceProfiles = useContext(PublishedMentionProfiles);
@@ -405,35 +406,12 @@ export function TimelinePost({
     };
   }, [createdAt, time, titleDate, today, dayKey, date, text.today]);
   const accountName = person?.name || (post.outgoing && ownName);
-  const userIcon = webhook ? post.webhookAuthor?.userIcon : undefined;
-  const showWebhookIcon =
-    webhook &&
-    policy?.allowPostIconOverride &&
-    userIcon !== "always" &&
-    (isMobile || userIcon !== "desktop");
   const profile = person?.profile;
   const customAvatar = person?.avatar;
   const avatar = useMemo(() => {
     if (placeholder) return null;
     return showWebhookIcon ? (
-      <svg
-        aria-hidden="true"
-        width="22"
-        height="22"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M6 17 9.75 10.5A4.5 4.5 0 1 1 16.43 7.38M12 6.6l3.75 6.5a4.5 4.5 0 1 1-.64 7.35M18 17h-7.5a4.5 4.5 0 1 1-6.04-4.23" />
-        <g fill="currentColor" stroke="none">
-          <circle cx="12" cy="6.6" r="1.9" />
-          <circle cx="6" cy="17" r="1.9" />
-          <circle cx="18" cy="17" r="1.9" />
-        </g>
-      </svg>
+      <WebhookIcon size={22} />
     ) : (
       (customAvatar ?? (
         <ProfileAvatar profile={profile}>
@@ -585,9 +563,7 @@ export function TimelinePost({
         </strong>
       )}
       {authorCard}
-      {!system && bot && !continuation && (
-        <span className="timeline-bot">{text.bot}</span>
-      )}
+      {!system && bot && !continuation && <BotBadge language={locale} />}
       {!continuation && !eventPost && timestamp}
     </>
   );
