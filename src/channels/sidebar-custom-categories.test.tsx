@@ -412,6 +412,12 @@ test("unchanged sidebar rows skip selection renders and still use the latest sel
   expect(third.getAttribute("aria-pressed")).toBe("true");
   expect(designRow.getAttribute("aria-pressed")).toBe("true");
   expect(homeRow.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    screen.getByText("Selected: 3 — Third channel, Home, Design."),
+  ).toBeTruthy();
+  fireEvent.keyDown(designRow, toggle);
+  expect(screen.getByText("Selected: 2 — Third channel, Home.")).toBeTruthy();
+  expect(designRow.hasAttribute("aria-pressed")).toBe(false);
 });
 
 test("selected channels are sent in panel order, and only the accepted selection leaves its section", async () => {
