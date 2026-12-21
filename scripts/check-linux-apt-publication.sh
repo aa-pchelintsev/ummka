@@ -18,6 +18,11 @@ case "$*" in
     *actions/runs/42/attempts/2/jobs*)
         # A retry can start while GitHub is still serving the old attempt's jobs.
         if [[ -f $fixtures/next-runs ]]; then mv "$fixtures/next-runs" "$fixtures/runs"; fi
+        case ${CHANGE_DURING_JOBS:-} in
+            withdraw) rm "$fixtures/release" ;;
+            replace) jq '.assets[1].digest = "sha256:replaced"' "$fixtures/stable" > "$fixtures/release" ;;
+            retag) echo moved > "$fixtures/commit" ;;
+        esac
         cat "$fixtures/jobs" ;;
     *actions/runs/42/attempts/3/jobs*) cat "$fixtures/retried" ;;
     *'/releases?per_page='*) cat "$fixtures/releases" ;;
@@ -56,6 +61,12 @@ for RELEASE_TAG in '' v1.2.3; do
     cp "$work/1.2.3.commit" "$work/commit"
     cp "$work/checks" "$work/prepared"
     cp "$work/stable" "$work/release"
+    deploy
+    for change in withdraw replace retag; do
+        CHANGE_DURING_JOBS=$change block_deploy "$change while checking the jobs"
+        cp "$work/stable" "$work/release"
+        cp "$work/1.2.3.commit" "$work/commit"
+    done
     deploy
     for change in '.[1].workflow_runs[0].run_attempt = 3' '.[1].workflow_runs[0].id = 44'; do
         jq "$change" "$work/good" > "$work/next-runs"

@@ -676,3 +676,5 @@ jobs:
       pages: write
       id-token: write
     uses: ./.github/workflows/linux-apt.yml
+    secrets:
+      UMMKA_APT_SIGNING_SUBKEY: ${{ secrets.UMMKA_APT_SIGNING_SUBKEY }}

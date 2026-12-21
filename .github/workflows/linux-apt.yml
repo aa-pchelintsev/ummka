@@ -1,6 +1,9 @@
 name: Linux APT
 on:
   workflow_call:
+    secrets:
+      UMMKA_APT_SIGNING_SUBKEY:
+        required: true
   workflow_dispatch:
   schedule:
     - cron: '17 4 * * *'
@@ -60,6 +63,7 @@ jobs:
           SIGNING_SUBKEY: ${{ secrets.UMMKA_APT_SIGNING_SUBKEY }}
         run: |
           set -euo pipefail
+          : "${SIGNING_SUBKEY:?Missing APT signing subkey in apt-signing}"
           export GNUPGHOME
           GNUPGHOME=$(mktemp -d)
           trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
