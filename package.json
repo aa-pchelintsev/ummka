@@ -11,6 +11,7 @@
   "packageManager": "npm@11.20.0",
   "knip": {
     "entry": [
+      "scripts/check-linux-apt-queue.js",
       "scripts/check-linux-exiting-profile.js",
       "scripts/check-linux-panel.js",
       "scripts/check-linux-entry-form.js",

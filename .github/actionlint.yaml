@@ -1,0 +1,6 @@
+# actionlint 1.7.12 predates concurrency.queue (rhysd/actionlint#654).
+# check-linux-apt-queue.js checks this workflow's concurrency separately.
+paths:
+  .github/workflows/linux-apt.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$'

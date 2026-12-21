@@ -55,16 +55,20 @@ done < "$checks"
 
 # Jobs from a superseded attempt remain available. Recheck the whole set
 # after fetching the job results, including the first package in a batch.
-for release in "${!verified[@]}"; do
-    read -r tag commit _ <<< "$release"
-    current=$(latest_run "$tag" "$commit")
-    if [[ $current != "${verified[$release]}" ]]; then
-        echo "CI run or attempt changed while checking $tag" >&2
-        exit 1
-    fi
-done
+recheck_attempts() {
+    local release tag commit current
+    for release in "${!verified[@]}"; do
+        read -r tag commit _ <<< "$release"
+        current=$(latest_run "$tag" "$commit")
+        if [[ $current != "${verified[$release]}" ]]; then
+            echo "CI run or attempt changed while checking $tag" >&2
+            exit 1
+        fi
+    done
+}
+recheck_attempts
 
-# Fetch live release metadata last. A release can be withdrawn or replaced
+# Check live release metadata after all jobs. A release can be withdrawn or replaced
 # while GitHub is still serving successful jobs for its original commit.
 if [[ $1 == --recheck ]]; then
     for release in "${!verified[@]}"; do
@@ -81,4 +85,6 @@ if [[ $1 == --recheck ]]; then
                     length == 1 and (.[0] | .state == "uploaded" and
                         .browser_download_url == $url and .digest == $digest))' >/dev/null
     done
+    # A tag can be retested during any of the release lookups.
+    recheck_attempts
 fi

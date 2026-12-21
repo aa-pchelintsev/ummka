@@ -78,6 +78,7 @@ check-linux-apt:
 	bash scripts/check-linux-apt.sh --debian
 
 check-scripts: .check-tools/installed
+	node scripts/check-linux-apt-queue.js
 	.check-tools/actionlint -shellcheck .check-tools/shellcheck .github/workflows/*.yml
 	.check-tools/shellcheck scripts/*.sh vendor/libheif/build.sh
 

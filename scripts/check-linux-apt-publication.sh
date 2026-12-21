@@ -13,7 +13,9 @@ cat >"$work/gh" <<'MOCK'
 set -euo pipefail
 case "$*" in
     *commits/v1.2.3*) cat "$fixtures/commit" ;;
-    *releases/tags/v1.2.3) test -f "$fixtures/release" && cat "$fixtures/release" ;;
+    *releases/tags/v1.2.3)
+        if [[ -f $fixtures/release-runs ]]; then mv "$fixtures/release-runs" "$fixtures/runs"; fi
+        test -f "$fixtures/release" && cat "$fixtures/release" ;;
     *actions/workflows/ci.yml/runs*) cat "$fixtures/runs" ;;
     *actions/runs/42/attempts/2/jobs*)
         # A retry can start while GitHub is still serving the old attempt's jobs.
@@ -75,6 +77,10 @@ for RELEASE_TAG in '' v1.2.3; do
         cp "$work/good" "$work/runs"
         jq "$change" "$work/good" > "$work/next-runs"
         block_deploy "run changed while checking the jobs: $change" 2>"$work/error"
+        grep -qx 'CI run or attempt changed while checking v1.2.3' "$work/error"
+        cp "$work/good" "$work/runs"
+        jq "$change" "$work/good" > "$work/release-runs"
+        block_deploy "run changed during the release lookup: $change" 2>"$work/error"
         grep -qx 'CI run or attempt changed while checking v1.2.3' "$work/error"
         cp "$work/good" "$work/runs"
     done

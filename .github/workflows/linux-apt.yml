@@ -13,6 +13,7 @@ permissions: {}
 # Keep release publication and signing refreshes in the same queue.
 concurrency:
   group: linux-apt-pages
+  queue: max
   cancel-in-progress: false
 
 jobs:

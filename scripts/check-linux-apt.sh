@@ -70,6 +70,7 @@ package() {
 package ummka 1.0.9
 package ummka 1.0.10
 package ummka-apt-dep 1.0.0
+package ummka-apt-foreign 1.0.0
 package ummka 9.0.0
 old=$work/ummka-1.0.9.deb
 new=$work/ummka-1.0.10.deb
@@ -78,26 +79,32 @@ reject() {
     if build "$@" >/dev/null 2>&1; then echo "Accepted invalid input: $1" >&2; exit 1; fi
 }
 reject duplicate "$old" "$old"
-reject foreign "$work/ummka-apt-dep-1.0.0.deb"
+reject foreign "$old" "$work/ummka-apt-foreign-1.0.0.deb"
+test ! -e "$fixtures/foreign/apt/dists/ummka-stable/InRelease"
 build first "$old"
 build second "$new" "$old"
 cmp "$new" "$fixtures/second/apt/pool/main/ummka_1.0.10_amd64.deb"
 cmp "$old" "$fixtures/second/apt/pool/main/ummka_1.0.9_amd64.deb"
-for f in "$fixtures/first/apt/dists/stable/main/binary-amd64/by-hash/SHA256/"*; do
-    cmp "$f" "$fixtures/second/apt/dists/stable/main/binary-amd64/by-hash/SHA256/${f##*/}"
+for f in "$fixtures/first/apt/dists/ummka-stable/main/binary-amd64/by-hash/SHA256/"*; do
+    cmp "$f" "$fixtures/second/apt/dists/ummka-stable/main/binary-amd64/by-hash/SHA256/${f##*/}"
 done
 mkdir "$fixtures/distro"
 cp "$work/ummka-apt-dep-1.0.0.deb" "$work/ummka-9.0.0.deb" "$fixtures/distro/"
-cp "$fixtures/second/apt/dists/stable/Release" "$work/stale"
+cp "$fixtures/second/apt/dists/ummka-stable/Release" "$work/stale"
 sed -i "s/^Valid-Until:.*/Valid-Until: $(date -u -R -d 'yesterday')/" "$work/stale"
 gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output "$fixtures/expired" "$work/stale"
-# The same untrusted name must be excluded from this origin by ummka.pref.
+# Give a foreign package the same host and release fields as the real index.
 mkdir "$fixtures/extra"
-cp "$work/ummka-apt-dep-1.0.0.deb" "$fixtures/extra/"
+cp "$work/ummka-apt-foreign-1.0.0.deb" "$fixtures/extra/"
 for fixture in extra distro; do (
     cd "$fixtures/$fixture"
     dpkg-scanpackages . > Packages
-    apt-ftparchive release . > ../Release
+    if [[ $fixture == extra ]]; then
+        grep -E '^(Suite|Codename):' ../second/apt/dists/ummka-stable/Release > ../Release
+    else
+        printf 'Suite: stable\nCodename: stable\n' > ../Release
+    fi
+    apt-ftparchive release . >> ../Release
     mv ../Release .
     gpg --batch --local-user "$UMMKA_APT_SIGNER!" --clearsign --output InRelease Release
 ); done

@@ -15,7 +15,7 @@ host=${BASH_REMATCH[1]}
 mkdir "$output"
 output=$(realpath "$output")
 repo=$output/apt
-suite=$repo/dists/stable
+suite=$repo/dists/ummka-stable
 binary=$suite/main/binary-amd64
 mkdir -p "$binary/by-hash/SHA256" "$repo/pool/main"
 latest=
@@ -59,8 +59,8 @@ rm "$output/Packages" "$output/Packages.gz"
 {
     echo 'Origin: Ummka'
     echo 'Label: Ummka'
-    echo 'Suite: stable'
-    echo 'Codename: stable'
+    echo 'Suite: ummka-stable'
+    echo 'Codename: ummka-stable'
     echo 'Architectures: amd64'
     echo 'Components: main'
     echo 'Acquire-By-Hash: yes'
@@ -79,7 +79,7 @@ key_sha256=$(sha256sum < "$repo/ummka.gpg" | cut -d" " -f1)
 cat > "$repo/ummka.sources" <<EOF
 Types: deb
 URIs: $url
-Suites: stable
+Suites: ummka-stable
 Components: main
 Architectures: amd64
 Signed-By: /etc/apt/keyrings/ummka.gpg

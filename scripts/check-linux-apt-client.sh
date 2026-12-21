@@ -46,7 +46,7 @@ update() { apt-get update -qq --error-on=any; }
 candidate() { apt-cache policy "$1" | awk '/Candidate:/ {print $2}'; }
 update
 test "$(candidate ummka)" = 1.0.9
-test "$(candidate ummka-apt-dep)" = '(none)'
+test "$(candidate ummka-apt-foreign)" = '(none)'
 # Simulate a user who installed the first DEB before adding the repository.
 dpkg -i /fixtures/first/apt/pool/main/ummka_1.0.9_amd64.deb >/dev/null
 cp -r /fixtures/second/apt/. apt/
@@ -56,6 +56,16 @@ update
 test "$(candidate ummka)" = 1.0.10
 grep -q '/by-hash/SHA256/' /tmp/requests
 apt-cache policy ummka | grep '9.0.0 -1'
+check_pins() {
+    apt-cache policy ummka:amd64 | grep -E '^ +1\.0\.10 +500$'
+    apt-cache policy ummka-apt-foreign | grep -E '^ +1\.0\.0 +-1$'
+    test "$(candidate ummka-apt-foreign)" = '(none)'
+    apt-cache policy ummka-apt-dep | grep -E "^ +1\.0\.0 +$1$"
+}
+check_pins 500
+echo 'APT::Default-Release "stable";' > /etc/apt/apt.conf.d/99target
+check_pins 990
+rm /etc/apt/apt.conf.d/99target
 # A broken mirror must not be able to substitute a DEB of the same size.
 archive=apt/pool/main/ummka_1.0.10_amd64.deb
 printf 'X' | dd of="$archive" bs=1 count=1 conv=notrunc status=none
@@ -76,10 +86,10 @@ test -z "$(dpkg --verify ummka)"
 test "$(grep -c '^apt/pool/.*[.]deb$' /tmp/requests)" = "$((before + 1))"
 grep -q "ummka_1.0.10_amd64.deb uid=$(id -u _apt)$" /tmp/requests
 # Invalid signed metadata must not be accepted, even with usable old lists.
-sed -i 's/^Label: Ummka/Label: Other/' apt/dists/stable/InRelease
+sed -i 's/^Label: Ummka/Label: Other/' apt/dists/ummka-stable/InRelease
 if update >/tmp/out 2>&1; then echo 'Accepted modified InRelease' >&2; exit 1; fi
 grep -Eiq 'signature|signed|verification' /tmp/out
-cp /fixtures/expired apt/dists/stable/InRelease
+cp /fixtures/expired apt/dists/ummka-stable/InRelease
 if update >/tmp/out 2>&1; then echo 'Accepted expired InRelease' >&2; exit 1; fi
 grep -iq 'expired' /tmp/out
 echo 'Upgrade, dependency, hold, pin, sandbox, modified DEB, invalid and expired metadata checks passed.'

@@ -29,7 +29,13 @@
 
 For signing setup and platform checks, see [macOS](releasing-macos.md) and [Android](releasing-android.md).
 
-When APT publication is enabled, a failed `linux-apt` check on a new tag blocks the GitHub release for all platforms. After the release, Pages publishes the APT index separately. Both the tag and daily workflows require a passing test for each DEB, matched by version, SHA-256 and the latest CI attempt. If publication stops, follow [RFC 1168](https://github.com/muxx/ummka-docs/blob/4ca0c13708d63974a8f9fdf6ef20f9188a755a49/rfc/1168-p1-linux-apt-repository.md#как-восстановить-публикацию) to retest the published DEB, refresh the index from protected `master` and check the live `Valid-Until`.
+### APT publication
+
+When APT publication is enabled, a failed `linux-apt` check on a new tag blocks the GitHub release for all platforms. After the release, Pages publishes the APT index separately. Every publication requires a passing test for each DEB, matched by version, SHA-256 and the latest CI attempt.
+
+1. In **Native host** for the exact tag and commit, open `publish-apt`. Save links to the successful signing step and Pages deployment. Follow [RFC 1169 for the first publication](https://github.com/muxx/ummka-docs/blob/d291517df34188e369f4f0ced08a19b429228a38/rfc/1169-p1-linux-apt-repository.md#первая-официальная-публикация).
+2. If either step failed, was cancelled or skipped, or lacks evidence, keep the release and tag. Check the live site first. If needed, [retest the published DEB and run the full Linux APT workflow from protected `master`](https://github.com/muxx/ummka-docs/blob/d291517df34188e369f4f0ced08a19b429228a38/rfc/1169-p1-linux-apt-repository.md#как-восстановить-публикацию). Verify the live signature, `Valid-Until`, DEB digest and client index.
+3. A scheduled or manual refresh can restore the site. Keep `UMMKA_DEB_APT_UPDATES` off until a successful tag run provides both links and the remaining activation checks in RFC 1169 pass.
 
 ## Frontend notices
 
